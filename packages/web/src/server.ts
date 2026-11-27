@@ -594,7 +594,7 @@ export async function startSentinelServer(
 						if (!workProcesses) throw new Error("工作链路服务不可用");
 						await workProcesses.control({ projectId: engine.projectId, kind: "engine", id: engine.id }, "enable");
 					},
-					archiveReport: async (engine, markdown) => {
+					archiveReport: async (engine, markdown, reportTemplate) => {
 						const project = listProjects(agentDir).projects.find((entry) => entry.id === engine.projectId);
 						if (!project) throw new Error("工程所属项目不存在，无法归档报告。");
 						await submitReport({
@@ -605,7 +605,7 @@ export async function startSentinelServer(
 								source: "engine",
 								engineId: engine.id,
 								engineName: engine.name,
-								reportTemplate: engine.reportTemplate,
+								reportTemplate,
 							},
 							key: `engine:${engine.id}:${createHash("sha256").update(markdown).digest("hex")}`,
 							title: `${engine.name.slice(0, 110)} 总报告`,
@@ -4270,6 +4270,17 @@ export async function startSentinelServer(
 						return;
 					}
 					engines.setPresetOptional(message.id, message.optional);
+					broadcastEngines();
+					return;
+				}
+				case "engine_set_report_template": {
+					if (!engines) {
+						sendError(socket, t("未配置配置目录，无法使用工程模式"));
+						return;
+					}
+					// Throws for an unknown engine or template and while the engine runs or
+					// has finished; the handler reports it and the engine keeps its template.
+					engines.setReportTemplate(message.id, message.templateId);
 					broadcastEngines();
 					return;
 				}

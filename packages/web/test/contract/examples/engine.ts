@@ -48,6 +48,11 @@ export const client = {
 		id: "id-1",
 		optional: true,
 	},
+	engine_set_report_template: {
+		type: "engine_set_report_template",
+		id: "id-1",
+		templateId: "id-1",
+	},
 	engine_pause: {
 		type: "engine_pause",
 		id: "id-1",

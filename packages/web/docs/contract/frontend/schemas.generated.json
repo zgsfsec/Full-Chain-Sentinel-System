@@ -4550,11 +4550,8 @@
 					"description": "Opt in to recording this engineering run's work links; off when omitted."
 				},
 				"reportTemplateId": {
-					"type": [
-						"string",
-						"null"
-					],
-					"description": "Omitted follows the project default; null explicitly selects no template."
+					"type": "string",
+					"description": "Names the template the final report follows; omitted follows the project default, then the global default."
 				},
 				"schedule": {
 					"$ref": "#/$defs/SentinelEngineScheduleInput",
@@ -5601,14 +5598,8 @@
 					"type": "string"
 				},
 				"reportTemplate": {
-					"anyOf": [
-						{
-							"$ref": "#/$defs/ReportTemplateSnapshot"
-						},
-						{
-							"type": "null"
-						}
-					]
+					"$ref": "#/$defs/ReportTemplateSnapshot",
+					"description": "The template the report was written against; absent on reports archived before templates were required."
 				},
 				"revision": {
 					"type": "string"
@@ -5626,7 +5617,8 @@
 					"$ref": "#/$defs/ReportSource"
 				},
 				"taskId": {
-					"type": "string"
+					"type": "string",
+					"description": "Only on task reports archived when an engineering run still wrote one report per task."
 				},
 				"taskName": {
 					"type": "string"
@@ -5739,14 +5731,8 @@
 					"type": "string"
 				},
 				"reportTemplate": {
-					"anyOf": [
-						{
-							"$ref": "#/$defs/ReportTemplateSnapshot"
-						},
-						{
-							"type": "null"
-						}
-					]
+					"$ref": "#/$defs/ReportTemplateSnapshot",
+					"description": "The template the report was written against; absent on reports archived before templates were required."
 				},
 				"sessionId": {
 					"type": "string"
@@ -5761,7 +5747,8 @@
 					"$ref": "#/$defs/ReportSource"
 				},
 				"taskId": {
-					"type": "string"
+					"type": "string",
+					"description": "Only on task reports archived when an engineering run still wrote one report per task."
 				},
 				"taskName": {
 					"type": "string"
@@ -5784,6 +5771,10 @@
 		"ReportTemplate": {
 			"type": "object",
 			"properties": {
+				"builtin": {
+					"type": "boolean",
+					"description": "Built-in templates ship with the console: they cannot be edited or deleted, only copied."
+				},
 				"createdAt": {
 					"type": "string"
 				},
@@ -5809,7 +5800,8 @@
 				"name",
 				"revision",
 				"createdAt",
-				"updatedAt"
+				"updatedAt",
+				"builtin"
 			]
 		},
 		"ReportTemplateSnapshot": {
@@ -5839,6 +5831,10 @@
 		"ReportTemplateSummary": {
 			"type": "object",
 			"properties": {
+				"builtin": {
+					"type": "boolean",
+					"description": "Built-in templates ship with the console: they cannot be edited or deleted, only copied."
+				},
 				"createdAt": {
 					"type": "string"
 				},
@@ -5860,7 +5856,8 @@
 				"name",
 				"revision",
 				"createdAt",
-				"updatedAt"
+				"updatedAt",
+				"builtin"
 			]
 		},
 		"SecurityCheckRule": {
@@ -8884,6 +8881,7 @@
 					"description": "Final report markdown, once the commander declared the engine done."
 				},
 				"reportTemplate": {
+					"description": "The template the final report is written against, frozen when the engine was created or its template last changed. Null only on a run that finished before templates were required.",
 					"anyOf": [
 						{
 							"$ref": "#/$defs/ReportTemplateSnapshot"
@@ -9001,11 +8999,8 @@
 					"description": "Opt in to recording this engineering run's work links; off when omitted."
 				},
 				"reportTemplateId": {
-					"type": [
-						"string",
-						"null"
-					],
-					"description": "Omitted follows the project default; null explicitly selects no template."
+					"type": "string",
+					"description": "Names the template the final report follows; omitted follows the project default, then the global default."
 				},
 				"schedule": {
 					"$ref": "#/$defs/SentinelEngineScheduleInput",
@@ -13190,6 +13185,7 @@
 					"description": "Whether the viewed conversation has opted into report submission and evidence tools."
 				},
 				"reportTemplate": {
+					"description": "The template the viewed conversation's reports are written against; null while reports are off.",
 					"anyOf": [
 						{
 							"$ref": "#/$defs/Pick__ReportTemplateSnapshot__name_id_revision"
@@ -17474,6 +17470,25 @@
 				"presetIds"
 			]
 		},
+		"Ws.client.engine_set_report_template": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "engine_set_report_template"
+				},
+				"id": {
+					"type": "string"
+				},
+				"templateId": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"type",
+				"id",
+				"templateId"
+			]
+		},
 		"Ws.client.engine_set_schedule": {
 			"type": "object",
 			"properties": {
@@ -18931,10 +18946,7 @@
 					"type": "boolean"
 				},
 				"templateId": {
-					"type": [
-						"string",
-						"null"
-					]
+					"type": "string"
 				}
 			},
 			"required": [
@@ -23500,6 +23512,9 @@
 		"Ws.client.engine_set_presets": {
 			"$ref": "#/$defs/Ws.client.engine_set_presets"
 		},
+		"Ws.client.engine_set_report_template": {
+			"$ref": "#/$defs/Ws.client.engine_set_report_template"
+		},
 		"Ws.client.engine_set_schedule": {
 			"$ref": "#/$defs/Ws.client.engine_set_schedule"
 		},
@@ -24360,7 +24375,7 @@
 		}
 	},
 	"typesSource": {
-		"hash": "010d3eb2538e51c1bddc143c4b45b8a30df1a59152cf6f73634720f5280973e2",
+		"hash": "d2ff777a86d6d826198faee8ae3d6233ef9e512a34aede973167adc22216a3d5",
 		"files": [
 			"packages/agent/src/agent-loop.ts",
 			"packages/agent/src/agent.ts",
@@ -25017,6 +25032,7 @@
 			"packages/web/src/report-attachments.ts",
 			"packages/web/src/report-content.ts",
 			"packages/web/src/report-files.ts",
+			"packages/web/src/report-template-builtins.ts",
 			"packages/web/src/report-templates.ts",
 			"packages/web/src/report-tool.ts",
 			"packages/web/src/report-types.ts",

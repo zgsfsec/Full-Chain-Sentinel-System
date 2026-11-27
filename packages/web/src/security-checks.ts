@@ -26,11 +26,7 @@ function engineInput(value: unknown): SentinelEngineCreateInput {
 	if (typeof input.presetOptional !== "boolean") throw new Error("预设 Agent 配置无效");
 	if (input.recordWorkLinks !== undefined && typeof input.recordWorkLinks !== "boolean")
 		throw new Error("记录工作链路选项必须为布尔值");
-	if (
-		input.reportTemplateId !== undefined &&
-		input.reportTemplateId !== null &&
-		typeof input.reportTemplateId !== "string"
-	)
+	if (input.reportTemplateId !== undefined && typeof input.reportTemplateId !== "string")
 		throw new Error("报告模板选择格式错误");
 	let schedule: SentinelEngineCreateInput["schedule"];
 	if (input.schedule !== undefined) {

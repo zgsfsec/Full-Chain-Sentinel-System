@@ -1654,6 +1654,7 @@ export interface SentinelStateSnapshot {
 	credentialsEnabled: boolean;
 	/** Whether the viewed conversation has opted into report submission and evidence tools. */
 	reportsEnabled: boolean;
+	/** The template the viewed conversation's reports are written against; null while reports are off. */
 	reportTemplate?: Pick<ReportTemplateSnapshot, "id" | "name" | "revision"> | null;
 	/** Supervision of the viewed conversation; null when it was never armed. */
 	supervisor: SentinelSupervisorView | null;
@@ -2171,7 +2172,8 @@ export type SentinelClientMessage =
 	| { type: "ios_device_remove"; id: string }
 	| { type: "ios_set_enabled"; enabled: boolean }
 	| { type: "credentials_set_enabled"; enabled: boolean }
-	| { type: "reports_set_enabled"; enabled: boolean; templateId?: string | null }
+	/** `templateId` freezes another template for the viewed conversation; left out, enabling takes the default. */
+	| { type: "reports_set_enabled"; enabled: boolean; templateId?: string }
 	| { type: "credentials_verify"; projectId: string; refs: { id: string; revision: string }[] }
 	| { type: "ios_set_listen"; host: string; port: number }
 	| { type: "list_api_models"; filters?: SentinelApiModelFilters }
@@ -2189,7 +2191,9 @@ export type SentinelClientMessage =
 	 * default agent. False means every dispatch must name one of the allowed
 	 * presets, and a dispatch that names none is refused with the list of choices.
 	 */
-	| { type: "engine_set_preset_optional"; id: string; optional: boolean };
+	| { type: "engine_set_preset_optional"; id: string; optional: boolean }
+	/** Replace the template the final report follows; refused while the engine runs or after it finished. */
+	| { type: "engine_set_report_template"; id: string; templateId: string };
 
 export type SentinelServerMessage =
 	| { type: "snapshot"; snapshot: SentinelStateSnapshot }
@@ -3168,6 +3172,11 @@ export interface SentinelEngineTask {
 }
 
 export interface SentinelEngine {
+	/**
+	 * The template the final report is written against, frozen when the engine was
+	 * created or its template last changed. Null only on a run that finished
+	 * before templates were required.
+	 */
 	reportTemplate?: ReportTemplateSnapshot | null;
 	id: string;
 	submissionSource?: string;
@@ -3254,7 +3263,8 @@ export interface SentinelSessionPresetView {
 
 export interface SentinelEngineCreateInput {
 	recordWorkLinks?: boolean;
-	reportTemplateId?: string | null;
+	/** Names the template the final report follows; omitted follows the project default, then the global default. */
+	reportTemplateId?: string;
 	name: string;
 	targets: string;
 	doctrines: string[];

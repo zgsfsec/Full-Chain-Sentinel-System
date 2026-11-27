@@ -474,7 +474,10 @@ interface ManagedSession {
 	iosOn: boolean;
 	credentialsOn: boolean;
 	credentialAccess: SessionCredentialAccess;
-	/** Ordinary conversations opt in; engineering workers retain their report delivery workflow. */
+	/**
+	 * Ordinary conversations opt in. An engineering task writes no report: the
+	 * commander's final report is the run's only one.
+	 */
 	reportsOn: boolean;
 	/**
 	 * The preset agent this session was created with, read from the branch. null
@@ -919,7 +922,7 @@ export class SentinelRuntime {
 			droidOn: task ? false : readSessionDroid(manager.getBranch()),
 			iosOn: task ? false : readSessionIos(manager.getBranch()),
 			credentialsOn: task ? task.credentials?.scope === "project" : readSessionCredentials(manager.getBranch()),
-			reportsOn: task ? true : readSessionReports(manager.getBranch()),
+			reportsOn: task ? false : readSessionReports(manager.getBranch()),
 			credentialAccess: new SessionCredentialAccess({
 				enabled: () => managed.credentialsOn,
 				projectId: project?.id ?? null,
@@ -934,6 +937,11 @@ export class SentinelRuntime {
 			assetQueries: 0,
 			webQueries: 0,
 		};
+		// Reports always have a template. A conversation that enabled them before
+		// templates were required, or chose free-form back then, has none frozen on
+		// its branch: it takes the default now, before its first run is built.
+		if (managed.reportsOn && readSessionReportTemplate(manager.getBranch()) == null)
+			this.freezeReportTemplate(managed);
 		// An engineering task's mode comes from its engine, never from the console:
 		// a worker that waited for the operator would defeat the engine's purpose,
 		// and the console's mode may be `review` while the engine runs unattended.
@@ -1015,26 +1023,35 @@ export class SentinelRuntime {
 			projectId: managed.projectId,
 		};
 		const customTools: ToolDefinition[] = [
-			createReportTool({
-				enabled: () => managed.reportsOn,
-				store: this.reports,
-				workDir: cwd,
-				container,
-				provenance: () => {
-					if (!sessionProject) return undefined;
-					const goal = managed.goal?.goal.status === "active" ? managed.goal.goal : undefined;
-					return {
-						projectId: sessionProject.id,
-						projectName: sessionProject.name,
-						source: task ? "engine" : goal ? "goal" : "session",
-						sessionId: manager.getSessionId(),
-						sessionName: manager.getSessionName(),
-						reportTemplate: task ? null : readSessionReportTemplate(manager.getBranch()),
-						...(goal ? { goalId: goal.id } : {}),
-						...(task ? { engineId: task.engineId, taskId: task.taskId, taskName: task.taskTitle } : {}),
-					};
-				},
-			}),
+			// An engineering task writes no report of its own: the commander's final
+			// report is the run's only one.
+			...(task
+				? []
+				: [
+						createReportTool({
+							enabled: () => managed.reportsOn,
+							store: this.reports,
+							workDir: cwd,
+							container,
+							provenance: () => {
+								if (!sessionProject) return undefined;
+								const goal = managed.goal?.goal.status === "active" ? managed.goal.goal : undefined;
+								// Reports are mounted under a frozen template, so a missing one means the
+								// branch lost it: refuse rather than archive a report no template shaped.
+								const template = readSessionReportTemplate(manager.getBranch());
+								if (!template) throw new Error("当前对话没有报告模板，请重新启用报告中心");
+								return {
+									projectId: sessionProject.id,
+									projectName: sessionProject.name,
+									source: goal ? "goal" : "session",
+									sessionId: manager.getSessionId(),
+									sessionName: manager.getSessionName(),
+									reportTemplate: template,
+									...(goal ? { goalId: goal.id } : {}),
+								};
+							},
+						}),
+					]),
 			// The agent names the conversation once the task is clear; task
 			// sessions keep their engine prefix so the sidebar badge holds.
 			createSessionTitleTool({
@@ -3240,20 +3257,16 @@ export class SentinelRuntime {
 	}
 
 	/** Update only the viewed ordinary conversation, without prompting or rebuilding it. */
-	setReportsEnabled(enabled: boolean, templateId?: string | null): void {
+	setReportsEnabled(enabled: boolean, templateId?: string): void {
 		if (typeof enabled !== "boolean") throw new Error("报告中心开关格式错误");
 		const active = this.active;
 		if (!active || active.taskSession) throw new Error("请先选择项目中的普通对话");
-		if (templateId !== undefined && templateId !== null && typeof templateId !== "string")
-			throw new Error("报告模板选择格式错误");
-		if (
-			enabled &&
-			(templateId !== undefined || readSessionReportTemplate(active.manager.getBranch()) === undefined)
-		) {
+		if (templateId !== undefined && typeof templateId !== "string") throw new Error("报告模板选择格式错误");
+		// A template already frozen stays unless the operator names another: turning
+		// reports back on resumes the earlier choice rather than today's default.
+		if (enabled && (templateId !== undefined || readSessionReportTemplate(active.manager.getBranch()) == null)) {
 			if (active.session.isStreaming) throw new Error("会话正在运行，请结束或中止后再选择报告模板");
-			if (!active.projectId) throw new Error("请先选择项目");
-			const template = resolveReportTemplate(this.agentDir, active.projectId, templateId);
-			active.manager.appendCustomEntry(SESSION_REPORT_TEMPLATE_CUSTOM_TYPE, template);
+			this.freezeReportTemplate(active, templateId);
 		}
 		active.manager.appendCustomEntry(SESSION_REPORTS_CUSTOM_TYPE, { enabled, at: Date.now() });
 		active.reportsOn = enabled;
@@ -3261,9 +3274,24 @@ export class SentinelRuntime {
 		this.hooks.onStateChange();
 	}
 
+	/**
+	 * Freeze the template this conversation's reports are written against: the one
+	 * named here, else the project default, else the global default. Every report
+	 * has a template, and the frozen copy is what a later edit to the template or
+	 * to the project default cannot change.
+	 */
+	private freezeReportTemplate(managed: ManagedSession, selection?: string): void {
+		if (!managed.projectId) throw new Error("请先选择项目");
+		managed.manager.appendCustomEntry(
+			SESSION_REPORT_TEMPLATE_CUSTOM_TYPE,
+			resolveReportTemplate(this.agentDir, managed.projectId, selection),
+		);
+	}
+
 	private applyReportTools(managed: ManagedSession): void {
 		const active = managed.session.getActiveToolNames();
-		const names = ["report_submit", ...(managed.taskSession ? [] : REPLAY_TOOL_NAMES)];
+		// Task sessions declare none of these, so removing them there changes nothing.
+		const names = ["report_submit", ...REPLAY_TOOL_NAMES];
 		const wanted = managed.reportsOn
 			? [...active, ...names.filter((name) => !active.includes(name))]
 			: active.filter((name) => !names.includes(name));
@@ -4491,6 +4519,8 @@ export class SentinelRuntime {
 		);
 		if (!active.taskSession) {
 			active.reportsOn = readSessionReports(active.manager.getBranch());
+			if (active.reportsOn && readSessionReportTemplate(active.manager.getBranch()) == null)
+				this.freezeReportTemplate(active);
 			this.applyReportTools(active);
 		}
 		this.hooks.onStateChange();

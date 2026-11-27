@@ -411,6 +411,11 @@ export class EngineStore {
 		this.db.prepare("UPDATE engines SET preset_optional = ? WHERE id = ?").run(optional ? 1 : 0, id);
 	}
 
+	/** Freeze the template the final report is written against; the manager refuses while the engine runs. */
+	setEngineReportTemplate(id: string, template: ReportTemplateSnapshot): void {
+		this.db.prepare("UPDATE engines SET report_template = ? WHERE id = ?").run(JSON.stringify(template), id);
+	}
+
 	/** Delete an engine with its tasks and event logs. The manager ensures it is not running. */
 	deleteEngine(id: string): void {
 		this.db.prepare("DELETE FROM engine_events WHERE owner_id = ?").run(id);

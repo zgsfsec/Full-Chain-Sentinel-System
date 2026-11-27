@@ -2,7 +2,7 @@
 	"$schema": "https://json-schema.org/draft/2020-12/schema",
 	"$comment": "由 scripts/generate-contract-api.mjs 生成，不要手改。WebSocket `/ws` 上每一种消息的结构、样例和服务端的回应。",
 	"title": "全链哨兵 WebSocket 消息",
-	"description": "一帧一条 JSON 对象，`type` 是消息名，其余字段平铺在同一层。`messages.client` 是浏览器发给服务端的 227 种，`messages.server` 是服务端发给浏览端的 120 种。\n每条的 `schema` 指向 `$defs` 里的 JSON Schema（draft 2020-12），`example` 是一个符合它的样例。\n上行消息另有 `replies`（只回给发出消息的连接的消息）、`broadcasts`（发给所有连接的消息）、`failures`（处理失败时回的 `error` 文案）；\n下行消息另有 `sentWhen`（什么情况下发出）。`domain` 是功能域，完整说明在 docs/contract/websocket/<domain>.md。\n每种消息的完整说明在 docs/contract/websocket/ 下，先读 connection.md。",
+	"description": "一帧一条 JSON 对象，`type` 是消息名，其余字段平铺在同一层。`messages.client` 是浏览器发给服务端的 228 种，`messages.server` 是服务端发给浏览端的 120 种。\n每条的 `schema` 指向 `$defs` 里的 JSON Schema（draft 2020-12），`example` 是一个符合它的样例。\n上行消息另有 `replies`（只回给发出消息的连接的消息）、`broadcasts`（发给所有连接的消息）、`failures`（处理失败时回的 `error` 文案）；\n下行消息另有 `sentWhen`（什么情况下发出）。`domain` 是功能域，完整说明在 docs/contract/websocket/<domain>.md。\n每种消息的完整说明在 docs/contract/websocket/ 下，先读 connection.md。",
 	"connection": {
 		"path": "/ws",
 		"url": "{{wsHost}}/ws",
@@ -124,7 +124,7 @@
 		"engine": {
 			"title": "工程模式",
 			"document": "../websocket/engine.md",
-			"client": 18,
+			"client": 19,
 			"server": 7
 		},
 		"plugins": {
@@ -3344,13 +3344,13 @@
 			},
 			"reports_set_enabled": {
 				"domain": "credentials-mcp",
-				"description": "开关报告中心，可以同时指定默认模板。要先选中项目里的一个普通对话，工程任务的会话不行。",
-				"fields": "`enabled`：boolean；`templateId`（可选）：string | null",
+				"description": "开关当前对话的报告中心。要先选中项目里的一个普通对话，工程任务的会话不行。",
+				"fields": "`enabled`：boolean；`templateId`（可选）：string",
 				"replies": [],
 				"broadcasts": [
 					"snapshot"
 				],
-				"failures": "`报告中心开关格式错误`、`请先选择项目中的普通对话`、`报告模板选择格式错误`、`会话正在运行，请结束或中止后再选择报告模板`、`请先选择项目`",
+				"failures": "`报告中心开关格式错误`、`请先选择项目中的普通对话`、`报告模板选择格式错误`、`会话正在运行，请结束或中止后再选择报告模板`、`请先选择项目`、`报告模板不存在或已删除，请重新选择。`",
 				"schema": {
 					"$ref": "#/$defs/Ws.client.reports_set_enabled"
 				},
@@ -3859,7 +3859,7 @@
 			},
 			"engine_create": {
 				"domain": "engine",
-				"description": "新建一个工程。",
+				"description": "新建一个工程。`input.reportTemplateId` 指定总报告所用的模板；不传时依次取项目默认模板、全局默认模板。每份总报告都按某个模板撰写，没有「不用模板」的取值。",
 				"fields": "`input`：SentinelEngineCreateInput",
 				"replies": [
 					"error"
@@ -3964,6 +3964,27 @@
 					"type": "engine_set_preset_optional",
 					"id": "id-1",
 					"optional": true
+				}
+			},
+			"engine_set_report_template": {
+				"domain": "engine",
+				"description": "更换一个工程总报告所用的报告模板。",
+				"fields": "`id`：string；`templateId`：string",
+				"replies": [
+					"error"
+				],
+				"broadcasts": [
+					"engines",
+					"engine_update"
+				],
+				"failures": "`未配置配置目录，无法使用工程模式`、`工程不存在`、`运行中或已结束的工程不能更换报告模板`、`报告模板不存在或已删除，请重新选择。`、`报告模板选择格式错误。`",
+				"schema": {
+					"$ref": "#/$defs/Ws.client.engine_set_report_template"
+				},
+				"example": {
+					"type": "engine_set_report_template",
+					"id": "id-1",
+					"templateId": "id-1"
 				}
 			},
 			"engine_pause": {
@@ -11483,6 +11504,7 @@
 					"description": "Whether the viewed conversation has opted into report submission and evidence tools."
 				},
 				"reportTemplate": {
+					"description": "The template the viewed conversation's reports are written against; null while reports are off.",
 					"anyOf": [
 						{
 							"$ref": "#/$defs/Pick__ReportTemplateSnapshot__name_id_revision"
@@ -25274,10 +25296,7 @@
 					"type": "boolean"
 				},
 				"templateId": {
-					"type": [
-						"string",
-						"null"
-					]
+					"type": "string"
 				}
 			},
 			"required": [
@@ -27197,11 +27216,8 @@
 					"description": "Opt in to recording this engineering run's work links; off when omitted."
 				},
 				"reportTemplateId": {
-					"type": [
-						"string",
-						"null"
-					],
-					"description": "Omitted follows the project default; null explicitly selects no template."
+					"type": "string",
+					"description": "Names the template the final report follows; omitted follows the project default, then the global default."
 				},
 				"schedule": {
 					"$ref": "#/$defs/SentinelEngineScheduleInput",
@@ -27360,6 +27376,25 @@
 				"type",
 				"id",
 				"optional"
+			]
+		},
+		"Ws.client.engine_set_report_template": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "engine_set_report_template"
+				},
+				"id": {
+					"type": "string"
+				},
+				"templateId": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"type",
+				"id",
+				"templateId"
 			]
 		},
 		"Ws.client.engine_pause": {
@@ -27647,6 +27682,7 @@
 					"description": "Final report markdown, once the commander declared the engine done."
 				},
 				"reportTemplate": {
+					"description": "The template the final report is written against, frozen when the engine was created or its template last changed. Null only on a run that finished before templates were required.",
 					"anyOf": [
 						{
 							"$ref": "#/$defs/ReportTemplateSnapshot"

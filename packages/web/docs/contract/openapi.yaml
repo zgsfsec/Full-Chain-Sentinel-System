@@ -1028,7 +1028,7 @@ paths:
           example: 1
       responses:
         "200":
-          description: "一页报告。`items` 是摘要，每项有 `id`、`title`、`createdAt`、`size`（字节）、`imageCount`、`projectId`、`projectName`、`source`（`session`、`goal` 或 `engine`），以及它属于哪次对话或哪个工程任务的 `sessionId`、`sessionName`、`engineId`、`engineName`、`taskId`、`taskName`、`goalId`，和生成时套用的模板快照 `reportTemplate`（`null` 表示没套模板）。`total`、`page`、`pageSize` 是分页信息。"
+          description: "一页报告。`items` 是摘要，每项有 `id`、`title`、`createdAt`、`size`（字节）、`imageCount`、`projectId`、`projectName`、`source`（`session`、`goal` 或 `engine`），以及它属于哪次对话或哪个工程的 `sessionId`、`sessionName`、`engineId`、`engineName`、`goalId`，和生成时套用的模板快照 `reportTemplate`。`taskId`、`taskName` 只出现在旧的工程任务报告上：现在一个工程只提交一份总报告，任务会话不提交。早于模板必填的旧报告没有 `reportTemplate`。`total`、`page`、`pageSize` 是分页信息。"
           content:
             application/json:
               schema: { x-schema: Http.ReportPage }
@@ -1185,6 +1185,11 @@ paths:
     get:
       tags: [报告中心]
       summary: 报告模板列表
+      description: |-
+        模板是全局共享的，所有项目共用。每份报告都必须按一个模板撰写，取用顺序是：对话或工程自己选的模板、
+        项目默认模板、全局默认模板（一个内置模板，`globalDefaultId`）。
+
+        内置模板随控制台提供，排在 `items` 最前面，不能修改或删除（回 `400`），可以复制后编辑。
       parameters:
         - name: projectId
           in: query
@@ -1193,7 +1198,7 @@ paths:
           description: 传了就一并返回这个项目的默认模板。
       responses:
         "200":
-          description: "模板是全局共享的。`items` 每项有 `id`、`name`、`markdown`、`revision`、`createdAt` 和 `updatedAt`；`defaultTemplateId` 是查询参数里那个项目的默认模板 ID，没传项目或没设置时是 `null`。"
+          description: "`items` 每项有 `id`、`name`、`revision`、`createdAt`、`updatedAt` 和 `builtin`（是否内置），不含正文 `markdown`；内置模板在前。`defaultTemplateId` 是查询参数里那个项目的默认模板 ID，没传项目或项目没有自己的默认时是 `null`；`globalDefaultId` 是全局默认模板的 ID，`defaultTemplateId` 为 `null` 时项目用它。"
           content:
             application/json:
               schema: { x-schema: Http.ReportTemplateList }
@@ -1241,6 +1246,7 @@ paths:
     put:
       tags: [报告中心]
       summary: 设置项目的默认报告模板
+      description: 新启用报告的对话和新工程在没指定模板时用它。
       parameters:
         - $ref: "#/components/parameters/projectId"
       requestBody:
@@ -1253,7 +1259,7 @@ paths:
               properties:
                 templateId:
                   type: [string, "null"]
-                  description: "为 `null` 表示取消默认模板。"
+                  description: "模板的 ID，可以是内置模板。为 `null` 表示项目不设自己的默认，改为跟随全局默认模板。"
             example: { templateId: tpl-1 }
       responses:
         "200":
@@ -1286,7 +1292,7 @@ paths:
       summary: 报告模板详情
       responses:
         "200":
-          description: 模板，有 `id`、`name`、`markdown`、`revision`、`createdAt` 和 `updatedAt`。
+          description: 模板，有 `id`、`name`、`markdown`、`revision`、`createdAt`、`updatedAt` 和 `builtin`（是否内置）。
           content:
             application/json:
               schema: { x-schema: Http.ReportTemplate }
@@ -1295,6 +1301,7 @@ paths:
     put:
       tags: [报告中心]
       summary: 修改报告模板
+      description: "带版本号，防止两个人的修改互相覆盖。内置模板不能修改，回 `400`；要改动先复制一份。"
       requestBody:
         required: true
         content:
@@ -1338,7 +1345,7 @@ paths:
     delete:
       tags: [报告中心]
       summary: 删除报告模板
-      description: 请求头 `Content-Type` 必须是 `application/json`（请求体可以是空对象），否则回 `415`。
+      description: "请求头 `Content-Type` 必须是 `application/json`（请求体可以是空对象），否则回 `415`。删除后，引用它的项目默认设置被清除，这些项目改为跟随全局默认模板；已有的对话、工程和报告不受影响，它们保存的是模板快照。内置模板不能删除，回 `400`。"
       requestBody:
         required: false
         content:
@@ -2684,7 +2691,8 @@ paths:
         - `rules`：选中的规则，每项带 `id` 和 `version`。规则在选中之后变过会回 `400`。
         - `input`：工程的设置，`name`（工程名称）和 `limits`（`concurrency`、`roundLimit`、`maxRetries`、
           `tokenLimit`、`timeLimitMin`）必填；可选 `targets`（每行一个目标）、`presetIds`、`presetOptional`、
-          `gateMode`（`auto` 或 `ai`）、`recordWorkLinks`、`reportTemplateId` 和 `schedule`（定时计划）。
+          `gateMode`（`auto` 或 `ai`）、`recordWorkLinks`、`reportTemplateId`（总报告所用模板的 ID；不传时依次取项目默认模板、
+          全局默认模板）和 `schedule`（定时计划）。
         - `credentials`：选中的凭据，每项带 `id` 和 `revision`，只作为本轮的检查目标。
         - `requirements`：本轮的补充要求。
 

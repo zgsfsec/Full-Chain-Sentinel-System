@@ -138,6 +138,8 @@ function finishHarness(doctrines = ["oss-1day-repro"], archiveReport?: EngineHoo
 		doctrines,
 		limits,
 		gateMode: "auto",
+		// Every engine carries the template its final report follows.
+		reportTemplate: { id: "fixture", name: "复现模板", revision: "r1", markdown: "## 复现结论" },
 	});
 	// Exercise the real commander finish boundary without opening a model session.
 	type Entry = { engine: SentinelEngine; reportSettled: boolean };
@@ -189,9 +191,10 @@ test("ordinary engineering can finish without a reproduction conclusion", async 
 
 test("archiving must succeed before an engine is completed, and failures can be retried", async () => {
 	let fail = true;
-	const harness = finishHarness(["standard"], async (engine, report) => {
+	const harness = finishHarness(["standard"], async (engine, report, reportTemplate) => {
 		expect(engine.status).toBe("running");
 		expect(report).toBe("final");
+		expect(reportTemplate.markdown).toBe("## 复现结论");
 		if (fail) throw new Error("missing.png");
 	});
 	expect(await harness.port.finish("final")).toMatchObject({

@@ -1,5 +1,5 @@
 import { CopyOutlined, DeleteOutlined, PlusOutlined, ReloadOutlined, SaveOutlined } from "@ant-design/icons";
-import { Alert, App, Button, Empty, Flex, Input, Space, Table, Typography } from "antd";
+import { Alert, App, Button, Empty, Flex, Input, Space, Table, Tag, Typography } from "antd";
 import { useDeferredValue, useEffect, useState } from "react";
 import Markdown, { defaultUrlTransform } from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -120,8 +120,8 @@ export function ReportTemplatesPanel({ projectId, refreshToken = 0 }: { projectI
 			</div>
 		</> : <>
 			{projectId && data ? <Flex className="report-template-default" align="center" justify="space-between" gap={12} wrap>
-				<div><Typography.Text strong>{tx("当前项目默认模板", "Default template for this project")}</Typography.Text><div><Typography.Text type="secondary">{tx("用于新启用报告的会话和新工程，可在开始前单独更换。", "Used for newly enabled conversations and new engines. Override it before starting.")}</Typography.Text></div></div>
-				<ReportTemplateSelect key={projectId} projectId={projectId} value={data.defaultTemplateId} inherit={false} disabled={busy} refreshToken={revision + refreshToken} onChange={(id) => {
+				<div><Typography.Text strong>{tx("当前项目默认模板", "Default template for this project")}</Typography.Text><div><Typography.Text type="secondary">{tx("用于新启用报告的会话和新工程，可在开始前单独更换。未设置时跟随全局默认模板。", "Used for newly enabled conversations and new engines. Override it before starting. Without one the project follows the global default.")}</Typography.Text></div></div>
+				<ReportTemplateSelect key={projectId} projectId={projectId} inherit="global" value={data.defaultTemplateId ?? undefined} disabled={busy} refreshToken={revision + refreshToken} onChange={(id) => {
 					setBusy(true);
 					void reportTemplateRequest(`/default?projectId=${encodeURIComponent(projectId)}`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ templateId: id ?? null }) })
 						.then(() => { setRevision((value) => value + 1); void message.success(tx("项目默认模板已更新", "Project default updated")); })
@@ -130,10 +130,14 @@ export function ReportTemplatesPanel({ projectId, refreshToken = 0 }: { projectI
 				}} />
 			</Flex> : null}
 			<Flex justify="space-between" align="center" gap={12} wrap><Input.Search aria-label={tx("搜索模板", "Search templates")} placeholder={tx("搜索模板名称", "Search template names")} allowClear style={{ width: 260 }} onChange={(event) => setSearch(event.target.value)} /><Space><Button icon={<ReloadOutlined />} aria-label={tx("刷新模板", "Refresh templates")} onClick={() => setRevision((value) => value + 1)} /><Button type="primary" icon={<PlusOutlined />} disabled={busy} onClick={() => void open()}>{tx("新建模板", "New template")}</Button></Space></Flex>
-			<Table<ReportTemplateSummary> rowKey="id" loading={loading || busy} dataSource={data?.items.filter((item) => item.name.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase())) ?? []} pagination={{ pageSize: 20, showSizeChanger: false }} scroll={{ x: 600 }} locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={tx("暂无模板。新建模板统一报告结构；不选择模板时由 Agent 自由生成。", "No templates. Create one to define the report structure, or let the agent write freely.")} /> }} columns={[
-				{ title: tx("模板名称", "Template name"), dataIndex: "name", render: (_, template) => <Button type="link" className="report-title-button" onClick={() => void open(template.id)}>{template.name}</Button> },
+			<Table<ReportTemplateSummary> rowKey="id" loading={loading || busy} dataSource={data?.items.filter((item) => item.name.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase())) ?? []} pagination={{ pageSize: 20, showSizeChanger: false }} scroll={{ x: 600 }} locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={tx("没有名称匹配的模板。", "No template name matches.")} /> }} columns={[
+				{ title: tx("模板名称", "Template name"), dataIndex: "name", render: (_, template) => <Space size={6}><Button type="link" className="report-title-button" title={template.builtin ? tx("内置模板只能查看；要改动请复制一份", "Built-in templates are read-only; copy one to change it") : undefined} onClick={() => void open(template.id, template.builtin)}>{template.name}</Button>{template.builtin ? <Tag variant="filled">{tx("内置", "Built-in")}</Tag> : null}</Space> },
 				{ title: tx("更新时间", "Updated"), dataIndex: "updatedAt", width: 200, render: (at: string) => new Date(at).toLocaleString() },
-				{ title: tx("操作", "Actions"), width: 180, render: (_, template) => <Space><Button size="small" onClick={() => void open(template.id)}>{tx("编辑", "Edit")}</Button><Button size="small" icon={<CopyOutlined />} aria-label={tx("复制模板", "Copy template")} onClick={() => void open(template.id, true)} /><Button size="small" danger icon={<DeleteOutlined />} aria-label={tx("删除模板", "Delete template")} onClick={() => remove(template)} /></Space> },
+				{ title: tx("操作", "Actions"), width: 180, render: (_, template) => <Space>
+					{template.builtin ? null : <Button size="small" onClick={() => void open(template.id)}>{tx("编辑", "Edit")}</Button>}
+					<Button size="small" icon={<CopyOutlined />} aria-label={tx("复制模板", "Copy template")} onClick={() => void open(template.id, true)} />
+					{template.builtin ? null : <Button size="small" danger icon={<DeleteOutlined />} aria-label={tx("删除模板", "Delete template")} onClick={() => remove(template)} />}
+				</Space> },
 			]} />
 		</>}
 	</div>;

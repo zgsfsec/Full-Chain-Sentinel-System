@@ -8,7 +8,7 @@
  * right, and secondary configuration in drawers. Task details open in a modal.
  */
 
-import { PlusOutlined, ReadOutlined, SettingOutlined } from "@ant-design/icons";
+import { FileTextOutlined, PlusOutlined, ReadOutlined, SettingOutlined } from "@ant-design/icons";
 import { ProTable } from "@ant-design/pro-components";
 import type { ProColumns } from "@ant-design/pro-components";
 import {
@@ -776,10 +776,11 @@ function EngineStats({
 							placement="bottomRight"
 							styles={{ container: { width: "min(420px, calc(100vw - 32px))" } }}
 							content={<TargetsBox engineId={engine.id} onSend={onSend} />}
-						>
+							>
 							<Button size="small" type="text" icon={<PlusOutlined />}>{t("追加目标")}</Button>
 						</Popover>
 					) : null}
+					<EngineReportTemplate engine={engine} onSend={onSend} />
 					<Button size="small" type="text" icon={<SettingOutlined />} onClick={() => setSettingsOpen(true)}>{t("执行配置")}</Button>
 					<Button size="small" type="text" onClick={() => setPresetsOpen(true)}>{t("Agent 白名单")}</Button>
 				</Space>
@@ -834,6 +835,69 @@ function EngineStats({
 				/>
 			</Drawer>
 		</>
+	);
+}
+
+/**
+ * The template the final report follows, on the board itself. Only a scheduled or
+ * a paused engine can switch it: the commander takes the template from the
+ * instructions built when its session starts, which for those two is still ahead.
+ */
+export function EngineReportTemplate({ engine, onSend }: { engine: SentinelEngine; onSend: (message: unknown) => void }) {
+	const [open, setOpen] = useState(false);
+	const en = getLanguage() === "en";
+	const name = engine.reportTemplate?.name ?? (en ? "No template" : "未使用模板");
+	return (
+		<Popover
+			title={en ? "Report template" : "报告模板"}
+			trigger="click"
+			placement="bottomRight"
+			open={open}
+			onOpenChange={setOpen}
+			styles={{ container: { width: "min(320px, calc(100vw - 48px))" } }}
+			content={
+				<EngineReportTemplateBody
+					engine={engine}
+					onPick={(templateId) => {
+						onSend({ type: "engine_set_report_template", id: engine.id, templateId });
+						setOpen(false);
+					}}
+				/>
+			}
+		>
+			<Button size="small" type="text" icon={<FileTextOutlined />}>
+				{en ? "Report template" : "报告模板"} · {name}
+			</Button>
+		</Popover>
+	);
+}
+
+/** Exported for its test: which engines can switch the template is the console's one rule about it. */
+export function EngineReportTemplateBody({ engine, onPick }: { engine: SentinelEngine; onPick: (templateId: string) => void }) {
+	const en = getLanguage() === "en";
+	const changeable = engine.status === "scheduled" || engine.status === "paused";
+	const note = engine.status === "scheduled"
+		? (en ? "Not started. The commander writes the final report with the template set when it starts." : "尚未启动：指挥官启动时，按当时设置的模板撰写总报告。")
+		: engine.status === "paused"
+			? (en ? "Paused. The commander writes the final report with the template set when the run resumes." : "已暂停：继续工程时，指挥官按当时设置的模板撰写总报告。")
+			: engine.status === "running"
+				? (en ? "Running. The commander already holds this template; pause the engine to change it." : "运行中：指挥官已按此模板撰写，暂停后可更换。")
+				: (en ? "Finished. The final report was written with the template of that time." : "已结束：总报告沿用当时的模板。");
+	return (
+		<Space orientation="vertical" size={8} style={{ width: "100%" }}>
+			{changeable ? (
+				<ReportTemplateSelect
+					key={engine.id}
+					projectId={engine.projectId}
+					value={engine.reportTemplate?.id}
+					snapshot={engine.reportTemplate}
+					onChange={(templateId) => {
+						if (templateId !== undefined) onPick(templateId);
+					}}
+				/>
+			) : null}
+			<Text type="secondary">{note}</Text>
+		</Space>
 	);
 }
 
@@ -1280,7 +1344,8 @@ function CreateEngineForm(props: {
 	onSubmit(input: {
 		recordWorkLinks: boolean;
 		name: string;
-		reportTemplateId?: string | null;
+		/** Names the template the final report follows; left out, the server follows the project default, then the global default. */
+		reportTemplateId?: string;
 		targets: string;
 		doctrines: string[];
 		presetIds: string[];
@@ -1313,7 +1378,8 @@ function CreateEngineForm(props: {
 	const [presetQuery, setPresetQuery] = useState("");
 	/** A task may run without a preset; allowing it is the default. */
 	const [presetOptional, setPresetOptional] = useState(true);
-	const [reportTemplateId, setReportTemplateId] = useState<string | null | undefined>();
+	/** undefined follows the project default template, then the global default. */
+	const [reportTemplateId, setReportTemplateId] = useState<string | undefined>();
 	const [recordWorkLinks, setRecordWorkLinks] = useState(false);
 	const [concurrency, setConcurrency] = useState(3);
 	const [roundLimit, setRoundLimit] = useState(5);
@@ -1597,7 +1663,7 @@ function CreateEngineForm(props: {
 								<Form layout="vertical"><Form.Item extra={getLanguage() === "en" ? "Trace commander decisions, task execution and subagents. Uses additional work-links model calls; pause recording from Work links." : "记录指挥决策、任务执行和子 Agent 分支。会额外调用工作链路模型，可在工作链路页面暂停。"}>
 									<Checkbox checked={recordWorkLinks} disabled={submitting} onChange={(event) => setRecordWorkLinks(event.target.checked)}>{getLanguage() === "en" ? "Record work links" : "记录工作链路"}</Checkbox>
 								</Form.Item></Form>
-								{props.project ? <Form layout="vertical"><Form.Item label={getLanguage() === "en" ? "Final report template" : "工程总报告模板"} extra={getLanguage() === "en" ? "Applies to the final report. Task reports keep their existing format." : "仅用于工程总报告，子任务报告沿用当前格式。"}><ReportTemplateSelect key={props.project.id} projectId={props.project.id} value={reportTemplateId} onChange={setReportTemplateId} disabled={submitting} /></Form.Item></Form> : null}
+								{props.project ? <Form layout="vertical"><Form.Item label={getLanguage() === "en" ? "Final report template" : "工程总报告模板"} required extra={getLanguage() === "en" ? "The final report follows this template. It defaults to the project's template; change it before the engine starts or while it is paused." : "总报告按此模板撰写。默认跟随项目默认模板；工程未启动或已暂停时可以更换。"}><ReportTemplateSelect key={props.project.id} projectId={props.project.id} value={reportTemplateId} onChange={setReportTemplateId} disabled={submitting} /></Form.Item></Form> : null}
 								<Space size={8} className="enginewiz-section">
 									<Text strong>{t("启动方式")}</Text>
 									<Text type="secondary">{t("时区 {timezone}", { timezone: browserTimezone() })}</Text>

@@ -338,6 +338,7 @@ export const DOMAINS = {
 			"engine_set_gate_mode",
 			"engine_set_presets",
 			"engine_set_preset_optional",
+			"engine_set_report_template",
 			"engine_pause",
 			"engine_resume",
 			"engine_abort",

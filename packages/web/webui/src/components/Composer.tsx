@@ -177,9 +177,10 @@ export function Composer({
 	onToggleCredentials: (next: boolean) => void;
 	reportsEnabled: boolean;
 	reportTemplate?: Pick<ReportTemplateSummary, "id" | "name" | "revision"> | null;
-	/** Engineering task conversations retain their engine-controlled report workflow. */
+	/** An engineering task's conversation writes no report: the commander's final report is the run's only one. */
 	reportsReadOnly: boolean;
-	onToggleReports: (next: boolean, templateId?: string | null) => void;
+	/** `templateId` freezes another template for this conversation; left out, enabling takes the default. */
+	onToggleReports: (next: boolean, templateId?: string) => void;
 	/** True while the conversation has no messages yet: supervision is armed before the first message, not after. */
 	freshConversation: boolean;
 	/** The library, for the 预设 Agent picker; disabled entries are not offered. */

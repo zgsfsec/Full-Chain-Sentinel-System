@@ -343,11 +343,11 @@ export function createCommanderTools(port: CommanderPort): ToolDefinition[] {
 		name: "engine_done",
 		label: "Finish engine",
 		description:
-			"Archive the final Markdown report and its local images in the project report center, then finish the engineering run. Relative image paths use /work. Download remote images into the project first. If archiving fails, correct the report and retry. Refused while tasks are queued, running, or paused: settle those first.",
+			"Archive the final Markdown report and its local images in the project report center, then finish the engineering run. Relative image paths use /work. Download remote images into the project first. If archiving fails, correct the report and retry. Refused while tasks are queued, running, or paused: settle those first. This is the run's only report, because workers write none: follow the report template and cover every task.",
 		parameters: Type.Object({
 			report: Type.String({
 				description:
-					"Final markdown report: per-target outcomes, findings summary (hub labels), failures and why, and what the operator should review next.",
+					"Final markdown report following the report template: per-task and per-target outcomes, findings summary (hub labels), evidence paths, failures and why, and what the operator should review next.",
 			}),
 			reproduction: Type.Optional(
 				Type.Object({

@@ -1,6 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
+import {
+	BUILTIN_REPORT_TEMPLATES,
+	BUILTIN_TEMPLATE_DATE,
+	builtinTemplateRevision,
+	GLOBAL_DEFAULT_TEMPLATE_ID,
+} from "./report-template-builtins.ts";
 import type { ReportTemplate, ReportTemplateSnapshot, ReportTemplateSummary } from "./report-types.ts";
 import { openSqliteDatabase, type SqliteDatabase } from "./sqlite.ts";
 
@@ -13,7 +19,33 @@ export function validateReportTemplate(name: unknown, markdown: unknown): void {
 	if (Buffer.byteLength(markdown) > REPORT_TEMPLATE_MAX_BYTES) throw new Error("模板正文不能超过 64 KB。");
 }
 
-/** Global templates and project defaults live outside project/container workspaces. */
+/** One row of `report_templates`; SQLite has no boolean, so `builtin` is 1 or 0. */
+interface TemplateRow {
+	id: string;
+	name: string;
+	markdown?: string;
+	revision: string;
+	createdAt: string;
+	updatedAt: string;
+	builtin: number;
+}
+
+const shippedIds = new Set(BUILTIN_REPORT_TEMPLATES.map((template) => template.id));
+
+/**
+ * A row as the console sees it. A built-in that a later console version dropped
+ * is an ordinary template again, for the operator to keep or delete.
+ */
+function fromRow({ builtin, ...row }: TemplateRow): ReportTemplateSummary {
+	return { ...row, builtin: builtin === 1 && shippedIds.has(row.id) };
+}
+
+/**
+ * Global templates and project defaults live outside project/container workspaces.
+ *
+ * Every report is written against a template: a report resolves its selection, else
+ * the project default, else the global default, and nothing here answers "none".
+ */
 export class ReportTemplateStore {
 	private readonly db: SqliteDatabase;
 
@@ -23,7 +55,6 @@ export class ReportTemplateStore {
 		this.db = openSqliteDatabase(path);
 		this.db.exec(`
 			PRAGMA journal_mode = WAL;
-			PRAGMA foreign_keys = ON;
 			CREATE TABLE IF NOT EXISTS report_templates (
 				id TEXT PRIMARY KEY, name TEXT NOT NULL, markdown TEXT NOT NULL,
 				revision TEXT NOT NULL, createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL
@@ -33,35 +64,85 @@ export class ReportTemplateStore {
 				template_id TEXT REFERENCES report_templates(id) ON DELETE SET NULL
 			);
 		`);
+		// Databases from before built-in templates have no column that tells them apart.
+		const columns = this.db.prepare("PRAGMA table_info(report_templates)").all() as Array<{ name: string }>;
+		if (!columns.some((column) => column.name === "builtin"))
+			this.db.exec("ALTER TABLE report_templates ADD COLUMN builtin INTEGER NOT NULL DEFAULT 0");
+		this.db.exec("PRAGMA foreign_keys = ON");
+		this.syncBuiltins();
 	}
 
+	/**
+	 * Built-ins are rows like any other template, which is what lets a project
+	 * default point at one under the table's foreign key. They cannot be edited in
+	 * the console, so each start brings them to the shipped text; a start that
+	 * finds them current only reads.
+	 */
+	private syncBuiltins(): void {
+		const stored = new Map(
+			(
+				this.db.prepare("SELECT id, revision FROM report_templates WHERE builtin = 1").all() as Array<{
+					id: string;
+					revision: string;
+				}>
+			).map((row) => [row.id, row.revision]),
+		);
+		const upsert = this.db.prepare(`
+			INSERT INTO report_templates (id, name, markdown, revision, createdAt, updatedAt, builtin)
+			VALUES (?, ?, ?, ?, ?, ?, 1)
+			ON CONFLICT(id) DO UPDATE SET name = excluded.name, markdown = excluded.markdown,
+				revision = excluded.revision, updatedAt = excluded.updatedAt, builtin = 1
+		`);
+		for (const template of BUILTIN_REPORT_TEMPLATES) {
+			const revision = builtinTemplateRevision(template);
+			if (stored.get(template.id) === revision) continue;
+			upsert.run(
+				template.id,
+				template.name,
+				template.markdown,
+				revision,
+				BUILTIN_TEMPLATE_DATE,
+				BUILTIN_TEMPLATE_DATE,
+			);
+		}
+	}
+
+	/** Built-in templates first, in their shipped order, then the operator's own, newest first. */
 	list(): ReportTemplateSummary[] {
-		return this.db
-			.prepare("SELECT id, name, revision, createdAt, updatedAt FROM report_templates ORDER BY updatedAt DESC, id")
-			.all() as ReportTemplateSummary[];
+		const rows = this.db
+			.prepare("SELECT id, name, revision, createdAt, updatedAt, builtin FROM report_templates")
+			.all() as TemplateRow[];
+		const shipped = (id: string) => BUILTIN_REPORT_TEMPLATES.findIndex((template) => template.id === id);
+		return rows.map(fromRow).sort((left, right) => {
+			if (left.builtin !== right.builtin) return left.builtin ? -1 : 1;
+			if (left.builtin) return shipped(left.id) - shipped(right.id);
+			return right.updatedAt.localeCompare(left.updatedAt) || left.id.localeCompare(right.id);
+		});
 	}
 
 	get(id: string): ReportTemplate | undefined {
-		return this.db.prepare("SELECT * FROM report_templates WHERE id = ?").get(id) as ReportTemplate | undefined;
+		const row = this.db.prepare("SELECT * FROM report_templates WHERE id = ?").get(id) as TemplateRow | undefined;
+		return row?.markdown === undefined ? undefined : { ...fromRow(row), markdown: row.markdown };
 	}
 
 	create(name: string, markdown: string): ReportTemplate {
 		validateReportTemplate(name, markdown);
 		const at = new Date().toISOString();
-		const template: ReportTemplate = {
+		const row: TemplateRow = {
 			id: randomUUID(),
 			name: name.trim(),
 			markdown,
 			revision: randomUUID(),
 			createdAt: at,
 			updatedAt: at,
+			builtin: 0,
 		};
 		this.db
 			.prepare(
-				"INSERT INTO report_templates (id, name, markdown, revision, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?)",
+				"INSERT INTO report_templates (id, name, markdown, revision, createdAt, updatedAt, builtin) VALUES (?, ?, ?, ?, ?, ?, 0)",
 			)
-			.run(template.id, template.name, markdown, template.revision, at, at);
-		return template;
+			.run(row.id, row.name, markdown, row.revision, row.createdAt, row.updatedAt);
+		return { ...fromRow(row), markdown };
 	}
 
 	update(id: string, revision: string, name: string, markdown: string): ReportTemplate | undefined {
@@ -78,6 +159,7 @@ export class ReportTemplateStore {
 		return Number(this.db.prepare("DELETE FROM report_templates WHERE id = ?").run(id).changes) > 0;
 	}
 
+	/** null when the project has no default of its own and follows the global default. */
 	defaultId(projectId: string): string | null {
 		const row = this.db
 			.prepare("SELECT template_id FROM report_template_defaults WHERE project_id = ?")
@@ -94,13 +176,12 @@ export class ReportTemplateStore {
 			.run(projectId, id);
 	}
 
-	resolve(projectId: string, selection?: string | null): ReportTemplateSnapshot | null {
-		if (selection !== undefined && selection !== null && typeof selection !== "string")
-			throw new Error("报告模板选择格式错误。");
-		const id = selection === undefined ? this.defaultId(projectId) : selection;
-		if (id === null) return null;
+	/** The template a report of this project is written against; `selection` names one, undefined follows the defaults. */
+	resolve(projectId: string, selection?: string): ReportTemplateSnapshot {
+		if (selection !== undefined && typeof selection !== "string") throw new Error("报告模板选择格式错误。");
+		const id = selection ?? this.defaultId(projectId) ?? GLOBAL_DEFAULT_TEMPLATE_ID;
 		const template = this.get(id);
-		if (!template) throw new Error("模板不存在或已删除，请重新选择。");
+		if (!template) throw new Error("报告模板不存在或已删除，请重新选择。");
 		const { name, revision, markdown } = template;
 		return { id, name, revision, markdown };
 	}
@@ -110,11 +191,7 @@ export class ReportTemplateStore {
 	}
 }
 
-export function resolveReportTemplate(
-	agentDir: string,
-	projectId: string,
-	selection?: string | null,
-): ReportTemplateSnapshot | null {
+export function resolveReportTemplate(agentDir: string, projectId: string, selection?: string): ReportTemplateSnapshot {
 	const store = new ReportTemplateStore(agentDir);
 	try {
 		return store.resolve(projectId, selection);
@@ -123,6 +200,7 @@ export function resolveReportTemplate(
 	}
 }
 
+/** `null` is a branch or engine from before templates were required: it has no template to follow. */
 export function reportTemplatePrompt(template: ReportTemplateSnapshot | null | undefined): string {
 	if (!template) return "";
 	return [

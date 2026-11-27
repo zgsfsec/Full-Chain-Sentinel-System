@@ -1729,6 +1729,11 @@ export interface SentinelEngineTask {
 
 /** An engineering run: a commander plus its targets, tasks, and report. */
 export interface SentinelEngine {
+	/**
+	 * The template the final report is written against, frozen when the engine was
+	 * created or its template last changed. Null only on a run that finished
+	 * before templates were required.
+	 */
 	reportTemplate?: ReportTemplateSnapshot | null;
 	id: string;
 	submissionSource?: string;
@@ -2093,6 +2098,7 @@ export interface SentinelStateSnapshot {
 	credentialsEnabled: boolean;
 	/** Whether the viewed conversation has opted into report submission and evidence tools. */
 	reportsEnabled: boolean;
+	/** The template the viewed conversation's reports are written against; null while reports are off. */
 	reportTemplate?: Pick<ReportTemplateSnapshot, "id" | "name" | "revision"> | null;
 	/** Supervision of the viewed conversation; null when it was never armed. */
 	supervisor: SentinelSupervisorView | null;
@@ -2383,6 +2389,12 @@ export type SentinelClientMessage =
 	 * presets, and a dispatch that names none is refused with the list of choices.
 	 */
 	| { type: "engine_set_preset_optional"; id: string; optional: boolean }
+	/**
+	 * Replace the template the engine's final report is written against. Refused
+	 * while the engine runs or after it finished: a running commander already
+	 * holds its template, and a finished report has been written.
+	 */
+	| { type: "engine_set_report_template"; id: string; templateId: string }
 	| { type: "engine_pause"; id: string }
 	| { type: "engine_resume"; id: string }
 	| { type: "engine_abort"; id: string }
@@ -2508,7 +2520,12 @@ export type SentinelClientMessage =
 	| { type: "ios_device_remove"; id: string }
 	| { type: "ios_set_enabled"; enabled: boolean }
 	| { type: "credentials_set_enabled"; enabled: boolean }
-	| { type: "reports_set_enabled"; enabled: boolean; templateId?: string | null }
+	/**
+	 * `templateId` freezes another template for the viewed conversation; omitted
+	 * keeps the one already frozen, or takes the project default and then the
+	 * global default when the conversation has none.
+	 */
+	| { type: "reports_set_enabled"; enabled: boolean; templateId?: string }
 	| { type: "credentials_verify"; projectId: string; refs: { id: string; revision: string }[] }
 	/** Close a record from the page, for a run whose session is no longer loaded. */
 	| { type: "end_api_model"; id: string }
@@ -3428,8 +3445,8 @@ export interface SentinelSessionPresetView {
 export interface SentinelEngineCreateInput {
 	/** Opt in to recording this engineering run's work links; off when omitted. */
 	recordWorkLinks?: boolean;
-	/** Omitted follows the project default; null explicitly selects no template. */
-	reportTemplateId?: string | null;
+	/** Names the template the final report follows; omitted follows the project default, then the global default. */
+	reportTemplateId?: string;
 	name: string;
 	/** One target per line, `target [note]`; blank lines dropped. */
 	targets: string;

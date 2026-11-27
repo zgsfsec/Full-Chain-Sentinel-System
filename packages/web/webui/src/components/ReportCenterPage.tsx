@@ -150,7 +150,7 @@ function ProjectReports({ projectId, refreshToken }: { projectId: string; refres
 				<Button key="refresh" icon={<ReloadOutlined />} aria-label={tx("刷新报告", "Refresh reports")} onClick={() => setRevision((value) => value + 1)} />,
 			]}
 			pagination={{ current: data?.page ?? page, pageSize: 20, total: data?.total ?? 0, showSizeChanger: false, onChange: setPage, showTotal: (total) => tx(`共 ${total} 份`, `${total} reports`) }}
-			locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={search || source ? tx("没有符合条件的报告", "No matching reports") : tx("暂无报告。Agent 完成实质任务后会主动提交，普通问答不生成报告。", "No reports yet. Agents submit reports after substantive tasks; ordinary questions do not generate reports.")} /> }}
+			locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={search || source ? tx("没有符合条件的报告", "No matching reports") : tx("暂无报告。普通对话启用「报告中心」并完成实质任务后提交；工程在结束时提交总报告。", "No reports yet. A conversation submits one after a substantive task with reports enabled; an engineering run submits its final report when it finishes.")} /> }}
 		/>}
 	</div>;
 }

@@ -71,6 +71,7 @@ import type {
 	SentinelProjectInfo,
 } from "./protocol.ts";
 import { reportTemplatePrompt, resolveReportTemplate } from "./report-templates.ts";
+import type { ReportTemplateSnapshot } from "./report-types.ts";
 import type { TaskSessionOptions } from "./sentinel-session.ts";
 import {
 	EngineWorker,
@@ -143,8 +144,11 @@ export interface EngineHooks {
 	modelingReadPort?(projectId: string): ModelingReadPort;
 	/** Delivery results appear alongside chat and open-source notifications. */
 	onNotifyStatus?(status: SentinelNotifyStatus): void;
-	/** Save the final report and images before marking the engineering run complete. */
-	archiveReport?(engine: SentinelEngine, report: string): Promise<void>;
+	/**
+	 * Save the final report, its images and the template it was written against
+	 * before marking the engineering run complete.
+	 */
+	archiveReport?(engine: SentinelEngine, report: string, reportTemplate: ReportTemplateSnapshot): Promise<void>;
 	/** An engine's stored state changed; consoles refresh the board. */
 	onChange(engine: SentinelEngine): void;
 	/** One commander decision-log step, live. */
@@ -259,6 +263,13 @@ export class EngineManager {
 					t("定时计划数据缺失，无法自动启动；点「继续」手动启动"),
 					null,
 				);
+				engine = this.store.getEngine(engine.id) ?? engine;
+			}
+			// Every final report follows a template. An engine that can still run and has
+			// none predates required templates: it takes the default for its project now.
+			// A finished run keeps the record of having had none.
+			if (engine.reportTemplate == null && (engine.status === "scheduled" || engine.status === "paused")) {
+				this.store.setEngineReportTemplate(engine.id, resolveReportTemplate(this.agentDir, engine.projectId));
 				engine = this.store.getEngine(engine.id) ?? engine;
 			}
 			this.live.set(engine.id, this.emptyLive(engine));
@@ -916,6 +927,24 @@ export class EngineManager {
 		this.hooks.onChange(entry.engine);
 	}
 
+	/**
+	 * Replace the template the final report is written against. The commander's
+	 * instructions are built when its session starts, so the change reaches the
+	 * next start: a scheduled engine takes it when its plan fires, a paused one
+	 * when it resumes. A running commander already holds its template, and a
+	 * finished report has been written.
+	 */
+	setReportTemplate(id: string, templateId: string): void {
+		const entry = this.live.get(id);
+		if (!entry) throw new Error(t("工程不存在"));
+		if (entry.engine.status !== "scheduled" && entry.engine.status !== "paused") {
+			throw new Error(t("运行中或已结束的工程不能更换报告模板"));
+		}
+		this.store.setEngineReportTemplate(id, resolveReportTemplate(this.agentDir, entry.engine.projectId, templateId));
+		entry.engine = this.store.getEngine(id) ?? entry.engine;
+		this.hooks.onChange(entry.engine);
+	}
+
 	/** Add targets mid-run; the commander learns about them through its next prompt. */
 	addTargets(id: string, targetsText: string): void {
 		const entry = this.live.get(id);
@@ -1235,7 +1264,7 @@ export class EngineManager {
 				}
 				const completingEngine = entry.engine;
 				try {
-					await this.hooks.archiveReport?.(completingEngine, report);
+					await this.hooks.archiveReport?.(completingEngine, report, reportTemplateOf(completingEngine));
 				} catch (error) {
 					return { ok: false, error: `报告归档失败，请修正后重试：${errorText(error)}` };
 				}
@@ -1866,7 +1895,7 @@ export class EngineManager {
 		);
 		const stored = this.store.createEngine({
 			projectId: engine.projectId,
-			reportTemplate: engine.reportTemplate,
+			reportTemplate: reportTemplateOf(engine),
 			projectName: engine.projectName,
 			name: engine.name,
 			targets: engine.targets,
@@ -1979,6 +2008,16 @@ export class EngineManager {
 }
 
 // --- module helpers ---------------------------------------------------------
+
+/**
+ * The template the final report is written against. The manager settles a legacy
+ * engine's before its commander can start, so a start or a finish never meets an
+ * engine without one; failing here beats a report that no template shaped.
+ */
+function reportTemplateOf(engine: SentinelEngine): ReportTemplateSnapshot {
+	if (!engine.reportTemplate) throw new Error(t("工程缺少报告模板"));
+	return engine.reportTemplate;
+}
 
 function workerRefDispose(worker: EngineWorker): void {
 	// Disposal happens after the store caught up so the last events survive.
@@ -2180,15 +2219,10 @@ export function buildCommanderBrief(
 		"- 可以把已验证的情报（凭据、指纹、有效打法）通过 steer_task 注入运行中的任务；只传已验证的事实，不传猜测。",
 		"- 任务因 429、超时、轮数用完或会话结束而停下时，用 continue_task 在它原来的会话上继续：它会带着已有结论和上下文，不需要重新派发。已完成的任务也可以用它，在已有成果上开新阶段。",
 		"- 需要换思路或干净上下文时才用 dispatch_task 重派（带 target 会累计尝试次数）；无价值的任务用 abort_task 中止，不要浪费轮次。",
-		"- 全部目标处理完后，用 engine_done 提交 markdown 总报告：逐目标结论、发现汇总（漏洞中枢编号）、失败清单与原因、建议操作员复核的事项。",
+		"- 全部目标处理完后，用 engine_done 提交 markdown 总报告：逐目标结论、发现汇总（漏洞中枢编号）、失败清单与原因、建议操作员复核的事项。子任务不单独提交报告，这是工程唯一的报告，每个任务的结论、证据位置和未完成项都要写进来。",
 		"- 侦察能下放就下放：你的价值在编排与决策，不在等待。",
 		"",
-		...(engine.reportTemplate
-			? [
-					"以下模板仅用于 engine_done 工程总报告，不传给子任务，不改变子任务报告格式。",
-					reportTemplatePrompt(engine.reportTemplate),
-				]
-			: []),
+		...(engine.reportTemplate ? ["工程总报告按以下模板撰写：", reportTemplatePrompt(engine.reportTemplate)] : []),
 		"业务建模（本项目的接口与业务逻辑模型）：",
 		"- 你可以用 api_model_read 读取本项目的业务建模记录：不传 id 列出全部；传 id 按 part 读——overview 概览、document 接口文档、entities 业务实体、apis 接口的源码映射、logic 业务逻辑模型（要再给 section）。你只读不写，建模由执行 Agent 完成。",
 		"- 需要业务建模时用 dispatch_task 派发任务，在 objective 里写明「做业务建模」，并写清：依据什么（有流量就从流量还原接口文档；工作目录里有源码就读源码，读源码时也会把源码里声明的接口写进接口文档；都有就都做）、目标或源码范围（工作目录内的仓库、目录、模块）、结束时要覆盖的内容。执行 Agent 收到后会自己用 api_model_read 取操作指引，你不用把指引抄进任务指令。",

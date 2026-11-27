@@ -16,6 +16,8 @@ import { submissionInputPath } from "../src/engine-submission.ts";
 import { intelligenceEngineSubmission } from "../src/intelligence.ts";
 import { DEFAULT_INTELLIGENCE_TEMPLATE } from "../src/intelligence-types.ts";
 import type { SentinelEngine } from "../src/protocol.ts";
+import { GLOBAL_DEFAULT_TEMPLATE_ID } from "../src/report-template-builtins.ts";
+import { ReportTemplateStore } from "../src/report-templates.ts";
 import type { WorkerSession } from "../src/worker.ts";
 import { writeTestModel } from "./model-fixtures.ts";
 
@@ -380,7 +382,11 @@ test("security-check engines pass persisted credential capability to workers and
 	env.internals.store.setEngineSchedule(engine.id, schedule);
 	resumed.engine = env.internals.store.getEngine(engine.id)!;
 	expect(await resumedPort.finish("# Security check report")).toEqual({ ok: true });
-	expect(env.archive).toHaveBeenCalledWith(expect.objectContaining({ id: engine.id }), "# Security check report");
+	expect(env.archive).toHaveBeenCalledWith(
+		expect.objectContaining({ id: engine.id }),
+		"# Security check report",
+		expect.objectContaining({ id: GLOBAL_DEFAULT_TEMPLATE_ID }),
+	);
 	expect(env.manager.getEngine(engine.id)).toMatchObject({ submissionSource: "security-check", status: "completed" });
 	const next = env.manager.listEngines().find((e) => e.id !== engine.id)!;
 	expect(next).toMatchObject({ status: "scheduled", submissionSource: "security-check" });
@@ -390,4 +396,24 @@ test("security-check engines pass persisted credential capability to workers and
 		doctrines: env.request.submission.doctrines,
 	});
 	expect(env.manager.getSubmission(next.id)?.key).not.toBe(env.request.submission.key);
+});
+
+test("a paused engine's new report template is the one its resumed commander is briefed with", async () => {
+	const env = setup();
+	const templates = new ReportTemplateStore(env.dir);
+	cleanups.push(() => templates.close());
+	const template = templates.create("新模板", "## 换过的章节");
+	const { pending, engine } = await env.begin();
+	const brief = () => env.create.mock.calls.at(-1)?.[0]?.resourceLoader?.getAppendSystemPrompt().join("\n") ?? "";
+	expect(brief()).toContain("工程总报告按以下模板撰写");
+	// A running commander already holds the template it started with.
+	expect(() => env.manager.setReportTemplate(engine.id, template.id)).toThrow("不能更换");
+	await env.manager.pauseEngine(engine.id);
+	env.releaseOpening();
+	await pending;
+	env.manager.setReportTemplate(engine.id, template.id);
+	expect(env.manager.getEngine(engine.id)?.reportTemplate?.id).toBe(template.id);
+	await env.manager.resumeEngine(engine.id);
+	expect(brief()).toContain("## 换过的章节");
+	await env.manager.abortEngine(engine.id);
 });

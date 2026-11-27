@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { GLOBAL_DEFAULT_TEMPLATE_ID } from "./report-template-builtins.ts";
 import { ReportTemplateStore, validateReportTemplate } from "./report-templates.ts";
 
 /** Routed under /api/reports so the normal login and consent gates apply. */
@@ -53,7 +54,11 @@ export async function handleReportTemplateApi(
 	const store = new ReportTemplateStore(agentDir);
 	try {
 		if (parts.length === 0 && request.method === "GET") {
-			json({ items: store.list(), defaultTemplateId: projectId ? store.defaultId(projectId) : null });
+			json({
+				items: store.list(),
+				defaultTemplateId: projectId ? store.defaultId(projectId) : null,
+				globalDefaultId: GLOBAL_DEFAULT_TEMPLATE_ID,
+			});
 			return;
 		}
 		if (parts.length === 1 && parts[0] === "default" && request.method === "PUT") {
@@ -91,17 +96,24 @@ export async function handleReportTemplateApi(
 				json(store.create(body.name, body.markdown), 201);
 				return;
 			}
-			if (typeof body.revision !== "string") {
-				json({ error: "请提供模板原始版本。" }, 400);
+			if (request.method === "PUT") {
+				if (typeof body.revision !== "string") {
+					json({ error: "请提供模板原始版本。" }, 400);
+					return;
+				}
+				// A built-in template can be copied, not changed.
+				if (store.get(parts[0])?.builtin) {
+					json({ error: "内置模板不能修改，请复制后编辑。" }, 400);
+					return;
+				}
+				const updated = store.update(parts[0], body.revision, body.name, body.markdown);
+				if (!updated) {
+					json({ error: "模板已被修改或删除。请复制草稿，重新打开模板后合并修改。" }, 409);
+					return;
+				}
+				json(updated);
 				return;
 			}
-			const updated = store.update(parts[0], body.revision, body.name, body.markdown);
-			if (!updated) {
-				json({ error: "模板已被修改或删除。请复制草稿，重新打开模板后合并修改。" }, 409);
-				return;
-			}
-			json(updated);
-			return;
 		}
 		if (parts.length === 1 && parts[0] !== "default") {
 			const template = store.get(parts[0]);
@@ -114,6 +126,10 @@ export async function handleReportTemplateApi(
 				return;
 			}
 			if (request.method === "DELETE") {
+				if (template.builtin) {
+					json({ error: "内置模板不能删除。" }, 400);
+					return;
+				}
 				json({ ok: store.delete(template.id) });
 				return;
 			}

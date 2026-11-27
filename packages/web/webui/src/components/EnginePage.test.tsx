@@ -12,7 +12,9 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test } from "vitest";
 import type { SentinelEngine, SentinelEngineTask, SentinelEngineTaskStatus } from "../types.ts";
-import { TaskBoard } from "./EnginePage.tsx";
+import { EngineReportTemplate, EngineReportTemplateBody, TaskBoard } from "./EnginePage.tsx";
+
+const TEMPLATE = { id: "builtin-pentest", name: "渗透测试报告", revision: "r1", markdown: "# 渗透测试报告" };
 
 function task(id: string, status: SentinelEngineTaskStatus): SentinelEngineTask {
 	return {
@@ -40,13 +42,13 @@ function task(id: string, status: SentinelEngineTaskStatus): SentinelEngineTask 
 	};
 }
 
-function board(statuses: SentinelEngineTaskStatus[]): string {
-	const engine: SentinelEngine = {
+function fixtureEngine(statuses: SentinelEngineTaskStatus[], status: SentinelEngine["status"] = "running"): SentinelEngine {
+	return {
 		id: "e1",
 		projectId: "p1",
 		projectName: "靶场",
 		name: "内网打点",
-		status: "running",
+		status,
 		pauseNote: null,
 		targets: [],
 		doctrines: [],
@@ -59,9 +61,15 @@ function board(statuses: SentinelEngineTaskStatus[]): string {
 		endedAt: null,
 		schedule: null,
 		report: null,
-		tasks: statuses.map((status, index) => task(`${index + 1}`, status)),
+		reportTemplate: TEMPLATE,
+		tasks: statuses.map((taskStatus, index) => task(`${index + 1}`, taskStatus)),
 	};
-	return renderToStaticMarkup(createElement(TaskBoard, { engine, onOpenTask: () => {}, onAbortTask: () => {} }));
+}
+
+function board(statuses: SentinelEngineTaskStatus[]): string {
+	return renderToStaticMarkup(
+		createElement(TaskBoard, { engine: fixtureEngine(statuses), onOpenTask: () => {}, onAbortTask: () => {} }),
+	);
 }
 
 test("中止 is offered for a running, a queued, and a paused task, and for no ended one", () => {
@@ -85,4 +93,25 @@ test("a board without tasks says where the tasks will come from", () => {
 	const html = board([]);
 	expect(html).toContain("还没有任务。指挥官启动后会在这里派发。");
 	expect(html).not.toContain("engine-workspace-task__abort");
+});
+
+test("the board names the template the final report follows", () => {
+	const html = renderToStaticMarkup(
+		createElement(EngineReportTemplate, { engine: fixtureEngine([], "running"), onSend: () => {} }),
+	);
+	expect(html).toContain("报告模板");
+	expect(html).toContain("渗透测试报告");
+});
+
+test("only a scheduled or a paused engine offers another template", () => {
+	const body = (status: SentinelEngine["status"]) =>
+		renderToStaticMarkup(createElement(EngineReportTemplateBody, { engine: fixtureEngine([], status), onPick: () => {} }));
+	// The select is what offers another template.
+	expect(body("scheduled")).toContain("combobox");
+	expect(body("scheduled")).toContain("尚未启动");
+	expect(body("paused")).toContain("combobox");
+	expect(body("paused")).toContain("继续工程时");
+	for (const status of ["running", "completed", "stopped"] as const) expect(body(status)).not.toContain("combobox");
+	expect(body("running")).toContain("暂停后可更换");
+	expect(body("completed")).toContain("已结束");
 });

@@ -5,9 +5,15 @@ import { getCurrentSystemPrompt } from "@earendil-works/pi-ai";
 import * as sdk from "@earendil-works/pi-coding-agent";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { REPLAY_TOOL_NAMES } from "../src/replay-tool.ts";
+import { GLOBAL_DEFAULT_TEMPLATE_ID } from "../src/report-template-builtins.ts";
 import { ReportTemplateStore } from "../src/report-templates.ts";
 import { SentinelRuntime } from "../src/sentinel-session.ts";
-import { readSessionReports, readSessionReportTemplate, SESSION_REPORTS_CUSTOM_TYPE } from "../src/session-reports.ts";
+import {
+	readSessionReports,
+	readSessionReportTemplate,
+	SESSION_REPORT_TEMPLATE_CUSTOM_TYPE,
+	SESSION_REPORTS_CUSTOM_TYPE,
+} from "../src/session-reports.ts";
 import { writeTestModel } from "./model-fixtures.ts";
 
 const reportNames = ["report_submit", ...REPLAY_TOOL_NAMES];
@@ -98,6 +104,8 @@ test("report tools and their workflow require opt-in and toggling does not promp
 	await session.prompt("完成后归档报告");
 	const enabledPrompt = preparedPrompt();
 	expect(enabledPrompt).toContain("report_submit");
+	// Every report follows a template; with none chosen it is the global default.
+	expect(enabledPrompt).toContain("<report-template>");
 	expect(enabledPrompt).toContain("成功后再 goal_complete 或最终回复");
 	expect(enabledPrompt).toContain("replay_capture");
 	send.mockClear();
@@ -107,6 +115,7 @@ test("report tools and their workflow require opt-in and toggling does not promp
 	await session.prompt("继续讨论结论");
 	const disabledPrompt = preparedPrompt();
 	expect(disabledPrompt).not.toContain("report_submit");
+	expect(disabledPrompt).not.toContain("<report-template>");
 	expect(disabledPrompt).not.toContain("replay_capture");
 	expect(disabledPrompt).not.toContain("成功后再 goal_complete 或最终回复");
 	expect(runtime.snapshot().reportsEnabled).toBe(false);
@@ -189,15 +198,10 @@ test("branch navigation restores the branch's report switch and loadout", async 
 	expect(session.getActiveToolNames()).toEqual(expect.arrayContaining(reportNames));
 });
 
-test("engineering workers retain report submission without inheriting the console's screenshot tools", async () => {
-	const templates = new ReportTemplateStore(root);
-	try {
-		const template = templates.create("仅总报告", "## 不应进入子任务");
-		templates.setDefault(projectA.id, template.id);
-	} finally {
-		templates.close();
-	}
+test("engineering workers mount no report tools: the commander's final report is the run's only one", async () => {
 	await runtime.init();
+	// The console conversation opting in changes nothing for a task session.
+	runtime.setReportsEnabled(true);
 	const worker = await runtime.acquireTaskSession({
 		project: projectA,
 		appendPrompt: "worker",
@@ -217,10 +221,12 @@ test("engineering workers retain report submission without inheriting the consol
 			blocked: () => ({ streak: 0, accepted: false }),
 		},
 	});
-	expect(worker.session.getActiveToolNames()).toContain("report_submit");
-	expect(readSessionReportTemplate(worker.manager.getBranch())).toBeUndefined();
-	for (const name of REPLAY_TOOL_NAMES)
-		expect(worker.session.getAllTools().map((tool) => tool.name)).not.toContain(name);
+	// Not even declared, so no restored transcript or tool search can bring one back.
+	const declared = worker.session.getAllTools().map((tool) => tool.name);
+	for (const name of reportNames) expect(declared).not.toContain(name);
+	// A task conversation cannot opt in on its own either.
+	await runtime.switchSession(worker.manager.getSessionFile()!);
+	expect(() => runtime.setReportsEnabled(true)).toThrow("普通对话");
 	worker.release();
 });
 
@@ -269,10 +275,52 @@ test("conversations keep frozen templates through edits, deletion, toggling, swi
 		await runtime.init();
 		await runtime.switchSession(path);
 		expect(runtime.snapshot().reportTemplate?.id).toBe(template.id);
-		runtime.setReportsEnabled(true, null);
-		expect(runtime.snapshot().reportTemplate).toBeNull();
+		// Free-form is gone: null is refused and leaves the frozen template in place.
+		expect(() => runtime.setReportsEnabled(true, null as unknown as string)).toThrow("格式错误");
+		expect(runtime.snapshot().reportTemplate?.id).toBe(template.id);
 		expect(() => runtime.setReportsEnabled(true, "deleted")).toThrow("不存在");
+		expect(runtime.snapshot().reportTemplate?.id).toBe(template.id);
 	} finally {
 		templates.close();
 	}
+});
+
+test("a conversation that enabled reports before templates were required takes the default when it is next built", async () => {
+	const created = vi.spyOn(sdk, "createAgentSession");
+	await runtime.init();
+	const { session } = await created.mock.results[0].value;
+	// What such a conversation carries: reports on, and that time's explicit "no template".
+	session.sessionManager.appendMessage({ role: "user", content: "旧会话", timestamp: Date.now() });
+	session.sessionManager.appendCustomEntry(SESSION_REPORT_TEMPLATE_CUSTOM_TYPE, null);
+	session.sessionManager.appendCustomEntry(SESSION_REPORTS_CUSTOM_TYPE, { enabled: true, at: Date.now() });
+	const path = session.sessionManager.getSessionFile()!;
+	runtime.dispose();
+	runtime = createRuntime();
+	await runtime.init();
+	await runtime.switchSession(path);
+	expect(runtime.snapshot().reportsEnabled).toBe(true);
+	expect(runtime.snapshot().reportTemplate?.id).toBe(GLOBAL_DEFAULT_TEMPLATE_ID);
+	const reopened = await created.mock.results.at(-1)!.value;
+	expect(reopened.session.getActiveToolNames()).toEqual(expect.arrayContaining(reportNames));
+	expect(readSessionReportTemplate(reopened.session.sessionManager.getBranch())?.id).toBe(GLOBAL_DEFAULT_TEMPLATE_ID);
+});
+
+test("navigating onto a branch from before required templates gives it the default before its next run", async () => {
+	const created = vi.spyOn(sdk, "createAgentSession");
+	await runtime.init();
+	const { session } = await created.mock.results[0].value;
+	const manager = session.sessionManager;
+	const userId = manager.appendMessage({ role: "user", content: "分支起点", timestamp: Date.now() });
+	await runtime.navigate(userId);
+	const plainLeaf = manager.getLeafId()!;
+	manager.appendCustomEntry(SESSION_REPORT_TEMPLATE_CUSTOM_TYPE, null);
+	manager.appendCustomEntry(SESSION_REPORTS_CUSTOM_TYPE, { enabled: true, at: Date.now() });
+	const legacyLeaf = manager.getLeafId()!;
+	await runtime.navigate(plainLeaf);
+	expect(runtime.snapshot().reportsEnabled).toBe(false);
+	await runtime.navigate(legacyLeaf);
+	expect(runtime.snapshot().reportsEnabled).toBe(true);
+	expect(runtime.snapshot().reportTemplate?.id).toBe(GLOBAL_DEFAULT_TEMPLATE_ID);
+	expect(readSessionReportTemplate(manager.getBranch())?.id).toBe(GLOBAL_DEFAULT_TEMPLATE_ID);
+	expect(session.getActiveToolNames()).toEqual(expect.arrayContaining(reportNames));
 });
