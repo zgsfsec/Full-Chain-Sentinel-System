@@ -47,7 +47,9 @@ import { consoleThemes } from "../ui/theme.ts";
 import { useThemeMode } from "../ui/theme-mode.ts";
 import { ThemeToggle } from "../ui/ThemeToggle.tsx";
 import { WorkProcessPage } from "../components/WorkProcessPage.tsx";
+import { ReportFullPage } from "../components/ReportFullPage.tsx";
 import { WorkLinkFullPage } from "../components/WorkLinkFullPage.tsx";
+import { REPORT_PAGE_HASH } from "../report-link.ts";
 import { WORK_LINK_PAGE_HASH } from "../work-link-page.ts";
 import { PageBoundary } from "../components/PageBoundary.tsx";
 import type { WorkProcessKind, WorkProcessRef } from "../../../src/work-process-types.ts";
@@ -145,7 +147,7 @@ export function ConsoleShell({
 	const [globalNavigation, setGlobalNavigation] = useState(false);
 	const [workTarget, setWorkTarget] = useState<WorkProcessRef | null>(null);
 	const [workKind, setWorkKind] = useState<WorkProcessKind>("session");
-	const [workHash, setWorkHash] = useState(() => typeof window === "undefined" ? "" : window.location.hash);
+	const [addressHash, setAddressHash] = useState(() => typeof window === "undefined" ? "" : window.location.hash);
 	const update = useVersionCheck();
 	const hasConversations = page === "chat" && sessionPanel !== undefined;
 	const showConversations = hasConversations && !globalNavigation;
@@ -156,7 +158,7 @@ export function ConsoleShell({
 	}, [page]);
 	useEffect(() => { setWorkTarget(null); }, [activeProject?.id]);
 	useEffect(() => {
-		const update = () => setWorkHash(window.location.hash);
+		const update = () => setAddressHash(window.location.hash);
 		window.addEventListener("hashchange", update);
 		return () => window.removeEventListener("hashchange", update);
 	}, []);
@@ -422,7 +424,9 @@ export function ConsoleShell({
 		</Header>
 	);
 
-	if (workHash.startsWith(WORK_LINK_PAGE_HASH)) return <WorkLinkFullPage hash={workHash} />;
+	// A report named in the address is the page: no navigation, no report center, the report and a bar to get back by.
+	if (addressHash.startsWith(REPORT_PAGE_HASH)) return <ReportFullPage hash={addressHash} />;
+	if (addressHash.startsWith(WORK_LINK_PAGE_HASH)) return <WorkLinkFullPage hash={addressHash} />;
 
 	return (
 		<Layout className="console-shell" style={CONSOLE_SURFACE_STYLE}>
