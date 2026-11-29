@@ -5,7 +5,8 @@
  * reviewed, and the detail pane is where the operator's decision is recorded.
  * What is pinned here: the totals and severity counts, the row content, the
  * review calibration chips, the active filters as removable chips, the delete
- * confirmation's counts, and the detail pane's provenance and review opinion.
+ * confirmation's counts, the detail pane's provenance and review opinion, and
+ * what the recycle bin offers in place of a review.
  *
  * Both the delete dialog and the detail drawer render inline (`getContainer`
  * false), so a static render contains their content and this test can read it.
@@ -28,6 +29,7 @@ const stats: SentinelVulnStats = {
 	total: 2,
 	bySeverity: { critical: 0, high: 2, medium: 0, low: 0, info: 0 },
 	byStatus: { pending: 2, confirmed: 0, false_positive: 0, fixed: 0 },
+	recycled: 0,
 };
 
 function summary(overrides: Partial<SentinelVulnSummary> = {}): SentinelVulnSummary {
@@ -140,7 +142,9 @@ function renderPage(options: {
 	filters?: SentinelVulnFilters;
 	deletePending?: string[] | null;
 	preview?: { count: number; evidence: number; notes: number } | null;
+	deleteMode?: "recycle" | "purge";
 	items?: SentinelVulnSummary[];
+	stats?: SentinelVulnStats;
 	/** How many findings match the filter in all; the two rows on the page by default. */
 	total?: number;
 	filterIds?: string[] | null;
@@ -148,7 +152,7 @@ function renderPage(options: {
 	return renderToStaticMarkup(
 		createElement(VulnPage, {
 			items: options.items ?? [summary(), summary({ id: "v2", label: "E2E-0002", number: 2 })],
-			stats,
+			stats: options.stats ?? stats,
 			filters: options.filters ?? {},
 			projectName: "靶场",
 			projectId: "p1",
@@ -157,6 +161,7 @@ function renderPage(options: {
 			hasProject: true,
 			deletePending: options.deletePending ?? null,
 			deletePreview: options.preview ?? null,
+			deleteMode: options.deleteMode ?? "recycle",
 			page: 1,
 			pageSize: 50,
 			total: options.total ?? 2,
@@ -172,6 +177,8 @@ function renderPage(options: {
 			onRequestDelete: () => {},
 			onConfirmDelete: () => {},
 			onCancelDelete: () => {},
+			onRestore: () => {},
+			onRequestPurge: () => {},
 		}),
 	);
 }
@@ -247,6 +254,7 @@ test("without a project the page says so instead of rendering an empty ledger", 
 			hasProject: false,
 			deletePending: null,
 			deletePreview: null,
+			deleteMode: "recycle",
 			page: 1,
 			pageSize: 50,
 			total: 0,
@@ -262,6 +270,8 @@ test("without a project the page says so instead of rendering an empty ledger", 
 			onRequestDelete: () => {},
 			onConfirmDelete: () => {},
 			onCancelDelete: () => {},
+			onRestore: () => {},
+			onRequestPurge: () => {},
 		}),
 	);
 	expect(html).toContain("尚未选择项目");
@@ -276,16 +286,45 @@ test("the ledger is one page of a longer list: it says how many match and which 
 	expect(pages).toEqual(["1", "2"]);
 });
 
-test("the delete confirmation states what disappears with the records", () => {
-	const html = renderToStaticMarkup(
-		createElement(VulnDeleteBody, {
-			pending: ["v1", "v2"],
-			preview: { count: 2, evidence: 3, notes: 4 },
-		}),
-	);
-	expect(html).toContain("将删除 2 条漏洞记录。");
-	expect(html).toContain("3 条证据");
-	expect(html).toContain("4 条复核备注");
+test("the delete confirmation says what goes with the records, and which way they go", () => {
+	const counts = { pending: ["v1", "v2"], preview: { count: 2, evidence: 3, notes: 4 } };
+	// Deleting moves the records to the recycle bin; nothing is lost.
+	const recycle = renderToStaticMarkup(createElement(VulnDeleteBody, counts));
+	expect(recycle).toContain("将把 2 条漏洞记录移入回收站。");
+	expect(recycle).toContain("可以恢复");
+	expect(recycle).toContain("3 条证据");
+	expect(recycle).toContain("4 条复核备注");
+	// Erasing them from the recycle bin is for good.
+	const purge = renderToStaticMarkup(createElement(VulnDeleteBody, { ...counts, mode: "purge" }));
+	expect(purge).toContain("将彻底删除 2 条漏洞记录，删除后无法恢复。");
+	expect(purge).not.toContain("移入回收站");
+});
+
+test("the recycle bin lists deleted records with who deleted them and why, and offers restore in place of review", () => {
+	const html = renderPage({
+		filters: { deleted: true },
+		stats: { ...stats, total: 1, recycled: 1 },
+		total: 1,
+		items: [
+			summary({
+				deletedAt: "2026-01-03T00:00:00.000Z",
+				deletedBy: "主代理",
+				deleteReason: "重复提交",
+			}),
+		],
+	});
+	expect(html).toContain("回收站 · 1 条");
+	const header = html.match(/<thead\b[^>]*>([\s\S]*?)<\/thead>/)?.[1] ?? "";
+	expect(header).toContain("删除信息");
+	// Rendered in the browser's time zone, so only the order of the three parts is pinned.
+	expect(html).toMatch(/主代理 · [^<]+ · 重复提交/);
+	// Restoring is offered on every row; reviewing the live findings is not this page's business.
+	expect(html).toContain("还原");
+	expect(html).toContain("返回漏洞列表");
+	expect(html).not.toContain("重新评审待确认");
+	expect(html).not.toContain("高危 2");
+	// Without the filter the same counts name the bin on the button that opens it.
+	expect(renderPage({ stats: { ...stats, recycled: 3 } })).toContain("回收站 (3)");
 });
 
 test("each row offers a jump to its reporting session, disabled when the session is gone", () => {
@@ -317,6 +356,8 @@ test("the detail pane shows provenance, review opinion and the timeline", () => 
 			onPreview: () => {},
 			onRetryReview: () => {},
 			onOpenAsset: () => {},
+			onRestore: () => {},
+			onRequestPurge: () => {},
 		}),
 	);
 	expect(html).toContain("内网打点 / Web 面侦察");
@@ -328,4 +369,48 @@ test("the detail pane shows provenance, review opinion and the timeline", () => 
 	expect(html).toContain("已确认可复现");
 	expect(html).toContain("漏洞详情");
 	expect(html).toContain("原始数据包");
+});
+
+test("a recycled record opens read-only: it says who deleted it, and offers restore or erase instead of a review", () => {
+	const render = (vuln: SentinelVulnerability) =>
+		renderToStaticMarkup(
+			createElement(VulnDetailBody, {
+				vuln,
+				preview: null,
+				provenance: {},
+				onClose: () => {},
+				onUpdate: () => {},
+				onPreview: () => {},
+				onRetryReview: () => {},
+				onOpenAsset: () => {},
+				onRestore: () => {},
+				onRequestPurge: () => {},
+			}),
+		);
+	const base: SentinelVulnerability = {
+		...summary({ status: "pending", deletedAt: "2026-01-03T00:00:00.000Z", deletedBy: "操作员", deleteReason: "靶点已下线" }),
+		packet: "GET / HTTP/1.1",
+		evidence: [],
+		notes: [
+			{ at: "2026-01-01T00:00:00.000Z", author: "agent", text: "由 主代理 提交" },
+			{ at: "2026-01-03T00:00:00.000Z", author: "operator", text: "移入回收站：靶点已下线" },
+		],
+		review: { state: "failed", at: 0, error: "超时" },
+	};
+	const html = render(base);
+	expect(html).toMatch(/操作员 于 [^<]+ 把这条记录移入回收站。靶点已下线/);
+	expect(html).toContain("还原");
+	expect(html).toContain("彻底删除");
+	// No status transition, no rating, no note, no re-review: the record goes back first.
+	expect(html).not.toContain("✓ 确认");
+	expect(html).not.toContain("标误报");
+	expect(html).not.toContain("标已修复");
+	expect(html).not.toContain("重试评审");
+	expect(html).not.toContain("复核备注（回车提交，追加到时间线）…");
+	// The timeline it carries is still there to read.
+	expect(html).toContain("移入回收站：靶点已下线");
+	// A live record keeps its review controls.
+	const { deletedAt: _at, deletedBy: _by, deleteReason: _reason, ...live } = base;
+	expect(render(live)).toContain("标误报");
+	expect(render(live)).toContain("重试评审");
 });

@@ -79,6 +79,18 @@ const SWITCHES: { key: SentinelPermissionKey; label: string; hint: string; subag
 		subagent: true,
 	},
 	{
+		key: "vuln_update",
+		label: "vuln_update",
+		hint: t("修改当前项目漏洞中枢里的漏洞（状态、等级、CVSS、备注），必须写原因并记入时间线；操作员处理过的漏洞不能修改"),
+		subagent: true,
+	},
+	{
+		key: "vuln_delete",
+		label: "vuln_delete",
+		hint: t("把当前项目漏洞中枢里的漏洞移入回收站并写明原因（操作员可在回收站恢复或彻底删除）"),
+		subagent: true,
+	},
+	{
 		key: "asset_library_write",
 		label: "asset_report / asset_note",
 		hint: t("把实际接触过的域名、IP、端口服务与 URL 上报到资产库，并追加测试记录（同一资产自动合并）"),

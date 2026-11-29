@@ -292,6 +292,8 @@ export type SentinelPermissionKey =
 	| "spawn_agent"
 	| "vuln_submit"
 	| "vuln_read"
+	| "vuln_update"
+	| "vuln_delete"
 	| "poc_read"
 	| "asset_read"
 	| "asset_library_write"
@@ -632,6 +634,10 @@ export interface SentinelVulnerability {
 	notes: SentinelVulnNote[];
 	/** The CVSS score maps to a different bucket than `severity`. */
 	severityMismatch: boolean;
+	/** Set while the record is in the project's recycle bin: when, by whom, and why it was moved there. */
+	deletedAt?: string;
+	deletedBy?: string;
+	deleteReason?: string;
 }
 
 export type SentinelVulnSummary = Omit<SentinelVulnerability, "packet" | "evidence" | "notes">;
@@ -655,6 +661,8 @@ export interface SentinelVulnFilters {
 	assetId?: string;
 	/** Only records the reviewer marked as dubious (hallucination suspects). */
 	dubious?: boolean;
+	/** true lists the project's recycle bin, the deleted records, instead of the live ones. */
+	deleted?: boolean;
 }
 
 export interface SentinelVulnUpdate {
@@ -668,6 +676,8 @@ export interface SentinelVulnStats {
 	total: number;
 	bySeverity: Record<SentinelVulnSeverity, number>;
 	byStatus: Record<SentinelVulnStatus, number>;
+	/** Findings in the project's recycle bin; not part of `total`. */
+	recycled: number;
 }
 
 // --- 资产库（Agent 上报的资产台账） ---
@@ -1914,9 +1924,17 @@ export type SentinelClientMessage =
 	| { type: "preview_asset_delete"; ids: string[] }
 	| { type: "delete_assets"; ids: string[] }
 	| { type: "export_assets"; filters?: SentinelAssetFilters }
-	/** How much deleting these records would take with them, for the dialog. */
-	| { type: "preview_vuln_delete"; ids: string[] }
+	/**
+	 * How much a deletion would take with the records, for the dialog. `purge` asks
+	 * what erasing them from the recycle bin would take, instead of moving them there.
+	 */
+	| { type: "preview_vuln_delete"; ids: string[]; purge?: boolean }
+	/** Move records to the project's recycle bin, where the operator restores or erases them. */
 	| { type: "delete_vulns"; ids: string[] }
+	/** Put records back from the recycle bin. */
+	| { type: "restore_vulns"; ids: string[] }
+	/** Erase records for good. Only records already in the recycle bin are erased. */
+	| { type: "purge_vulns"; ids: string[] }
 	| { type: "export_vulns"; filters?: SentinelVulnFilters }
 	| { type: "retry_vuln_review"; id: string; force?: boolean }
 	| { type: "review_pending_vulns" }
@@ -2266,8 +2284,8 @@ export type SentinelServerMessage =
 	| { type: "vuln_result"; action: string; id?: string; ok: boolean; error?: string }
 	| { type: "vuln_delete_preview"; count: number; evidence: number; notes: number }
 	| { type: "vulns_deleted"; count: number }
-	| { type: "vuln_delete_preview"; count: number; evidence: number; notes: number }
-	| { type: "vulns_deleted"; count: number }
+	| { type: "vulns_restored"; count: number }
+	| { type: "vulns_purged"; count: number }
 	| { type: "vulns_export"; filename: string; markdown: string }
 	| { type: "vuln_review_result"; id: string; ok: boolean; error?: string }
 	| {

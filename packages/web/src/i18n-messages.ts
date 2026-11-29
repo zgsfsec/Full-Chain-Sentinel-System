@@ -2783,6 +2783,34 @@ export const EN_MESSAGES: Record<string, string> = {
 	"用逗号分隔，如：web, 内网, 免杀": "Comma-separated, e.g. web, intranet, evasion",
 	用量: "Usage",
 	"由 {source} 提交": "Submitted by {source}",
+	移入回收站: "Moved to the recycle bin",
+	从回收站恢复: "Restored from the recycle bin",
+	"该漏洞在回收站里，恢复后才能修改": "This finding is in the recycle bin; restore it before changing it",
+	"将把 {count} 条漏洞记录移入回收站。": "Move {count} finding(s) to the recycle bin.",
+	"将彻底删除 {count} 条漏洞记录，删除后无法恢复。": "Erase {count} finding(s) for good. This cannot be undone.",
+	"证据与备注随记录一起保留。在回收站里可以恢复，或彻底删除。":
+		"Evidence and notes stay with the records. Restore them from the recycle bin, or erase them there.",
+	删除信息: "Deletion",
+	还原: "Restore",
+	还原选中: "Restore selected",
+	彻底删除: "Erase for good",
+	彻底删除选中: "Erase selected",
+	彻底删除漏洞记录: "Erase findings for good",
+	返回漏洞列表: "Back to findings",
+	"回收站 ({count})": "Recycle bin ({count})",
+	"回收站 · {total} 条": "Recycle bin · {total}",
+	回收站是空的: "The recycle bin is empty",
+	"删除的记录移入回收站：可以恢复，或彻底删除":
+		"Deleted records go to the recycle bin: restore them there, or erase them for good",
+	"这里的记录已从列表、统计和报告里移除，证据与备注都还在。恢复后回到原状态；彻底删除后无法找回。":
+		"These records are out of the list, the counts and the reports; their evidence and notes are still here. A restore brings each back as it was; erasing cannot be undone.",
+	"删除的漏洞记录会移到这里，可以恢复或彻底删除。":
+		"Deleted findings are moved here, where they can be restored or erased for good.",
+	"{by} 于 {at} 把这条记录移入回收站。{reason}": "{by} moved this record to the recycle bin at {at}. {reason}",
+	"修改当前项目漏洞中枢里的漏洞（状态、等级、CVSS、备注），必须写原因并记入时间线；操作员处理过的漏洞不能修改":
+		"Edit findings in the current project's vulnerability hub (status, severity, CVSS, note), with a reason for the timeline; findings the operator has acted on are off limits",
+	"把当前项目漏洞中枢里的漏洞移入回收站并写明原因（操作员可在回收站恢复或彻底删除）":
+		"Move findings of the current project's vulnerability hub to the recycle bin with a reason (the operator can restore or erase them there)",
 	申请地址: "Apply at",
 	界面: "UI",
 	"界面在 12 秒内没有连上控制台。常见原因：入口页没有引入 sdk.js、脚本报错，或入口文件路径不对。":

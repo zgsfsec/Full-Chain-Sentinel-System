@@ -7,8 +7,11 @@
  * let it read back what the project already holds, so a second pass reports a
  * new finding instead of re-submitting an old one.
  *
- * There is no tool that edits or deletes a record: the hub is a record of what
- * was claimed and what the operator decided, not a scratchpad.
+ * `vuln_update` and `vuln_delete` are how it corrects what it submitted. Both
+ * take a reason, both land on the record's timeline, and both stop at a record
+ * the operator has already ruled on: from there only the operator changes it. A
+ * deletion is never final on its own — it moves the record to the project's
+ * recycle bin, where the operator puts it back or erases it for good.
  */
 
 import type { AgentToolResult, ToolDefinition } from "@earendil-works/pi-coding-agent";
@@ -21,6 +24,7 @@ import type {
 	SentinelVulnFilters,
 	SentinelVulnSeverity,
 	SentinelVulnStatus,
+	SentinelVulnUpdate,
 } from "./protocol.ts";
 import {
 	isSeverityMismatch,
@@ -157,7 +161,7 @@ function renderFull(vuln: SentinelVulnerability): string {
 	return clip(lines.join("\n"));
 }
 
-/** Result details of the three hub tools; the same shape on the success and failure paths. */
+/** Result details of the hub tools; the same shape on the success and failure paths. */
 interface SubmitDetails {
 	ok: boolean;
 	id?: string;
@@ -181,6 +185,28 @@ interface GetDetails {
 	error?: string;
 }
 
+/** What a review changed, in the words the timeline uses. */
+function describeChanges(before: SentinelVulnerability, after: SentinelVulnerability): string {
+	const changes: string[] = [];
+	if (before.status !== after.status)
+		changes.push(`状态 ${SENTINEL_VULN_STATUS_LABELS[before.status]} → ${SENTINEL_VULN_STATUS_LABELS[after.status]}`);
+	if (before.severity !== after.severity)
+		changes.push(
+			`等级 ${SENTINEL_VULN_SEVERITY_LABELS[before.severity]} → ${SENTINEL_VULN_SEVERITY_LABELS[after.severity]}`,
+		);
+	if (before.cvss !== after.cvss) changes.push(`CVSS ${before.cvss.toFixed(1)} → ${after.cvss.toFixed(1)}`);
+	return changes.length > 0 ? changes.join("，") : "仅追加备注";
+}
+
+/**
+ * Whether the operator has acted on a record: their review, remark or restore is
+ * on its timeline. From there only the operator changes it. The status alone does
+ * not tell: the agent may have moved that itself.
+ */
+function operatorReviewed(vuln: SentinelVulnerability): boolean {
+	return vuln.notes.some((note) => note.author === "operator");
+}
+
 export interface VulnerabilityToolOptions {
 	store: VulnerabilityStore;
 	/** Active project; undefined means no project is selected and nothing may be submitted. */
@@ -191,6 +217,12 @@ export interface VulnerabilityToolOptions {
 	getSessionName?: () => string | undefined;
 	/** Engineering provenance, when a task session submits the finding. */
 	getEngineRef?: () => { engineId: string; taskId: string } | undefined;
+	/**
+	 * The findings this caller may see at all, as list filters. The commander of
+	 * one engineering run reads that run's findings only; absent, every finding
+	 * of the project is visible.
+	 */
+	scopeFilters?: () => SentinelVulnFilters;
 	/** Who is calling, e.g. "主代理" or "子代理 <runId>". */
 	getSource: () => string;
 	/** Host project work directory; evidence paths under it are stored as /work/... */
@@ -300,11 +332,78 @@ const getSchema = Type.Object({
 	id: Type.String({ minLength: 1, description: "Finding id, e.g. 'E2E-PROJECT-0003', or its internal id" }),
 });
 
+const updateSchema = Type.Object({
+	id: Type.String({ minLength: 1, description: "Finding id or label, e.g. 'E2E-PROJECT-0003'" }),
+	status: Type.Optional(
+		Type.Union(
+			[Type.Literal("pending"), Type.Literal("confirmed"), Type.Literal("false_positive"), Type.Literal("fixed")],
+			{
+				description:
+					"New status. confirmed: you reproduced the flaw yourself; false_positive: it does not exist; fixed: the target no longer shows it",
+			},
+		),
+	),
+	severity: Type.Optional(
+		Type.Union(
+			[
+				Type.Literal("critical"),
+				Type.Literal("high"),
+				Type.Literal("medium"),
+				Type.Literal("low"),
+				Type.Literal("info"),
+			],
+			{ description: "New severity bucket; it must agree with the CVSS score" },
+		),
+	),
+	cvss: Type.Optional(Type.Number({ minimum: 0, maximum: 10, description: "New CVSS base score, 0.0-10.0" })),
+	note: Type.String({
+		minLength: 1,
+		maxLength: 2000,
+		description: "Why you change it, in a sentence or two. It goes into the record's timeline",
+	}),
+});
+
+const deleteSchema = Type.Object({
+	id: Type.String({ minLength: 1, description: "Finding id or label, e.g. 'E2E-PROJECT-0003'" }),
+	reason: Type.String({
+		minLength: 1,
+		maxLength: 500,
+		description:
+			"Why the record should not stay: a duplicate, a mistaken submission, a target that turned out to be out of scope",
+	}),
+});
+
 export function createVulnerabilityTools(options: VulnerabilityToolOptions): ToolDefinition[] {
 	const requireProject = (): { id: string; name: string } => {
 		const project = options.getProject();
 		if (!project) throw new Error("尚未选择项目，无法使用漏洞中枢。请先在控制台创建或选择一个项目。");
 		return project;
+	};
+
+	/**
+	 * The finding an id names, inside the project and the caller's scope. A
+	 * recycled record is not available to the agent: it says so, since "not
+	 * found" would read as an id typo.
+	 */
+	const locate = (
+		projectId: string,
+		id: string,
+	): { found: true; vuln: SentinelVulnerability } | { found: false; text: string } => {
+		const scope = options.scopeFilters?.();
+		const vuln = options.store.find(projectId, id);
+		if (!vuln || (scope?.engineId && vuln.engineId !== scope.engineId)) {
+			return {
+				found: false,
+				text: scope?.engineId ? `本工程没有编号为 ${id} 的漏洞记录。` : `当前项目没有编号为 ${id} 的漏洞记录。`,
+			};
+		}
+		if (vuln.deletedAt) {
+			return {
+				found: false,
+				text: `${vuln.label} 已在回收站里（${vuln.deletedBy ?? "未知来源"}：${vuln.deleteReason ?? "未写原因"}），Agent 不能使用。需要它回到列表，请让操作员在回收站恢复。`,
+			};
+		}
+		return { found: true, vuln };
 	};
 
 	const submit = defineTool({
@@ -458,6 +557,7 @@ export function createVulnerabilityTools(options: VulnerabilityToolOptions): Too
 		async execute(_toolCallId, params): Promise<AgentToolResult<ListDetails>> {
 			const project = requireProject();
 			const filters: SentinelVulnFilters = {
+				...options.scopeFilters?.(),
 				...(params.status ? { status: params.status as SentinelVulnStatus } : {}),
 				...(params.severity ? { severity: [params.severity as SentinelVulnSeverity] } : {}),
 				...(params.target?.trim() ? { target: params.target.trim() } : {}),
@@ -497,14 +597,15 @@ export function createVulnerabilityTools(options: VulnerabilityToolOptions): Too
 		parameters: getSchema,
 		async execute(_toolCallId, params): Promise<AgentToolResult<GetDetails>> {
 			const project = requireProject();
-			const vuln = options.store.find(project.id, params.id);
-			if (!vuln) {
+			const located = locate(project.id, params.id);
+			if (!located.found) {
 				return {
-					content: [{ type: "text", text: `当前项目没有编号为 ${params.id} 的漏洞记录。` }],
+					content: [{ type: "text", text: located.text }],
 					details: { ok: false, error: "not-found" },
 					isError: true,
 				};
 			}
+			const vuln = located.vuln;
 			return {
 				content: [{ type: "text", text: renderFull(evidencePathsToContainer(vuln, options.getWorkDir())) }],
 				details: { ok: true, id: vuln.id, label: vuln.label, status: vuln.status },
@@ -512,5 +613,141 @@ export function createVulnerabilityTools(options: VulnerabilityToolOptions): Too
 		},
 	});
 
-	return [submit, list, get];
+	const update = defineTool({
+		name: "vuln_update",
+		label: "Update finding",
+		description:
+			"Correct a finding this project's vulnerability hub holds: its status, severity, CVSS score, or a note — with the reason. Refused once the operator has acted on the record: from there only the operator changes it. Every change lands on the record's timeline under your name.",
+		promptSnippet: "Correct a finding in the vulnerability hub (status, severity, CVSS, note) and say why",
+		promptGuidelines: [
+			"Use vuln_update to correct a record you already submitted, and say why in note: the reason goes into its timeline",
+			"Never change a record the operator has reviewed. A refusal naming the operator's status is final: explain the correction to the operator instead",
+			"Set confirmed only for a flaw you reproduced yourself, and false_positive only for one you showed does not exist",
+		],
+		parameters: updateSchema,
+		async execute(_toolCallId, params): Promise<AgentToolResult<SubmitDetails>> {
+			const project = requireProject();
+			const located = locate(project.id, params.id);
+			if (!located.found) {
+				return {
+					content: [{ type: "text", text: located.text }],
+					details: { ok: false, error: "not-found" },
+					isError: true,
+				};
+			}
+			const vuln = located.vuln;
+			// The operator's decision outranks the agent's, here as in the reviewer.
+			if (operatorReviewed(vuln)) {
+				return {
+					content: [
+						{
+							type: "text",
+							text: `操作员已经复核过 ${vuln.label}，Agent 不能再修改。需要更正时在回复里向操作员说明，不要重新提交一条。`,
+						},
+					],
+					details: { ok: false, id: vuln.id, label: vuln.label, error: "operator-reviewed" },
+					isError: true,
+				};
+			}
+			if (params.cvss !== undefined && (!Number.isFinite(params.cvss) || params.cvss < 0 || params.cvss > 10)) {
+				return {
+					content: [{ type: "text", text: `CVSS 分数必须在 0.0-10.0 之间，收到 ${params.cvss}。` }],
+					details: { ok: false, error: "invalid-cvss" },
+					isError: true,
+				};
+			}
+			const patch: SentinelVulnUpdate = {
+				...(params.status ? { status: params.status } : {}),
+				...(params.severity ? { severity: params.severity } : {}),
+				...(params.cvss !== undefined ? { cvss: params.cvss } : {}),
+				note: params.note.trim(),
+			};
+			const updated = options.store.update(vuln.id, patch, "agent");
+			if (!updated) {
+				return {
+					content: [{ type: "text", text: `${vuln.label} 刚刚被移入回收站，没有修改。` }],
+					details: { ok: false, id: vuln.id, label: vuln.label, error: "not-found" },
+					isError: true,
+				};
+			}
+			options.onChange?.();
+			return {
+				content: [
+					{
+						type: "text",
+						text: `已修改 ${updated.label}：${describeChanges(vuln, updated)}。原因已记入时间线（${severityTag(updated.severity, updated.cvss)}，状态：${SENTINEL_VULN_STATUS_LABELS[updated.status]}）。`,
+					},
+				],
+				details: {
+					ok: true,
+					id: updated.id,
+					label: updated.label,
+					severity: updated.severity,
+					status: updated.status,
+				},
+			};
+		},
+	});
+
+	const remove = defineTool({
+		name: "vuln_delete",
+		label: "Delete finding",
+		description:
+			"Move a finding of this project's vulnerability hub to the recycle bin, with the reason: a duplicate, a mistaken submission, a target that turned out to be out of scope. Refused once the operator has acted on the record. Nothing is erased: the operator restores the record or deletes it for good.",
+		promptSnippet: "Move a mistaken finding to the vulnerability hub's recycle bin, with the reason",
+		promptGuidelines: [
+			"Use vuln_delete for a record that should not have been submitted, and say why: a duplicate, a mistake, a target out of scope",
+			"It only moves the record to the recycle bin. Never delete a record to hide a finding the operator should see",
+		],
+		parameters: deleteSchema,
+		async execute(_toolCallId, params): Promise<AgentToolResult<GetDetails>> {
+			const project = requireProject();
+			const located = locate(project.id, params.id);
+			if (!located.found) {
+				return {
+					content: [{ type: "text", text: located.text }],
+					details: { ok: false, error: "not-found" },
+					isError: true,
+				};
+			}
+			const vuln = located.vuln;
+			if (operatorReviewed(vuln)) {
+				return {
+					content: [
+						{
+							type: "text",
+							text: `操作员已经复核过 ${vuln.label}，Agent 不能删除。需要处理时在回复里向操作员说明。`,
+						},
+					],
+					details: { ok: false, id: vuln.id, label: vuln.label, error: "operator-reviewed" },
+					isError: true,
+				};
+			}
+			const reason = params.reason.trim();
+			const moved = options.store.recycle(project.id, [vuln.id], {
+				by: options.getSource(),
+				author: "agent",
+				reason,
+			});
+			if (moved === 0) {
+				return {
+					content: [{ type: "text", text: `${vuln.label} 刚刚被移入回收站，没有重复操作。` }],
+					details: { ok: false, id: vuln.id, label: vuln.label, error: "not-found" },
+					isError: true,
+				};
+			}
+			options.onChange?.();
+			return {
+				content: [
+					{
+						type: "text",
+						text: `${vuln.label} 已移入回收站（原因：${reason}）。它不再出现在列表、统计和报告里；操作员可以在回收站恢复或彻底删除。`,
+					},
+				],
+				details: { ok: true, id: vuln.id, label: vuln.label },
+			};
+		},
+	});
+
+	return [submit, list, get, update, remove];
 }

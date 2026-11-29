@@ -7,6 +7,10 @@
  * it shows what was claimed and what was verified, separately. What the operator
  * changes is the review outcome — status, severity, CVSS and a note — and that
  * lands in the record's timeline.
+ *
+ * Deleting moves a record to the project's recycle bin instead of erasing it.
+ * The same page lists the bin: a recycled record is read-only there, until the
+ * operator puts it back or erases it for good.
  */
 
 import {
@@ -17,6 +21,7 @@ import {
 	ReloadOutlined,
 	RightOutlined,
 	SearchOutlined,
+	UndoOutlined,
 } from "@ant-design/icons";
 import { ProTable } from "@ant-design/pro-components";
 import type { ProColumns } from "@ant-design/pro-components";
@@ -198,13 +203,21 @@ function vulnSource(source: string): string {
 export function VulnDeleteBody({
 	pending,
 	preview,
+	mode = "recycle",
 }: {
 	pending: string[] | null;
 	preview: { count: number; evidence: number; notes: number } | null;
+	/** recycle moves the records to the recycle bin; purge erases records already in it. */
+	mode?: "recycle" | "purge";
 }) {
+	const count = preview?.count ?? pending?.length ?? 0;
 	return (
 		<div className="vulnhub-delete">
-			<Text>{t("将删除 {count} 条漏洞记录。", { count: preview?.count ?? pending?.length ?? 0 })}</Text>
+			<Text>
+				{mode === "purge"
+					? t("将彻底删除 {count} 条漏洞记录，删除后无法恢复。", { count })
+					: t("将把 {count} 条漏洞记录移入回收站。", { count })}
+			</Text>
 			{preview ? (
 				<ul>
 					<li>{t("{count} 条证据", { count: preview.evidence })}</li>
@@ -213,7 +226,11 @@ export function VulnDeleteBody({
 			) : (
 				<Text type="secondary">{t("正在统计影响…")}</Text>
 			)}
-			<Text type="secondary">{t("记录里的证据引用与备注会一并删除；容器里的原文件不受影响。")}</Text>
+			<Text type="secondary">
+				{mode === "purge"
+					? t("记录里的证据引用与备注会一并删除；容器里的原文件不受影响。")
+					: t("证据与备注随记录一起保留。在回收站里可以恢复，或彻底删除。")}
+			</Text>
 		</div>
 	);
 }
@@ -229,6 +246,7 @@ export function VulnPage({
 	hasProject,
 	deletePending,
 	deletePreview,
+	deleteMode,
 	page,
 	pageSize,
 	total,
@@ -244,6 +262,8 @@ export function VulnPage({
 	onRequestDelete,
 	onConfirmDelete,
 	onCancelDelete,
+	onRestore,
+	onRequestPurge,
 }: {
 	/** The page of findings the server answered for the filters and the page; the list is never read whole. */
 	items: SentinelVulnSummary[];
@@ -261,6 +281,8 @@ export function VulnPage({
 	deletePending: string[] | null;
 	/** What that deletion would take with it, once the server answered. */
 	deletePreview: { count: number; evidence: number; notes: number } | null;
+	/** Whether the open confirmation moves live records to the recycle bin, or erases recycled ones. */
+	deleteMode: "recycle" | "purge";
 	/** The page on screen, how many rows a page holds, and how many findings match the filter. */
 	page: number;
 	pageSize: number;
@@ -279,6 +301,10 @@ export function VulnPage({
 	onRequestDelete: (ids: string[]) => void;
 	onConfirmDelete: (ids: string[]) => void;
 	onCancelDelete: () => void;
+	/** Put records back from the recycle bin. */
+	onRestore: (ids: string[]) => void;
+	/** Ask what erasing these recycled records for good would take, for the dialog. */
+	onRequestPurge: (ids: string[]) => void;
 }) {
 	const [search, setSearch] = useState(filters.search ?? "");
 	const [target, setTarget] = useState(filters.target ?? "");
@@ -286,6 +312,8 @@ export function VulnPage({
 	const [filterOpen, setFilterOpen] = useState(false);
 	/** Rows selected for export or batch deletion. */
 	const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
+	/** Whether the page lists the project's recycle bin rather than its findings. */
+	const inRecycleBin = filters.deleted === true;
 
 	// Keep the inputs in step when the page is opened fresh or filters are reset.
 	useEffect(() => {
@@ -299,6 +327,10 @@ export function VulnPage({
 	useEffect(() => {
 		if (filterIds) setSelected(new Set(filterIds));
 	}, [filterIds]);
+	// A row ticked among the findings is not a tick on one of the recycle bin's records.
+	useEffect(() => {
+		setSelected(new Set());
+	}, [inRecycleBin]);
 
 	const projectEngines = engines.filter((engine) => engine.projectId === projectId);
 	const activeEngine = projectEngines.find((engine) => engine.id === filters.engineId);
@@ -461,6 +493,24 @@ export function VulnPage({
 				</Space>
 			),
 		},
+		// Only the recycle bin says when a record was moved there, by whom, and why.
+		...(inRecycleBin
+			? [
+					{
+						title: t("删除信息"),
+						key: "deleted",
+						width: 220,
+						ellipsis: true,
+						render: (_: unknown, item: SentinelVulnSummary) => (
+							<Text type="secondary" title={item.deleteReason}>
+								{[vulnSource(item.deletedBy ?? ""), item.deletedAt ? formatWhen(item.deletedAt) : "", item.deleteReason]
+									.filter(Boolean)
+									.join(" · ")}
+							</Text>
+						),
+					},
+				]
+			: []),
 		{
 			title: t("来源"),
 			dataIndex: "source",
@@ -502,6 +552,19 @@ export function VulnPage({
 								}}
 							/>
 						</Tooltip>
+						{inRecycleBin ? (
+							<Button
+								type="link"
+								size="small"
+								icon={<UndoOutlined />}
+								onClick={(event) => {
+									event.stopPropagation();
+									onRestore([item.id]);
+								}}
+							>
+								{t("还原")}
+							</Button>
+						) : null}
 						<Button
 							type="link"
 							size="small"
@@ -517,7 +580,10 @@ export function VulnPage({
 			},
 		},
 	];
-	const resizable = useResizableColumns("vulns", baseColumns);
+		const resizable = useResizableColumns("vulns", baseColumns);
+		const columns: ProColumns<SentinelVulnSummary>[] = inRecycleBin
+			? resizable.columns.map((column) => (column.key === "actions" ? { ...column, width: 124 } : column))
+			: resizable.columns;
 
 	if (!hasProject) {
 		return (
@@ -639,22 +705,36 @@ export function VulnPage({
 		<Page
 			title={t("漏洞中枢")}
 			description={
-				<>
-					{projectName ? `${projectName} · ` : ""}
-					{t("{total} 条 · 待确认 {pending}", { total: stats.total, pending: stats.byStatus.pending })}
-				</>
+				inRecycleBin ? (
+					t("回收站 · {total} 条", { total })
+				) : (
+					<>
+						{projectName ? `${projectName} · ` : ""}
+						{t("{total} 条 · 待确认 {pending}", { total: stats.total, pending: stats.byStatus.pending })}
+					</>
+				)
 			}
 			extra={
 				<Space wrap>
+					{inRecycleBin ? null : (
+						<Button
+							icon={<ReloadOutlined />}
+							disabled={stats.byStatus.pending === 0}
+							title={t(
+								"把本项目所有「待确认」记录重新交给评审 LLM：按 CVSS 3.1 指标重算等级与分数（会覆盖这些记录现有的等级，时间线里会记录）",
+							)}
+							onClick={onReviewAllPending}
+						>
+							{t("重新评审待确认")}
+						</Button>
+					)}
 					<Button
-						icon={<ReloadOutlined />}
-						disabled={stats.byStatus.pending === 0}
-						title={t(
-							"把本项目所有「待确认」记录重新交给评审 LLM：按 CVSS 3.1 指标重算等级与分数（会覆盖这些记录现有的等级，时间线里会记录）",
-						)}
-						onClick={onReviewAllPending}
+						type={inRecycleBin ? "primary" : "default"}
+						icon={inRecycleBin ? <UndoOutlined /> : <DeleteOutlined />}
+						title={t("删除的记录移入回收站：可以恢复，或彻底删除")}
+						onClick={() => onFiltersChange({ ...filters, deleted: inRecycleBin ? undefined : true })}
 					>
-						{t("重新评审待确认")}
+						{inRecycleBin ? t("返回漏洞列表") : t("回收站 ({count})", { count: stats.recycled })}
 					</Button>
 					<Button
 						type="primary"
@@ -668,19 +748,28 @@ export function VulnPage({
 				</Space>
 			}
 		>
-			<div className="vulnhub-stats">
-				{SENTINEL_VULN_SEVERITIES.map((severity) => (
-					<Tag key={severity} color={SEVERITY_COLORS[severity]} variant="filled">
-						{SENTINEL_VULN_SEVERITY_LABELS[severity]} {stats.bySeverity[severity]}
-					</Tag>
-				))}
-				<Text type="secondary" className="vulnhub-status-counts">
-					{t("待确认 {count}", { count: stats.byStatus.pending })} ·{" "}
-					{t("已确认 {count}", { count: stats.byStatus.confirmed })} ·{" "}
-					{t("误报 {count}", { count: stats.byStatus.false_positive })} ·{" "}
-					{t("已修复 {count}", { count: stats.byStatus.fixed })}
-				</Text>
-			</div>
+			{inRecycleBin ? (
+				<Alert
+					type="info"
+					showIcon
+					className="ui-page__alert"
+					title={t("这里的记录已从列表、统计和报告里移除，证据与备注都还在。恢复后回到原状态；彻底删除后无法找回。")}
+				/>
+			) : (
+				<div className="vulnhub-stats">
+					{SENTINEL_VULN_SEVERITIES.map((severity) => (
+						<Tag key={severity} color={SEVERITY_COLORS[severity]} variant="filled">
+							{SENTINEL_VULN_SEVERITY_LABELS[severity]} {stats.bySeverity[severity]}
+						</Tag>
+					))}
+					<Text type="secondary" className="vulnhub-status-counts">
+						{t("待确认 {count}", { count: stats.byStatus.pending })} ·{" "}
+						{t("已确认 {count}", { count: stats.byStatus.confirmed })} ·{" "}
+						{t("误报 {count}", { count: stats.byStatus.false_positive })} ·{" "}
+						{t("已修复 {count}", { count: stats.byStatus.fixed })}
+					</Text>
+				</div>
+			)}
 
 			{selectedIds.length > 0 ? (
 				<Alert
@@ -693,13 +782,18 @@ export function VulnPage({
 							<Button size="small" onClick={clearSelection}>
 								{t("取消选择")}
 							</Button>
+							{inRecycleBin ? (
+								<Button size="small" icon={<UndoOutlined />} onClick={() => onRestore(selectedIds)}>
+									{t("还原选中")}
+								</Button>
+							) : null}
 							<Button
 								size="small"
 								danger
 								icon={<DeleteOutlined />}
-								onClick={() => onRequestDelete(selectedIds)}
+								onClick={() => (inRecycleBin ? onRequestPurge(selectedIds) : onRequestDelete(selectedIds))}
 							>
-								{t("删除选中")}
+								{inRecycleBin ? t("彻底删除选中") : t("删除选中")}
 							</Button>
 						</Space>
 					}
@@ -710,7 +804,7 @@ export function VulnPage({
 				className="vulnhub-table"
 				rowKey="id"
 				size="small"
-				columns={resizable.columns}
+				columns={columns}
 				dataSource={items}
 				search={false}
 				options={false}
@@ -728,7 +822,8 @@ export function VulnPage({
 				// Fixed, so each column gets exactly the width it was given.
 				tableLayout="fixed"
 				// As wide as its columns add up to: it scrolls sideways only past the page's width.
-				scroll={{ x: resizable.total + SELECTION_COLUMN_WIDTH }}
+				// In the recycle bin the actions column is wider, for the restore button.
+				scroll={{ x: resizable.total + SELECTION_COLUMN_WIDTH + (inRecycleBin ? 48 : 0) }}
 				components={VULN_TABLE_COMPONENTS}
 				rowSelection={{
 					selectedRowKeys: selectedIds,
@@ -802,18 +897,26 @@ export function VulnPage({
 					emptyText: (
 						<Empty
 							image={Empty.PRESENTED_IMAGE_SIMPLE}
-							description={
-								<>
-									<div>{stats.total === 0 ? t("还没有漏洞记录") : t("没有符合条件的记录")}</div>
-									<div className="vulnhub-empty-hint">
-										{stats.total === 0
-											? t(
-													"代理用 vuln_submit 提交漏洞后会出现在这里（需要「设置 → 权限」中开启 vuln_submit）",
-												)
-											: t("调整搜索或筛选条件")}
-									</div>
-								</>
-							}
+								description={
+									<>
+										<div>
+											{inRecycleBin
+												? t("回收站是空的")
+												: stats.total === 0
+													? t("还没有漏洞记录")
+													: t("没有符合条件的记录")}
+										</div>
+										<div className="vulnhub-empty-hint">
+											{inRecycleBin
+												? t("删除的漏洞记录会移到这里，可以恢复或彻底删除。")
+												: stats.total === 0
+													? t(
+															"代理用 vuln_submit 提交漏洞后会出现在这里（需要「设置 → 权限」中开启 vuln_submit）",
+														)
+													: t("调整搜索或筛选条件")}
+										</div>
+									</>
+								}
 						/>
 					),
 				}}
@@ -823,17 +926,17 @@ export function VulnPage({
 				open={deletePending !== null}
 				getContainer={false}
 				forceRender
-				title={t("删除漏洞记录")}
-				okText={t("确认删除")}
+				title={deleteMode === "purge" ? t("彻底删除漏洞记录") : t("删除漏洞记录")}
+				okText={deleteMode === "purge" ? t("彻底删除") : t("确认删除")}
 				cancelText={t("取消")}
-				okButtonProps={{ danger: true, disabled: deletePreview === null }}
+				okButtonProps={{ danger: true, disabled: deletePreview === null || deletePreview.count === 0 }}
 				onOk={() => {
 					if (deletePending) onConfirmDelete(deletePending);
 				}}
 				onCancel={onCancelDelete}
 				destroyOnHidden
 			>
-				<VulnDeleteBody pending={deletePending} preview={deletePreview} />
+				<VulnDeleteBody pending={deletePending} preview={deletePreview} mode={deleteMode} />
 			</Modal>
 		</Page>
 	);
@@ -906,6 +1009,8 @@ export function VulnDetailBody({
 	onPreview,
 	onRetryReview,
 	onOpenAsset,
+	onRestore,
+	onRequestPurge,
 }: {
 	vuln: SentinelVulnerability;
 	/** Preview of a file referenced by this record's evidence, when one was requested. */
@@ -917,12 +1022,18 @@ export function VulnDetailBody({
 	onPreview: (path: string) => void;
 	onRetryReview: (id: string, force: boolean) => void;
 	onOpenAsset: (id: string) => void;
+	/** Put a recycled record back from the recycle bin. */
+	onRestore: (id: string) => void;
+	/** Ask what erasing a recycled record for good would take, for the dialog. */
+	onRequestPurge: (id: string) => void;
 }) {
 	const [severity, setSeverity] = useState<SentinelVulnSeverity>(vuln.severity);
 	const [cvss, setCvss] = useState(String(vuln.cvss));
 	const [note, setNote] = useState("");
 	/** When the last immediate save landed, shown as a quiet confirmation. */
 	const [savedAt, setSavedAt] = useState<Date | null>(null);
+	/** A recycled record is read-only: it goes back before anything else can happen to it. */
+	const recycled = Boolean(vuln.deletedAt);
 
 	// A refreshed record (after an immediate save, or a submission from another
 	// console) re-seeds the editors; keeping stale edits would fight the record.
@@ -961,8 +1072,9 @@ export function VulnDetailBody({
 		apply({ note: text });
 	};
 
-	const retryButton =
-		vuln.review.state === "failed" ? (
+	const retryButton = recycled
+		? null
+		: vuln.review.state === "failed" ? (
 			<Button size="small" onClick={() => onRetryReview(vuln.id, false)}>
 				{t("重试评审")}
 			</Button>
@@ -1088,35 +1200,62 @@ export function VulnDetailBody({
 								{t("等级与分数不一致")}
 							</Tag>
 						) : null}
-				</Space>
-			</div>
-			<Descriptions size="small" column={{ xs: 1, sm: 2 }} bordered items={metaItems} className="vulnhub-detail__desc" />
+			</Space>
+		</div>
+		{recycled ? (
+			<Alert
+				type="warning"
+				showIcon
+				className="ui-page__alert"
+				title={t("{by} 于 {at} 把这条记录移入回收站。{reason}", {
+					by: vulnSource(vuln.deletedBy ?? ""),
+					at: vuln.deletedAt ? formatWhen(vuln.deletedAt) : "",
+					reason: vuln.deleteReason ?? "",
+				})}
+			/>
+		) : null}
+		<Descriptions size="small" column={{ xs: 1, sm: 2 }} bordered items={metaItems} className="vulnhub-detail__desc" />
 
-			<div className="vulnhub-actions">
-				<Space size={8} wrap>
-					{vuln.status === "pending" ? (
-						<>
-							<Button type="primary" onClick={() => transition("confirmed")}>
-								{t("✓ 确认")}
-							</Button>
-							<Button danger onClick={() => transition("false_positive")}>
-								{t("✕ 标误报")}
-							</Button>
-						</>
-					) : null}
-					{vuln.status !== "fixed" ? <Button onClick={() => transition("fixed")}>{t("✔ 标已修复")}</Button> : null}
-					{vuln.status !== "pending" ? (
-						<Button onClick={() => transition("pending")}>{t("↩ 退回待确认")}</Button>
-					) : null}
-				</Space>
-				{savedAt ? (
-					<Text type="secondary" className="vulnhub-saved">
-						{t("已保存 {time}", { time: savedAt.toLocaleTimeString("zh-CN", { hour12: false }) })}
-					</Text>
-				) : null}
-			</div>
+		<div className="vulnhub-actions">
+			<Space size={8} wrap>
+				{recycled ? (
+					<>
+						<Button type="primary" icon={<UndoOutlined />} onClick={() => onRestore(vuln.id)}>
+							{t("还原")}
+						</Button>
+						<Button danger icon={<DeleteOutlined />} onClick={() => onRequestPurge(vuln.id)}>
+							{t("彻底删除")}
+						</Button>
+					</>
+				) : (
+					<>
+						{vuln.status === "pending" ? (
+							<>
+								<Button type="primary" onClick={() => transition("confirmed")}>
+									{t("✓ 确认")}
+								</Button>
+								<Button danger onClick={() => transition("false_positive")}>
+									{t("✕ 标误报")}
+								</Button>
+							</>
+						) : null}
+						{vuln.status !== "fixed" ? <Button onClick={() => transition("fixed")}>{t("✔ 标已修复")}</Button> : null}
+						{vuln.status !== "pending" ? (
+							<Button onClick={() => transition("pending")}>{t("↩ 退回待确认")}</Button>
+						) : null}
+					</>
+				)}
+			</Space>
+			{savedAt ? (
+				<Text type="secondary" className="vulnhub-saved">
+					{t("已保存 {time}", { time: savedAt.toLocaleTimeString("zh-CN", { hour12: false }) })}
+				</Text>
+			) : null}
+		</div>
 
-			<div className="vulnhub-rating">
+		{recycled ? null : (
+			<>
+				<div className="vulnhub-rating">
 				<Text type="secondary">{t("等级")}</Text>
 				<Select
 					size="small"
@@ -1149,16 +1288,18 @@ export function VulnDetailBody({
 						})}
 					</Text>
 				) : null}
-			</div>
+				</div>
 
-			<Input
-				className="vulnhub-note"
-				value={note}
-				placeholder={t("复核备注（回车提交，追加到时间线）…")}
-				spellCheck={false}
-				onChange={(event) => setNote(event.target.value)}
-				onPressEnter={submitNote}
-			/>
+				<Input
+					className="vulnhub-note"
+					value={note}
+					placeholder={t("复核备注（回车提交，追加到时间线）…")}
+					spellCheck={false}
+					onChange={(event) => setNote(event.target.value)}
+					onPressEnter={submitNote}
+				/>
+			</>
+		)}
 
 			<Section title={t("漏洞详情")}>
 				<pre className="vulnhub-pre">{vuln.description}</pre>

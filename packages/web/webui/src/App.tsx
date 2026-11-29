@@ -438,6 +438,7 @@ export function App() {
 		total: 0,
 		bySeverity: { critical: 0, high: 0, medium: 0, low: 0, info: 0 },
 		byStatus: { pending: 0, confirmed: 0, false_positive: 0, fixed: 0 },
+		recycled: 0,
 	});
 	const [vulnFilters, setVulnFilters] = useState<SentinelVulnFilters>({});
 	/** The list is paged on the server: the page it answered, and what the hub will ask for next. */
@@ -459,6 +460,8 @@ export function App() {
 		evidence: number;
 		notes: number;
 	} | null>(null);
+	/** Whether the open confirmation moves the records to the recycle bin, or erases recycled ones for good. */
+	const [vulnDeletePurge, setVulnDeletePurge] = useState(false);
 	/** Asset inventory: paged list, project-wide counts, filters and open detail. */
 	const [assetItems, setAssetItems] = useState<SentinelAssetSummary[]>([]);
 	const [assetStats, setAssetStats] = useState<SentinelAssetStats>({
@@ -1404,7 +1407,11 @@ export function App() {
 				case "vuln_delete_preview":
 					setVulnDeletePreview({ count: message.count, evidence: message.evidence, notes: message.notes });
 					break;
-				case "vulns_deleted": {
+				case "vulns_deleted":
+				case "vulns_restored":
+				case "vulns_purged": {
+					// Each of the three changed the hub: close the dialog if one is open and
+					// read the page again, whichever side of the recycle bin it lists.
 					setVulnDeletePending(null);
 					setVulnDeletePreview(null);
 					vulnDetailRequest.close();
@@ -2577,13 +2584,14 @@ export function App() {
 		});
 	}, [send]);
 
-	/** Ask the server what deleting these records would take with them. */
+	/** Ask the server what deleting these records would take with them: to the recycle bin, or out of it for good. */
 	const requestVulnDelete = useCallback(
-		(ids: string[]) => {
+		(ids: string[], purge = false) => {
 			if (ids.length === 0) return;
 			setVulnDeletePending(ids);
+			setVulnDeletePurge(purge);
 			setVulnDeletePreview(null);
-			send({ type: "preview_vuln_delete", ids });
+			send({ type: "preview_vuln_delete", ids, ...(purge ? { purge: true } : {}) });
 		},
 		[send],
 	);
@@ -2591,7 +2599,15 @@ export function App() {
 	const confirmVulnDelete = useCallback(
 		(ids: string[]) => {
 			if (ids.length === 0) return;
-			send({ type: "delete_vulns", ids });
+			send(vulnDeletePurge ? { type: "purge_vulns", ids } : { type: "delete_vulns", ids });
+		},
+		[send, vulnDeletePurge],
+	);
+
+	/** Put records back from the recycle bin; the hub-change notice reads the page again. */
+	const restoreVulns = useCallback(
+		(ids: string[]) => {
+			if (ids.length > 0) send({ type: "restore_vulns", ids });
 		},
 		[send],
 	);
@@ -3468,9 +3484,12 @@ export function App() {
 							sessions={sessions}
 							deletePending={vulnDeletePending}
 							deletePreview={vulnDeletePreview}
+							deleteMode={vulnDeletePurge ? "purge" : "recycle"}
 							onRequestDelete={requestVulnDelete}
 							onConfirmDelete={confirmVulnDelete}
 							onCancelDelete={cancelVulnDelete}
+							onRestore={restoreVulns}
+							onRequestPurge={(ids) => requestVulnDelete(ids, true)}
 							projectName={snapshot?.project?.name ?? null}
 							hasProject={snapshot?.project !== null && snapshot?.project !== undefined}
 							onFiltersChange={loadVulns}
@@ -4352,6 +4371,8 @@ export function App() {
 					onRetryReview={(id, force) => send({ type: "retry_vuln_review", id, ...(force ? { force: true } : {}) })}
 					onPreview={previewVulnFile}
 					onOpenAsset={openAssetFromVuln}
+					onRestore={(id) => restoreVulns([id])}
+					onRequestPurge={(id) => requestVulnDelete([id], true)}
 				/>
 			) : null}
 			{branchOpen && page === "chat" ? (

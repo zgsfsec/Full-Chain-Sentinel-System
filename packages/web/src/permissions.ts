@@ -29,6 +29,8 @@ export type SentinelPermissionKey =
 	| "spawn_agent"
 	| "vuln_submit"
 	| "vuln_read"
+	| "vuln_update"
+	| "vuln_delete"
 	| "poc_read"
 	| "asset_read"
 	| "asset_library_write"
@@ -47,6 +49,8 @@ export const PERMISSION_KEYS: readonly SentinelPermissionKey[] = [
 	"spawn_agent",
 	"vuln_submit",
 	"vuln_read",
+	"vuln_update",
+	"vuln_delete",
 	"poc_read",
 	"asset_read",
 	"asset_library_write",
@@ -136,6 +140,8 @@ export const PERMISSION_LABELS: Record<SentinelPermissionKey, string> = {
 	spawn_agent: "spawn_agent 派生子代理",
 	vuln_submit: "vuln_submit 提交漏洞",
 	vuln_read: "vuln_list / vuln_get 查询漏洞",
+	vuln_update: "vuln_update 修改漏洞",
+	vuln_delete: "vuln_delete 删除漏洞",
 	poc_read: "poc_search / poc_read 检索 POC 库",
 	asset_read: "fofa_search / quake_search / hunter_search 资产测绘",
 	asset_library_write: "asset_report / asset_note 资产库上报",
@@ -155,6 +161,9 @@ export const PERMISSION_HINTS: Record<SentinelPermissionKey, string> = {
 	spawn_agent: "把独立子任务委派给隔离子代理并行执行",
 	vuln_submit: "把已验证的漏洞提交到当前项目的漏洞中枢（原始数据包、CVSS 评分一并提交）",
 	vuln_read: "查询当前项目已记录的漏洞，避免重复提交并在总结中引用编号",
+	vuln_update:
+		"修改当前项目漏洞中枢里的漏洞（状态、等级、CVSS 评分、备注），每次修改写明原因并记入时间线；操作员已经处理过的漏洞不能修改",
+	vuln_delete: "把当前项目漏洞中枢里的漏洞移入回收站并写明原因；操作员可以在回收站恢复或彻底删除",
 	poc_read: "检索操作员导入的 Nuclei POC 库（只读参考；要执行需自己写 yaml 并用 bash 跑 nuclei）",
 	asset_read:
 		"用操作员配置的 FOFA / 360 Quake / 奇安信 Hunter 账号做互联网资产测绘（由控制台代发请求，密钥不进容器；只有已启用并通过验证的平台才会挂载）",
@@ -178,6 +187,10 @@ function fullSet(): SentinelPermissionSet {
 		spawn_agent: true,
 		vuln_submit: true,
 		vuln_read: true,
+		// Correcting a record is part of working with the hub; erasing one, even
+		// into the recycle bin, is a step the operator turns on themselves.
+		vuln_update: true,
+		vuln_delete: false,
 		poc_read: true,
 		asset_read: true,
 		asset_library_write: true,
@@ -199,6 +212,8 @@ function emptySet(): SentinelPermissionSet {
 		spawn_agent: false,
 		vuln_submit: false,
 		vuln_read: false,
+		vuln_update: false,
+		vuln_delete: false,
 		poc_read: false,
 		asset_read: false,
 		asset_library_write: false,
@@ -399,6 +414,8 @@ export function excludeToolsFor(set: SentinelPermissionSet): string[] {
 	// The hub's switches are not 1:1 with tool names: reading covers two tools.
 	if (!set.vuln_submit) excluded.push("vuln_submit");
 	if (!set.vuln_read) excluded.push("vuln_list", "vuln_get");
+	if (!set.vuln_update) excluded.push("vuln_update");
+	if (!set.vuln_delete) excluded.push("vuln_delete");
 	if (!set.poc_read) excluded.push("poc_search", "poc_read");
 	if (!set.asset_read) excluded.push("fofa_search", "quake_search", "hunter_search");
 	if (!set.asset_library_write) excluded.push("asset_report", "asset_note");

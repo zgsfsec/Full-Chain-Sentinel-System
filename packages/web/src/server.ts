@@ -581,6 +581,8 @@ export async function startSentinelServer(
 					credentialStore: () => runtime.credentialStore,
 					// The commander reads each engine's own project records, and nothing else.
 					modelingReadPort: (projectId) => runtime.modelingReadPort(projectId),
+					// The commander reads what its own tasks submitted, and writes nothing.
+					commanderVulnTools: (engine) => runtime.commanderVulnTools(engine),
 					onCreated: async (engine, input) => {
 						const previous =
 							input.previousEngineId && workProcesses
@@ -3445,7 +3447,20 @@ export async function startSentinelServer(
 					return;
 				}
 				case "update_vuln": {
-					const updated = runtime.updateVuln(message.id, message.patch);
+					let updated: ReturnType<typeof runtime.updateVuln>;
+					try {
+						updated = runtime.updateVuln(message.id, message.patch);
+					} catch (error) {
+						// A record in the recycle bin is read-only until it is put back.
+						sendTo(socket, {
+							type: "vuln_result",
+							action: "复核",
+							id: message.id,
+							ok: false,
+							error: error instanceof Error ? error.message : String(error),
+						} satisfies SentinelServerMessage);
+						return;
+					}
 					if (!updated) {
 						sendTo(socket, {
 							type: "vuln_result",
@@ -3486,9 +3501,12 @@ export async function startSentinelServer(
 					return;
 				}
 				case "preview_vuln_delete": {
-					// The dialog shows what disappears with the records; nothing is
-					// deleted until the operator confirms.
-					sendTo(socket, { type: "vuln_delete_preview", ...runtime.previewVulnDelete(message.ids) });
+					// The dialog shows what goes with the records: to the recycle bin, or
+					// out of it for good. Nothing happens until the operator confirms.
+					sendTo(socket, {
+						type: "vuln_delete_preview",
+						...runtime.previewVulnDelete(message.ids, message.purge),
+					});
 					return;
 				}
 				case "delete_vulns": {
@@ -3498,6 +3516,16 @@ export async function startSentinelServer(
 					// not silently widened.
 					const count = runtime.deleteVulns(message.ids);
 					sendTo(socket, { type: "vulns_deleted", count });
+					return;
+				}
+				case "restore_vulns": {
+					const count = runtime.restoreVulns(message.ids);
+					sendTo(socket, { type: "vulns_restored", count });
+					return;
+				}
+				case "purge_vulns": {
+					const count = runtime.purgeVulns(message.ids);
+					sendTo(socket, { type: "vulns_purged", count });
 					return;
 				}
 				case "export_vulns": {

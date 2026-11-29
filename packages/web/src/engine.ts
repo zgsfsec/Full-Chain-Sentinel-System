@@ -26,6 +26,7 @@ import {
 	ModelRuntime,
 	SessionManager,
 	SettingsManager,
+	type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 import { createApiModelReadTools, type ModelingReadPort } from "./apimodel-tool.ts";
 import { parseCodeReproductionResult } from "./code-reproduction.ts";
@@ -142,6 +143,12 @@ export interface EngineHooks {
 	 * dispatches the rest. Absent in a host that has no modeling records.
 	 */
 	modelingReadPort?(projectId: string): ModelingReadPort;
+	/**
+	 * Read-only vulnerability-hub tools for an engine's commander: it lists and
+	 * reads the findings its own tasks submitted, so the final report is written
+	 * from the records. Absent in a host with no hub.
+	 */
+	commanderVulnTools?(engine: SentinelEngine): ToolDefinition[];
 	/** Delivery results appear alongside chat and open-source notifications. */
 	onNotifyStatus?(status: SentinelNotifyStatus): void;
 	/**
@@ -1415,6 +1422,7 @@ export class EngineManager {
 				// The commander reads the project's business models — to plan around
 				// what is mapped and to dispatch the rest — and has no way to write one.
 				...createApiModelReadTools(modeling),
+				...(this.hooks.commanderVulnTools?.(entry.engine) ?? []),
 				...(submission?.credentials?.scope === "project" && this.hooks.credentialStore
 					? createCredentialTools(
 							new SessionCredentialAccess({
@@ -2220,6 +2228,7 @@ export function buildCommanderBrief(
 		"- 任务因 429、超时、轮数用完或会话结束而停下时，用 continue_task 在它原来的会话上继续：它会带着已有结论和上下文，不需要重新派发。已完成的任务也可以用它，在已有成果上开新阶段。",
 		"- 需要换思路或干净上下文时才用 dispatch_task 重派（带 target 会累计尝试次数）；无价值的任务用 abort_task 中止，不要浪费轮次。",
 		"- 全部目标处理完后，用 engine_done 提交 markdown 总报告：逐目标结论、发现汇总（漏洞中枢编号）、失败清单与原因、建议操作员复核的事项。子任务不单独提交报告，这是工程唯一的报告，每个任务的结论、证据位置和未完成项都要写进来。",
+		"- 写总报告前，先用 vuln_list 列出本工程任务提交的漏洞，再用 vuln_get 读取要写进报告的详情（证据、状态、评分），按编号逐个写准，不要凭任务摘要猜漏洞细节。这两个工具只能读，不能改漏洞中枢。",
 		"- 侦察能下放就下放：你的价值在编排与决策，不在等待。",
 		"",
 		...(engine.reportTemplate ? ["工程总报告按以下模板撰写：", reportTemplatePrompt(engine.reportTemplate)] : []),

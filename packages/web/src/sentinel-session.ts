@@ -232,6 +232,7 @@ import type {
 	SentinelBuiltinChannel,
 	SentinelBuiltinModelDefaults,
 	SentinelBuiltinModelPreset,
+	SentinelEngine,
 	SentinelFileEntry,
 	SentinelFilePreview,
 	SentinelForkPoint,
@@ -1568,10 +1569,19 @@ export class SentinelRuntime {
 		getSource: () => string;
 		/** Host project work directory, mapped to /work inside the container. */
 		workDir: string;
+		/** Narrows what the tools list and read; the commander of one engineering run sees that run's findings only. */
+		scopeFilters?: () => SentinelVulnFilters;
 		/** A record was created, so a running goal can count it as its own finding. */
 		onSubmit: () => void;
 	}): ToolDefinition[] {
-		if (!options.permissions.vuln_submit && !options.permissions.vuln_read) return [];
+		// Nothing of the hub is allowed: no tool is built, so none is declared.
+		if (
+			!options.permissions.vuln_submit &&
+			!options.permissions.vuln_read &&
+			!options.permissions.vuln_update &&
+			!options.permissions.vuln_delete
+		)
+			return [];
 		const project = options.project;
 		const tools = createVulnerabilityTools({
 			store: this.vulnerabilities,
@@ -1579,6 +1589,7 @@ export class SentinelRuntime {
 			getSessionId: options.getSessionId,
 			getSessionName: options.getSessionName,
 			...(options.getEngineRef ? { getEngineRef: options.getEngineRef } : {}),
+			...(options.scopeFilters ? { scopeFilters: options.scopeFilters } : {}),
 			getSource: options.getSource,
 			getWorkDir: () => options.workDir,
 			...(options.permissions.asset_library_write && project
@@ -1615,9 +1626,14 @@ export class SentinelRuntime {
 				}
 			},
 		});
-		return tools.filter((tool) =>
-			tool.name === "vuln_submit" ? options.permissions.vuln_submit : options.permissions.vuln_read,
-		);
+		const allowed: Record<string, boolean> = {
+			vuln_submit: options.permissions.vuln_submit,
+			vuln_list: options.permissions.vuln_read,
+			vuln_get: options.permissions.vuln_read,
+			vuln_update: options.permissions.vuln_update,
+			vuln_delete: options.permissions.vuln_delete,
+		};
+		return tools.filter((tool) => allowed[tool.name] === true);
 	}
 
 	/**
@@ -1880,6 +1896,35 @@ export class SentinelRuntime {
 			},
 			guide: () => buildModelingBrief(projectName, this.projectModelingRecords(projectId)),
 		};
+	}
+
+	/**
+	 * Read-only hub tools for the commander of one engineering run. It lists and
+	 * reads what that run's tasks submitted, so the final report is written from
+	 * the records instead of from task summaries. Nothing here writes, and a
+	 * finding of another run in the same project is not visible.
+	 */
+	commanderVulnTools(engine: SentinelEngine): ToolDefinition[] {
+		const project = listProjects(this.agentDir).projects.find((item) => item.id === engine.projectId);
+		if (!project) return [];
+		return this.createVulnTools({
+			project: { id: project.id, name: project.name },
+			permissions: {
+				...readPermissionsConfig(this.agentDir).main,
+				vuln_read: true,
+				// Read-only whatever the main agent's switches say: the commander corrects no record.
+				vuln_submit: false,
+				vuln_update: false,
+				vuln_delete: false,
+				asset_library_write: false,
+			},
+			getSessionId: () => engine.id,
+			getSessionName: () => engine.name,
+			getSource: () => "指挥官",
+			workDir: project.workDir,
+			scopeFilters: () => ({ engineId: engine.id }),
+			onSubmit: () => {},
+		});
 	}
 
 	/** The modeling records of one project, newest first; a session without a project has none to read. */
@@ -4914,7 +4959,7 @@ export class SentinelRuntime {
 		};
 	}
 
-	/** One finding, by id or by its human-readable label, inside the active project. */
+	/** One finding, by id or by its human-readable label, inside the active project; one in the recycle bin included. */
 	getVuln(id: string): SentinelVulnerability | undefined {
 		const vuln = this.activeProjectId ? this.vulnerabilities.find(this.activeProjectId, id) : undefined;
 		// Older records may hold the host work-directory path the file tools use;
@@ -4922,7 +4967,10 @@ export class SentinelRuntime {
 		return vuln ? evidencePathsToContainer(vuln, this.cwd) : undefined;
 	}
 
-	/** Operator review: status, severity, CVSS, or a note. The agent cannot do this. */
+	/**
+	 * Operator review: status, severity, CVSS, or a note. Throws for a record in
+	 * the recycle bin, which is read-only until it is put back.
+	 */
 	updateVuln(id: string, patch: SentinelVulnUpdate): SentinelVulnerability | undefined {
 		const vuln = this.getVuln(id);
 		if (!vuln) return undefined;
@@ -4932,13 +4980,13 @@ export class SentinelRuntime {
 	}
 
 	/**
-	 * How much deleting these findings would take with them. The confirmation
-	 * dialog shows these counts, so the operator sees the evidence and notes that
-	 * disappear with the records.
+	 * How much a deletion would take with these findings: of moving them to the
+	 * recycle bin, or with `purge` of erasing the recycled ones for good. The
+	 * confirmation dialog shows these counts.
 	 */
-	previewVulnDelete(ids: readonly string[]): { count: number; evidence: number; notes: number } {
+	previewVulnDelete(ids: readonly string[], purge = false): { count: number; evidence: number; notes: number } {
 		if (!this.activeProjectId) return { count: 0, evidence: 0, notes: 0 };
-		return this.vulnerabilities.deletePreview(this.activeProjectId, ids);
+		return this.vulnerabilities.deletePreview(this.activeProjectId, ids, purge ? "recycled" : "live");
 	}
 
 	/** True on the one startup that added the provenance columns. */
@@ -4946,12 +4994,28 @@ export class SentinelRuntime {
 		return this.vulnerabilities.needsProvenanceBackfill();
 	}
 
-	/** Delete findings of the active project; returns how many records went. */
+	/** Move findings of the active project to its recycle bin; returns how many went. */
 	deleteVulns(ids: readonly string[]): number {
 		if (!this.activeProjectId) return 0;
-		const deleted = this.vulnerabilities.deleteMany(this.activeProjectId, ids);
-		if (deleted > 0) this.hooks.onVulnChange();
-		return deleted;
+		const moved = this.vulnerabilities.recycle(this.activeProjectId, ids, { by: "操作员", author: "operator" });
+		if (moved > 0) this.hooks.onVulnChange();
+		return moved;
+	}
+
+	/** Put findings back from the active project's recycle bin; returns how many came back. */
+	restoreVulns(ids: readonly string[]): number {
+		if (!this.activeProjectId) return 0;
+		const restored = this.vulnerabilities.restore(this.activeProjectId, ids);
+		if (restored > 0) this.hooks.onVulnChange();
+		return restored;
+	}
+
+	/** Erase findings of the active project's recycle bin for good; returns how many went. */
+	purgeVulns(ids: readonly string[]): number {
+		if (!this.activeProjectId) return 0;
+		const erased = this.vulnerabilities.purge(this.activeProjectId, ids);
+		if (erased > 0) this.hooks.onVulnChange();
+		return erased;
 	}
 
 	/**

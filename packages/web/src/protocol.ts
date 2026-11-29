@@ -655,9 +655,10 @@ export interface SentinelSubagentRun {
 export type SentinelVulnSeverity = "critical" | "high" | "medium" | "low" | "info";
 
 /**
- * Lifecycle of one finding. The agent always creates `pending`; only the
- * operator moves a record on from there, because a finding the model believes in
- * is still a hypothesis until someone reproduces it.
+ * Lifecycle of one finding. The agent creates `pending`. It may move a record on
+ * itself only while the operator has not acted on it: a finding the model believes
+ * in is still a hypothesis until someone reproduces it, and once the operator has
+ * ruled, only the operator changes the record.
  */
 export type SentinelVulnStatus = "pending" | "confirmed" | "false_positive" | "fixed";
 
@@ -763,6 +764,13 @@ export interface SentinelVulnerability {
 	notes: SentinelVulnNote[];
 	/** True when the CVSS score maps to a different bucket than `severity`. */
 	severityMismatch: boolean;
+	/**
+	 * Set while the record sits in the project's recycle bin: when it was moved
+	 * there, by whom ("操作员" or the agent's source), and the reason given.
+	 */
+	deletedAt?: string;
+	deletedBy?: string;
+	deleteReason?: string;
 }
 
 /** A finding without its heavy fields, for the list and for the agent's query. */
@@ -789,9 +797,11 @@ export interface SentinelVulnFilters {
 	assetId?: string;
 	/** Only records the reviewer marked as dubious (hallucination suspects). */
 	dubious?: boolean;
+	/** true lists the project's recycle bin, the deleted records, instead of the live ones. */
+	deleted?: boolean;
 }
 
-/** Operator edits; the agent may not change a record after submitting it. */
+/** What a review changes. The operator's always; the agent's only until the operator has acted on the record. */
 export interface SentinelVulnUpdate {
 	status?: SentinelVulnStatus;
 	severity?: SentinelVulnSeverity;
@@ -805,6 +815,8 @@ export interface SentinelVulnStats {
 	total: number;
 	bySeverity: Record<SentinelVulnSeverity, number>;
 	byStatus: Record<SentinelVulnStatus, number>;
+	/** Findings in the project's recycle bin; not part of `total`. */
+	recycled: number;
 }
 
 /** One page of the hub's list. */
@@ -2233,9 +2245,17 @@ export type SentinelClientMessage =
 	| { type: "list_vulns"; filters?: SentinelVulnFilters; page?: number; pageSize?: number; withIds?: boolean }
 	| { type: "get_vuln"; id: string }
 	| { type: "update_vuln"; id: string; patch: SentinelVulnUpdate }
-	/** How much deleting these records would take with them, for the dialog. */
-	| { type: "preview_vuln_delete"; ids: string[] }
+	/**
+	 * How much a deletion would take with the records, for the dialog. `purge` asks
+	 * what erasing them from the recycle bin would take, instead of moving them there.
+	 */
+	| { type: "preview_vuln_delete"; ids: string[]; purge?: boolean }
+	/** Move records to the project's recycle bin, where the operator restores or erases them. */
 	| { type: "delete_vulns"; ids: string[] }
+	/** Put records back from the recycle bin. */
+	| { type: "restore_vulns"; ids: string[] }
+	/** Erase records for good. Only records already in the recycle bin are erased. */
+	| { type: "purge_vulns"; ids: string[] }
 	| { type: "export_vulns"; filters?: SentinelVulnFilters }
 	/** `force` is the hub's manual re-review: it overwrites an already-settled verdict. */
 	| { type: "retry_vuln_review"; id: string; force?: boolean }
@@ -2679,6 +2699,8 @@ export type SentinelServerMessage =
 	| { type: "vuln_result"; action: string; id?: string; ok: boolean; error?: string }
 	| { type: "vuln_delete_preview"; count: number; evidence: number; notes: number }
 	| { type: "vulns_deleted"; count: number }
+	| { type: "vulns_restored"; count: number }
+	| { type: "vulns_purged"; count: number }
 	| { type: "vulns_export"; filename: string; markdown: string }
 	| { type: "vuln_review_result"; id: string; ok: boolean; error?: string }
 	| {

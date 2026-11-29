@@ -2,10 +2,15 @@
  * Vulnerability hub: the permanent record of findings.
  *
  * The agent submits findings while it works; the operator reviews them on the
- * hub page. Records are project-scoped, numbered inside their project, and never
- * edited by the agent after submission — only the operator moves a record's
- * status, which is what keeps "the model believes it" and "someone reproduced
- * it" distinguishable.
+ * hub page. Records are project-scoped and numbered inside their project. An
+ * agent may correct a record, or move it to the recycle bin, with a reason —
+ * but only until the operator has acted on it. From there only the operator
+ * changes it. That is what keeps "the model believes it" and "someone
+ * reproduced it" distinguishable.
+ *
+ * Deleting erases nothing at once. A record goes to the project's recycle bin
+ * with its evidence and notes, where the operator puts it back or erases it for
+ * good; nothing else reads a recycled record.
  *
  * Storage is one SQLite database in the agent directory, not in the project work
  * directory: the work directory is mounted into the container, and a bash command
@@ -158,6 +163,9 @@ CREATE TABLE IF NOT EXISTS vulnerabilities (
   remediation TEXT,
   refs TEXT,
   review TEXT,
+  deleted_at TEXT,
+  deleted_by TEXT,
+  delete_reason TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
@@ -214,6 +222,10 @@ interface VulnRow {
 	remediation: string | null;
 	refs: string | null;
 	review: string | null;
+	/** Set while the record is in the recycle bin. */
+	deleted_at?: string | null;
+	deleted_by?: string | null;
+	delete_reason?: string | null;
 	created_at: string;
 	updated_at: string;
 }
@@ -267,6 +279,7 @@ export function emptyVulnStats(): SentinelVulnStats {
 		total: 0,
 		bySeverity: { critical: 0, high: 0, medium: 0, low: 0, info: 0 },
 		byStatus: { pending: 0, confirmed: 0, false_positive: 0, fixed: 0 },
+		recycled: 0,
 	};
 }
 
@@ -284,6 +297,17 @@ export class VulnerabilityStore {
 		this.addDroidColumns();
 		this.addProvenanceColumns();
 		this.addAssetColumns();
+		this.addRecycleColumns();
+	}
+
+	/** Databases created before the recycle bin existed have no columns for it; every record there is live. */
+	private addRecycleColumns(): void {
+		const names = (
+			this.db.prepare("PRAGMA table_info(vulnerabilities)").all() as unknown as Array<{ name: string }>
+		).map((column) => column.name);
+		if (!names.includes("deleted_at")) this.db.exec("ALTER TABLE vulnerabilities ADD COLUMN deleted_at TEXT");
+		if (!names.includes("deleted_by")) this.db.exec("ALTER TABLE vulnerabilities ADD COLUMN deleted_by TEXT");
+		if (!names.includes("delete_reason")) this.db.exec("ALTER TABLE vulnerabilities ADD COLUMN delete_reason TEXT");
 	}
 
 	/**
@@ -482,7 +506,8 @@ export class VulnerabilityStore {
 		force = false,
 	): SentinelVulnerability | undefined {
 		const existing = this.get(id);
-		if (!existing) return undefined;
+		// A recycled record is read-only: nothing recalibrates it where it sits.
+		if (!existing || existing.deletedAt) return undefined;
 		if (existing.review.state !== "queued") return existing;
 		if (existing.status !== "pending" && !force) return existing;
 		const review: SentinelVulnReview = {
@@ -583,28 +608,31 @@ export class VulnerabilityStore {
 		return ids.length;
 	}
 
-	/** Records still waiting for the reviewer, oldest first (crash recovery). */
+	/** Records still waiting for the reviewer, oldest first (crash recovery); a recycled one is not reviewed. */
 	queuedReviewIds(projectId?: string): string[] {
+		const live = "review IS NOT NULL AND json_extract(review, '$.state') = 'queued' AND deleted_at IS NULL";
 		const rows = (projectId
 			? this.db
-					.prepare(
-						"SELECT id FROM vulnerabilities WHERE project_id = ? AND review IS NOT NULL AND json_extract(review, '$.state') = 'queued' ORDER BY number ASC",
-					)
+					.prepare(`SELECT id FROM vulnerabilities WHERE project_id = ? AND ${live} ORDER BY number ASC`)
 					.all(projectId)
 			: this.db
-					.prepare(
-						"SELECT id FROM vulnerabilities WHERE review IS NOT NULL AND json_extract(review, '$.state') = 'queued' ORDER BY number ASC",
-					)
-					.all()) as unknown as Array<{ id: string }>;
+					.prepare(`SELECT id FROM vulnerabilities WHERE ${live} ORDER BY number ASC`)
+					.all()) as unknown as Array<{
+			id: string;
+		}>;
 		return rows.map((row) => row.id);
 	}
 
-	/** The project and the filters as one WHERE clause; undefined when the filters match nothing. */
+	/**
+	 * The project and the filters as one WHERE clause; undefined when the filters match nothing.
+	 * The recycle bin is a separate list: a filter set lists live records, or with
+	 * `deleted` the recycled ones, never both.
+	 */
 	private listQuery(
 		projectId: string,
 		filters: SentinelVulnFilters,
 	): { where: string; params: SqliteValue[] } | undefined {
-		const conditions = ["project_id = ?"];
+		const conditions = ["project_id = ?", filters.deleted ? "deleted_at IS NOT NULL" : "deleted_at IS NULL"];
 		const params: SqliteValue[] = [projectId];
 		if (filters.ids !== undefined) {
 			const ids = scopedIds(filters.ids);
@@ -711,18 +739,22 @@ export class VulnerabilityStore {
 		};
 	}
 
-	/** Findings linked to one inventory asset, newest first. */
+	/** Live findings linked to one inventory asset, newest first; a recycled one is not the asset's finding any more. */
 	listByAsset(projectId: string, assetId: string): SentinelVulnSummary[] {
 		const rows = this.db
-			.prepare("SELECT * FROM vulnerabilities WHERE project_id = ? AND asset_id = ? ORDER BY number DESC")
+			.prepare(
+				"SELECT * FROM vulnerabilities WHERE project_id = ? AND asset_id = ? AND deleted_at IS NULL ORDER BY number DESC",
+			)
 			.all(projectId, assetId) as unknown as VulnRow[];
 		return rows.map((row) => summaryOf(row));
 	}
 
-	/** Every linked finding of one project, grouped by asset id. */
+	/** Every live linked finding of one project, grouped by asset id. */
 	linkedByAsset(projectId: string): Map<string, SentinelVulnSummary[]> {
 		const rows = this.db
-			.prepare("SELECT * FROM vulnerabilities WHERE project_id = ? AND asset_id IS NOT NULL ORDER BY number DESC")
+			.prepare(
+				"SELECT * FROM vulnerabilities WHERE project_id = ? AND asset_id IS NOT NULL AND deleted_at IS NULL ORDER BY number DESC",
+			)
 			.all(projectId) as unknown as VulnRow[];
 		const grouped = new Map<string, SentinelVulnSummary[]>();
 		for (const row of rows) {
@@ -741,7 +773,7 @@ export class VulnerabilityStore {
 		const row = this.db
 			.prepare(
 				`SELECT COUNT(*) AS n FROM vulnerabilities
-				 WHERE project_id = ? AND asset_id IN (${selected.map(() => "?").join(", ")})`,
+				 WHERE project_id = ? AND deleted_at IS NULL AND asset_id IN (${selected.map(() => "?").join(", ")})`,
 			)
 			.get(projectId, ...selected) as unknown as { n: number };
 		return Number(row.n);
@@ -770,35 +802,52 @@ export class VulnerabilityStore {
 		return Number(result.changes ?? 0);
 	}
 
+	/** Counts of the live findings; the recycle bin is counted apart, since it is not part of the project's findings. */
 	stats(projectId: string): SentinelVulnStats {
 		const bySeverity = emptyVulnStats().bySeverity;
 		const byStatus = emptyVulnStats().byStatus;
 		const severityRows = this.db
-			.prepare("SELECT severity, COUNT(*) AS count FROM vulnerabilities WHERE project_id = ? GROUP BY severity")
+			.prepare(
+				"SELECT severity, COUNT(*) AS count FROM vulnerabilities WHERE project_id = ? AND deleted_at IS NULL GROUP BY severity",
+			)
 			.all(projectId) as unknown as Array<{ severity: string; count: number }>;
 		for (const row of severityRows) {
 			if (row.severity in bySeverity) bySeverity[row.severity as SentinelVulnSeverity] = Number(row.count);
 		}
 		const statusRows = this.db
-			.prepare("SELECT status, COUNT(*) AS count FROM vulnerabilities WHERE project_id = ? GROUP BY status")
+			.prepare(
+				"SELECT status, COUNT(*) AS count FROM vulnerabilities WHERE project_id = ? AND deleted_at IS NULL GROUP BY status",
+			)
 			.all(projectId) as unknown as Array<{ status: string; count: number }>;
 		for (const row of statusRows) {
 			if (row.status in byStatus) byStatus[row.status as SentinelVulnStatus] = Number(row.count);
 		}
+		const recycledRow = this.db
+			.prepare("SELECT COUNT(*) AS n FROM vulnerabilities WHERE project_id = ? AND deleted_at IS NOT NULL")
+			.get(projectId) as unknown as { n: number };
 		return {
 			total: Object.values(byStatus).reduce((sum, count) => sum + count, 0),
 			bySeverity,
 			byStatus,
+			recycled: Number(recycledRow.n),
 		};
 	}
 
 	/**
-	 * Apply an operator edit. The timeline records what actually changed, so a
-	 * record's history explains its current state without a separate audit log.
+	 * Apply a review — the operator's always, the agent's only until the operator
+	 * has acted on the record, which the caller settles. The timeline records what
+	 * actually changed and who changed it, so a record's history explains its
+	 * current state without a separate audit log. A recycled record is read-only:
+	 * it goes back first.
 	 */
-	update(id: string, patch: SentinelVulnUpdate): SentinelVulnerability | undefined {
+	update(
+		id: string,
+		patch: SentinelVulnUpdate,
+		author: SentinelVulnNote["author"] = "operator",
+	): SentinelVulnerability | undefined {
 		const existing = this.get(id);
 		if (!existing) return undefined;
+		if (existing.deletedAt) throw new Error(t("该漏洞在回收站里，恢复后才能修改"));
 		const severity = patch.severity ?? existing.severity;
 		const cvss = patch.cvss ?? existing.cvss;
 		const status = patch.status ?? existing.status;
@@ -843,11 +892,80 @@ export class VulnerabilityStore {
 				id,
 			);
 		this.appendNote(id, {
-			author: "operator",
+			author,
 			text: changes.join(t("；")),
 			...(status !== existing.status ? { statusFrom: existing.status, statusTo: status } : {}),
 		});
 		return this.get(id);
+	}
+
+	/**
+	 * Move records to the project's recycle bin: nothing is erased, and the
+	 * operator can put them back. `by` names who did it, for the list; the
+	 * timeline entry is authored as `author`. Records already in the bin, and
+	 * records of another project, are left alone. Returns how many went.
+	 */
+	recycle(
+		projectId: string,
+		ids: readonly string[],
+		deletion: { by: string; author: SentinelVulnNote["author"]; reason?: string },
+	): number {
+		const reason = deletion.reason?.trim();
+		this.db.exec("BEGIN");
+		try {
+			const moved = this.forEachSelected(projectId, ids, "live", (id, now) => {
+				this.db
+					.prepare(
+						"UPDATE vulnerabilities SET deleted_at = ?, deleted_by = ?, delete_reason = ?, updated_at = ? WHERE id = ?",
+					)
+					.run(now, deletion.by, reason ?? null, now, id);
+				this.appendNote(id, { author: deletion.author, text: t("移入回收站") + (reason ? `：${reason}` : "") });
+			});
+			this.db.exec("COMMIT");
+			return moved;
+		} catch (error) {
+			this.db.exec("ROLLBACK");
+			throw error;
+		}
+	}
+
+	/** Put records back from the recycle bin; returns how many came back. */
+	restore(projectId: string, ids: readonly string[]): number {
+		this.db.exec("BEGIN");
+		try {
+			const restored = this.forEachSelected(projectId, ids, "recycled", (id, now) => {
+				this.db
+					.prepare(
+						"UPDATE vulnerabilities SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL, updated_at = ? WHERE id = ?",
+					)
+					.run(now, id);
+				this.appendNote(id, { author: "operator", text: t("从回收站恢复") });
+			});
+			this.db.exec("COMMIT");
+			return restored;
+		} catch (error) {
+			this.db.exec("ROLLBACK");
+			throw error;
+		}
+	}
+
+	/** Run `action` on every record of the project that is in `ids` and on the given side of the recycle bin; returns how many ran. */
+	private forEachSelected(
+		projectId: string,
+		ids: readonly string[],
+		side: "live" | "recycled",
+		action: (id: string, now: string) => void,
+	): number {
+		const selected = scopedIds(ids);
+		if (selected.length === 0) return 0;
+		const now = new Date().toISOString();
+		const rows = this.db
+			.prepare(
+				`SELECT id FROM vulnerabilities WHERE project_id = ? AND ${RECYCLE_SIDE[side]} AND id IN (${selected.map(() => "?").join(", ")})`,
+			)
+			.all(projectId, ...selected) as unknown as Array<{ id: string }>;
+		for (const row of rows) action(row.id, now);
+		return rows.length;
 	}
 
 	private appendNote(
@@ -880,52 +998,59 @@ export class VulnerabilityStore {
 
 	/**
 	 * What a deletion would take with it. The confirmation dialog shows these so
-	 * the operator sees the evidence and notes that disappear with the records.
+	 * the operator sees the evidence and notes that go with the records: of the
+	 * live records when they are to be recycled, of the recycled ones when those
+	 * are to be erased.
 	 */
-	deletePreview(projectId: string, ids: readonly string[]): { count: number; evidence: number; notes: number } {
+	deletePreview(
+		projectId: string,
+		ids: readonly string[],
+		side: "live" | "recycled" = "live",
+	): { count: number; evidence: number; notes: number } {
 		const selected = scopedIds(ids);
 		if (selected.length === 0) return { count: 0, evidence: 0, notes: 0 };
 		const placeholders = selected.map(() => "?").join(", ");
-		const count = (table: string): number => {
+		const within = `project_id = ? AND ${RECYCLE_SIDE[side]} AND id IN (${placeholders})`;
+		const count = (): number => {
 			const row = this.db
-				.prepare(`SELECT COUNT(*) AS count FROM ${table} WHERE project_id = ? AND id IN (${placeholders})`)
+				.prepare(`SELECT COUNT(*) AS count FROM vulnerabilities WHERE ${within}`)
 				.get(projectId, ...selected) as unknown as { count: number } | undefined;
 			return Number(row?.count ?? 0);
 		};
 		const linked = (table: string): number => {
 			const row = this.db
 				.prepare(
-					`SELECT COUNT(*) AS count FROM ${table} WHERE vuln_id IN (SELECT id FROM vulnerabilities WHERE project_id = ? AND id IN (${placeholders}))`,
+					`SELECT COUNT(*) AS count FROM ${table} WHERE vuln_id IN (SELECT id FROM vulnerabilities WHERE ${within})`,
 				)
 				.get(projectId, ...selected) as unknown as { count: number } | undefined;
 			return Number(row?.count ?? 0);
 		};
 		return {
-			count: count("vulnerabilities"),
+			count: count(),
 			evidence: linked("vulnerability_evidence"),
 			notes: linked("vulnerability_notes"),
 		};
 	}
 
 	/**
-	 * Delete many records of one project with their evidence and notes. Scoped to
-	 * the project so a leaked id from another project cannot take records with it.
+	 * Erase records for good, with their evidence and notes. Only records already
+	 * in the recycle bin can be erased, and only those of this project, so nothing
+	 * skips the bin and a leaked id from another project cannot take records with it.
 	 */
-	deleteMany(projectId: string, ids: readonly string[]): number {
+	purge(projectId: string, ids: readonly string[]): number {
 		const selected = scopedIds(ids);
 		if (selected.length === 0) return 0;
 		const placeholders = selected.map(() => "?").join(", ");
+		const within = `project_id = ? AND ${RECYCLE_SIDE.recycled} AND id IN (${placeholders})`;
 		this.db.exec("BEGIN");
 		try {
 			const row = this.db
-				.prepare(`SELECT COUNT(*) AS count FROM vulnerabilities WHERE project_id = ? AND id IN (${placeholders})`)
+				.prepare(`SELECT COUNT(*) AS count FROM vulnerabilities WHERE ${within}`)
 				.get(projectId, ...selected) as unknown as { count: number } | undefined;
-			const scope = `vuln_id IN (SELECT id FROM vulnerabilities WHERE project_id = ? AND id IN (${placeholders}))`;
+			const scope = `vuln_id IN (SELECT id FROM vulnerabilities WHERE ${within})`;
 			this.db.prepare(`DELETE FROM vulnerability_evidence WHERE ${scope}`).run(projectId, ...selected);
 			this.db.prepare(`DELETE FROM vulnerability_notes WHERE ${scope}`).run(projectId, ...selected);
-			this.db
-				.prepare(`DELETE FROM vulnerabilities WHERE project_id = ? AND id IN (${placeholders})`)
-				.run(projectId, ...selected);
+			this.db.prepare(`DELETE FROM vulnerabilities WHERE ${within}`).run(projectId, ...selected);
 			this.db.exec("COMMIT");
 			return Number(row?.count ?? 0);
 		} catch (error) {
@@ -1032,6 +1157,9 @@ function scopedIds(ids: readonly string[]): string[] {
 	return [...new Set(ids.map((id) => id.trim()).filter(Boolean))];
 }
 
+/** Which side of the recycle bin a statement reads: the live records, or the recycled ones. */
+const RECYCLE_SIDE = { live: "deleted_at IS NULL", recycled: "deleted_at IS NOT NULL" } as const;
+
 /** A row without its heavy fields; the list and the asset view share this shape. */
 function summaryOf(row: VulnRow): SentinelVulnSummary {
 	const { packet: _packet, evidence: _evidence, notes: _notes, ...summary } = toVulnerability(row, [], []);
@@ -1070,6 +1198,13 @@ function toVulnerability(row: VulnRow, evidence: EvidenceRow[], notes: NoteRow[]
 		...(optional(row.repro) ? { repro: row.repro as string } : {}),
 		...(optional(row.remediation) ? { remediation: row.remediation as string } : {}),
 		...(parseReferences(row.refs) ? { references: parseReferences(row.refs) as string[] } : {}),
+		...(row.deleted_at
+			? {
+					deletedAt: row.deleted_at,
+					...(row.deleted_by ? { deletedBy: row.deleted_by } : {}),
+					...(row.delete_reason ? { deleteReason: row.delete_reason } : {}),
+				}
+			: {}),
 		createdAt: row.created_at,
 		updatedAt: row.updated_at,
 		evidence: evidence.map((item) => ({

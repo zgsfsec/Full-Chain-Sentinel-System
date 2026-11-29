@@ -152,3 +152,22 @@ test("MITM reads obey presets, explicit opt-in for stored files, denylist and th
 	);
 	expect(excludeToolsFor(fresh.main)).not.toContain("mitm_flows");
 });
+
+test("hub edits default on and hub deletion defaults off; an older permissions file reads both as off", () => {
+	const fresh = defaultPermissions();
+	expect(fresh.main).toMatchObject({ vuln_update: true, vuln_delete: false });
+	expect(fresh.subagent).toMatchObject({ vuln_update: true, vuln_delete: false });
+	const byId = new Map(PERMISSION_PRESETS.map((preset) => [preset.id, preset]));
+	expect(byId.get("recon")?.main).toMatchObject({ vuln_update: false, vuln_delete: false });
+	expect(byId.get("locked")?.main).toMatchObject({ vuln_update: false, vuln_delete: false });
+	// The operator never agreed to a switch their file predates.
+	const { vuln_update: _update, vuln_delete: _deletion, ...stored } = fresh.main;
+	expect(normalizePermissions({ main: stored, subagent: stored }).main).toMatchObject({
+		vuln_update: false,
+		vuln_delete: false,
+	});
+	// A disabled switch must actually remove the tools, not just hide a button.
+	const off = excludeToolsFor({ ...fresh.main, vuln_update: false });
+	expect(off).toEqual(expect.arrayContaining(["vuln_update", "vuln_delete"]));
+	expect(excludeToolsFor(fresh.main)).not.toContain("vuln_update");
+});

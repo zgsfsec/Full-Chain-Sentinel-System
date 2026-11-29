@@ -158,6 +158,14 @@ export function createToolWorkflowExtension(): ExtensionFactory {
 				rules.push(
 					"漏洞经证据确认后：及时用 vuln_submit 入库，不能只在最终回复里描述；不把猜测或模板命中当作确认。",
 				);
+			if (names.has("vuln_update"))
+				rules.push(
+					"需要更正自己提交的漏洞（等级、评分、状态）时：用 vuln_update 并在 note 里写明原因；操作员已处理过的记录会被拒绝，这时在回复里向操作员说明，不要重新提交一条。",
+				);
+			if (names.has("vuln_delete"))
+				rules.push(
+					"确认某条记录不该保留（重复、误提交、目标不在范围内）时：用 vuln_delete 写明原因移入回收站，不要留在库里等操作员处理；记录只是移入回收站，操作员可以恢复。",
+				);
 			if (names.has("tool_search"))
 				rules.push(
 					"需要尚未声明的 MCP/插件能力时：先用 tool_search 按能力或工具名搜索并加载，再调用。中文无匹配可换英文关键词；当前已声明的工具直接调用。",

@@ -42,9 +42,18 @@ export const client = {
 	preview_vuln_delete: {
 		type: "preview_vuln_delete",
 		ids: ["id-1"],
+		purge: false,
 	},
 	delete_vulns: {
 		type: "delete_vulns",
+		ids: ["id-1"],
+	},
+	restore_vulns: {
+		type: "restore_vulns",
+		ids: ["id-1"],
+	},
+	purge_vulns: {
+		type: "purge_vulns",
 		ids: ["id-1"],
 	},
 	export_vulns: {
@@ -112,6 +121,7 @@ export const server = {
 				confirmed: 2,
 				false_positive: 2,
 			},
+			recycled: 2,
 		},
 		total: 2,
 		page: 1,
@@ -136,6 +146,7 @@ export const server = {
 				confirmed: 2,
 				false_positive: 2,
 			},
+			recycled: 2,
 		},
 	},
 	vuln: {
@@ -192,6 +203,9 @@ export const server = {
 				},
 			],
 			severityMismatch: true,
+			deletedAt: "2026-11-24T08:30:00.000Z",
+			deletedBy: "操作员",
+			deleteReason: "示例文本",
 		},
 	},
 	vuln_result: {
@@ -214,6 +228,14 @@ export const server = {
 	},
 	vulns_deleted: {
 		type: "vulns_deleted",
+		count: 2,
+	},
+	vulns_restored: {
+		type: "vulns_restored",
+		count: 2,
+	},
+	vulns_purged: {
+		type: "vulns_purged",
 		count: 2,
 	},
 	vulns_export: {

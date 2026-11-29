@@ -51,6 +51,8 @@ function config(mcp: boolean): SentinelPermissionsConfig {
 		spawn_agent: true,
 		vuln_submit: true,
 		vuln_read: true,
+		vuln_update: true,
+		vuln_delete: false,
 		poc_read: true,
 		asset_read: true,
 		asset_library_write: true,

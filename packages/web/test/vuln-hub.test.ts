@@ -1,12 +1,14 @@
 /**
- * The vulnerability hub's storage: provenance, filtering and batch deletion.
+ * The vulnerability hub's storage: provenance, filtering and the recycle bin.
  *
  * Findings record where they came from (工程/任务/会话) so the hub can be
- * filtered long after a session file is gone, and deletion is now a batch
- * operation scoped to one project. What is pinned here is that filters combine,
- * that a deletion reports and then removes exactly what it previewed, that an id
- * from another project cannot be deleted through this one, and that the one-time
- * provenance backfill fills old rows without overwriting newer values.
+ * filtered long after a session file is gone. Deleting is a batch operation
+ * scoped to one project that moves records to the recycle bin, where the
+ * operator puts them back or erases them. What is pinned here is that filters
+ * combine, that a move or an erase reports and then does exactly what it
+ * previewed, that an id from another project cannot be touched through this one,
+ * that a recycled record is in no list, and that the one-time provenance
+ * backfill fills old rows without overwriting newer values.
  */
 
 import { mkdtempSync, rmSync } from "node:fs";
@@ -106,7 +108,9 @@ test("severity selections match any chosen level while other filters and project
 	expect(store.list("p1", { severity: [] })).toHaveLength(4);
 });
 
-test("a deletion previews what it will take and then removes exactly that", () => {
+const operator = { by: "操作员", author: "operator" as const };
+
+test("deleting moves findings to the recycle bin with their evidence, and a preview counts exactly what will move or be erased", () => {
 	const { store } = openStore();
 	const first = submit(store);
 	const second = submit(store);
@@ -115,19 +119,109 @@ test("a deletion previews what it will take and then removes exactly that", () =
 	const preview = store.deletePreview("p1", [first, second]);
 	// Two notes per record: the submission note and the review note added above.
 	expect(preview).toEqual({ count: 2, evidence: 2, notes: 4 });
-	// Previewing deletes nothing.
+	// Previewing moves nothing.
 	expect(store.list("p1", {})).toHaveLength(3);
 
-	expect(store.deleteMany("p1", [first, second])).toBe(2);
-	const left = store.list("p1", {});
-	expect(left.map((item) => item.id)).toEqual([keep]);
-	// Evidence and notes went with the records, not with the neighbours.
+	expect(store.recycle("p1", [first, second], operator)).toBe(2);
+	expect(store.list("p1", {}).map((item) => item.id)).toEqual([keep]);
+	expect(store.list("p1", { deleted: true }).map((item) => item.id)).toEqual([second, first]);
+	// Out of the project's findings, but nothing erased: the evidence and the history are still there.
+	expect(store.get(first)).toMatchObject({ evidence: [{}], deletedBy: "操作员" });
+	expect(store.get(first)?.deletedAt).toBeTruthy();
+	// The erase preview counts the recycled ones only. A live record is never erased.
+	expect(store.deletePreview("p1", [first, second], "recycled")).toEqual({ count: 2, evidence: 2, notes: 6 });
+	expect(store.purge("p1", [first, keep])).toBe(1);
+	expect(store.get(first)).toBeUndefined();
+	// Evidence and notes of the neighbours stayed with them.
 	expect(store.find("p1", keep)?.notes).toHaveLength(2);
 	expect(store.find("p1", keep)?.evidence).toHaveLength(1);
 	// Unknown ids are simply not there, and an empty selection is a no-op.
-	expect(store.deleteMany("p1", ["missing"])).toBe(0);
-	expect(store.deleteMany("p1", [])).toBe(0);
+	expect(store.recycle("p1", ["missing"], operator)).toBe(0);
+	expect(store.purge("p1", [])).toBe(0);
 	expect(store.deletePreview("p1", [])).toEqual({ count: 0, evidence: 0, notes: 0 });
+});
+
+test("a recycled finding leaves every list, count and export, is read-only, and comes back whole on a restore", () => {
+	const { store } = openStore();
+	const linked = { assetId: "asset-1", assetLabel: "P1-A0001" };
+	const gone = submit(store, linked);
+	const kept = submit(store, linked);
+	expect(store.recycle("p1", [gone], { by: "主代理", author: "agent", reason: "重复提交" })).toBe(1);
+	expect(store.get(gone)).toMatchObject({ deletedBy: "主代理", deleteReason: "重复提交" });
+	expect(store.get(gone)?.notes.at(-1)).toMatchObject({ author: "agent", text: "移入回收站：重复提交" });
+	// Lists, pages, ids, counts, the asset view and the reviewer's queue hold live records only.
+	expect(store.list("p1").map((item) => item.id)).toEqual([kept]);
+	expect(store.page("p1", {}, 1, 50).total).toBe(1);
+	expect(store.ids("p1")).toEqual([kept]);
+	expect(store.stats("p1")).toMatchObject({ total: 1, recycled: 1 });
+	expect(store.listByAsset("p1", "asset-1").map((item) => item.id)).toEqual([kept]);
+	expect(store.linkedByAsset("p1").get("asset-1")).toHaveLength(1);
+	expect(store.countLinkedToAssets("p1", ["asset-1"])).toBe(1);
+	// The reviewer's queue skips a recycled record too: there is nothing left to calibrate.
+	const bare = (title: string) =>
+		store.create({
+			projectId: "p1",
+			projectName: "靶场",
+			source: "主代理",
+			title,
+			severity: "high",
+			cvss: 8,
+			target: "10.0.0.5",
+			description: "描述",
+			packet: "GET /",
+		}).id;
+	const waiting = bare("排队评审");
+	const recycledWhileQueued = bare("排队时被移入回收站");
+	store.recycle("p1", [recycledWhileQueued], operator);
+	expect(store.queuedReviewIds("p1")).toEqual([waiting]);
+	// It stays reachable by id, for the recycle bin, but cannot be changed where it sits.
+	expect(store.find("p1", gone)?.deletedAt).toBeTruthy();
+	expect(() => store.update(gone, { note: "迟到" })).toThrow("回收站");
+	expect(
+		store.applyReview(gone, { severity: "low", cvss: 2, dubious: false, reason: "r", model: "m" }),
+	).toBeUndefined();
+	expect(store.get(gone)?.severity).toBe("high");
+	// Putting it back clears the mark, keeps the history and says so on the timeline.
+	expect(store.restore("p1", [gone, kept])).toBe(1);
+	const restored = store.get(gone)!;
+	expect(restored.deletedAt).toBeUndefined();
+	expect(restored.deletedBy).toBeUndefined();
+	expect(restored.notes.map((note) => note.author)).toEqual(["agent", "operator", "agent", "operator"]);
+	expect(restored.notes.at(-1)?.text).toBe("从回收站恢复");
+	expect(store.list("p1")).toHaveLength(3);
+	expect(store.stats("p1")).toMatchObject({ total: 3, recycled: 1 });
+	expect(store.update(gone, { note: "迟到" })?.notes.at(-1)?.text).toBe("迟到");
+	// A record that is not in the bin cannot be restored, and one in it cannot be moved again.
+	expect(store.restore("p1", [gone])).toBe(0);
+	expect(store.recycle("p1", [gone], operator)).toBe(1);
+	expect(store.recycle("p1", [gone], operator)).toBe(0);
+});
+
+test("an edit says on the timeline who made it", () => {
+	const { store } = openStore();
+	const created = store.create({
+		projectId: "p1",
+		projectName: "靶场",
+		source: "主代理",
+		title: "被更正",
+		severity: "high",
+		cvss: 8,
+		target: "10.0.0.5",
+		description: "描述",
+		packet: "GET /",
+	});
+	const updated = store.update(
+		created.id,
+		{ status: "confirmed", severity: "critical", cvss: 9.1, note: "自己复现了" },
+		"agent",
+	)!;
+	expect(updated).toMatchObject({ status: "confirmed", severity: "critical", cvss: 9.1 });
+	expect(updated.notes.at(-1)).toMatchObject({
+		author: "agent",
+		text: "状态 待确认 → 已确认；等级 高危 → 严重；CVSS 8 → 9.1；自己复现了",
+		statusFrom: "pending",
+		statusTo: "confirmed",
+	});
 });
 
 test("selected ids restrict findings within the project and combine with other filters", () => {
@@ -187,14 +281,20 @@ test("the list is paged in the database: a page, the count of matches, and the i
 	expect(store.ids("p1", { ids: [] })).toEqual([]);
 });
 
-test("a deletion cannot reach another project's findings", () => {
+test("deleting cannot reach another project's findings, in either direction", () => {
 	const { store } = openStore();
 	const mine = submit(store);
 	const theirs = submit(store, { projectId: "p2", projectName: "别人的项目" });
 
 	expect(store.deletePreview("p1", [theirs])).toEqual({ count: 0, evidence: 0, notes: 0 });
-	expect(store.deleteMany("p1", [mine, theirs])).toBe(1);
-	expect(store.find("p2", theirs)).toBeDefined();
+	expect(store.recycle("p1", [mine, theirs], operator)).toBe(1);
+	expect(store.find("p2", theirs)?.deletedAt).toBeUndefined();
+	expect(store.restore("p1", [mine, theirs])).toBe(1);
+	expect(store.find("p2", theirs)?.deletedAt).toBeUndefined();
+	expect(store.find("p1", mine)?.deletedAt).toBeUndefined();
+	// Erasing is scoped the same way, and a live record is never erased.
+	expect(store.purge("p1", [mine, theirs])).toBe(0);
+	expect(store.find("p1", mine)).toBeDefined();
 });
 
 test("an old database gains the columns once, and the backfill fills its rows", () => {
@@ -225,6 +325,9 @@ VALUES ('v-old', 'E2E-0001', 1, 'p1', '靶场', 's-old', '主代理', '旧记录
 	// Opening the old database added the columns, so the runtime is asked to fill.
 	expect(fresh.needsProvenanceBackfill()).toBe(true);
 	expect(fresh.find("p1", "v-old")?.engineId).toBeUndefined();
+	// It added the recycle bin's columns too, and a record from before it is live.
+	expect(fresh.stats("p1")).toMatchObject({ total: 1, recycled: 0 });
+	expect(fresh.find("p1", "v-old")?.deletedAt).toBeUndefined();
 
 	expect(fresh.backfillEngineRefs(new Map([["s-old", { engineId: "e9", taskId: "t9" }]]))).toBe(1);
 	expect(fresh.backfillSessionNames(new Map([["s-old", "历史会话"]]))).toBe(1);

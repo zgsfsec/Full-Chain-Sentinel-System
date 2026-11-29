@@ -202,6 +202,8 @@ export const DOMAINS = {
 			"review_pending_vulns",
 			"preview_vuln_delete",
 			"delete_vulns",
+			"restore_vulns",
+			"purge_vulns",
 			"export_vulns",
 		],
 		[
@@ -212,6 +214,8 @@ export const DOMAINS = {
 			"vuln_review_result",
 			"vuln_delete_preview",
 			"vulns_deleted",
+			"vulns_restored",
+			"vulns_purged",
 			"vulns_export",
 		],
 	),
