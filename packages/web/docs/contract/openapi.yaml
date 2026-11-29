@@ -1028,7 +1028,7 @@ paths:
           example: 1
       responses:
         "200":
-          description: "一页报告。`items` 是摘要，每项有 `id`、`title`、`createdAt`、`size`（字节）、`imageCount`、`projectId`、`projectName`、`source`（`session`、`goal` 或 `engine`），以及它属于哪次对话或哪个工程的 `sessionId`、`sessionName`、`engineId`、`engineName`、`goalId`，和生成时套用的模板快照 `reportTemplate`。`taskId`、`taskName` 只出现在旧的工程任务报告上：现在一个工程只提交一份总报告，任务会话不提交。早于模板必填的旧报告没有 `reportTemplate`。`total`、`page`、`pageSize` 是分页信息。"
+          description: "一页报告。`items` 是摘要，每项有 `id`、`title`、`createdAt`、`size`（字节）、`imageCount`、`projectId`、`projectName`、`source`（`session`、`goal` 或 `engine`）和 `kind`（`markdown` 或 `html`：这份报告是 Markdown 文档还是网页），以及它属于哪次对话或哪个工程的 `sessionId`、`sessionName`、`engineId`、`engineName`、`goalId`。Markdown 报告带撰写时套用的模板快照 `reportTemplate`；HTML 报告不带它，它的模板在详情的 `htmlTemplate` 里。`taskId`、`taskName` 只出现在旧的工程任务报告上：现在一个工程只提交一份总报告，任务会话不提交。早于模板必填的旧 Markdown 报告没有 `reportTemplate`。`total`、`page`、`pageSize` 是分页信息。"
           content:
             application/json:
               schema: { x-schema: Http.ReportPage }
@@ -1052,7 +1052,7 @@ paths:
         - $ref: "#/components/parameters/projectId"
       responses:
         "200":
-          description: "报告全文：在列表项的字段之外多了 `markdown`（正文）、`revision`（版本号，保存时要带回）、`images`（归档的图片）和 `attachments`（附件）。"
+          description: "报告全文：在列表项的字段之外多了 `markdown`（正文）、`revision`（版本号，保存时要带回）、`images`（归档的图片）和 `attachments`（附件）。一份报告只属于一类，详情按类别给出它自己的东西：HTML 报告带 `htmlTemplate`（提交时冻结的 HTML 模板：页面、章节表和字段表，报告中心用它排版这份报告）和 `fields`（字段名到内容的映射，Agent 上报的和操作员填写的都在里面）；Markdown 报告的 `htmlTemplate` 是 `null`，`fields` 是空对象。HTML 报告文件由浏览器在这里取到详情和图片后生成，服务端没有单独的路由。"
           content:
             application/json:
               schema: { x-schema: Http.ReportDetail }
@@ -1061,7 +1061,7 @@ paths:
     put:
       tags: [报告中心]
       summary: 保存报告的标题和正文
-      description: 带版本号，防止两个人的修改互相覆盖。
+      description: "带版本号，防止两个人的修改互相覆盖。两类报告都改 Markdown 正文。HTML 报告的模板声明了章节时，改后的正文必须保留这些二级标题（可带编号），缺了回 `400`：网页按这些章节排版。"
       parameters:
         - $ref: "#/components/parameters/projectId"
       requestBody:
@@ -1135,6 +1135,53 @@ paths:
         "415":
           $ref: "#/components/responses/UnsupportedMediaType"
 
+  /api/reports/{id}/fields:
+    parameters:
+      - $ref: "#/components/parameters/reportId"
+    put:
+      tags: [报告中心]
+      summary: 保存报告信息
+      description: "保存 HTML 报告模板里由操作员填写的字段。只替换这些字段的值：Agent 上报的字段是报告本身的一部分，不在这里改，带了会回 `400`。字段值不进 `revision`，`revision` 只管标题和正文，所以填写报告信息不会覆盖别处对正文的修改，反过来也一样。Markdown 报告没有可填的字段：`fields` 不是空对象时回 `400`。"
+      parameters:
+        - $ref: "#/components/parameters/projectId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [revision, fields]
+              properties:
+                revision: { type: string, description: 打开报告时拿到的版本号。 }
+                fields:
+                  type: object
+                  additionalProperties: { type: string }
+                  description: 字段名到内容的映射，只放 HTML 模板里由操作员填写的字段；空字符串表示留空。
+            example:
+              revision: "1"
+              fields: { reportNo: SEC-2026-001, classification: 内部 }
+      responses:
+        "200":
+          description: 保存后的报告，`fields` 是合并后的全部字段值。
+          content:
+            application/json:
+              schema: { x-schema: Http.ReportDetail }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: 报告已被修改或删除，刷新后再填写。
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
+
   /api/reports/{id}/download:
     get:
       tags: [报告中心]
@@ -1146,7 +1193,7 @@ paths:
           in: query
           schema: { type: string, enum: [md] }
           example: md
-          description: "为 `md` 时下载单个 Markdown 文件；不传时下载 ZIP 包，里面有正文、图片和附件。"
+          description: "为 `md` 时下载单个 Markdown 文件；不传时下载 ZIP 包，里面有正文、图片和附件。两类报告相同：HTML 报告的 `.html` 文件由浏览器生成，这里没有。"
       responses:
         "200":
           description: 文件流。
@@ -1175,7 +1222,7 @@ paths:
           example: 6f1c2a3e-8b4d-4c2a-9f1e-2d3c4b5a6978.png
       responses:
         "200":
-          description: "图片本身，`Content-Type` 是图片自己的类型。"
+          description: 图片本身，`Content-Type` 是图片自己的类型。
           content:
             application/octet-stream: {}
         "404":
@@ -1184,21 +1231,18 @@ paths:
   /api/reports/templates:
     get:
       tags: [报告中心]
-      summary: 报告模板列表
+      summary: Markdown 报告模板列表
       description: |-
-        模板是全局共享的，所有项目共用。每份报告都必须按一个模板撰写，取用顺序是：对话或工程自己选的模板、
-        项目默认模板、全局默认模板（一个内置模板，`globalDefaultId`）。
+        一份报告只属于一类，模板也分两类，各走各的路由。这里是 Markdown 模板：Markdown 章节、固定文字和填写说明，Agent 按它写出一份 Markdown 报告。
+        HTML 模板在 `/api/reports/html-templates`。
+
+        模板是全局共享的，所有项目共用，也没有默认模板：一份报告按哪个模板写，由启用报告的对话或新建的工程自己选，
+        选定的那份随之冻结在对话或工程上，之后改模板、删模板都影响不到它。
 
         内置模板随控制台提供，排在 `items` 最前面，不能修改或删除（回 `400`），可以复制后编辑。
-      parameters:
-        - name: projectId
-          in: query
-          schema: { type: string }
-          example: project-1
-          description: 传了就一并返回这个项目的默认模板。
       responses:
         "200":
-          description: "`items` 每项有 `id`、`name`、`revision`、`createdAt`、`updatedAt` 和 `builtin`（是否内置），不含正文 `markdown`；内置模板在前。`defaultTemplateId` 是查询参数里那个项目的默认模板 ID，没传项目或项目没有自己的默认时是 `null`；`globalDefaultId` 是全局默认模板的 ID，`defaultTemplateId` 为 `null` 时项目用它。"
+          description: "`items` 每项有 `id`、`name`、`revision`、`createdAt`、`updatedAt`、`builtin`（是否内置）和 `kind`（这里是 `markdown`），不含正文 `markdown`；内置模板在前。"
           content:
             application/json:
               schema: { x-schema: Http.ReportTemplateList }
@@ -1208,7 +1252,7 @@ paths:
           $ref: "#/components/responses/Conflict"
     post:
       tags: [报告中心]
-      summary: 新建报告模板
+      summary: 新建 Markdown 报告模板
       requestBody:
         required: true
         content:
@@ -1242,43 +1286,6 @@ paths:
         "415":
           $ref: "#/components/responses/UnsupportedMediaType"
 
-  /api/reports/templates/default:
-    put:
-      tags: [报告中心]
-      summary: 设置项目的默认报告模板
-      description: 新启用报告的对话和新工程在没指定模板时用它。
-      parameters:
-        - $ref: "#/components/parameters/projectId"
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [templateId]
-              properties:
-                templateId:
-                  type: [string, "null"]
-                  description: "模板的 ID，可以是内置模板。为 `null` 表示项目不设自己的默认，改为跟随全局默认模板。"
-            example: { templateId: tpl-1 }
-      responses:
-        "200":
-          description: 已设置。
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [defaultTemplateId]
-                properties:
-                  defaultTemplateId: { type: [string, "null"] }
-              example: { defaultTemplateId: tpl-1 }
-        "400":
-          $ref: "#/components/responses/BadRequest"
-        "404":
-          $ref: "#/components/responses/NotFound"
-        "409":
-          $ref: "#/components/responses/Conflict"
-
   /api/reports/templates/{id}:
     parameters:
       - name: id
@@ -1286,13 +1293,13 @@ paths:
         required: true
         schema: { type: string }
         example: tpl-1
-        description: "模板 ID。`default` 是保留字，见上一条路径。"
+        description: Markdown 模板的 ID。
     get:
       tags: [报告中心]
-      summary: 报告模板详情
+      summary: Markdown 报告模板详情
       responses:
         "200":
-          description: 模板，有 `id`、`name`、`markdown`、`revision`、`createdAt`、`updatedAt` 和 `builtin`（是否内置）。
+          description: "模板，有 `id`、`name`、`markdown`、`revision`、`createdAt`、`updatedAt`、`builtin`（是否内置）和 `kind`。"
           content:
             application/json:
               schema: { x-schema: Http.ReportTemplate }
@@ -1300,7 +1307,7 @@ paths:
           $ref: "#/components/responses/NotFound"
     put:
       tags: [报告中心]
-      summary: 修改报告模板
+      summary: 修改 Markdown 报告模板
       description: "带版本号，防止两个人的修改互相覆盖。内置模板不能修改，回 `400`；要改动先复制一份。"
       requestBody:
         required: true
@@ -1344,8 +1351,225 @@ paths:
           $ref: "#/components/responses/UnsupportedMediaType"
     delete:
       tags: [报告中心]
-      summary: 删除报告模板
-      description: "请求头 `Content-Type` 必须是 `application/json`（请求体可以是空对象），否则回 `415`。删除后，引用它的项目默认设置被清除，这些项目改为跟随全局默认模板；已有的对话、工程和报告不受影响，它们保存的是模板快照。内置模板不能删除，回 `400`。"
+      summary: 删除 Markdown 报告模板
+      description: "请求头 `Content-Type` 必须是 `application/json`（请求体可以是空对象），否则回 `415`。已有的对话、工程和已归档的报告不受影响：它们保存的是模板快照。内置模板不能删除，回 `400`。"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: true }
+            example: {}
+      responses:
+        "200":
+          description: 是否删掉了。
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok]
+                properties:
+                  ok: { type: boolean }
+              example: { ok: true }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
+
+  /api/reports/html-templates:
+    get:
+      tags: [报告中心]
+      summary: HTML 报告模板列表
+      description: |-
+        一份报告只属于一类，模板也分两类，各走各的路由。这里是 HTML 模板：它说一份 HTML 报告写什么、长什么样。章节表 `sections` 是 Agent 必须写的章节，
+        每个章节写成一个同名的二级标题；字段表 `fields` 里 `source` 为 `agent` 的由 Agent 提交报告时上报；页面 `html` 是 HTML 和 CSS 加占位符，
+        由浏览器把各章节、字段值和标题填进去。模板没有脚本、循环或条件；服务端拒绝带脚本、事件属性、iframe、外链样式表的模板。
+        Markdown 模板在 `/api/reports/templates`。
+
+        模板是全局共享的，所有项目共用，也没有默认模板：一份报告按哪个模板写，由启用报告的对话或新建的工程自己选，
+        选定的那份随之冻结在对话或工程上，之后改模板、删模板都影响不到它。
+
+        内置模板随控制台提供，排在 `items` 最前面，不能修改或删除（回 `400`），可以复制后编辑。
+      responses:
+        "200":
+          description: "`items` 每项有 `id`、`name`、`revision`、`createdAt`、`updatedAt`、`builtin`（是否内置）和 `kind`（这里是 `html`），不含 `html`、`sections` 和 `fields`；内置模板在前。"
+          content:
+            application/json:
+              schema: { x-schema: Http.ReportTemplateList }
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          $ref: "#/components/responses/Conflict"
+    post:
+      tags: [报告中心]
+      summary: 新建 HTML 报告模板
+      description: |-
+        `html` 是完整的 HTML 文档，最大 256 KB。正文要么整篇放在一个地方，要么按章节分开放：用 `{{body}}` 放整篇，或用 `{{section:章节名}}`
+        逐个放置章节表里的章节，两者只能选一种；章节表里的每个章节都要被放置。
+
+        `sections` 是章节表，最多 40 项，每项有 `name`（章节名，1–60 个字符的单行文字，不含 `#`、花括号和竖线）和 `description`
+        （填写说明，最多 500 个字符，Agent 写报告时读它）；不设章节的模板传空数组。
+        `fields` 是字段表，最多 40 项：`source` 为 `agent` 的由 Agent 提交报告时上报（`required` 为 `true` 时缺了会被拒绝），
+        为 `operator` 的由操作员在报告中心填写；模板里每个 `{{field:字段名}}` 都要在字段表里有定义。
+
+        可用的占位符只有这些：
+        `{{title}}`、`{{project}}`、`{{createdAt}}`、`{{toc}}`（目录）、`{{body}}`（整篇正文）、`{{section:章节名}}`（按二级标题拆出的一个章节）、
+        `{{field:字段名}}`、`{{details:章节名}}`（章节，三级标题折叠）、`{{pie:字段名}}`（饼图）、`{{bars:字段名}}`（条形图）。别的一律拒绝。
+
+        `{{details:章节名}}` 和 `{{section:章节名}}` 放置的是同一个章节，区别是它把章内每个三级标题连同其下的内容折成一项，默认收起，读者点标题才展开；章内第一个三级标题之前的内容照常显示。这是 HTML 自带的折叠元素，页面里没有脚本；目录里链接到这些三级标题时，浏览器会自己展开所在的一项。
+
+        两个图表占位符各读一个 `format` 为 `markdown` 的字段，别的格式会被拒绝：字段内容是一张两列表格，第一列是名称，第二列是数量。
+        `{{pie:字段名}}` 把它画成环形图（名称里是高危、中危、低危时用各自的固定颜色，其余按顺序取色），旁边是带数量和占比的图例；
+        `{{bars:字段名}}` 把它画成条形图。画图在浏览器里完成，页面里没有脚本。字段为空时图表位置显示「暂无数据」；
+        字段里有内容但不是这样的表格时，按原文显示并在报告页提示。
+
+        下面示例里的 `{{title}}` 这类是模板自己的占位符，要原样发给服务端。Postman 环境里有同名的变量，值就是占位符本身，所以示例会原样发出，不要改这些变量的值。`{{field:字段名}}`、`{{section:章节名}}`、`{{details:章节名}}` 和两个图表占位符不在示例里：导入工具会把它们当成名字带冒号的变量。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, html, sections, fields]
+              properties:
+                name: { type: string, description: 模板名称，1–120 个字符的单行文字。 }
+                html: { type: string, description: HTML 文档，最大 256 KB。 }
+                sections: { x-schema: Http.HtmlTemplateSections }
+                fields: { x-schema: Http.HtmlTemplateFields }
+            example:
+              name: 正式交付
+              html: |
+                <!doctype html>
+                <html lang="zh-CN">
+                <head>
+                <meta charset="utf-8">
+                <title>{{title}}</title>
+                </head>
+                <body>
+                <h1>{{title}}</h1>
+                <p>{{project}} · {{createdAt}}</p>
+                {{toc}}
+                <main>
+                {{body}}
+                </main>
+                </body>
+                </html>
+              sections: []
+              fields:
+                - name: reportNo
+                  label: 报告编号
+                  description: 这份报告的编号；没有约定时留空。模板里用 `{{field:reportNo}}` 放置。
+                  source: operator
+                  required: false
+                  format: text
+      responses:
+        "201":
+          description: 新建的模板。
+          content:
+            application/json:
+              schema: { x-schema: Http.HtmlReportTemplate }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
+
+  /api/reports/html-templates/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string }
+        example: tpl-html-1
+        description: HTML 模板的 ID。
+    get:
+      tags: [报告中心]
+      summary: HTML 报告模板详情
+      responses:
+        "200":
+          description: "模板，有 `id`、`name`、`html`、`sections`（章节表）、`fields`（字段表）、`revision`、`createdAt`、`updatedAt`、`builtin` 和 `kind`。"
+          content:
+            application/json:
+              schema: { x-schema: Http.HtmlReportTemplate }
+        "404":
+          description: 模板不存在，或者它不是 HTML 模板。
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+    put:
+      tags: [报告中心]
+      summary: 修改 HTML 报告模板
+      description: "带版本号，防止两个人的修改互相覆盖。内置模板不能修改，回 `400`；要改动先复制一份。`sections` 和 `fields` 是模板的一部分，每次都要带上完整的表。"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, html, sections, fields, revision]
+              properties:
+                name: { type: string }
+                html: { type: string }
+                sections: { x-schema: Http.HtmlTemplateSections }
+                fields: { x-schema: Http.HtmlTemplateFields }
+                revision: { type: string, description: 打开模板时拿到的版本号。 }
+            example:
+              name: 正式交付
+              html: |
+                <!doctype html>
+                <html lang="zh-CN">
+                <head>
+                <meta charset="utf-8">
+                <title>{{title}}</title>
+                </head>
+                <body>
+                <h1>{{title}}</h1>
+                {{toc}}
+                <main>
+                {{body}}
+                </main>
+                </body>
+                </html>
+              sections: []
+              fields:
+                - name: client
+                  label: 委托方
+                  description: 委托本次工作的单位名称。
+                  source: agent
+                  required: true
+                  format: text
+              revision: "1"
+      responses:
+        "200":
+          description: 保存后的模板，`revision` 已经是新版本号。
+          content:
+            application/json:
+              schema: { x-schema: Http.HtmlReportTemplate }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          description: 模板不存在，或者它不是 HTML 模板。
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
+    delete:
+      tags: [报告中心]
+      summary: 删除 HTML 报告模板
+      description: "请求头 `Content-Type` 必须是 `application/json`（请求体可以是空对象），否则回 `415`。已有的对话、工程和已归档的报告不受影响：它们保存的是模板快照。内置模板不能删除，回 `400`。"
       requestBody:
         required: false
         content:
@@ -2689,10 +2913,10 @@ paths:
         - `requestId`：调用方生成的唯一 ID。同一个 `requestId` 重复提交返回同一个工程，不会重复执行；
           内容和第一次不同则回 `400`。
         - `rules`：选中的规则，每项带 `id` 和 `version`。规则在选中之后变过会回 `400`。
-        - `input`：工程的设置，`name`（工程名称）和 `limits`（`concurrency`、`roundLimit`、`maxRetries`、
-          `tokenLimit`、`timeLimitMin`）必填；可选 `targets`（每行一个目标）、`presetIds`、`presetOptional`、
-          `gateMode`（`auto` 或 `ai`）、`recordWorkLinks`、`reportTemplateId`（总报告所用模板的 ID；不传时依次取项目默认模板、
-          全局默认模板）和 `schedule`（定时计划）。
+        - `input`：工程的设置，`name`（工程名称）、`limits`（`concurrency`、`roundLimit`、`maxRetries`、
+          `tokenLimit`、`timeLimitMin`）和 `reportTemplateId`（总报告所用模板的 ID，Markdown 模板或 HTML 模板都可以，
+          没有默认值，不传回 `400`）必填；可选 `targets`（每行一个目标）、`presetIds`、`presetOptional`、
+          `gateMode`（`auto` 或 `ai`）、`recordWorkLinks` 和 `schedule`（定时计划）。
         - `credentials`：选中的凭据，每项带 `id` 和 `revision`，只作为本轮的检查目标。
         - `requirements`：本轮的补充要求。
 
@@ -2709,6 +2933,7 @@ paths:
                 - { id: "local:example-rule", version: "<规则的 version>" }
               input:
                 name: 示例安全检查
+                reportTemplateId: builtin-pentest
                 targets: 10.0.0.0/24
                 presetOptional: true
                 gateMode: auto

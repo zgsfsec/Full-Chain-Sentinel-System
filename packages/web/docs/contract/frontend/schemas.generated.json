@@ -2296,6 +2296,160 @@
 				"lastUsedAt"
 			]
 		},
+		"HtmlReportTemplate": {
+			"type": "object",
+			"description": "HTML and CSS with placeholders; the console fills them in when the report is shown or exported.",
+			"properties": {
+				"builtin": {
+					"type": "boolean",
+					"description": "Built-in templates ship with the console: they cannot be edited or deleted, only copied."
+				},
+				"createdAt": {
+					"type": "string"
+				},
+				"fields": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/HtmlTemplateField"
+					}
+				},
+				"html": {
+					"type": "string"
+				},
+				"id": {
+					"type": "string"
+				},
+				"kind": {
+					"const": "html"
+				},
+				"name": {
+					"type": "string"
+				},
+				"revision": {
+					"type": "string"
+				},
+				"sections": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/HtmlTemplateSection"
+					}
+				},
+				"updatedAt": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"kind",
+				"html",
+				"sections",
+				"fields",
+				"id",
+				"name",
+				"revision",
+				"createdAt",
+				"updatedAt",
+				"builtin"
+			]
+		},
+		"HtmlReportTemplateSnapshot": {
+			"type": "object",
+			"properties": {
+				"fields": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/HtmlTemplateField"
+					}
+				},
+				"html": {
+					"type": "string"
+				},
+				"id": {
+					"type": "string"
+				},
+				"name": {
+					"type": "string"
+				},
+				"revision": {
+					"type": "string"
+				},
+				"sections": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/HtmlTemplateSection"
+					}
+				}
+			},
+			"required": [
+				"name",
+				"id",
+				"sections",
+				"html",
+				"revision",
+				"fields"
+			]
+		},
+		"HtmlTemplateField": {
+			"type": "object",
+			"description": "One value an HTML template places with `{{field:name}}`.",
+			"properties": {
+				"description": {
+					"type": "string",
+					"description": "What belongs in the field. The agent reads it when it reports the value."
+				},
+				"format": {
+					"description": "text is inserted escaped; markdown is rendered to HTML first.",
+					"enum": [
+						"text",
+						"markdown"
+					]
+				},
+				"required": {
+					"type": "boolean",
+					"description": "Agent fields only: a submission without it is refused."
+				},
+				"label": {
+					"type": "string",
+					"description": "The field's title, shown to the operator and to the agent that reports it."
+				},
+				"name": {
+					"type": "string",
+					"description": "Placeholder name: letters, digits, `-` and `_`."
+				},
+				"source": {
+					"description": "agent: the agent reports it when it submits the report. operator: the operator fills it in the report center.",
+					"enum": [
+						"agent",
+						"operator"
+					]
+				}
+			},
+			"required": [
+				"name",
+				"label",
+				"description",
+				"source",
+				"required",
+				"format"
+			]
+		},
+		"HtmlTemplateSection": {
+			"type": "object",
+			"description": "One chapter an HTML template places with `{{section:name}}`. The agent writes it as a `##` heading of that name and what follows it; a report without it is refused, which is what makes the template state what the report contains.",
+			"properties": {
+				"description": {
+					"type": "string",
+					"description": "What the chapter holds. The agent reads it when it writes the report."
+				},
+				"name": {
+					"type": "string",
+					"description": "The heading it is placed by and written under; numbering is ignored when matched."
+				}
+			},
+			"required": [
+				"name",
+				"description"
+			]
+		},
 		"Http.AssetImportResult": {
 			"allOf": [
 				{
@@ -2517,6 +2671,18 @@
 				"result"
 			]
 		},
+		"Http.HtmlTemplateFields": {
+			"type": "array",
+			"items": {
+				"$ref": "#/$defs/HtmlTemplateField"
+			}
+		},
+		"Http.HtmlTemplateSections": {
+			"type": "array",
+			"items": {
+				"$ref": "#/$defs/HtmlTemplateSection"
+			}
+		},
 		"Http.IntelligenceCleanupResult": {
 			"type": "object",
 			"properties": {
@@ -2680,27 +2846,6 @@
 				{
 					"$ref": "#/$defs/MitmHostFilter"
 				}
-			]
-		},
-		"Http.ReportTemplateList": {
-			"type": "object",
-			"properties": {
-				"items": {
-					"type": "array",
-					"items": {
-						"$ref": "#/$defs/ReportTemplateSummary"
-					}
-				},
-				"defaultTemplateId": {
-					"type": [
-						"string",
-						"null"
-					]
-				}
-			},
-			"required": [
-				"items",
-				"defaultTemplateId"
 			]
 		},
 		"Http.SecurityCheckHistoryList": {
@@ -4247,9 +4392,9 @@
 				"group",
 				"revision",
 				"updatedAt",
+				"fields",
 				"notes",
 				"username",
-				"fields",
 				"validations",
 				"database",
 				"instance",
@@ -4551,7 +4696,7 @@
 				},
 				"reportTemplateId": {
 					"type": "string",
-					"description": "Names the template the final report follows; omitted follows the project default, then the global default."
+					"description": "Names the template the final report is written against, of either kind; its kind is what the report is. Required: no template is taken by default."
 				},
 				"schedule": {
 					"$ref": "#/$defs/SentinelEngineScheduleInput",
@@ -4560,7 +4705,8 @@
 			},
 			"required": [
 				"name",
-				"limits"
+				"limits",
+				"reportTemplateId"
 			]
 		},
 		"Omit__SentinelEngineLimits__maxRetries": {
@@ -5117,25 +5263,6 @@
 				}
 			}
 		},
-		"Pick__ReportTemplateSnapshot__name_id_revision": {
-			"type": "object",
-			"properties": {
-				"id": {
-					"type": "string"
-				},
-				"name": {
-					"type": "string"
-				},
-				"revision": {
-					"type": "string"
-				}
-			},
-			"required": [
-				"name",
-				"id",
-				"revision"
-			]
-		},
 		"Pick__SecurityCheckRule__version_id": {
 			"type": "object",
 			"properties": {
@@ -5573,8 +5700,23 @@
 				"engineName": {
 					"type": "string"
 				},
+				"fields": {
+					"$ref": "#/$defs/Record__string__string",
+					"description": "Field values by field name: what the agent reported and what the operator filled in. Empty on a Markdown report."
+				},
 				"goalId": {
 					"type": "string"
+				},
+				"htmlTemplate": {
+					"description": "The HTML template frozen when an HTML report was submitted; null on a Markdown report.",
+					"anyOf": [
+						{
+							"$ref": "#/$defs/HtmlReportTemplateSnapshot"
+						},
+						{
+							"type": "null"
+						}
+					]
 				},
 				"id": {
 					"type": "string"
@@ -5588,6 +5730,10 @@
 						"$ref": "#/$defs/ReportImage"
 					}
 				},
+				"kind": {
+					"$ref": "#/$defs/ReportTemplateKind",
+					"description": "What the report is: a Markdown document, or a web page the console fills its HTML template with."
+				},
 				"markdown": {
 					"type": "string"
 				},
@@ -5599,7 +5745,7 @@
 				},
 				"reportTemplate": {
 					"$ref": "#/$defs/ReportTemplateSnapshot",
-					"description": "The template the report was written against; absent on reports archived before templates were required."
+					"description": "The Markdown template the report was written against; absent on reports archived before templates were required."
 				},
 				"revision": {
 					"type": "string"
@@ -5632,11 +5778,14 @@
 				"images",
 				"attachments",
 				"revision",
+				"htmlTemplate",
+				"fields",
 				"id",
 				"title",
 				"createdAt",
 				"imageCount",
 				"size",
+				"kind",
 				"projectId",
 				"projectName",
 				"source"
@@ -5724,6 +5873,10 @@
 				"imageCount": {
 					"type": "number"
 				},
+				"kind": {
+					"$ref": "#/$defs/ReportTemplateKind",
+					"description": "What the report is: a Markdown document, or a web page the console fills its HTML template with."
+				},
 				"projectId": {
 					"type": "string"
 				},
@@ -5732,7 +5885,7 @@
 				},
 				"reportTemplate": {
 					"$ref": "#/$defs/ReportTemplateSnapshot",
-					"description": "The template the report was written against; absent on reports archived before templates were required."
+					"description": "The Markdown template the report was written against; absent on reports archived before templates were required."
 				},
 				"sessionId": {
 					"type": "string"
@@ -5763,6 +5916,7 @@
 				"createdAt",
 				"imageCount",
 				"size",
+				"kind",
 				"projectId",
 				"projectName",
 				"source"
@@ -5770,6 +5924,7 @@
 		},
 		"ReportTemplate": {
 			"type": "object",
+			"description": "Markdown sections, fixed text and writing notes that the agent fills in.",
 			"properties": {
 				"builtin": {
 					"type": "boolean",
@@ -5780,6 +5935,9 @@
 				},
 				"id": {
 					"type": "string"
+				},
+				"kind": {
+					"const": "markdown"
 				},
 				"markdown": {
 					"type": "string"
@@ -5795,6 +5953,7 @@
 				}
 			},
 			"required": [
+				"kind",
 				"markdown",
 				"id",
 				"name",
@@ -5804,9 +5963,30 @@
 				"builtin"
 			]
 		},
+		"ReportTemplateKind": {
+			"description": "A report is one of two kinds, and so is a template. A Markdown template says what a Markdown report contains. An HTML template says what an HTML report contains and how it looks: the chapters the agent writes, the fields, and the page the console fills them into.",
+			"enum": [
+				"html",
+				"markdown"
+			]
+		},
+		"ReportTemplateList": {
+			"type": "object",
+			"properties": {
+				"items": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/ReportTemplateSummary"
+					}
+				}
+			},
+			"required": [
+				"items"
+			]
+		},
 		"ReportTemplateSnapshot": {
 			"type": "object",
-			"description": "Frozen when a conversation or engine applies a template.",
+			"description": "Frozen when a conversation or an engine chooses a template.",
 			"properties": {
 				"id": {
 					"type": "string"
@@ -5841,6 +6021,9 @@
 				"id": {
 					"type": "string"
 				},
+				"kind": {
+					"$ref": "#/$defs/ReportTemplateKind"
+				},
 				"name": {
 					"type": "string"
 				},
@@ -5857,7 +6040,8 @@
 				"revision",
 				"createdAt",
 				"updatedAt",
-				"builtin"
+				"builtin",
+				"kind"
 			]
 		},
 		"SecurityCheckRule": {
@@ -8881,10 +9065,17 @@
 					"description": "Final report markdown, once the commander declared the engine done."
 				},
 				"reportTemplate": {
-					"description": "The template the final report is written against, frozen when the engine was created or its template last changed. Null only on a run that finished before templates were required.",
+					"description": "The template the final report is written against, of either kind: it says whether the report is a Markdown document or a web page. Frozen when the engine was created or its template last changed; null only on a run that predates required templates, which cannot start until one is chosen.",
 					"anyOf": [
 						{
-							"$ref": "#/$defs/ReportTemplateSnapshot"
+							"anyOf": [
+								{
+									"$ref": "#/$defs/ReportTemplateSnapshot"
+								},
+								{
+									"$ref": "#/$defs/HtmlReportTemplateSnapshot"
+								}
+							]
 						},
 						{
 							"type": "null"
@@ -9000,7 +9191,7 @@
 				},
 				"reportTemplateId": {
 					"type": "string",
-					"description": "Names the template the final report follows; omitted follows the project default, then the global default."
+					"description": "Names the template the final report is written against, of either kind; its kind is what the report is. Required: no template is taken by default."
 				},
 				"schedule": {
 					"$ref": "#/$defs/SentinelEngineScheduleInput",
@@ -9012,6 +9203,7 @@
 				}
 			},
 			"required": [
+				"reportTemplateId",
 				"name",
 				"targets",
 				"doctrines",
@@ -11500,10 +11692,16 @@
 				"tool_search": {
 					"type": "boolean"
 				},
+				"vuln_delete": {
+					"type": "boolean"
+				},
 				"vuln_read": {
 					"type": "boolean"
 				},
 				"vuln_submit": {
+					"type": "boolean"
+				},
+				"vuln_update": {
 					"type": "boolean"
 				},
 				"web_search": {
@@ -11525,6 +11723,8 @@
 				"spawn_agent",
 				"vuln_submit",
 				"vuln_read",
+				"vuln_update",
+				"vuln_delete",
 				"poc_read",
 				"asset_read",
 				"asset_library_write",
@@ -13185,14 +13385,30 @@
 					"description": "Whether the viewed conversation has opted into report submission and evidence tools."
 				},
 				"reportTemplate": {
-					"description": "The template the viewed conversation's reports are written against; null while reports are off.",
-					"anyOf": [
-						{
-							"$ref": "#/$defs/Pick__ReportTemplateSnapshot__name_id_revision"
+					"type": [
+						"object",
+						"null"
+					],
+					"description": "The template the viewed conversation's reports are written against, with its kind; null while no template is chosen.",
+					"properties": {
+						"id": {
+							"type": "string"
 						},
-						{
-							"type": "null"
+						"kind": {
+							"$ref": "#/$defs/ReportTemplateKind"
+						},
+						"name": {
+							"type": "string"
+						},
+						"revision": {
+							"type": "string"
 						}
+					},
+					"required": [
+						"id",
+						"name",
+						"revision",
+						"kind"
 					]
 				},
 				"runningSessions": {
@@ -14612,6 +14828,16 @@
 					"type": "string",
 					"description": "Optional CVSS vector string."
 				},
+				"deletedAt": {
+					"type": "string",
+					"description": "Set while the record sits in the project's recycle bin: when it was moved there, by whom (\"操作员\" or the agent's source), and the reason given."
+				},
+				"deletedBy": {
+					"type": "string"
+				},
+				"deleteReason": {
+					"type": "string"
+				},
 				"engineId": {
 					"type": "string",
 					"description": "Engineering provenance: the engine and task this finding came from."
@@ -14766,6 +14992,10 @@
 				"assetId": {
 					"type": "string",
 					"description": "Exact inventory asset the finding is linked to."
+				},
+				"deleted": {
+					"type": "boolean",
+					"description": "true lists the project's recycle bin, the deleted records, instead of the live ones."
 				},
 				"dubious": {
 					"type": "boolean",
@@ -14945,6 +15175,10 @@
 				"byStatus": {
 					"$ref": "#/$defs/Record__SentinelVulnStatus__number"
 				},
+				"recycled": {
+					"type": "number",
+					"description": "Findings in the project's recycle bin; not part of `total`."
+				},
 				"total": {
 					"type": "number"
 				}
@@ -14952,11 +15186,12 @@
 			"required": [
 				"total",
 				"bySeverity",
-				"byStatus"
+				"byStatus",
+				"recycled"
 			]
 		},
 		"SentinelVulnStatus": {
-			"description": "Lifecycle of one finding. The agent always creates `pending`; only the operator moves a record on from there, because a finding the model believes in is still a hypothesis until someone reproduces it.",
+			"description": "Lifecycle of one finding. The agent creates `pending`. It may move a record on itself only while the operator has not acted on it: a finding the model believes in is still a hypothesis until someone reproduces it, and once the operator has ruled, only the operator changes the record.",
 			"enum": [
 				"fixed",
 				"pending",
@@ -15000,6 +15235,16 @@
 				"cvssVector": {
 					"type": "string",
 					"description": "Optional CVSS vector string."
+				},
+				"deletedAt": {
+					"type": "string",
+					"description": "Set while the record sits in the project's recycle bin: when it was moved there, by whom (\"操作员\" or the agent's source), and the reason given."
+				},
+				"deletedBy": {
+					"type": "string"
+				},
+				"deleteReason": {
+					"type": "string"
 				},
 				"engineId": {
 					"type": "string",
@@ -15103,7 +15348,7 @@
 		},
 		"SentinelVulnUpdate": {
 			"type": "object",
-			"description": "Operator edits; the agent may not change a record after submitting it.",
+			"description": "What a review changes. The operator's always; the agent's only until the operator has acted on the record.",
 			"properties": {
 				"cvss": {
 					"type": "number"
@@ -18715,6 +18960,9 @@
 					"items": {
 						"type": "string"
 					}
+				},
+				"purge": {
+					"type": "boolean"
 				}
 			},
 			"required": [
@@ -18761,6 +19009,24 @@
 			},
 			"required": [
 				"type"
+			]
+		},
+		"Ws.client.purge_vulns": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "purge_vulns"
+				},
+				"ids": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				}
+			},
+			"required": [
+				"type",
+				"ids"
 			]
 		},
 		"Ws.client.read_file": {
@@ -18952,6 +19218,24 @@
 			"required": [
 				"type",
 				"enabled"
+			]
+		},
+		"Ws.client.restore_vulns": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "restore_vulns"
+				},
+				"ids": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				}
+			},
+			"required": [
+				"type",
+				"ids"
 			]
 		},
 		"Ws.client.resume_goal": {
@@ -23126,6 +23410,36 @@
 				"markdown"
 			]
 		},
+		"Ws.server.vulns_purged": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "vulns_purged"
+				},
+				"count": {
+					"type": "number"
+				}
+			},
+			"required": [
+				"type",
+				"count"
+			]
+		},
+		"Ws.server.vulns_restored": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "vulns_restored"
+				},
+				"count": {
+					"type": "number"
+				}
+			},
+			"required": [
+				"type",
+				"count"
+			]
+		},
 		"Ws.server.websearch_config": {
 			"type": "object",
 			"properties": {
@@ -23193,6 +23507,15 @@
 		},
 		"Http.GateAuditFilter": {
 			"$ref": "#/$defs/SentinelGateFilter"
+		},
+		"Http.HtmlReportTemplate": {
+			"$ref": "#/$defs/HtmlReportTemplate"
+		},
+		"Http.HtmlTemplateFields": {
+			"$ref": "#/$defs/Http.HtmlTemplateFields"
+		},
+		"Http.HtmlTemplateSections": {
+			"$ref": "#/$defs/Http.HtmlTemplateSections"
 		},
 		"Http.IntelligenceAlerts": {
 			"$ref": "#/$defs/IntelligencePage__IntelligenceAlert"
@@ -23276,7 +23599,7 @@
 			"$ref": "#/$defs/ReportTemplate"
 		},
 		"Http.ReportTemplateList": {
-			"$ref": "#/$defs/Http.ReportTemplateList"
+			"$ref": "#/$defs/ReportTemplateList"
 		},
 		"Http.ReportUpdated": {
 			"$ref": "#/$defs/ReportDetail"
@@ -23740,6 +24063,9 @@
 		"Ws.client.pull_singbox_image": {
 			"$ref": "#/$defs/Ws.client.pull_singbox_image"
 		},
+		"Ws.client.purge_vulns": {
+			"$ref": "#/$defs/Ws.client.purge_vulns"
+		},
 		"Ws.client.read_file": {
 			"$ref": "#/$defs/Ws.client.read_file"
 		},
@@ -23772,6 +24098,9 @@
 		},
 		"Ws.client.reports_set_enabled": {
 			"$ref": "#/$defs/Ws.client.reports_set_enabled"
+		},
+		"Ws.client.restore_vulns": {
+			"$ref": "#/$defs/Ws.client.restore_vulns"
 		},
 		"Ws.client.resume_goal": {
 			"$ref": "#/$defs/Ws.client.resume_goal"
@@ -24367,6 +24696,12 @@
 		"Ws.server.vulns_export": {
 			"$ref": "#/$defs/Ws.server.vulns_export"
 		},
+		"Ws.server.vulns_purged": {
+			"$ref": "#/$defs/Ws.server.vulns_purged"
+		},
+		"Ws.server.vulns_restored": {
+			"$ref": "#/$defs/Ws.server.vulns_restored"
+		},
 		"Ws.server.websearch_config": {
 			"$ref": "#/$defs/Ws.server.websearch_config"
 		},
@@ -24375,7 +24710,7 @@
 		}
 	},
 	"typesSource": {
-		"hash": "d2ff777a86d6d826198faee8ae3d6233ef9e512a34aede973167adc22216a3d5",
+		"hash": "83505a657ee773066ea7059ecc2afcf1f7cc9ce556d86a36801900042a4aa6a9",
 		"files": [
 			"packages/agent/src/agent-loop.ts",
 			"packages/agent/src/agent.ts",
@@ -25031,7 +25366,11 @@
 			"packages/web/src/replayd.ts",
 			"packages/web/src/report-attachments.ts",
 			"packages/web/src/report-content.ts",
+			"packages/web/src/report-fields.ts",
 			"packages/web/src/report-files.ts",
+			"packages/web/src/report-html-builtins.ts",
+			"packages/web/src/report-html-redteam.ts",
+			"packages/web/src/report-html-template.ts",
 			"packages/web/src/report-template-builtins.ts",
 			"packages/web/src/report-templates.ts",
 			"packages/web/src/report-tool.ts",

@@ -6,7 +6,7 @@
 | --- | --- |
 | 上行消息 | 14 种 |
 | 下行消息 | 11 种 |
-| 处理代码 | `packages/web/src/server.ts` 第 2250–2260、2261–2277、2278–2284、2285–2292、2293–2297、4422–4424、4425–4441、4442–4453、4454–4467、4468–4482、4483–4508、4385–4390、4391–4408、4409–4421 行 |
+| 处理代码 | `packages/web/src/server.ts` 第 2256–2266、2267–2283、2284–2290、2291–2298、2299–2303、4417–4422、4423–4440、4441–4453、4454–4456、4457–4473、4474–4485、4486–4499、4500–4514、4515–4540 行 |
 
 字段形状以 `packages/web/src/protocol.ts` 为准（浏览器视角在 `packages/web/webui/src/types.ts`）。通用约定见 [README](README.md)。「字段」一行给出字段名、类型和类型定义里的注释。
 
@@ -35,6 +35,8 @@
 
 保存工具权限。有会话正在运行时拒绝；保存后重建所有活动会话。
 
+漏洞中枢有两个开关：`vuln_update`（`vuln_update` 更正自己提交、操作员还没处理过的漏洞）在全新安装里默认开，`vuln_delete`（`vuln_delete` 把这样的漏洞移入回收站）默认关。和其它开关一样，`permissions.json` 没提到的开关按关闭读取，所以早于这两个开关的配置文件要手动打开它们。
+
 | 项目 | 内容 |
 | --- | --- |
 | 字段 | `config`：SentinelPermissionsConfig |
@@ -60,6 +62,8 @@
 			"spawn_agent": true,
 			"vuln_submit": true,
 			"vuln_read": true,
+			"vuln_update": true,
+			"vuln_delete": false,
 			"poc_read": true,
 			"asset_read": true,
 			"asset_library_write": true,
@@ -78,6 +82,8 @@
 			"spawn_agent": true,
 			"vuln_submit": true,
 			"vuln_read": true,
+			"vuln_update": true,
+			"vuln_delete": false,
 			"poc_read": true,
 			"asset_read": true,
 			"asset_library_write": true,
@@ -416,6 +422,8 @@
 			"spawn_agent": true,
 			"vuln_submit": true,
 			"vuln_read": true,
+			"vuln_update": true,
+			"vuln_delete": false,
 			"poc_read": true,
 			"asset_read": true,
 			"asset_library_write": true,
@@ -434,6 +442,8 @@
 			"spawn_agent": true,
 			"vuln_submit": true,
 			"vuln_read": true,
+			"vuln_update": true,
+			"vuln_delete": false,
 			"poc_read": true,
 			"asset_read": true,
 			"asset_library_write": true,
@@ -466,6 +476,8 @@
 		"spawn_agent": true,
 		"vuln_submit": true,
 		"vuln_read": true,
+		"vuln_update": true,
+		"vuln_delete": false,
 		"poc_read": true,
 		"asset_read": true,
 		"asset_library_write": true,
@@ -489,6 +501,8 @@
 				"spawn_agent": true,
 				"vuln_submit": true,
 				"vuln_read": true,
+				"vuln_update": true,
+				"vuln_delete": false,
 				"poc_read": true,
 				"asset_read": true,
 				"asset_library_write": true,
@@ -507,6 +521,8 @@
 				"spawn_agent": true,
 				"vuln_submit": true,
 				"vuln_read": true,
+				"vuln_update": true,
+				"vuln_delete": false,
 				"poc_read": true,
 				"asset_read": true,
 				"asset_library_write": true,

@@ -574,6 +574,14 @@ const VARIABLES = [
 	{ key: "username", value: "operator", secret: false, description: "管理员账号。" },
 	{ key: "password", value: "", secret: true, description: "账号的密码。" },
 	{ key: "wsHost", value: LOCAL.replace(/^http/, "ws"), secret: false, description: "WebSocket 的地址，不带 `/ws`。后端是 https 时这里是 wss。" },
+	// The HTML report templates' own placeholders. A documented template example
+	// sends them as written, and Postman substitutes `{{name}}` in a body with the
+	// variable of that name: each of these holds itself, so the example arrives intact.
+	{ key: "title", value: "{{title}}", secret: false, description: "HTML 报告模板的占位符（报告标题），值就是占位符本身，不要改。新建 HTML 模板的示例要原样发送它。" },
+	{ key: "project", value: "{{project}}", secret: false, description: "HTML 报告模板的占位符（项目名称），值就是占位符本身，不要改。" },
+	{ key: "createdAt", value: "{{createdAt}}", secret: false, description: "HTML 报告模板的占位符（提交时间），值就是占位符本身，不要改。" },
+	{ key: "toc", value: "{{toc}}", secret: false, description: "HTML 报告模板的占位符（目录），值就是占位符本身，不要改。" },
+	{ key: "body", value: "{{body}}", secret: false, description: "HTML 报告模板的占位符（报告正文），值就是占位符本身，不要改。" },
 ];
 
 /** A stable UUID, so the collection keeps its identity across runs. */

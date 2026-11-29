@@ -3,7 +3,7 @@
 	"info": {
 		"title": "全链哨兵 Web 控制台 HTTP 接口",
 		"version": "2.3.6",
-		"description": "全链哨兵 Web 控制台的 HTTP 接口，给前端开发用。可以导入 ApiFox 或 Postman，导入方法见 docs/contract/frontend/README.md。\n\n这份文档由 scripts/generate-contract-api.mjs 生成：说明、状态码、参数和请求示例来自手写的 openapi.yaml，响应和请求体的精确结构来自后端的 TypeScript 类型。\n\nWebSocket `/ws` 的 348 种消息不在这里，见同目录的 websocket-messages.json 和 docs/contract/websocket/ 下的各功能域文档。\n\n这份文档只覆盖 HTTP。每个请求依次经过三道门，任何一道没过都到不了接口本身：\n\n1. **入口串**：除了标明「不需要入口 Cookie」的路径，不带 `sentinel-gate` Cookie 的请求一律回\n   `404`，正文是纯文本 `Not Found\\n`。打开启动日志里的入口地址 `/<入口串>` 会得到 `302` 到 `/`，\n   并下发这个 Cookie。\n2. **会话 Cookie**：`/api/*`（除登录相关的几条）和插件图标需要 `sentinel-auth` Cookie，否则回\n   `401`，正文 `{\"error\":\"未登录\"}`。\n3. **授权承诺**：账号还没接受首次使用的授权承诺时，已登录的请求访问 `/api/*` 回 `403`，正文\n   `{\"error\":\"consent_required\"}`。\n\n通用约定：\n\n- JSON 响应的 `Content-Type` 是 `application/json; charset=utf-8`。出错的正文都是 `{\"error\": \"…\"}`，\n  `error` 是给操作员看的完整句子，按当前界面语言生成（少数路由固定为中文或英文）。\n- 没有匹配到任何路由的路径返回前端页面 `index.html`（`200`，`text/html`），这是单页应用的路由回退。\n  所以对一条存在的 API 路径用了不支持的请求方法时，多数情况下得到的不是 `405`，而是 `200` 的 HTML 页面；\n  只有文档里列出了 `405` 的路由会明确拒绝。\n- 路径里带查询参数 `projectId` 的路由都要求它是**当前项目**的 ID：项目在请求期间被切换时回 `409`。\n\n响应和请求体的精确结构不在这份文件里手写。写成 `schema: { x-schema: Http.某名称 }` 的地方，结构由后端的\nTypeScript 类型生成，`Http.某名称` 是 `docs/contract/frontend/schemas.generated.json` 里根的名字。\n`docs/contract/frontend/http-api.json` 把这两样合在一起，并带上示例，是可以导入 ApiFox 或 Postman 的那一份。\n"
+		"description": "全链哨兵 Web 控制台的 HTTP 接口，给前端开发用。可以导入 ApiFox 或 Postman，导入方法见 docs/contract/frontend/README.md。\n\n这份文档由 scripts/generate-contract-api.mjs 生成：说明、状态码、参数和请求示例来自手写的 openapi.yaml，响应和请求体的精确结构来自后端的 TypeScript 类型。\n\nWebSocket `/ws` 的 352 种消息不在这里，见同目录的 websocket-messages.json 和 docs/contract/websocket/ 下的各功能域文档。\n\n这份文档只覆盖 HTTP。每个请求依次经过三道门，任何一道没过都到不了接口本身：\n\n1. **入口串**：除了标明「不需要入口 Cookie」的路径，不带 `sentinel-gate` Cookie 的请求一律回\n   `404`，正文是纯文本 `Not Found\\n`。打开启动日志里的入口地址 `/<入口串>` 会得到 `302` 到 `/`，\n   并下发这个 Cookie。\n2. **会话 Cookie**：`/api/*`（除登录相关的几条）和插件图标需要 `sentinel-auth` Cookie，否则回\n   `401`，正文 `{\"error\":\"未登录\"}`。\n3. **授权承诺**：账号还没接受首次使用的授权承诺时，已登录的请求访问 `/api/*` 回 `403`，正文\n   `{\"error\":\"consent_required\"}`。\n\n通用约定：\n\n- JSON 响应的 `Content-Type` 是 `application/json; charset=utf-8`。出错的正文都是 `{\"error\": \"…\"}`，\n  `error` 是给操作员看的完整句子，按当前界面语言生成（少数路由固定为中文或英文）。\n- 没有匹配到任何路由的路径返回前端页面 `index.html`（`200`，`text/html`），这是单页应用的路由回退。\n  所以对一条存在的 API 路径用了不支持的请求方法时，多数情况下得到的不是 `405`，而是 `200` 的 HTML 页面；\n  只有文档里列出了 `405` 的路由会明确拒绝。\n- 路径里带查询参数 `projectId` 的路由都要求它是**当前项目**的 ID：项目在请求期间被切换时回 `409`。\n\n响应和请求体的精确结构不在这份文件里手写。写成 `schema: { x-schema: Http.某名称 }` 的地方，结构由后端的\nTypeScript 类型生成，`Http.某名称` 是 `docs/contract/frontend/schemas.generated.json` 里根的名字。\n`docs/contract/frontend/http-api.json` 把这两样合在一起，并带上示例，是可以导入 ApiFox 或 Postman 的那一份。\n"
 	},
 	"servers": [
 		{
@@ -2211,7 +2211,7 @@
 				],
 				"responses": {
 					"200": {
-						"description": "一页报告。`items` 是摘要，每项有 `id`、`title`、`createdAt`、`size`（字节）、`imageCount`、`projectId`、`projectName`、`source`（`session`、`goal` 或 `engine`），以及它属于哪次对话或哪个工程的 `sessionId`、`sessionName`、`engineId`、`engineName`、`goalId`，和生成时套用的模板快照 `reportTemplate`。`taskId`、`taskName` 只出现在旧的工程任务报告上：现在一个工程只提交一份总报告，任务会话不提交。早于模板必填的旧报告没有 `reportTemplate`。`total`、`page`、`pageSize` 是分页信息。",
+						"description": "一页报告。`items` 是摘要，每项有 `id`、`title`、`createdAt`、`size`（字节）、`imageCount`、`projectId`、`projectName`、`source`（`session`、`goal` 或 `engine`）和 `kind`（`markdown` 或 `html`：这份报告是 Markdown 文档还是网页），以及它属于哪次对话或哪个工程的 `sessionId`、`sessionName`、`engineId`、`engineName`、`goalId`。Markdown 报告带撰写时套用的模板快照 `reportTemplate`；HTML 报告不带它，它的模板在详情的 `htmlTemplate` 里。`taskId`、`taskName` 只出现在旧的工程任务报告上：现在一个工程只提交一份总报告，任务会话不提交。早于模板必填的旧 Markdown 报告没有 `reportTemplate`。`total`、`page`、`pageSize` 是分页信息。",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -2226,6 +2226,7 @@
 											"goalId": "goal-1",
 											"id": "item-1",
 											"imageCount": 1,
+											"kind": "html",
 											"projectId": "project-1",
 											"projectName": "示例名称",
 											"reportTemplate": {
@@ -2249,6 +2250,7 @@
 											"goalId": "goal-2",
 											"id": "item-2",
 											"imageCount": 2,
+											"kind": "html",
 											"projectId": "project-2",
 											"projectName": "示例名称",
 											"reportTemplate": {
@@ -2313,7 +2315,7 @@
 				],
 				"responses": {
 					"200": {
-						"description": "报告全文：在列表项的字段之外多了 `markdown`（正文）、`revision`（版本号，保存时要带回）、`images`（归档的图片）和 `attachments`（附件）。",
+						"description": "报告全文：在列表项的字段之外多了 `markdown`（正文）、`revision`（版本号，保存时要带回）、`images`（归档的图片）和 `attachments`（附件）。一份报告只属于一类，详情按类别给出它自己的东西：HTML 报告带 `htmlTemplate`（提交时冻结的 HTML 模板：页面、章节表和字段表，报告中心用它排版这份报告）和 `fields`（字段名到内容的映射，Agent 上报的和操作员填写的都在里面）；Markdown 报告的 `htmlTemplate` 是 `null`，`fields` 是空对象。HTML 报告文件由浏览器在这里取到详情和图片后生成，服务端没有单独的路由。",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -2337,7 +2339,44 @@
 									"createdAt": "2026-11-24T08:00:00.000Z",
 									"engineId": "engine-1",
 									"engineName": "示例名称",
+									"fields": {
+										"示例键": "示例fields"
+									},
 									"goalId": "goal-1",
+									"htmlTemplate": {
+										"fields": [
+											{
+												"description": "示例说明",
+												"format": "text",
+												"required": true,
+												"label": "示例文字",
+												"name": "示例名称",
+												"source": "agent"
+											},
+											{
+												"description": "示例说明",
+												"format": "text",
+												"required": true,
+												"label": "示例文字",
+												"name": "示例名称",
+												"source": "agent"
+											}
+										],
+										"html": "示例html",
+										"id": "item-1",
+										"name": "示例名称",
+										"revision": "1",
+										"sections": [
+											{
+												"description": "示例说明",
+												"name": "示例名称"
+											},
+											{
+												"description": "示例说明",
+												"name": "示例名称"
+											}
+										]
+									},
 									"id": "item-1",
 									"imageCount": 1,
 									"images": [
@@ -2356,6 +2395,7 @@
 											"source": "示例分类"
 										}
 									],
+									"kind": "html",
 									"markdown": "# 示例标题\n\n这里是正文。\n\n## 小节\n\n- 要点一\n- 要点二\n",
 									"projectId": "project-1",
 									"projectName": "示例名称",
@@ -2387,7 +2427,7 @@
 					"报告中心"
 				],
 				"summary": "保存报告的标题和正文",
-				"description": "带版本号，防止两个人的修改互相覆盖。",
+				"description": "带版本号，防止两个人的修改互相覆盖。两类报告都改 Markdown 正文。HTML 报告的模板声明了章节时，改后的正文必须保留这些二级标题（可带编号），缺了回 `400`：网页按这些章节排版。",
 				"parameters": [
 					{
 						"$ref": "#/components/parameters/projectId"
@@ -2453,7 +2493,44 @@
 									"createdAt": "2026-11-24T08:00:00.000Z",
 									"engineId": "engine-1",
 									"engineName": "示例名称",
+									"fields": {
+										"示例键": "示例fields"
+									},
 									"goalId": "goal-1",
+									"htmlTemplate": {
+										"fields": [
+											{
+												"description": "示例说明",
+												"format": "text",
+												"required": true,
+												"label": "示例文字",
+												"name": "示例名称",
+												"source": "agent"
+											},
+											{
+												"description": "示例说明",
+												"format": "text",
+												"required": true,
+												"label": "示例文字",
+												"name": "示例名称",
+												"source": "agent"
+											}
+										],
+										"html": "示例html",
+										"id": "item-1",
+										"name": "示例名称",
+										"revision": "1",
+										"sections": [
+											{
+												"description": "示例说明",
+												"name": "示例名称"
+											},
+											{
+												"description": "示例说明",
+												"name": "示例名称"
+											}
+										]
+									},
 									"id": "item-1",
 									"imageCount": 1,
 									"images": [
@@ -2472,6 +2549,7 @@
 											"source": "示例分类"
 										}
 									],
+									"kind": "html",
 									"markdown": "# 示例标题\n\n这里是正文。\n\n## 小节\n\n- 要点一\n- 要点二\n",
 									"projectId": "project-1",
 									"projectName": "示例名称",
@@ -2577,6 +2655,192 @@
 				}
 			}
 		},
+		"/api/reports/{id}/fields": {
+			"parameters": [
+				{
+					"$ref": "#/components/parameters/reportId"
+				}
+			],
+			"put": {
+				"tags": [
+					"报告中心"
+				],
+				"summary": "保存报告信息",
+				"description": "保存 HTML 报告模板里由操作员填写的字段。只替换这些字段的值：Agent 上报的字段是报告本身的一部分，不在这里改，带了会回 `400`。字段值不进 `revision`，`revision` 只管标题和正文，所以填写报告信息不会覆盖别处对正文的修改，反过来也一样。Markdown 报告没有可填的字段：`fields` 不是空对象时回 `400`。",
+				"parameters": [
+					{
+						"$ref": "#/components/parameters/projectId"
+					}
+				],
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"type": "object",
+								"properties": {
+									"revision": {
+										"description": "打开报告时拿到的版本号。",
+										"type": "string"
+									},
+									"fields": {
+										"description": "字段名到内容的映射，只放 HTML 模板里由操作员填写的字段；空字符串表示留空。",
+										"type": "object",
+										"additionalProperties": {
+											"type": "string"
+										}
+									}
+								},
+								"required": [
+									"revision",
+									"fields"
+								]
+							},
+							"example": {
+								"revision": "1",
+								"fields": {
+									"reportNo": "SEC-2026-001",
+									"classification": "内部"
+								}
+							}
+						}
+					}
+				},
+				"responses": {
+					"200": {
+						"description": "保存后的报告，`fields` 是合并后的全部字段值。",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ReportDetail"
+								},
+								"example": {
+									"attachments": [
+										{
+											"filename": "示例名称",
+											"id": "item-1",
+											"size": 1200,
+											"source": "示例分类"
+										},
+										{
+											"filename": "示例名称",
+											"id": "item-2",
+											"size": 1540,
+											"source": "示例分类"
+										}
+									],
+									"createdAt": "2026-11-24T08:00:00.000Z",
+									"engineId": "engine-1",
+									"engineName": "示例名称",
+									"fields": {
+										"示例键": "示例fields"
+									},
+									"goalId": "goal-1",
+									"htmlTemplate": {
+										"fields": [
+											{
+												"description": "示例说明",
+												"format": "text",
+												"required": true,
+												"label": "示例文字",
+												"name": "示例名称",
+												"source": "agent"
+											},
+											{
+												"description": "示例说明",
+												"format": "text",
+												"required": true,
+												"label": "示例文字",
+												"name": "示例名称",
+												"source": "agent"
+											}
+										],
+										"html": "示例html",
+										"id": "item-1",
+										"name": "示例名称",
+										"revision": "1",
+										"sections": [
+											{
+												"description": "示例说明",
+												"name": "示例名称"
+											},
+											{
+												"description": "示例说明",
+												"name": "示例名称"
+											}
+										]
+									},
+									"id": "item-1",
+									"imageCount": 1,
+									"images": [
+										{
+											"filename": "示例名称",
+											"id": "item-1",
+											"mimeType": "示例mimeType",
+											"size": 1200,
+											"source": "示例分类"
+										},
+										{
+											"filename": "示例名称",
+											"id": "item-2",
+											"mimeType": "示例mimeType",
+											"size": 1540,
+											"source": "示例分类"
+										}
+									],
+									"kind": "html",
+									"markdown": "# 示例标题\n\n这里是正文。\n\n## 小节\n\n- 要点一\n- 要点二\n",
+									"projectId": "project-1",
+									"projectName": "示例名称",
+									"reportTemplate": {
+										"id": "item-1",
+										"markdown": "# 示例标题\n\n这里是正文。\n\n## 小节\n\n- 要点一\n- 要点二\n",
+										"name": "示例名称",
+										"revision": "1"
+									},
+									"revision": "1",
+									"sessionId": "session-1",
+									"sessionName": "示例名称",
+									"size": 1200,
+									"source": "session",
+									"taskId": "task-1",
+									"taskName": "示例名称",
+									"title": "示例标题"
+								}
+							}
+						}
+					},
+					"400": {
+						"$ref": "#/components/responses/BadRequest"
+					},
+					"401": {
+						"$ref": "#/components/responses/Unauthorized"
+					},
+					"404": {
+						"$ref": "#/components/responses/NotFound"
+					},
+					"409": {
+						"description": "报告已被修改或删除，刷新后再填写。",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/Error"
+								},
+								"example": {
+									"error": "报告已被修改或删除，刷新后再填写。"
+								}
+							}
+						}
+					},
+					"413": {
+						"$ref": "#/components/responses/PayloadTooLarge"
+					},
+					"415": {
+						"$ref": "#/components/responses/UnsupportedMediaType"
+					}
+				}
+			}
+		},
 		"/api/reports/{id}/download": {
 			"get": {
 				"tags": [
@@ -2600,7 +2864,7 @@
 							]
 						},
 						"example": "md",
-						"description": "为 `md` 时下载单个 Markdown 文件；不传时下载 ZIP 包，里面有正文、图片和附件。"
+						"description": "为 `md` 时下载单个 Markdown 文件；不传时下载 ZIP 包，里面有正文、图片和附件。两类报告相同：HTML 报告的 `.html` 文件由浏览器生成，这里没有。"
 					}
 				],
 				"responses": {
@@ -2671,26 +2935,15 @@
 				"tags": [
 					"报告中心"
 				],
-				"summary": "报告模板列表",
-				"description": "模板是全局共享的，所有项目共用。每份报告都必须按一个模板撰写，取用顺序是：对话或工程自己选的模板、\n项目默认模板、全局默认模板（一个内置模板，`globalDefaultId`）。\n\n内置模板随控制台提供，排在 `items` 最前面，不能修改或删除（回 `400`），可以复制后编辑。",
-				"parameters": [
-					{
-						"name": "projectId",
-						"in": "query",
-						"schema": {
-							"type": "string"
-						},
-						"example": "project-1",
-						"description": "传了就一并返回这个项目的默认模板。"
-					}
-				],
+				"summary": "Markdown 报告模板列表",
+				"description": "一份报告只属于一类，模板也分两类，各走各的路由。这里是 Markdown 模板：Markdown 章节、固定文字和填写说明，Agent 按它写出一份 Markdown 报告。\nHTML 模板在 `/api/reports/html-templates`。\n\n模板是全局共享的，所有项目共用，也没有默认模板：一份报告按哪个模板写，由启用报告的对话或新建的工程自己选，\n选定的那份随之冻结在对话或工程上，之后改模板、删模板都影响不到它。\n\n内置模板随控制台提供，排在 `items` 最前面，不能修改或删除（回 `400`），可以复制后编辑。",
 				"responses": {
 					"200": {
-						"description": "`items` 每项有 `id`、`name`、`revision`、`createdAt`、`updatedAt` 和 `builtin`（是否内置），不含正文 `markdown`；内置模板在前。`defaultTemplateId` 是查询参数里那个项目的默认模板 ID，没传项目或项目没有自己的默认时是 `null`；`globalDefaultId` 是全局默认模板的 ID，`defaultTemplateId` 为 `null` 时项目用它。",
+						"description": "`items` 每项有 `id`、`name`、`revision`、`createdAt`、`updatedAt`、`builtin`（是否内置）和 `kind`（这里是 `markdown`），不含正文 `markdown`；内置模板在前。",
 						"content": {
 							"application/json": {
 								"schema": {
-									"$ref": "#/components/schemas/Http.ReportTemplateList"
+									"$ref": "#/components/schemas/ReportTemplateList"
 								},
 								"example": {
 									"items": [
@@ -2698,6 +2951,7 @@
 											"builtin": true,
 											"createdAt": "2026-11-24T08:00:00.000Z",
 											"id": "item-1",
+											"kind": "html",
 											"name": "示例名称",
 											"revision": "1",
 											"updatedAt": "2026-11-24T08:00:00.000Z"
@@ -2706,12 +2960,12 @@
 											"builtin": true,
 											"createdAt": "2026-11-24T09:30:00.000Z",
 											"id": "item-2",
+											"kind": "html",
 											"name": "示例名称",
 											"revision": "1",
 											"updatedAt": "2026-11-24T09:30:00.000Z"
 										}
-									],
-									"defaultTemplateId": "defaultTemplate-1"
+									]
 								}
 							}
 						}
@@ -2728,7 +2982,7 @@
 				"tags": [
 					"报告中心"
 				],
-				"summary": "新建报告模板",
+				"summary": "新建 Markdown 报告模板",
 				"requestBody": {
 					"required": true,
 					"content": {
@@ -2769,6 +3023,7 @@
 									"builtin": true,
 									"createdAt": "2026-11-24T08:00:00.000Z",
 									"id": "item-1",
+									"kind": "markdown",
 									"markdown": "# 示例标题\n\n这里是正文。\n\n## 小节\n\n- 要点一\n- 要点二\n",
 									"name": "示例名称",
 									"revision": "1",
@@ -2789,76 +3044,6 @@
 				}
 			}
 		},
-		"/api/reports/templates/default": {
-			"put": {
-				"tags": [
-					"报告中心"
-				],
-				"summary": "设置项目的默认报告模板",
-				"description": "新启用报告的对话和新工程在没指定模板时用它。",
-				"parameters": [
-					{
-						"$ref": "#/components/parameters/projectId"
-					}
-				],
-				"requestBody": {
-					"required": true,
-					"content": {
-						"application/json": {
-							"schema": {
-								"type": "object",
-								"properties": {
-									"templateId": {
-										"description": "模板的 ID，可以是内置模板。为 `null` 表示项目不设自己的默认，改为跟随全局默认模板。",
-										"nullable": true,
-										"type": "string"
-									}
-								},
-								"required": [
-									"templateId"
-								]
-							},
-							"example": {
-								"templateId": "tpl-1"
-							}
-						}
-					}
-				},
-				"responses": {
-					"200": {
-						"description": "已设置。",
-						"content": {
-							"application/json": {
-								"schema": {
-									"type": "object",
-									"properties": {
-										"defaultTemplateId": {
-											"nullable": true,
-											"type": "string"
-										}
-									},
-									"required": [
-										"defaultTemplateId"
-									]
-								},
-								"example": {
-									"defaultTemplateId": "tpl-1"
-								}
-							}
-						}
-					},
-					"400": {
-						"$ref": "#/components/responses/BadRequest"
-					},
-					"404": {
-						"$ref": "#/components/responses/NotFound"
-					},
-					"409": {
-						"$ref": "#/components/responses/Conflict"
-					}
-				}
-			}
-		},
 		"/api/reports/templates/{id}": {
 			"parameters": [
 				{
@@ -2869,17 +3054,17 @@
 						"type": "string"
 					},
 					"example": "tpl-1",
-					"description": "模板 ID。`default` 是保留字，见上一条路径。"
+					"description": "Markdown 模板的 ID。"
 				}
 			],
 			"get": {
 				"tags": [
 					"报告中心"
 				],
-				"summary": "报告模板详情",
+				"summary": "Markdown 报告模板详情",
 				"responses": {
 					"200": {
-						"description": "模板，有 `id`、`name`、`markdown`、`revision`、`createdAt`、`updatedAt` 和 `builtin`（是否内置）。",
+						"description": "模板，有 `id`、`name`、`markdown`、`revision`、`createdAt`、`updatedAt`、`builtin`（是否内置）和 `kind`。",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -2889,6 +3074,7 @@
 									"builtin": true,
 									"createdAt": "2026-11-24T08:00:00.000Z",
 									"id": "item-1",
+									"kind": "markdown",
 									"markdown": "# 示例标题\n\n这里是正文。\n\n## 小节\n\n- 要点一\n- 要点二\n",
 									"name": "示例名称",
 									"revision": "1",
@@ -2906,7 +3092,7 @@
 				"tags": [
 					"报告中心"
 				],
-				"summary": "修改报告模板",
+				"summary": "修改 Markdown 报告模板",
 				"description": "带版本号，防止两个人的修改互相覆盖。内置模板不能修改，回 `400`；要改动先复制一份。",
 				"requestBody": {
 					"required": true,
@@ -2952,6 +3138,7 @@
 									"builtin": true,
 									"createdAt": "2026-11-24T08:00:00.000Z",
 									"id": "item-1",
+									"kind": "markdown",
 									"markdown": "# 示例标题\n\n这里是正文。\n\n## 小节\n\n- 要点一\n- 要点二\n",
 									"name": "示例名称",
 									"revision": "1",
@@ -2981,8 +3168,438 @@
 				"tags": [
 					"报告中心"
 				],
-				"summary": "删除报告模板",
-				"description": "请求头 `Content-Type` 必须是 `application/json`（请求体可以是空对象），否则回 `415`。删除后，引用它的项目默认设置被清除，这些项目改为跟随全局默认模板；已有的对话、工程和报告不受影响，它们保存的是模板快照。内置模板不能删除，回 `400`。",
+				"summary": "删除 Markdown 报告模板",
+				"description": "请求头 `Content-Type` 必须是 `application/json`（请求体可以是空对象），否则回 `415`。已有的对话、工程和已归档的报告不受影响：它们保存的是模板快照。内置模板不能删除，回 `400`。",
+				"requestBody": {
+					"required": false,
+					"content": {
+						"application/json": {
+							"schema": {
+								"type": "object",
+								"additionalProperties": true
+							},
+							"example": {}
+						}
+					}
+				},
+				"responses": {
+					"200": {
+						"description": "是否删掉了。",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"ok": {
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"ok"
+									]
+								},
+								"example": {
+									"ok": true
+								}
+							}
+						}
+					},
+					"400": {
+						"$ref": "#/components/responses/BadRequest"
+					},
+					"401": {
+						"$ref": "#/components/responses/Unauthorized"
+					},
+					"404": {
+						"$ref": "#/components/responses/NotFound"
+					},
+					"409": {
+						"$ref": "#/components/responses/Conflict"
+					},
+					"413": {
+						"$ref": "#/components/responses/PayloadTooLarge"
+					},
+					"415": {
+						"$ref": "#/components/responses/UnsupportedMediaType"
+					}
+				}
+			}
+		},
+		"/api/reports/html-templates": {
+			"get": {
+				"tags": [
+					"报告中心"
+				],
+				"summary": "HTML 报告模板列表",
+				"description": "一份报告只属于一类，模板也分两类，各走各的路由。这里是 HTML 模板：它说一份 HTML 报告写什么、长什么样。章节表 `sections` 是 Agent 必须写的章节，\n每个章节写成一个同名的二级标题；字段表 `fields` 里 `source` 为 `agent` 的由 Agent 提交报告时上报；页面 `html` 是 HTML 和 CSS 加占位符，\n由浏览器把各章节、字段值和标题填进去。模板没有脚本、循环或条件；服务端拒绝带脚本、事件属性、iframe、外链样式表的模板。\nMarkdown 模板在 `/api/reports/templates`。\n\n模板是全局共享的，所有项目共用，也没有默认模板：一份报告按哪个模板写，由启用报告的对话或新建的工程自己选，\n选定的那份随之冻结在对话或工程上，之后改模板、删模板都影响不到它。\n\n内置模板随控制台提供，排在 `items` 最前面，不能修改或删除（回 `400`），可以复制后编辑。",
+				"responses": {
+					"200": {
+						"description": "`items` 每项有 `id`、`name`、`revision`、`createdAt`、`updatedAt`、`builtin`（是否内置）和 `kind`（这里是 `html`），不含 `html`、`sections` 和 `fields`；内置模板在前。",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ReportTemplateList"
+								},
+								"example": {
+									"items": [
+										{
+											"builtin": true,
+											"createdAt": "2026-11-24T08:00:00.000Z",
+											"id": "item-1",
+											"kind": "html",
+											"name": "示例名称",
+											"revision": "1",
+											"updatedAt": "2026-11-24T08:00:00.000Z"
+										},
+										{
+											"builtin": true,
+											"createdAt": "2026-11-24T09:30:00.000Z",
+											"id": "item-2",
+											"kind": "html",
+											"name": "示例名称",
+											"revision": "1",
+											"updatedAt": "2026-11-24T09:30:00.000Z"
+										}
+									]
+								}
+							}
+						}
+					},
+					"401": {
+						"$ref": "#/components/responses/Unauthorized"
+					},
+					"409": {
+						"$ref": "#/components/responses/Conflict"
+					}
+				}
+			},
+			"post": {
+				"tags": [
+					"报告中心"
+				],
+				"summary": "新建 HTML 报告模板",
+				"description": "`html` 是完整的 HTML 文档，最大 256 KB。正文要么整篇放在一个地方，要么按章节分开放：用 `{{body}}` 放整篇，或用 `{{section:章节名}}`\n逐个放置章节表里的章节，两者只能选一种；章节表里的每个章节都要被放置。\n\n`sections` 是章节表，最多 40 项，每项有 `name`（章节名，1–60 个字符的单行文字，不含 `#`、花括号和竖线）和 `description`\n（填写说明，最多 500 个字符，Agent 写报告时读它）；不设章节的模板传空数组。\n`fields` 是字段表，最多 40 项：`source` 为 `agent` 的由 Agent 提交报告时上报（`required` 为 `true` 时缺了会被拒绝），\n为 `operator` 的由操作员在报告中心填写；模板里每个 `{{field:字段名}}` 都要在字段表里有定义。\n\n可用的占位符只有这些：\n`{{title}}`、`{{project}}`、`{{createdAt}}`、`{{toc}}`（目录）、`{{body}}`（整篇正文）、`{{section:章节名}}`（按二级标题拆出的一个章节）、\n`{{field:字段名}}`、`{{details:章节名}}`（章节，三级标题折叠）、`{{pie:字段名}}`（饼图）、`{{bars:字段名}}`（条形图）。别的一律拒绝。\n\n`{{details:章节名}}` 和 `{{section:章节名}}` 放置的是同一个章节，区别是它把章内每个三级标题连同其下的内容折成一项，默认收起，读者点标题才展开；章内第一个三级标题之前的内容照常显示。这是 HTML 自带的折叠元素，页面里没有脚本；目录里链接到这些三级标题时，浏览器会自己展开所在的一项。\n\n两个图表占位符各读一个 `format` 为 `markdown` 的字段，别的格式会被拒绝：字段内容是一张两列表格，第一列是名称，第二列是数量。\n`{{pie:字段名}}` 把它画成环形图（名称里是高危、中危、低危时用各自的固定颜色，其余按顺序取色），旁边是带数量和占比的图例；\n`{{bars:字段名}}` 把它画成条形图。画图在浏览器里完成，页面里没有脚本。字段为空时图表位置显示「暂无数据」；\n字段里有内容但不是这样的表格时，按原文显示并在报告页提示。\n\n下面示例里的 `{{title}}` 这类是模板自己的占位符，要原样发给服务端。Postman 环境里有同名的变量，值就是占位符本身，所以示例会原样发出，不要改这些变量的值。`{{field:字段名}}`、`{{section:章节名}}`、`{{details:章节名}}` 和两个图表占位符不在示例里：导入工具会把它们当成名字带冒号的变量。",
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"type": "object",
+								"properties": {
+									"name": {
+										"description": "模板名称，1–120 个字符的单行文字。",
+										"type": "string"
+									},
+									"html": {
+										"description": "HTML 文档，最大 256 KB。",
+										"type": "string"
+									},
+									"sections": {},
+									"fields": {}
+								},
+								"required": [
+									"name",
+									"html",
+									"sections",
+									"fields"
+								]
+							},
+							"example": {
+								"name": "正式交付",
+								"html": "<!doctype html>\n<html lang=\"zh-CN\">\n<head>\n<meta charset=\"utf-8\">\n<title>{{title}}</title>\n</head>\n<body>\n<h1>{{title}}</h1>\n<p>{{project}} · {{createdAt}}</p>\n{{toc}}\n<main>\n{{body}}\n</main>\n</body>\n</html>\n",
+								"sections": [],
+								"fields": [
+									{
+										"name": "reportNo",
+										"label": "报告编号",
+										"description": "这份报告的编号；没有约定时留空。模板里用 `{{field:reportNo}}` 放置。",
+										"source": "operator",
+										"required": false,
+										"format": "text"
+									}
+								]
+							}
+						}
+					}
+				},
+				"responses": {
+					"201": {
+						"description": "新建的模板。",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/HtmlReportTemplate"
+								},
+								"example": {
+									"builtin": true,
+									"createdAt": "2026-11-24T08:00:00.000Z",
+									"fields": [
+										{
+											"description": "示例说明",
+											"format": "text",
+											"required": true,
+											"label": "示例文字",
+											"name": "示例名称",
+											"source": "agent"
+										},
+										{
+											"description": "示例说明",
+											"format": "text",
+											"required": true,
+											"label": "示例文字",
+											"name": "示例名称",
+											"source": "agent"
+										}
+									],
+									"html": "示例html",
+									"id": "item-1",
+									"kind": "html",
+									"name": "示例名称",
+									"revision": "1",
+									"sections": [
+										{
+											"description": "示例说明",
+											"name": "示例名称"
+										},
+										{
+											"description": "示例说明",
+											"name": "示例名称"
+										}
+									],
+									"updatedAt": "2026-11-24T08:00:00.000Z"
+								}
+							}
+						}
+					},
+					"400": {
+						"$ref": "#/components/responses/BadRequest"
+					},
+					"413": {
+						"$ref": "#/components/responses/PayloadTooLarge"
+					},
+					"415": {
+						"$ref": "#/components/responses/UnsupportedMediaType"
+					}
+				}
+			}
+		},
+		"/api/reports/html-templates/{id}": {
+			"parameters": [
+				{
+					"name": "id",
+					"in": "path",
+					"required": true,
+					"schema": {
+						"type": "string"
+					},
+					"example": "tpl-html-1",
+					"description": "HTML 模板的 ID。"
+				}
+			],
+			"get": {
+				"tags": [
+					"报告中心"
+				],
+				"summary": "HTML 报告模板详情",
+				"responses": {
+					"200": {
+						"description": "模板，有 `id`、`name`、`html`、`sections`（章节表）、`fields`（字段表）、`revision`、`createdAt`、`updatedAt`、`builtin` 和 `kind`。",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/HtmlReportTemplate"
+								},
+								"example": {
+									"builtin": true,
+									"createdAt": "2026-11-24T08:00:00.000Z",
+									"fields": [
+										{
+											"description": "示例说明",
+											"format": "text",
+											"required": true,
+											"label": "示例文字",
+											"name": "示例名称",
+											"source": "agent"
+										},
+										{
+											"description": "示例说明",
+											"format": "text",
+											"required": true,
+											"label": "示例文字",
+											"name": "示例名称",
+											"source": "agent"
+										}
+									],
+									"html": "示例html",
+									"id": "item-1",
+									"kind": "html",
+									"name": "示例名称",
+									"revision": "1",
+									"sections": [
+										{
+											"description": "示例说明",
+											"name": "示例名称"
+										},
+										{
+											"description": "示例说明",
+											"name": "示例名称"
+										}
+									],
+									"updatedAt": "2026-11-24T08:00:00.000Z"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "模板不存在，或者它不是 HTML 模板。",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/Error"
+								},
+								"example": {
+									"error": "模板不存在，或者它不是 HTML 模板。"
+								}
+							}
+						}
+					}
+				}
+			},
+			"put": {
+				"tags": [
+					"报告中心"
+				],
+				"summary": "修改 HTML 报告模板",
+				"description": "带版本号，防止两个人的修改互相覆盖。内置模板不能修改，回 `400`；要改动先复制一份。`sections` 和 `fields` 是模板的一部分，每次都要带上完整的表。",
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"type": "object",
+								"properties": {
+									"name": {
+										"type": "string"
+									},
+									"html": {
+										"type": "string"
+									},
+									"sections": {},
+									"fields": {},
+									"revision": {
+										"description": "打开模板时拿到的版本号。",
+										"type": "string"
+									}
+								},
+								"required": [
+									"name",
+									"html",
+									"sections",
+									"fields",
+									"revision"
+								]
+							},
+							"example": {
+								"name": "正式交付",
+								"html": "<!doctype html>\n<html lang=\"zh-CN\">\n<head>\n<meta charset=\"utf-8\">\n<title>{{title}}</title>\n</head>\n<body>\n<h1>{{title}}</h1>\n{{toc}}\n<main>\n{{body}}\n</main>\n</body>\n</html>\n",
+								"sections": [],
+								"fields": [
+									{
+										"name": "client",
+										"label": "委托方",
+										"description": "委托本次工作的单位名称。",
+										"source": "agent",
+										"required": true,
+										"format": "text"
+									}
+								],
+								"revision": "1"
+							}
+						}
+					}
+				},
+				"responses": {
+					"200": {
+						"description": "保存后的模板，`revision` 已经是新版本号。",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/HtmlReportTemplate"
+								},
+								"example": {
+									"builtin": true,
+									"createdAt": "2026-11-24T08:00:00.000Z",
+									"fields": [
+										{
+											"description": "示例说明",
+											"format": "text",
+											"required": true,
+											"label": "示例文字",
+											"name": "示例名称",
+											"source": "agent"
+										},
+										{
+											"description": "示例说明",
+											"format": "text",
+											"required": true,
+											"label": "示例文字",
+											"name": "示例名称",
+											"source": "agent"
+										}
+									],
+									"html": "示例html",
+									"id": "item-1",
+									"kind": "html",
+									"name": "示例名称",
+									"revision": "1",
+									"sections": [
+										{
+											"description": "示例说明",
+											"name": "示例名称"
+										},
+										{
+											"description": "示例说明",
+											"name": "示例名称"
+										}
+									],
+									"updatedAt": "2026-11-24T08:00:00.000Z"
+								}
+							}
+						}
+					},
+					"400": {
+						"$ref": "#/components/responses/BadRequest"
+					},
+					"404": {
+						"description": "模板不存在，或者它不是 HTML 模板。",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/Error"
+								},
+								"example": {
+									"error": "模板不存在，或者它不是 HTML 模板。"
+								}
+							}
+						}
+					},
+					"409": {
+						"$ref": "#/components/responses/Conflict"
+					},
+					"413": {
+						"$ref": "#/components/responses/PayloadTooLarge"
+					},
+					"415": {
+						"$ref": "#/components/responses/UnsupportedMediaType"
+					}
+				}
+			},
+			"delete": {
+				"tags": [
+					"报告中心"
+				],
+				"summary": "删除 HTML 报告模板",
+				"description": "请求头 `Content-Type` 必须是 `application/json`（请求体可以是空对象），否则回 `415`。已有的对话、工程和已归档的报告不受影响：它们保存的是模板快照。内置模板不能删除，回 `400`。",
 				"requestBody": {
 					"required": false,
 					"content": {
@@ -6813,7 +7430,7 @@
 					"安全检查"
 				],
 				"summary": "提交一次安全检查",
-				"description": "提交后新建一个安全检查工程并立即开始，进度和结果通过 WebSocket 的 `engines`、`engine_*` 等消息跟进。\n\n- `projectId`：在哪个项目里检查。\n- `requestId`：调用方生成的唯一 ID。同一个 `requestId` 重复提交返回同一个工程，不会重复执行；\n  内容和第一次不同则回 `400`。\n- `rules`：选中的规则，每项带 `id` 和 `version`。规则在选中之后变过会回 `400`。\n- `input`：工程的设置，`name`（工程名称）和 `limits`（`concurrency`、`roundLimit`、`maxRetries`、\n  `tokenLimit`、`timeLimitMin`）必填；可选 `targets`（每行一个目标）、`presetIds`、`presetOptional`、\n  `gateMode`（`auto` 或 `ai`）、`recordWorkLinks`、`reportTemplateId`（总报告所用模板的 ID；不传时依次取项目默认模板、\n  全局默认模板）和 `schedule`（定时计划）。\n- `credentials`：选中的凭据，每项带 `id` 和 `revision`，只作为本轮的检查目标。\n- `requirements`：本轮的补充要求。\n\n`targets`、`credentials`、`requirements` 至少要有一样。",
+				"description": "提交后新建一个安全检查工程并立即开始，进度和结果通过 WebSocket 的 `engines`、`engine_*` 等消息跟进。\n\n- `projectId`：在哪个项目里检查。\n- `requestId`：调用方生成的唯一 ID。同一个 `requestId` 重复提交返回同一个工程，不会重复执行；\n  内容和第一次不同则回 `400`。\n- `rules`：选中的规则，每项带 `id` 和 `version`。规则在选中之后变过会回 `400`。\n- `input`：工程的设置，`name`（工程名称）、`limits`（`concurrency`、`roundLimit`、`maxRetries`、\n  `tokenLimit`、`timeLimitMin`）和 `reportTemplateId`（总报告所用模板的 ID，Markdown 模板或 HTML 模板都可以，\n  没有默认值，不传回 `400`）必填；可选 `targets`（每行一个目标）、`presetIds`、`presetOptional`、\n  `gateMode`（`auto` 或 `ai`）、`recordWorkLinks` 和 `schedule`（定时计划）。\n- `credentials`：选中的凭据，每项带 `id` 和 `revision`，只作为本轮的检查目标。\n- `requirements`：本轮的补充要求。\n\n`targets`、`credentials`、`requirements` 至少要有一样。",
 				"requestBody": {
 					"required": true,
 					"content": {
@@ -6832,6 +7449,7 @@
 								],
 								"input": {
 									"name": "示例安全检查",
+									"reportTemplateId": "builtin-pentest",
 									"targets": "10.0.0.0/24",
 									"presetOptional": true,
 									"gateMode": "auto",
@@ -8822,6 +9440,14 @@
 					"imageCount": {
 						"type": "number"
 					},
+					"kind": {
+						"allOf": [
+							{
+								"$ref": "#/components/schemas/ReportTemplateKind"
+							}
+						],
+						"description": "What the report is: a Markdown document, or a web page the console fills its HTML template with."
+					},
 					"projectId": {
 						"type": "string"
 					},
@@ -8834,7 +9460,7 @@
 								"$ref": "#/components/schemas/ReportTemplateSnapshot"
 							}
 						],
-						"description": "The template the report was written against; absent on reports archived before templates were required."
+						"description": "The Markdown template the report was written against; absent on reports archived before templates were required."
 					},
 					"sessionId": {
 						"type": "string"
@@ -8865,13 +9491,21 @@
 					"createdAt",
 					"imageCount",
 					"size",
+					"kind",
 					"projectId",
 					"projectName",
 					"source"
 				]
 			},
+			"ReportTemplateKind": {
+				"description": "A report is one of two kinds, and so is a template. A Markdown template says what a Markdown report contains. An HTML template says what an HTML report contains and how it looks: the chapters the agent writes, the fields, and the page the console fills them into.",
+				"enum": [
+					"html",
+					"markdown"
+				]
+			},
 			"ReportTemplateSnapshot": {
-				"description": "Frozen when a conversation or engine applies a template.",
+				"description": "Frozen when a conversation or an engine chooses a template.",
 				"type": "object",
 				"properties": {
 					"id": {
@@ -8920,8 +9554,27 @@
 					"engineName": {
 						"type": "string"
 					},
+					"fields": {
+						"allOf": [
+							{
+								"$ref": "#/components/schemas/Record__string__string"
+							}
+						],
+						"description": "Field values by field name: what the agent reported and what the operator filled in. Empty on a Markdown report."
+					},
 					"goalId": {
 						"type": "string"
+					},
+					"htmlTemplate": {
+						"description": "The HTML template frozen when an HTML report was submitted; null on a Markdown report.",
+						"anyOf": [
+							{
+								"$ref": "#/components/schemas/HtmlReportTemplateSnapshot"
+							},
+							{
+								"nullable": true
+							}
+						]
 					},
 					"id": {
 						"type": "string"
@@ -8934,6 +9587,14 @@
 						"items": {
 							"$ref": "#/components/schemas/ReportImage"
 						}
+					},
+					"kind": {
+						"allOf": [
+							{
+								"$ref": "#/components/schemas/ReportTemplateKind"
+							}
+						],
+						"description": "What the report is: a Markdown document, or a web page the console fills its HTML template with."
 					},
 					"markdown": {
 						"type": "string"
@@ -8950,7 +9611,7 @@
 								"$ref": "#/components/schemas/ReportTemplateSnapshot"
 							}
 						],
-						"description": "The template the report was written against; absent on reports archived before templates were required."
+						"description": "The Markdown template the report was written against; absent on reports archived before templates were required."
 					},
 					"revision": {
 						"type": "string"
@@ -8983,11 +9644,14 @@
 					"images",
 					"attachments",
 					"revision",
+					"htmlTemplate",
+					"fields",
 					"id",
 					"title",
 					"createdAt",
 					"imageCount",
 					"size",
+					"kind",
 					"projectId",
 					"projectName",
 					"source"
@@ -9018,6 +9682,112 @@
 					"size"
 				]
 			},
+			"Record__string__string": {
+				"type": "object",
+				"properties": {},
+				"additionalProperties": {
+					"type": "string"
+				}
+			},
+			"HtmlReportTemplateSnapshot": {
+				"type": "object",
+				"properties": {
+					"fields": {
+						"type": "array",
+						"items": {
+							"$ref": "#/components/schemas/HtmlTemplateField"
+						}
+					},
+					"html": {
+						"type": "string"
+					},
+					"id": {
+						"type": "string"
+					},
+					"name": {
+						"type": "string"
+					},
+					"revision": {
+						"type": "string"
+					},
+					"sections": {
+						"type": "array",
+						"items": {
+							"$ref": "#/components/schemas/HtmlTemplateSection"
+						}
+					}
+				},
+				"required": [
+					"name",
+					"id",
+					"sections",
+					"html",
+					"revision",
+					"fields"
+				]
+			},
+			"HtmlTemplateField": {
+				"description": "One value an HTML template places with `{{field:name}}`.",
+				"type": "object",
+				"properties": {
+					"description": {
+						"description": "What belongs in the field. The agent reads it when it reports the value.",
+						"type": "string"
+					},
+					"format": {
+						"description": "text is inserted escaped; markdown is rendered to HTML first.",
+						"enum": [
+							"text",
+							"markdown"
+						]
+					},
+					"required": {
+						"description": "Agent fields only: a submission without it is refused.",
+						"type": "boolean"
+					},
+					"label": {
+						"description": "The field's title, shown to the operator and to the agent that reports it.",
+						"type": "string"
+					},
+					"name": {
+						"description": "Placeholder name: letters, digits, `-` and `_`.",
+						"type": "string"
+					},
+					"source": {
+						"description": "agent: the agent reports it when it submits the report. operator: the operator fills it in the report center.",
+						"enum": [
+							"agent",
+							"operator"
+						]
+					}
+				},
+				"required": [
+					"name",
+					"label",
+					"description",
+					"source",
+					"required",
+					"format"
+				]
+			},
+			"HtmlTemplateSection": {
+				"description": "One chapter an HTML template places with `{{section:name}}`. The agent writes it as a `##` heading of that name and what follows it; a report without it is refused, which is what makes the template state what the report contains.",
+				"type": "object",
+				"properties": {
+					"description": {
+						"description": "What the chapter holds. The agent reads it when it writes the report.",
+						"type": "string"
+					},
+					"name": {
+						"description": "The heading it is placed by and written under; numbering is ignored when matched.",
+						"type": "string"
+					}
+				},
+				"required": [
+					"name",
+					"description"
+				]
+			},
 			"ReportImage": {
 				"type": "object",
 				"properties": {
@@ -9045,7 +9815,7 @@
 					"size"
 				]
 			},
-			"Http.ReportTemplateList": {
+			"ReportTemplateList": {
 				"type": "object",
 				"properties": {
 					"items": {
@@ -9053,15 +9823,10 @@
 						"items": {
 							"$ref": "#/components/schemas/ReportTemplateSummary"
 						}
-					},
-					"defaultTemplateId": {
-						"nullable": true,
-						"type": "string"
 					}
 				},
 				"required": [
-					"items",
-					"defaultTemplateId"
+					"items"
 				]
 			},
 			"ReportTemplateSummary": {
@@ -9076,6 +9841,9 @@
 					},
 					"id": {
 						"type": "string"
+					},
+					"kind": {
+						"$ref": "#/components/schemas/ReportTemplateKind"
 					},
 					"name": {
 						"type": "string"
@@ -9093,10 +9861,12 @@
 					"revision",
 					"createdAt",
 					"updatedAt",
-					"builtin"
+					"builtin",
+					"kind"
 				]
 			},
 			"ReportTemplate": {
+				"description": "Markdown sections, fixed text and writing notes that the agent fills in.",
 				"type": "object",
 				"properties": {
 					"builtin": {
@@ -9108,6 +9878,11 @@
 					},
 					"id": {
 						"type": "string"
+					},
+					"kind": {
+						"enum": [
+							"markdown"
+						]
 					},
 					"markdown": {
 						"type": "string"
@@ -9123,7 +9898,65 @@
 					}
 				},
 				"required": [
+					"kind",
 					"markdown",
+					"id",
+					"name",
+					"revision",
+					"createdAt",
+					"updatedAt",
+					"builtin"
+				]
+			},
+			"HtmlReportTemplate": {
+				"description": "HTML and CSS with placeholders; the console fills them in when the report is shown or exported.",
+				"type": "object",
+				"properties": {
+					"builtin": {
+						"description": "Built-in templates ship with the console: they cannot be edited or deleted, only copied.",
+						"type": "boolean"
+					},
+					"createdAt": {
+						"type": "string"
+					},
+					"fields": {
+						"type": "array",
+						"items": {
+							"$ref": "#/components/schemas/HtmlTemplateField"
+						}
+					},
+					"html": {
+						"type": "string"
+					},
+					"id": {
+						"type": "string"
+					},
+					"kind": {
+						"enum": [
+							"html"
+						]
+					},
+					"name": {
+						"type": "string"
+					},
+					"revision": {
+						"type": "string"
+					},
+					"sections": {
+						"type": "array",
+						"items": {
+							"$ref": "#/components/schemas/HtmlTemplateSection"
+						}
+					},
+					"updatedAt": {
+						"type": "string"
+					}
+				},
+				"required": [
+					"kind",
+					"html",
+					"sections",
+					"fields",
 					"id",
 					"name",
 					"revision",
@@ -9369,13 +10202,6 @@
 					"kind",
 					"id"
 				]
-			},
-			"Record__string__string": {
-				"type": "object",
-				"properties": {},
-				"additionalProperties": {
-					"type": "string"
-				}
 			},
 			"WorkEdge": {
 				"type": "object",
@@ -11422,7 +12248,7 @@
 						"type": "boolean"
 					},
 					"reportTemplateId": {
-						"description": "Names the template the final report follows; omitted follows the project default, then the global default.",
+						"description": "Names the template the final report is written against, of either kind; its kind is what the report is. Required: no template is taken by default.",
 						"type": "string"
 					},
 					"schedule": {
@@ -11436,7 +12262,8 @@
 				},
 				"required": [
 					"name",
-					"limits"
+					"limits",
+					"reportTemplateId"
 				]
 			},
 			"SentinelEngineScheduleInput": {
@@ -11627,9 +12454,9 @@
 					"group",
 					"revision",
 					"updatedAt",
+					"fields",
 					"notes",
 					"username",
-					"fields",
 					"validations",
 					"database",
 					"instance",

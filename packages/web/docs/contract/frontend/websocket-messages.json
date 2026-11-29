@@ -2,7 +2,7 @@
 	"$schema": "https://json-schema.org/draft/2020-12/schema",
 	"$comment": "由 scripts/generate-contract-api.mjs 生成，不要手改。WebSocket `/ws` 上每一种消息的结构、样例和服务端的回应。",
 	"title": "全链哨兵 WebSocket 消息",
-	"description": "一帧一条 JSON 对象，`type` 是消息名，其余字段平铺在同一层。`messages.client` 是浏览器发给服务端的 228 种，`messages.server` 是服务端发给浏览端的 120 种。\n每条的 `schema` 指向 `$defs` 里的 JSON Schema（draft 2020-12），`example` 是一个符合它的样例。\n上行消息另有 `replies`（只回给发出消息的连接的消息）、`broadcasts`（发给所有连接的消息）、`failures`（处理失败时回的 `error` 文案）；\n下行消息另有 `sentWhen`（什么情况下发出）。`domain` 是功能域，完整说明在 docs/contract/websocket/<domain>.md。\n每种消息的完整说明在 docs/contract/websocket/ 下，先读 connection.md。",
+	"description": "一帧一条 JSON 对象，`type` 是消息名，其余字段平铺在同一层。`messages.client` 是浏览器发给服务端的 230 种，`messages.server` 是服务端发给浏览端的 122 种。\n每条的 `schema` 指向 `$defs` 里的 JSON Schema（draft 2020-12），`example` 是一个符合它的样例。\n上行消息另有 `replies`（只回给发出消息的连接的消息）、`broadcasts`（发给所有连接的消息）、`failures`（处理失败时回的 `error` 文案）；\n下行消息另有 `sentWhen`（什么情况下发出）。`domain` 是功能域，完整说明在 docs/contract/websocket/<domain>.md。\n每种消息的完整说明在 docs/contract/websocket/ 下，先读 connection.md。",
 	"connection": {
 		"path": "/ws",
 		"url": "{{wsHost}}/ws",
@@ -76,8 +76,8 @@
 		"vulns": {
 			"title": "漏洞",
 			"document": "../websocket/vulns.md",
-			"client": 8,
-			"server": 8
+			"client": 10,
+			"server": 10
 		},
 		"assets": {
 			"title": "资产库",
@@ -1062,6 +1062,8 @@
 							"spawn_agent": true,
 							"vuln_submit": true,
 							"vuln_read": true,
+							"vuln_update": true,
+							"vuln_delete": false,
 							"poc_read": true,
 							"asset_read": true,
 							"asset_library_write": true,
@@ -1080,6 +1082,8 @@
 							"spawn_agent": true,
 							"vuln_submit": true,
 							"vuln_read": true,
+							"vuln_update": true,
+							"vuln_delete": false,
 							"poc_read": true,
 							"asset_read": true,
 							"asset_library_write": true,
@@ -2198,7 +2202,7 @@
 			},
 			"update_vuln": {
 				"domain": "vulns",
-				"description": "复核一条漏洞：确认、改等级、改 CVSS、标误报、写备注。",
+				"description": "复核一条漏洞：确认、改等级、改 CVSS、标误报、写备注。回收站里的记录不能复核，要先恢复。",
 				"fields": "`id`：string；`patch`：SentinelVulnUpdate",
 				"replies": [
 					"vuln_result",
@@ -2261,8 +2265,8 @@
 			},
 			"preview_vuln_delete": {
 				"domain": "vulns",
-				"description": "预览删除若干条漏洞会影响什么。",
-				"fields": "`ids`：string[]",
+				"description": "预览一次删除会影响什么。请求带 `purge` 时，统计的是把这些记录从回收站里彻底删除；否则统计的是把它们移入回收站。",
+				"fields": "`ids`：string[]；`purge`（可选）：boolean",
 				"replies": [
 					"vuln_delete_preview"
 				],
@@ -2275,12 +2279,13 @@
 					"type": "preview_vuln_delete",
 					"ids": [
 						"id-1"
-					]
+					],
+					"purge": false
 				}
 			},
 			"delete_vulns": {
 				"domain": "vulns",
-				"description": "删除若干条漏洞。",
+				"description": "把若干条漏洞移入回收站。",
 				"fields": "`ids`：string[]",
 				"replies": [
 					"vulns_deleted"
@@ -2294,6 +2299,48 @@
 				},
 				"example": {
 					"type": "delete_vulns",
+					"ids": [
+						"id-1"
+					]
+				}
+			},
+			"restore_vulns": {
+				"domain": "vulns",
+				"description": "把若干条漏洞从回收站恢复。",
+				"fields": "`ids`：string[]",
+				"replies": [
+					"vulns_restored"
+				],
+				"broadcasts": [
+					"vulns_changed"
+				],
+				"failures": "无",
+				"schema": {
+					"$ref": "#/$defs/Ws.client.restore_vulns"
+				},
+				"example": {
+					"type": "restore_vulns",
+					"ids": [
+						"id-1"
+					]
+				}
+			},
+			"purge_vulns": {
+				"domain": "vulns",
+				"description": "把若干条已在回收站里的漏洞彻底删除。",
+				"fields": "`ids`：string[]",
+				"replies": [
+					"vulns_purged"
+				],
+				"broadcasts": [
+					"vulns_changed"
+				],
+				"failures": "无",
+				"schema": {
+					"$ref": "#/$defs/Ws.client.purge_vulns"
+				},
+				"example": {
+					"type": "purge_vulns",
 					"ids": [
 						"id-1"
 					]
@@ -3350,13 +3397,14 @@
 				"broadcasts": [
 					"snapshot"
 				],
-				"failures": "`报告中心开关格式错误`、`请先选择项目中的普通对话`、`报告模板选择格式错误`、`会话正在运行，请结束或中止后再选择报告模板`、`请先选择项目`、`报告模板不存在或已删除，请重新选择。`",
+				"failures": "`报告中心开关格式错误`、`请先选择项目中的普通对话`、`报告模板选择格式错误`、`请先选择报告类型和模板`、`会话正在运行，请结束或中止后再选择报告模板`、`请先选择项目`、`报告模板不存在或已删除，请重新选择。`",
 				"schema": {
 					"$ref": "#/$defs/Ws.client.reports_set_enabled"
 				},
 				"example": {
 					"type": "reports_set_enabled",
-					"enabled": true
+					"enabled": true,
+					"templateId": "id-1"
 				}
 			},
 			"credentials_verify": {
@@ -3859,7 +3907,7 @@
 			},
 			"engine_create": {
 				"domain": "engine",
-				"description": "新建一个工程。`input.reportTemplateId` 指定总报告所用的模板；不传时依次取项目默认模板、全局默认模板。每份总报告都按某个模板撰写，没有「不用模板」的取值。",
+				"description": "新建一个工程。每份总报告都按一个模板撰写，没有「不用模板」的取值，也没有默认模板：`input.reportTemplateId` 必填，指定总报告所用的模板，可以是 `/api/reports/templates` 里的 Markdown 模板，也可以是 `/api/reports/html-templates` 里的 HTML 模板。模板属于哪一类，总报告就是哪一类：Markdown 文档，或由 HTML 模板排版的网页。工程创建时把这份模板冻结在自己身上。不传 `reportTemplateId` 回 `请选择报告类型和模板`。",
 				"fields": "`input`：SentinelEngineCreateInput",
 				"replies": [
 					"error"
@@ -3877,6 +3925,7 @@
 					"input": {
 						"recordWorkLinks": false,
 						"name": "示例文本",
+						"reportTemplateId": "id-1",
 						"targets": "text",
 						"doctrines": [
 							"text"
@@ -3968,7 +4017,7 @@
 			},
 			"engine_set_report_template": {
 				"domain": "engine",
-				"description": "更换一个工程总报告所用的报告模板。",
+				"description": "更换工程总报告所用的模板。模板属于哪一类，总报告就是哪一类：换成 Markdown 模板，总报告是一份 Markdown 文档；换成 HTML 模板，总报告是由它排版的网页，它要求的章节和由 Agent 上报的字段会写进指挥官的指令。",
 				"fields": "`id`：string；`templateId`：string",
 				"replies": [
 					"error"
@@ -3977,7 +4026,7 @@
 					"engines",
 					"engine_update"
 				],
-				"failures": "`未配置配置目录，无法使用工程模式`、`工程不存在`、`运行中或已结束的工程不能更换报告模板`、`报告模板不存在或已删除，请重新选择。`、`报告模板选择格式错误。`",
+				"failures": "`未配置配置目录，无法使用工程模式`、`工程不存在`、`运行中或已结束的工程不能更换报告模板`、`报告模板不存在或已删除，请重新选择。`",
 				"schema": {
 					"$ref": "#/$defs/Ws.client.engine_set_report_template"
 				},
@@ -4010,7 +4059,7 @@
 					"error"
 				],
 				"broadcasts": [],
-				"failures": "`环境检查未通过`、`Docker 环境不可用（{detail}）。请在「设置 → 环境」中修复后复检。`、`工程不存在`、`只有已暂停的工程才能继续`",
+				"failures": "`环境检查未通过`、`Docker 环境不可用（{detail}）。请在「设置 → 环境」中修复后复检。`、`工程不存在`、`只有已暂停的工程才能继续`、`工程还没有报告模板：请先选择报告类型和模板`",
 				"schema": {
 					"$ref": "#/$defs/Ws.client.engine_resume"
 				},
@@ -5002,7 +5051,7 @@
 			},
 			"snapshot": {
 				"domain": "session",
-				"description": "完整状态：当前项目、模式、模型、会话内容和待审批的命令。",
+				"description": "完整状态：当前项目、模式、模型、会话内容和待审批的命令。其中 `reportsEnabled` 是当前对话的报告中心开关；`reportTemplate` 是这个对话冻结的模板，只带编号、名称、版本和 `kind`（`markdown` 或 `html`：对话的报告是 Markdown 文档还是网页），没有选过模板时是 `null`。没有默认模板，早于模板必填的对话可能是「已开启、没有模板」，提交报告前要先选。",
 				"fields": "`snapshot`：SentinelStateSnapshot",
 				"sentWhen": "回复 `get_state` 时，只发给发出消息的连接；连接建立时发给新连接；状态每次变化都安排一次广播，100 毫秒内的多次变化合并成一次",
 				"schema": {
@@ -5195,7 +5244,8 @@
 						"reportTemplate": {
 							"name": "示例文本",
 							"id": "id-1",
-							"revision": "text"
+							"revision": "text",
+							"kind": "markdown"
 						},
 						"supervisor": {
 							"sessionId": "session-1",
@@ -6132,6 +6182,8 @@
 							"spawn_agent": true,
 							"vuln_submit": true,
 							"vuln_read": true,
+							"vuln_update": true,
+							"vuln_delete": false,
 							"poc_read": true,
 							"asset_read": true,
 							"asset_library_write": true,
@@ -6150,6 +6202,8 @@
 							"spawn_agent": true,
 							"vuln_submit": true,
 							"vuln_read": true,
+							"vuln_update": true,
+							"vuln_delete": false,
 							"poc_read": true,
 							"asset_read": true,
 							"asset_library_write": true,
@@ -6182,6 +6236,8 @@
 						"spawn_agent": true,
 						"vuln_submit": true,
 						"vuln_read": true,
+						"vuln_update": true,
+						"vuln_delete": false,
 						"poc_read": true,
 						"asset_read": true,
 						"asset_library_write": true,
@@ -6205,6 +6261,8 @@
 								"spawn_agent": true,
 								"vuln_submit": true,
 								"vuln_read": true,
+								"vuln_update": true,
+								"vuln_delete": false,
 								"poc_read": true,
 								"asset_read": true,
 								"asset_library_write": true,
@@ -6223,6 +6281,8 @@
 								"spawn_agent": true,
 								"vuln_submit": true,
 								"vuln_read": true,
+								"vuln_update": true,
+								"vuln_delete": false,
 								"poc_read": true,
 								"asset_read": true,
 								"asset_library_write": true,
@@ -7172,7 +7232,7 @@
 			},
 			"vulns": {
 				"domain": "vulns",
-				"description": "漏洞的一页，按编号从新到旧。`total` 是符合筛选条件的总数，不是本页的条数；`hasMore` 表示后面还有页。`ids` 只在请求带了 `withIds` 时出现，是符合条件的全部编号。`stats` 始终是整个项目的计数，不受筛选影响。",
+				"description": "漏洞的一页，按编号从新到旧。`total` 是符合筛选条件的总数，不是本页的条数；`hasMore` 表示后面还有页。`ids` 只在请求带了 `withIds` 时出现，是符合条件的全部编号。`stats` 始终是整个项目在册漏洞的计数，不受筛选影响，也不随回收站视图变化；`stats.recycled` 是回收站里的条数，不计入 `stats.total`。",
 				"fields": "`items`：SentinelVulnSummary[]；`stats`：SentinelVulnStats；`total`：number；`page`：number；`pageSize`：number；`hasMore`：boolean；`ids`（可选）：string[]",
 				"sentWhen": "回复 `list_vulns` 时，只发给发出消息的连接。列表本身不广播",
 				"schema": {
@@ -7229,7 +7289,8 @@
 							"pending": 2,
 							"confirmed": 2,
 							"false_positive": 2
-						}
+						},
+						"recycled": 2
 					},
 					"total": 2,
 					"page": 1,
@@ -7244,7 +7305,7 @@
 				"domain": "vulns",
 				"description": "漏洞发生了变化。列表是分页的，所以变化时只发通知和最新的计数，不发列表：漏洞页收到后按自己的筛选条件和页码重新请求 `list_vulns`。计数随通知一起发，是因为侧栏角标和项目概览要显示它们，而漏洞页不一定开着。",
 				"fields": "`stats`：SentinelVulnStats",
-				"sentWhen": "有漏洞被提交、修改、评审或删除后，由 `broadcastVulns` 发给所有连接",
+				"sentWhen": "有漏洞被提交、修改、评审、移入回收站、从回收站恢复或彻底删除后，由 `broadcastVulns` 发给所有连接",
 				"schema": {
 					"$ref": "#/$defs/Ws.server.vulns_changed"
 				},
@@ -7264,13 +7325,14 @@
 							"pending": 2,
 							"confirmed": 2,
 							"false_positive": 2
-						}
+						},
+						"recycled": 2
 					}
 				}
 			},
 			"vuln": {
 				"domain": "vulns",
-				"description": "一条漏洞记录的详情。",
+				"description": "一条漏洞记录的详情。回收站里的记录带有 `deletedAt`、`deletedBy`、`deleteReason`：何时被谁因何移入回收站。",
 				"fields": "`vuln`：SentinelVulnerability",
 				"sentWhen": "回复 `get_vuln`、`update_vuln` 时，只发给发出消息的连接",
 				"schema": {
@@ -7331,7 +7393,10 @@
 								"text": "示例文本"
 							}
 						],
-						"severityMismatch": true
+						"severityMismatch": true,
+						"deletedAt": "2026-11-24T08:30:00.000Z",
+						"deletedBy": "操作员",
+						"deleteReason": "示例文本"
 					}
 				}
 			},
@@ -7367,7 +7432,7 @@
 			},
 			"vuln_delete_preview": {
 				"domain": "vulns",
-				"description": "删除预览：会删掉多少条记录、多少份证据和多少条备注。",
+				"description": "删除预览：这一次会移入回收站（请求带 `purge` 时是彻底删除）多少条记录，连同多少份证据和多少条备注。",
 				"fields": "`count`：number；`evidence`：number；`notes`：number",
 				"sentWhen": "回复 `preview_vuln_delete` 时，只发给发出消息的连接",
 				"schema": {
@@ -7382,7 +7447,7 @@
 			},
 			"vulns_deleted": {
 				"domain": "vulns",
-				"description": "删除了多少条漏洞。",
+				"description": "移入了多少条漏洞（回收站）。",
 				"fields": "`count`：number",
 				"sentWhen": "回复 `delete_vulns` 时，只发给发出消息的连接",
 				"schema": {
@@ -7390,6 +7455,32 @@
 				},
 				"example": {
 					"type": "vulns_deleted",
+					"count": 2
+				}
+			},
+			"vulns_restored": {
+				"domain": "vulns",
+				"description": "从回收站恢复了多少条漏洞。",
+				"fields": "`count`：number",
+				"sentWhen": "回复 `restore_vulns` 时，只发给发出消息的连接",
+				"schema": {
+					"$ref": "#/$defs/Ws.server.vulns_restored"
+				},
+				"example": {
+					"type": "vulns_restored",
+					"count": 2
+				}
+			},
+			"vulns_purged": {
+				"domain": "vulns",
+				"description": "彻底删除了多少条漏洞。",
+				"fields": "`count`：number",
+				"sentWhen": "回复 `purge_vulns` 时，只发给发出消息的连接",
+				"schema": {
+					"$ref": "#/$defs/Ws.server.vulns_purged"
+				},
+				"example": {
+					"type": "vulns_purged",
 					"count": 2
 				}
 			},
@@ -9596,7 +9687,7 @@
 			},
 			"engines": {
 				"domain": "engine",
-				"description": "工程列表。",
+				"description": "工程列表。每个工程的 `reportTemplate` 同 `engine_update`。",
 				"fields": "`engines`：SentinelEngine[]",
 				"sentWhen": "由 `broadcastEngines` 发送：连接建立时发给新连接；回复 `list_engines` 时发给发出消息的连接；任何修改工程的 `engine_*` 消息处理之后广播",
 				"schema": {
@@ -11504,14 +11595,30 @@
 					"description": "Whether the viewed conversation has opted into report submission and evidence tools."
 				},
 				"reportTemplate": {
-					"description": "The template the viewed conversation's reports are written against; null while reports are off.",
-					"anyOf": [
-						{
-							"$ref": "#/$defs/Pick__ReportTemplateSnapshot__name_id_revision"
+					"type": [
+						"object",
+						"null"
+					],
+					"description": "The template the viewed conversation's reports are written against, with its kind; null while no template is chosen.",
+					"properties": {
+						"id": {
+							"type": "string"
 						},
-						{
-							"type": "null"
+						"kind": {
+							"$ref": "#/$defs/ReportTemplateKind"
+						},
+						"name": {
+							"type": "string"
+						},
+						"revision": {
+							"type": "string"
 						}
+					},
+					"required": [
+						"id",
+						"name",
+						"revision",
+						"kind"
 					]
 				},
 				"runningSessions": {
@@ -12247,23 +12354,11 @@
 				"measuredAt"
 			]
 		},
-		"Pick__ReportTemplateSnapshot__name_id_revision": {
-			"type": "object",
-			"properties": {
-				"id": {
-					"type": "string"
-				},
-				"name": {
-					"type": "string"
-				},
-				"revision": {
-					"type": "string"
-				}
-			},
-			"required": [
-				"name",
-				"id",
-				"revision"
+		"ReportTemplateKind": {
+			"description": "A report is one of two kinds, and so is a template. A Markdown template says what a Markdown report contains. An HTML template says what an HTML report contains and how it looks: the chapters the agent writes, the fields, and the page the console fills them into.",
+			"enum": [
+				"html",
+				"markdown"
 			]
 		},
 		"SentinelSubagentRun": {
@@ -18234,10 +18329,16 @@
 				"tool_search": {
 					"type": "boolean"
 				},
+				"vuln_delete": {
+					"type": "boolean"
+				},
 				"vuln_read": {
 					"type": "boolean"
 				},
 				"vuln_submit": {
+					"type": "boolean"
+				},
+				"vuln_update": {
 					"type": "boolean"
 				},
 				"web_search": {
@@ -18259,6 +18360,8 @@
 				"spawn_agent",
 				"vuln_submit",
 				"vuln_read",
+				"vuln_update",
+				"vuln_delete",
 				"poc_read",
 				"asset_read",
 				"asset_library_write",
@@ -20860,6 +20963,10 @@
 					"type": "string",
 					"description": "Exact inventory asset the finding is linked to."
 				},
+				"deleted": {
+					"type": "boolean",
+					"description": "true lists the project's recycle bin, the deleted records, instead of the live ones."
+				},
 				"dubious": {
 					"type": "boolean",
 					"description": "Only records the reviewer marked as dubious (hallucination suspects)."
@@ -20954,7 +21061,7 @@
 		},
 		"SentinelVulnUpdate": {
 			"type": "object",
-			"description": "Operator edits; the agent may not change a record after submitting it.",
+			"description": "What a review changes. The operator's always; the agent's only until the operator has acted on the record.",
 			"properties": {
 				"cvss": {
 					"type": "number"
@@ -21022,6 +21129,9 @@
 					"items": {
 						"type": "string"
 					}
+				},
+				"purge": {
+					"type": "boolean"
 				}
 			},
 			"required": [
@@ -21034,6 +21144,42 @@
 			"properties": {
 				"type": {
 					"const": "delete_vulns"
+				},
+				"ids": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				}
+			},
+			"required": [
+				"type",
+				"ids"
+			]
+		},
+		"Ws.client.restore_vulns": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "restore_vulns"
+				},
+				"ids": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				}
+			},
+			"required": [
+				"type",
+				"ids"
+			]
+		},
+		"Ws.client.purge_vulns": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "purge_vulns"
 				},
 				"ids": {
 					"type": "array",
@@ -21142,6 +21288,16 @@
 				"cvssVector": {
 					"type": "string",
 					"description": "Optional CVSS vector string."
+				},
+				"deletedAt": {
+					"type": "string",
+					"description": "Set while the record sits in the project's recycle bin: when it was moved there, by whom (\"操作员\" or the agent's source), and the reason given."
+				},
+				"deletedBy": {
+					"type": "string"
+				},
+				"deleteReason": {
+					"type": "string"
 				},
 				"engineId": {
 					"type": "string",
@@ -21314,7 +21470,7 @@
 			]
 		},
 		"SentinelVulnStatus": {
-			"description": "Lifecycle of one finding. The agent always creates `pending`; only the operator moves a record on from there, because a finding the model believes in is still a hypothesis until someone reproduces it.",
+			"description": "Lifecycle of one finding. The agent creates `pending`. It may move a record on itself only while the operator has not acted on it: a finding the model believes in is still a hypothesis until someone reproduces it, and once the operator has ruled, only the operator changes the record.",
 			"enum": [
 				"fixed",
 				"pending",
@@ -21332,6 +21488,10 @@
 				"byStatus": {
 					"$ref": "#/$defs/Record__SentinelVulnStatus__number"
 				},
+				"recycled": {
+					"type": "number",
+					"description": "Findings in the project's recycle bin; not part of `total`."
+				},
 				"total": {
 					"type": "number"
 				}
@@ -21339,7 +21499,8 @@
 			"required": [
 				"total",
 				"bySeverity",
-				"byStatus"
+				"byStatus",
+				"recycled"
 			]
 		},
 		"Record__SentinelVulnSeverity__number": {
@@ -21457,6 +21618,16 @@
 				"cvssVector": {
 					"type": "string",
 					"description": "Optional CVSS vector string."
+				},
+				"deletedAt": {
+					"type": "string",
+					"description": "Set while the record sits in the project's recycle bin: when it was moved there, by whom (\"操作员\" or the agent's source), and the reason given."
+				},
+				"deletedBy": {
+					"type": "string"
+				},
+				"deleteReason": {
+					"type": "string"
 				},
 				"engineId": {
 					"type": "string",
@@ -21720,6 +21891,36 @@
 			"properties": {
 				"type": {
 					"const": "vulns_deleted"
+				},
+				"count": {
+					"type": "number"
+				}
+			},
+			"required": [
+				"type",
+				"count"
+			]
+		},
+		"Ws.server.vulns_restored": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "vulns_restored"
+				},
+				"count": {
+					"type": "number"
+				}
+			},
+			"required": [
+				"type",
+				"count"
+			]
+		},
+		"Ws.server.vulns_purged": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "vulns_purged"
 				},
 				"count": {
 					"type": "number"
@@ -27217,7 +27418,7 @@
 				},
 				"reportTemplateId": {
 					"type": "string",
-					"description": "Names the template the final report follows; omitted follows the project default, then the global default."
+					"description": "Names the template the final report is written against, of either kind; its kind is what the report is. Required: no template is taken by default."
 				},
 				"schedule": {
 					"$ref": "#/$defs/SentinelEngineScheduleInput",
@@ -27229,6 +27430,7 @@
 				}
 			},
 			"required": [
+				"reportTemplateId",
 				"name",
 				"targets",
 				"doctrines",
@@ -27682,10 +27884,17 @@
 					"description": "Final report markdown, once the commander declared the engine done."
 				},
 				"reportTemplate": {
-					"description": "The template the final report is written against, frozen when the engine was created or its template last changed. Null only on a run that finished before templates were required.",
+					"description": "The template the final report is written against, of either kind: it says whether the report is a Markdown document or a web page. Frozen when the engine was created or its template last changed; null only on a run that predates required templates, which cannot start until one is chosen.",
 					"anyOf": [
 						{
-							"$ref": "#/$defs/ReportTemplateSnapshot"
+							"anyOf": [
+								{
+									"$ref": "#/$defs/ReportTemplateSnapshot"
+								},
+								{
+									"$ref": "#/$defs/HtmlReportTemplateSnapshot"
+								}
+							]
 						},
 						{
 							"type": "null"
@@ -27763,7 +27972,7 @@
 		},
 		"ReportTemplateSnapshot": {
 			"type": "object",
-			"description": "Frozen when a conversation or engine applies a template.",
+			"description": "Frozen when a conversation or an engine chooses a template.",
 			"properties": {
 				"id": {
 					"type": "string"
@@ -27783,6 +27992,105 @@
 				"id",
 				"markdown",
 				"revision"
+			]
+		},
+		"HtmlReportTemplateSnapshot": {
+			"type": "object",
+			"properties": {
+				"fields": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/HtmlTemplateField"
+					}
+				},
+				"html": {
+					"type": "string"
+				},
+				"id": {
+					"type": "string"
+				},
+				"name": {
+					"type": "string"
+				},
+				"revision": {
+					"type": "string"
+				},
+				"sections": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/HtmlTemplateSection"
+					}
+				}
+			},
+			"required": [
+				"name",
+				"id",
+				"sections",
+				"html",
+				"revision",
+				"fields"
+			]
+		},
+		"HtmlTemplateField": {
+			"type": "object",
+			"description": "One value an HTML template places with `{{field:name}}`.",
+			"properties": {
+				"description": {
+					"type": "string",
+					"description": "What belongs in the field. The agent reads it when it reports the value."
+				},
+				"format": {
+					"description": "text is inserted escaped; markdown is rendered to HTML first.",
+					"enum": [
+						"text",
+						"markdown"
+					]
+				},
+				"required": {
+					"type": "boolean",
+					"description": "Agent fields only: a submission without it is refused."
+				},
+				"label": {
+					"type": "string",
+					"description": "The field's title, shown to the operator and to the agent that reports it."
+				},
+				"name": {
+					"type": "string",
+					"description": "Placeholder name: letters, digits, `-` and `_`."
+				},
+				"source": {
+					"description": "agent: the agent reports it when it submits the report. operator: the operator fills it in the report center.",
+					"enum": [
+						"agent",
+						"operator"
+					]
+				}
+			},
+			"required": [
+				"name",
+				"label",
+				"description",
+				"source",
+				"required",
+				"format"
+			]
+		},
+		"HtmlTemplateSection": {
+			"type": "object",
+			"description": "One chapter an HTML template places with `{{section:name}}`. The agent writes it as a `##` heading of that name and what follows it; a report without it is refused, which is what makes the template state what the report contains.",
+			"properties": {
+				"description": {
+					"type": "string",
+					"description": "What the chapter holds. The agent reads it when it writes the report."
+				},
+				"name": {
+					"type": "string",
+					"description": "The heading it is placed by and written under; numbering is ignored when matched."
+				}
+			},
+			"required": [
+				"name",
+				"description"
 			]
 		},
 		"CodeReproductionResult": {

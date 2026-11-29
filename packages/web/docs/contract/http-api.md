@@ -108,13 +108,13 @@ Cookie 的值是入口串的 HMAC-SHA256，不是入口串本身。服务端不�
 | 16 KiB | `POST /api/models/remote` | 回 `413` |
 | 16 KiB | `/api/mitm/*` 的 POST，下面两条除外 | 回 `413` |
 | 128 KiB | `POST /api/assets/remarks` | 当作无效请求，回 `400` |
-| 400 KiB | `/api/reports/templates*` 的写操作 | 回 `413` |
+| 400 KiB | `/api/reports/templates*`、`/api/reports/html-templates*` 的写操作 | 回 `413` |
 | 1 MiB | `/api/assets/import`、`/api/assets/import/preview` | 回 `400` |
 | 1 MiB | `/api/intelligence/*`，含数据源推送 | 回 `413` |
 | 2 MiB | `/api/security-checks/*` 的 POST | 回 `413` |
 | 3 MiB | `/api/credentials/*` 的 POST | 回 `413` |
 | 4 MiB | `POST /api/mitm/webfuzz/send` | 回 `413` |
-| 6 MiB + 4 KiB | `PUT /api/reports/{id}` | 回 `413` |
+| 6 MiB + 4 KiB | `PUT /api/reports/{id}`、`PUT /api/reports/{id}/fields` | 回 `413` |
 | 16 MiB | `POST /api/mitm/webfuzz/workspace` | 回 `413` |
 | 512 MiB | `POST /api/pocs/import` | 回 `413` |
 | 1 GiB | `POST /api/upload` | 回 `413` |
@@ -138,6 +138,8 @@ Cookie 的值是入口串的 HMAC-SHA256，不是入口串本身。服务端不�
 | `GET /api/mitm/flows/{flowId}/{part}` | 原始报文，`application/octet-stream` |
 | `GET /api/mitm/ca.pem`、`GET /api/mitm/ca.crt` | 证书，`application/octet-stream`，附件下载 |
 | `GET /api/gate-audit/export` | CSV |
+
+HTML 报告没有下载路由：浏览器用 `GET /api/reports/{id}` 取到正文、HTML 模板和字段值，用 `GET /api/reports/{id}/images/{image}` 取到图片，自己生成单个 `.html` 文件（图片内嵌）。
 
 ## 响应的共性
 

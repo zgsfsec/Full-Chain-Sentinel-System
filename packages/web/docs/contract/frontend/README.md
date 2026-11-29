@@ -6,10 +6,10 @@
 
 | 文件 | 用途 |
 | --- | --- |
-| [http-api.json](http-api.json) | 98 个 HTTP 操作，OpenAPI 3.0：每个操作要过哪几道门、每个参数和请求体的示例、每种状态码的响应结构和示例 |
-| [sentinel.postman_collection.json](sentinel.postman_collection.json) | Postman 集合：同样的 98 个操作按功能分组，每个请求的 Examples 里存着各种状态码的响应样例；最后一个分组是 WebSocket |
-| [sentinel.postman_environment.json](sentinel.postman_environment.json) | Postman 环境：下面 5 个变量 |
-| [websocket-messages.json](websocket-messages.json) | 不导入，查：346 种 WebSocket 消息的结构、样例和服务端会回什么 |
+| [http-api.json](http-api.json) | 105 个 HTTP 操作，OpenAPI 3.0：每个操作要过哪几道门、每个参数和请求体的示例、每种状态码的响应结构和示例 |
+| [sentinel.postman_collection.json](sentinel.postman_collection.json) | Postman 集合：同样的 105 个操作按功能分组，每个请求的 Examples 里存着各种状态码的响应样例；最后一个分组是 WebSocket |
+| [sentinel.postman_environment.json](sentinel.postman_environment.json) | Postman 环境：下面 10 个变量 |
+| [websocket-messages.json](websocket-messages.json) | 不导入，查：352 种 WebSocket 消息的结构、样例和服务端会回什么 |
 | [schemas.generated.json](schemas.generated.json) | 不导入：上面几个文件里响应结构的来源，从后端的 TypeScript 类型生成，可以拿去做校验或生成类型 |
 
 菜单名以各工具当前版本为准。
@@ -25,10 +25,10 @@ Postman：
 ApiFox：
 
 1. 项目里选「导入数据」，选 OpenAPI / Swagger，导入 `http-api.json`。
-2. 新建一个环境，手工加上面 5 个变量，填 `baseUrl`、`gateToken`、`password`。
+2. 新建一个环境，手工加上面 10 个变量，填 `baseUrl`、`gateToken`、`password`。
 3. WebSocket 要手工新建：新建 WebSocket 请求，地址 `ws://<主机>:7777/ws`，消息样例从 `websocket-messages.json` 或 [各功能域文档](../websocket/README.md) 里复制。ApiFox 不从文件导入 WebSocket 消息。
 
-## 5 个变量
+## 10 个变量
 
 | 变量 | 本地默认值 | 说明 |
 | --- | --- | --- |
@@ -37,8 +37,15 @@ ApiFox：
 | `gateToken` | 空 | 后端启动日志里入口地址 `/<入口串>` 的那一段。每次重启都变 |
 | `username` | `operator` | 管理员账号 |
 | `password` | 空 | 账号的密码 |
+| `title` | `{{title}}` | HTML 报告模板的占位符（报告标题）。值就是占位符本身，不要改 |
+| `project` | `{{project}}` | HTML 报告模板的占位符（项目名称）。值就是占位符本身，不要改 |
+| `createdAt` | `{{createdAt}}` | HTML 报告模板的占位符（提交时间）。值就是占位符本身，不要改 |
+| `toc` | `{{toc}}` | HTML 报告模板的占位符（目录）。值就是占位符本身，不要改 |
+| `body` | `{{body}}` | HTML 报告模板的占位符（报告正文）。值就是占位符本身，不要改 |
 
 `projectId` 不是变量：它是当前项目的 ID，见下面「当前项目的 ID」。
+
+后五个只为 `POST /api/reports/html-templates` 和 `PUT /api/reports/html-templates/{id}` 的示例存在。HTML 报告模板用 `{{…}}` 写自己的占位符，示例要把它原样发给服务端；Postman 和 ApiFox 会把请求体里的 `{{title}}` 换成同名变量的值，所以这五个变量的值就是占位符本身，发出去的正好是文档里的示例。`{{field:字段名}}`、`{{section:章节标题}}` 不出现在示例里。
 
 ## 先过三道门
 
@@ -90,8 +97,8 @@ ApiFox：
 
 | 位置 | 内容 |
 | --- | --- |
-| `messages.client.<消息名>` | 浏览器发给服务端的 227 种。`example` 是样例，直接改了值就能发；`schema` 是它的结构；`replies` 是服务端只回给这条连接的消息，`broadcasts` 是发给所有连接的消息，`failures` 是处理失败时回的 `error` 文案 |
-| `messages.server.<消息名>` | 服务端发给浏览器的 120 种。`sentWhen` 是什么情况下发出，`schema` 和 `example` 同上 |
+| `messages.client.<消息名>` | 浏览器发给服务端的 230 种。`example` 是样例，直接改了值就能发；`schema` 是它的结构；`replies` 是服务端只回给这条连接的消息，`broadcasts` 是发给所有连接的消息，`failures` 是处理失败时回的 `error` 文案 |
+| `messages.server.<消息名>` | 服务端发给浏览器的 122 种。`sentWhen` 是什么情况下发出，`schema` 和 `example` 同上 |
 | `$defs` | `schema` 引用的结构定义 |
 | `domains` | 21 个功能域，每种消息属于哪一个，完整说明在哪个文档 |
 

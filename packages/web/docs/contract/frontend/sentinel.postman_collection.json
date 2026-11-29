@@ -26,6 +26,26 @@
 		{
 			"key": "wsHost",
 			"value": "ws://127.0.0.1:7777"
+		},
+		{
+			"key": "title",
+			"value": "{{title}}"
+		},
+		{
+			"key": "project",
+			"value": "{{project}}"
+		},
+		{
+			"key": "createdAt",
+			"value": "{{createdAt}}"
+		},
+		{
+			"key": "toc",
+			"value": "{{toc}}"
+		},
+		{
+			"key": "body",
+			"value": "{{body}}"
 		}
 	],
 	"item": [
@@ -3956,7 +3976,7 @@
 								}
 							],
 							"cookie": [],
-							"body": "{\n  \"items\": [\n    {\n      \"createdAt\": \"2026-11-24T08:00:00.000Z\",\n      \"engineId\": \"engine-1\",\n      \"engineName\": \"示例名称\",\n      \"goalId\": \"goal-1\",\n      \"id\": \"item-1\",\n      \"imageCount\": 1,\n      \"projectId\": \"project-1\",\n      \"projectName\": \"示例名称\",\n      \"reportTemplate\": {\n        \"id\": \"item-1\",\n        \"markdown\": \"# 示例标题\\n\\n这里是正文。\\n\\n## 小节\\n\\n- 要点一\\n- 要点二\\n\",\n        \"name\": \"示例名称\",\n        \"revision\": \"1\"\n      },\n      \"sessionId\": \"session-1\",\n      \"sessionName\": \"示例名称\",\n      \"size\": 1200,\n      \"source\": \"session\",\n      \"taskId\": \"task-1\",\n      \"taskName\": \"示例名称\",\n      \"title\": \"示例标题\"\n    },\n    {\n      \"createdAt\": \"2026-11-24T09:30:00.000Z\",\n      \"engineId\": \"engine-2\",\n      \"engineName\": \"示例名称\",\n      \"goalId\": \"goal-2\",\n      \"id\": \"item-2\",\n      \"imageCount\": 2,\n      \"projectId\": \"project-2\",\n      \"projectName\": \"示例名称\",\n      \"reportTemplate\": {\n        \"id\": \"item-2\",\n        \"markdown\": \"# 示例标题\\n\\n这里是正文。\\n\\n## 小节\\n\\n- 要点一\\n- 要点二\\n\",\n        \"name\": \"示例名称\",\n        \"revision\": \"1\"\n      },\n      \"sessionId\": \"session-2\",\n      \"sessionName\": \"示例名称\",\n      \"size\": 1540,\n      \"source\": \"session\",\n      \"taskId\": \"task-2\",\n      \"taskName\": \"示例名称\",\n      \"title\": \"示例标题\"\n    }\n  ],\n  \"page\": 1,\n  \"pageSize\": 20,\n  \"total\": 1\n}"
+							"body": "{\n  \"items\": [\n    {\n      \"createdAt\": \"2026-11-24T08:00:00.000Z\",\n      \"engineId\": \"engine-1\",\n      \"engineName\": \"示例名称\",\n      \"goalId\": \"goal-1\",\n      \"id\": \"item-1\",\n      \"imageCount\": 1,\n      \"kind\": \"html\",\n      \"projectId\": \"project-1\",\n      \"projectName\": \"示例名称\",\n      \"reportTemplate\": {\n        \"id\": \"item-1\",\n        \"markdown\": \"# 示例标题\\n\\n这里是正文。\\n\\n## 小节\\n\\n- 要点一\\n- 要点二\\n\",\n        \"name\": \"示例名称\",\n        \"revision\": \"1\"\n      },\n      \"sessionId\": \"session-1\",\n      \"sessionName\": \"示例名称\",\n      \"size\": 1200,\n      \"source\": \"session\",\n      \"taskId\": \"task-1\",\n      \"taskName\": \"示例名称\",\n      \"title\": \"示例标题\"\n    },\n    {\n      \"createdAt\": \"2026-11-24T09:30:00.000Z\",\n      \"engineId\": \"engine-2\",\n      \"engineName\": \"示例名称\",\n      \"goalId\": \"goal-2\",\n      \"id\": \"item-2\",\n      \"imageCount\": 2,\n      \"kind\": \"html\",\n      \"projectId\": \"project-2\",\n      \"projectName\": \"示例名称\",\n      \"reportTemplate\": {\n        \"id\": \"item-2\",\n        \"markdown\": \"# 示例标题\\n\\n这里是正文。\\n\\n## 小节\\n\\n- 要点一\\n- 要点二\\n\",\n        \"name\": \"示例名称\",\n        \"revision\": \"1\"\n      },\n      \"sessionId\": \"session-2\",\n      \"sessionName\": \"示例名称\",\n      \"size\": 1540,\n      \"source\": \"session\",\n      \"taskId\": \"task-2\",\n      \"taskName\": \"示例名称\",\n      \"title\": \"示例标题\"\n    }\n  ],\n  \"page\": 1,\n  \"pageSize\": 20,\n  \"total\": 1\n}"
 						},
 						{
 							"name": "400 请求不合格。",
@@ -4207,7 +4227,7 @@
 								}
 							],
 							"cookie": [],
-							"body": "{\n  \"attachments\": [\n    {\n      \"filename\": \"示例名称\",\n      \"id\": \"item-1\",\n      \"size\": 1200,\n      \"source\": \"示例分类\"\n    },\n    {\n      \"filename\": \"示例名称\",\n      \"id\": \"item-2\",\n      \"size\": 1540,\n      \"source\": \"示例分类\"\n    }\n  ],\n  \"createdAt\": \"2026-11-24T08:00:00.000Z\",\n  \"engineId\": \"engine-1\",\n  \"engineName\": \"示例名称\",\n  \"goalId\": \"goal-1\",\n  \"id\": \"item-1\",\n  \"imageCount\": 1,\n  \"images\": [\n    {\n      \"filename\": \"示例名称\",\n      \"id\": \"item-1\",\n      \"mimeType\": \"示例mimeType\",\n      \"size\": 1200,\n      \"source\": \"示例分类\"\n    },\n    {\n      \"filename\": \"示例名称\",\n      \"id\": \"item-2\",\n      \"mimeType\": \"示例mimeType\",\n      \"size\": 1540,\n      \"source\": \"示例分类\"\n    }\n  ],\n  \"markdown\": \"# 示例标题\\n\\n这里是正文。\\n\\n## 小节\\n\\n- 要点一\\n- 要点二\\n\",\n  \"projectId\": \"project-1\",\n  \"projectName\": \"示例名称\",\n  \"reportTemplate\": {\n    \"id\": \"item-1\",\n    \"markdown\": \"# 示例标题\\n\\n这里是正文。\\n\\n## 小节\\n\\n- 要点一\\n- 要点二\\n\",\n    \"name\": \"示例名称\",\n    \"revision\": \"1\"\n  },\n  \"revision\": \"1\",\n  \"sessionId\": \"session-1\",\n  \"sessionName\": \"示例名称\",\n  \"size\": 1200,\n  \"source\": \"session\",\n  \"taskId\": \"task-1\",\n  \"taskName\": \"示例名称\",\n  \"title\": \"示例标题\"\n}"
+							"body": "{\n  \"attachments\": [\n    {\n      \"filename\": \"示例名称\",\n      \"id\": \"item-1\",\n      \"size\": 1200,\n      \"source\": \"示例分类\"\n    },\n    {\n      \"filename\": \"示例名称\",\n      \"id\": \"item-2\",\n      \"size\": 1540,\n      \"source\": \"示例分类\"\n    }\n  ],\n  \"createdAt\": \"2026-11-24T08:00:00.000Z\",\n  \"engineId\": \"engine-1\",\n  \"engineName\": \"示例名称\",\n  \"fields\": {\n    \"示例键\": \"示例fields\"\n  },\n  \"goalId\": \"goal-1\",\n  \"htmlTemplate\": {\n    \"fields\": [\n      {\n        \"description\": \"示例说明\",\n        \"format\": \"text\",\n        \"required\": true,\n        \"label\": \"示例文字\",\n        \"name\": \"示例名称\",\n        \"source\": \"agent\"\n      },\n      {\n        \"description\": \"示例说明\",\n        \"format\": \"text\",\n        \"required\": true,\n        \"label\": \"示例文字\",\n        \"name\": \"示例名称\",\n        \"source\": \"agent\"\n      }\n    ],\n    \"html\": \"示例html\",\n    \"id\": \"item-1\",\n    \"name\": \"示例名称\",\n    \"revision\": \"1\",\n    \"sections\": [\n      {\n        \"description\": \"示例说明\",\n        \"name\": \"示例名称\"\n      },\n      {\n        \"description\": \"示例说明\",\n        \"name\": \"示例名称\"\n      }\n    ]\n  },\n  \"id\": \"item-1\",\n  \"imageCount\": 1,\n  \"images\": [\n    {\n      \"filename\": \"示例名称\",\n      \"id\": \"item-1\",\n      \"mimeType\": \"示例mimeType\",\n      \"size\": 1200,\n      \"source\": \"示例分类\"\n    },\n    {\n      \"filename\": \"示例名称\",\n      \"id\": \"item-2\",\n      \"mimeType\": \"示例mimeType\",\n      \"size\": 1540,\n      \"source\": \"示例分类\"\n    }\n  ],\n  \"kind\": \"html\",\n  \"markdown\": \"# 示例标题\\n\\n这里是正文。\\n\\n## 小节\\n\\n- 要点一\\n- 要点二\\n\",\n  \"projectId\": \"project-1\",\n  \"projectName\": \"示例名称\",\n  \"reportTemplate\": {\n    \"id\": \"item-1\",\n    \"markdown\": \"# 示例标题\\n\\n这里是正文。\\n\\n## 小节\\n\\n- 要点一\\n- 要点二\\n\",\n    \"name\": \"示例名称\",\n    \"revision\": \"1\"\n  },\n  \"revision\": \"1\",\n  \"sessionId\": \"session-1\",\n  \"sessionName\": \"示例名称\",\n  \"size\": 1200,\n  \"source\": \"session\",\n  \"taskId\": \"task-1\",\n  \"taskName\": \"示例名称\",\n  \"title\": \"示例标题\"\n}"
 						},
 						{
 							"name": "404 不存在。",
@@ -4305,7 +4325,7 @@
 								}
 							]
 						},
-						"description": "带版本号，防止两个人的修改互相覆盖。\n鉴权：需要入口 Cookie（先打开过入口地址）、登录后的会话 Cookie、账号已接受授权承诺。"
+						"description": "带版本号，防止两个人的修改互相覆盖。两类报告都改 Markdown 正文。HTML 报告的模板声明了章节时，改后的正文必须保留这些二级标题（可带编号），缺了回 `400`：网页按这些章节排版。\n鉴权：需要入口 Cookie（先打开过入口地址）、登录后的会话 Cookie、账号已接受授权承诺。"
 					},
 					"response": [
 						{
@@ -4366,7 +4386,7 @@
 								}
 							],
 							"cookie": [],
-							"body": "{\n  \"attachments\": [\n    {\n      \"filename\": \"示例名称\",\n      \"id\": \"item-1\",\n      \"size\": 1200,\n      \"source\": \"示例分类\"\n    },\n    {\n      \"filename\": \"示例名称\",\n      \"id\": \"item-2\",\n      \"size\": 1540,\n      \"source\": \"示例分类\"\n    }\n  ],\n  \"createdAt\": \"2026-11-24T08:00:00.000Z\",\n  \"engineId\": \"engine-1\",\n  \"engineName\": \"示例名称\",\n  \"goalId\": \"goal-1\",\n  \"id\": \"item-1\",\n  \"imageCount\": 1,\n  \"images\": [\n    {\n      \"filename\": \"示例名称\",\n      \"id\": \"item-1\",\n      \"mimeType\": \"示例mimeType\",\n      \"size\": 1200,\n      \"source\": \"示例分类\"\n    },\n    {\n      \"filename\": \"示例名称\",\n      \"id\": \"item-2\",\n      \"mimeType\": \"示例mimeType\",\n      \"size\": 1540,\n      \"source\": \"示例分类\"\n    }\n  ],\n  \"markdown\": \"# 示例标题\\n\\n这里是正文。\\n\\n## 小节\\n\\n- 要点一\\n- 要点二\\n\",\n  \"projectId\": \"project-1\",\n  \"projectName\": \"示例名称\",\n  \"reportTemplate\": {\n    \"id\": \"item-1\",\n    \"markdown\": \"# 示例标题\\n\\n这里是正文。\\n\\n## 小节\\n\\n- 要点一\\n- 要点二\\n\",\n    \"name\": \"示例名称\",\n    \"revision\": \"1\"\n  },\n  \"revision\": \"1\",\n  \"sessionId\": \"session-1\",\n  \"sessionName\": \"示例名称\",\n  \"size\": 1200,\n  \"source\": \"session\",\n  \"taskId\": \"task-1\",\n  \"taskName\": \"示例名称\",\n  \"title\": \"示例标题\"\n}"
+							"body": "{\n  \"attachments\": [\n    {\n      \"filename\": \"示例名称\",\n      \"id\": \"item-1\",\n      \"size\": 1200,\n      \"source\": \"示例分类\"\n    },\n    {\n      \"filename\": \"示例名称\",\n      \"id\": \"item-2\",\n      \"size\": 1540,\n      \"source\": \"示例分类\"\n    }\n  ],\n  \"createdAt\": \"2026-11-24T08:00:00.000Z\",\n  \"engineId\": \"engine-1\",\n  \"engineName\": \"示例名称\",\n  \"fields\": {\n    \"示例键\": \"示例fields\"\n  },\n  \"goalId\": \"goal-1\",\n  \"htmlTemplate\": {\n    \"fields\": [\n      {\n        \"description\": \"示例说明\",\n        \"format\": \"text\",\n        \"required\": true,\n        \"label\": \"示例文字\",\n        \"name\": \"示例名称\",\n        \"source\": \"agent\"\n      },\n      {\n        \"description\": \"示例说明\",\n        \"format\": \"text\",\n        \"required\": true,\n        \"label\": \"示例文字\",\n        \"name\": \"示例名称\",\n        \"source\": \"agent\"\n      }\n    ],\n    \"html\": \"示例html\",\n    \"id\": \"item-1\",\n    \"name\": \"示例名称\",\n    \"revision\": \"1\",\n    \"sections\": [\n      {\n        \"description\": \"示例说明\",\n        \"name\": \"示例名称\"\n      },\n      {\n        \"description\": \"示例说明\",\n        \"name\": \"示例名称\"\n      }\n    ]\n  },\n  \"id\": \"item-1\",\n  \"imageCount\": 1,\n  \"images\": [\n    {\n      \"filename\": \"示例名称\",\n      \"id\": \"item-1\",\n      \"mimeType\": \"示例mimeType\",\n      \"size\": 1200,\n      \"source\": \"示例分类\"\n    },\n    {\n      \"filename\": \"示例名称\",\n      \"id\": \"item-2\",\n      \"mimeType\": \"示例mimeType\",\n      \"size\": 1540,\n      \"source\": \"示例分类\"\n    }\n  ],\n  \"kind\": \"html\",\n  \"markdown\": \"# 示例标题\\n\\n这里是正文。\\n\\n## 小节\\n\\n- 要点一\\n- 要点二\\n\",\n  \"projectId\": \"project-1\",\n  \"projectName\": \"示例名称\",\n  \"reportTemplate\": {\n    \"id\": \"item-1\",\n    \"markdown\": \"# 示例标题\\n\\n这里是正文。\\n\\n## 小节\\n\\n- 要点一\\n- 要点二\\n\",\n    \"name\": \"示例名称\",\n    \"revision\": \"1\"\n  },\n  \"revision\": \"1\",\n  \"sessionId\": \"session-1\",\n  \"sessionName\": \"示例名称\",\n  \"size\": 1200,\n  \"source\": \"session\",\n  \"taskId\": \"task-1\",\n  \"taskName\": \"示例名称\",\n  \"title\": \"示例标题\"\n}"
 						},
 						{
 							"name": "400 请求不合格。",
@@ -4963,6 +4983,486 @@
 					]
 				},
 				{
+					"name": "保存报告信息  PUT /api/reports/{id}/fields",
+					"request": {
+						"method": "PUT",
+						"header": [
+							{
+								"key": "Accept",
+								"value": "application/json"
+							},
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"revision\": \"1\",\n  \"fields\": {\n    \"reportNo\": \"SEC-2026-001\",\n    \"classification\": \"内部\"\n  }\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"url": {
+							"raw": "{{baseUrl}}/api/reports/:id/fields?projectId=project-1",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"reports",
+								":id",
+								"fields"
+							],
+							"query": [
+								{
+									"key": "projectId",
+									"value": "project-1",
+									"disabled": false
+								}
+							],
+							"variable": [
+								{
+									"key": "id",
+									"value": "6f1c2a3e-8b4d-4c2a-9f1e-2d3c4b5a6978"
+								}
+							]
+						},
+						"description": "保存 HTML 报告模板里由操作员填写的字段。只替换这些字段的值：Agent 上报的字段是报告本身的一部分，不在这里改，带了会回 `400`。字段值不进 `revision`，`revision` 只管标题和正文，所以填写报告信息不会覆盖别处对正文的修改，反过来也一样。Markdown 报告没有可填的字段：`fields` 不是空对象时回 `400`。\n鉴权：需要入口 Cookie（先打开过入口地址）、登录后的会话 Cookie、账号已接受授权承诺。"
+					},
+					"response": [
+						{
+							"name": "200 保存后的报告，fields 是合并后的全部字段值。",
+							"originalRequest": {
+								"method": "PUT",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"revision\": \"1\",\n  \"fields\": {\n    \"reportNo\": \"SEC-2026-001\",\n    \"classification\": \"内部\"\n  }\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/reports/:id/fields?projectId=project-1",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"reports",
+										":id",
+										"fields"
+									],
+									"query": [
+										{
+											"key": "projectId",
+											"value": "project-1",
+											"disabled": false
+										}
+									],
+									"variable": [
+										{
+											"key": "id",
+											"value": "6f1c2a3e-8b4d-4c2a-9f1e-2d3c4b5a6978"
+										}
+									]
+								}
+							},
+							"status": "OK",
+							"code": 200,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"attachments\": [\n    {\n      \"filename\": \"示例名称\",\n      \"id\": \"item-1\",\n      \"size\": 1200,\n      \"source\": \"示例分类\"\n    },\n    {\n      \"filename\": \"示例名称\",\n      \"id\": \"item-2\",\n      \"size\": 1540,\n      \"source\": \"示例分类\"\n    }\n  ],\n  \"createdAt\": \"2026-11-24T08:00:00.000Z\",\n  \"engineId\": \"engine-1\",\n  \"engineName\": \"示例名称\",\n  \"fields\": {\n    \"示例键\": \"示例fields\"\n  },\n  \"goalId\": \"goal-1\",\n  \"htmlTemplate\": {\n    \"fields\": [\n      {\n        \"description\": \"示例说明\",\n        \"format\": \"text\",\n        \"required\": true,\n        \"label\": \"示例文字\",\n        \"name\": \"示例名称\",\n        \"source\": \"agent\"\n      },\n      {\n        \"description\": \"示例说明\",\n        \"format\": \"text\",\n        \"required\": true,\n        \"label\": \"示例文字\",\n        \"name\": \"示例名称\",\n        \"source\": \"agent\"\n      }\n    ],\n    \"html\": \"示例html\",\n    \"id\": \"item-1\",\n    \"name\": \"示例名称\",\n    \"revision\": \"1\",\n    \"sections\": [\n      {\n        \"description\": \"示例说明\",\n        \"name\": \"示例名称\"\n      },\n      {\n        \"description\": \"示例说明\",\n        \"name\": \"示例名称\"\n      }\n    ]\n  },\n  \"id\": \"item-1\",\n  \"imageCount\": 1,\n  \"images\": [\n    {\n      \"filename\": \"示例名称\",\n      \"id\": \"item-1\",\n      \"mimeType\": \"示例mimeType\",\n      \"size\": 1200,\n      \"source\": \"示例分类\"\n    },\n    {\n      \"filename\": \"示例名称\",\n      \"id\": \"item-2\",\n      \"mimeType\": \"示例mimeType\",\n      \"size\": 1540,\n      \"source\": \"示例分类\"\n    }\n  ],\n  \"kind\": \"html\",\n  \"markdown\": \"# 示例标题\\n\\n这里是正文。\\n\\n## 小节\\n\\n- 要点一\\n- 要点二\\n\",\n  \"projectId\": \"project-1\",\n  \"projectName\": \"示例名称\",\n  \"reportTemplate\": {\n    \"id\": \"item-1\",\n    \"markdown\": \"# 示例标题\\n\\n这里是正文。\\n\\n## 小节\\n\\n- 要点一\\n- 要点二\\n\",\n    \"name\": \"示例名称\",\n    \"revision\": \"1\"\n  },\n  \"revision\": \"1\",\n  \"sessionId\": \"session-1\",\n  \"sessionName\": \"示例名称\",\n  \"size\": 1200,\n  \"source\": \"session\",\n  \"taskId\": \"task-1\",\n  \"taskName\": \"示例名称\",\n  \"title\": \"示例标题\"\n}"
+						},
+						{
+							"name": "400 请求不合格。",
+							"originalRequest": {
+								"method": "PUT",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"revision\": \"1\",\n  \"fields\": {\n    \"reportNo\": \"SEC-2026-001\",\n    \"classification\": \"内部\"\n  }\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/reports/:id/fields?projectId=project-1",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"reports",
+										":id",
+										"fields"
+									],
+									"query": [
+										{
+											"key": "projectId",
+											"value": "project-1",
+											"disabled": false
+										}
+									],
+									"variable": [
+										{
+											"key": "id",
+											"value": "6f1c2a3e-8b4d-4c2a-9f1e-2d3c4b5a6978"
+										}
+									]
+								}
+							},
+							"status": "Bad Request",
+							"code": 400,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"请求不合格。\"\n}"
+						},
+						{
+							"name": "401 没有会话 Cookie，或会话已失效。",
+							"originalRequest": {
+								"method": "PUT",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"revision\": \"1\",\n  \"fields\": {\n    \"reportNo\": \"SEC-2026-001\",\n    \"classification\": \"内部\"\n  }\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/reports/:id/fields?projectId=project-1",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"reports",
+										":id",
+										"fields"
+									],
+									"query": [
+										{
+											"key": "projectId",
+											"value": "project-1",
+											"disabled": false
+										}
+									],
+									"variable": [
+										{
+											"key": "id",
+											"value": "6f1c2a3e-8b4d-4c2a-9f1e-2d3c4b5a6978"
+										}
+									]
+								}
+							},
+							"status": "Unauthorized",
+							"code": 401,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"未登录\"\n}"
+						},
+						{
+							"name": "404 不存在。",
+							"originalRequest": {
+								"method": "PUT",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"revision\": \"1\",\n  \"fields\": {\n    \"reportNo\": \"SEC-2026-001\",\n    \"classification\": \"内部\"\n  }\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/reports/:id/fields?projectId=project-1",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"reports",
+										":id",
+										"fields"
+									],
+									"query": [
+										{
+											"key": "projectId",
+											"value": "project-1",
+											"disabled": false
+										}
+									],
+									"variable": [
+										{
+											"key": "id",
+											"value": "6f1c2a3e-8b4d-4c2a-9f1e-2d3c4b5a6978"
+										}
+									]
+								}
+							},
+							"status": "Not Found",
+							"code": 404,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"不存在。\"\n}"
+						},
+						{
+							"name": "409 报告已被修改或删除，刷新后再填写。",
+							"originalRequest": {
+								"method": "PUT",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"revision\": \"1\",\n  \"fields\": {\n    \"reportNo\": \"SEC-2026-001\",\n    \"classification\": \"内部\"\n  }\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/reports/:id/fields?projectId=project-1",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"reports",
+										":id",
+										"fields"
+									],
+									"query": [
+										{
+											"key": "projectId",
+											"value": "project-1",
+											"disabled": false
+										}
+									],
+									"variable": [
+										{
+											"key": "id",
+											"value": "6f1c2a3e-8b4d-4c2a-9f1e-2d3c4b5a6978"
+										}
+									]
+								}
+							},
+							"status": "Conflict",
+							"code": 409,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"报告已被修改或删除，刷新后再填写。\"\n}"
+						},
+						{
+							"name": "413 请求体超过这条路由的上限。",
+							"originalRequest": {
+								"method": "PUT",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"revision\": \"1\",\n  \"fields\": {\n    \"reportNo\": \"SEC-2026-001\",\n    \"classification\": \"内部\"\n  }\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/reports/:id/fields?projectId=project-1",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"reports",
+										":id",
+										"fields"
+									],
+									"query": [
+										{
+											"key": "projectId",
+											"value": "project-1",
+											"disabled": false
+										}
+									],
+									"variable": [
+										{
+											"key": "id",
+											"value": "6f1c2a3e-8b4d-4c2a-9f1e-2d3c4b5a6978"
+										}
+									]
+								}
+							},
+							"status": "Payload Too Large",
+							"code": 413,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"请求内容过大。\"\n}"
+						},
+						{
+							"name": "415 请求头 Content-Type 不是 application/json。",
+							"originalRequest": {
+								"method": "PUT",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"revision\": \"1\",\n  \"fields\": {\n    \"reportNo\": \"SEC-2026-001\",\n    \"classification\": \"内部\"\n  }\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/reports/:id/fields?projectId=project-1",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"reports",
+										":id",
+										"fields"
+									],
+									"query": [
+										{
+											"key": "projectId",
+											"value": "project-1",
+											"disabled": false
+										}
+									],
+									"variable": [
+										{
+											"key": "id",
+											"value": "6f1c2a3e-8b4d-4c2a-9f1e-2d3c4b5a6978"
+										}
+									]
+								}
+							},
+							"status": "Unsupported Media Type",
+							"code": 415,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"请发送 JSON 请求。\"\n}"
+						}
+					]
+				},
+				{
 					"name": "下载报告  GET /api/reports/{id}/download",
 					"request": {
 						"method": "GET",
@@ -5212,7 +5712,7 @@
 					]
 				},
 				{
-					"name": "报告模板列表  GET /api/reports/templates",
+					"name": "Markdown 报告模板列表  GET /api/reports/templates",
 					"request": {
 						"method": "GET",
 						"header": [
@@ -5222,7 +5722,7 @@
 							}
 						],
 						"url": {
-							"raw": "{{baseUrl}}/api/reports/templates?projectId=project-1",
+							"raw": "{{baseUrl}}/api/reports/templates",
 							"host": [
 								"{{baseUrl}}"
 							],
@@ -5230,16 +5730,9 @@
 								"api",
 								"reports",
 								"templates"
-							],
-							"query": [
-								{
-									"key": "projectId",
-									"value": "project-1",
-									"disabled": true
-								}
 							]
 						},
-						"description": "模板是全局共享的，所有项目共用。每份报告都必须按一个模板撰写，取用顺序是：对话或工程自己选的模板、\n项目默认模板、全局默认模板（一个内置模板，`globalDefaultId`）。\n\n内置模板随控制台提供，排在 `items` 最前面，不能修改或删除（回 `400`），可以复制后编辑。\n鉴权：需要入口 Cookie（先打开过入口地址）、登录后的会话 Cookie、账号已接受授权承诺。"
+						"description": "一份报告只属于一类，模板也分两类，各走各的路由。这里是 Markdown 模板：Markdown 章节、固定文字和填写说明，Agent 按它写出一份 Markdown 报告。\nHTML 模板在 `/api/reports/html-templates`。\n\n模板是全局共享的，所有项目共用，也没有默认模板：一份报告按哪个模板写，由启用报告的对话或新建的工程自己选，\n选定的那份随之冻结在对话或工程上，之后改模板、删模板都影响不到它。\n\n内置模板随控制台提供，排在 `items` 最前面，不能修改或删除（回 `400`），可以复制后编辑。\n鉴权：需要入口 Cookie（先打开过入口地址）、登录后的会话 Cookie、账号已接受授权承诺。"
 					},
 					"response": [
 						{
@@ -5253,7 +5746,7 @@
 									}
 								],
 								"url": {
-									"raw": "{{baseUrl}}/api/reports/templates?projectId=project-1",
+									"raw": "{{baseUrl}}/api/reports/templates",
 									"host": [
 										"{{baseUrl}}"
 									],
@@ -5261,13 +5754,6 @@
 										"api",
 										"reports",
 										"templates"
-									],
-									"query": [
-										{
-											"key": "projectId",
-											"value": "project-1",
-											"disabled": true
-										}
 									]
 								}
 							},
@@ -5281,7 +5767,7 @@
 								}
 							],
 							"cookie": [],
-							"body": "{\n  \"items\": [\n    {\n      \"builtin\": true,\n      \"createdAt\": \"2026-11-24T08:00:00.000Z\",\n      \"id\": \"item-1\",\n      \"name\": \"示例名称\",\n      \"revision\": \"1\",\n      \"updatedAt\": \"2026-11-24T08:00:00.000Z\"\n    },\n    {\n      \"builtin\": true,\n      \"createdAt\": \"2026-11-24T09:30:00.000Z\",\n      \"id\": \"item-2\",\n      \"name\": \"示例名称\",\n      \"revision\": \"1\",\n      \"updatedAt\": \"2026-11-24T09:30:00.000Z\"\n    }\n  ],\n  \"defaultTemplateId\": \"defaultTemplate-1\"\n}"
+							"body": "{\n  \"items\": [\n    {\n      \"builtin\": true,\n      \"createdAt\": \"2026-11-24T08:00:00.000Z\",\n      \"id\": \"item-1\",\n      \"kind\": \"html\",\n      \"name\": \"示例名称\",\n      \"revision\": \"1\",\n      \"updatedAt\": \"2026-11-24T08:00:00.000Z\"\n    },\n    {\n      \"builtin\": true,\n      \"createdAt\": \"2026-11-24T09:30:00.000Z\",\n      \"id\": \"item-2\",\n      \"kind\": \"html\",\n      \"name\": \"示例名称\",\n      \"revision\": \"1\",\n      \"updatedAt\": \"2026-11-24T09:30:00.000Z\"\n    }\n  ]\n}"
 						},
 						{
 							"name": "401 没有会话 Cookie，或会话已失效。",
@@ -5294,7 +5780,7 @@
 									}
 								],
 								"url": {
-									"raw": "{{baseUrl}}/api/reports/templates?projectId=project-1",
+									"raw": "{{baseUrl}}/api/reports/templates",
 									"host": [
 										"{{baseUrl}}"
 									],
@@ -5302,13 +5788,6 @@
 										"api",
 										"reports",
 										"templates"
-									],
-									"query": [
-										{
-											"key": "projectId",
-											"value": "project-1",
-											"disabled": true
-										}
 									]
 								}
 							},
@@ -5335,7 +5814,7 @@
 									}
 								],
 								"url": {
-									"raw": "{{baseUrl}}/api/reports/templates?projectId=project-1",
+									"raw": "{{baseUrl}}/api/reports/templates",
 									"host": [
 										"{{baseUrl}}"
 									],
@@ -5343,13 +5822,6 @@
 										"api",
 										"reports",
 										"templates"
-									],
-									"query": [
-										{
-											"key": "projectId",
-											"value": "project-1",
-											"disabled": true
-										}
 									]
 								}
 							},
@@ -5368,7 +5840,7 @@
 					]
 				},
 				{
-					"name": "新建报告模板  POST /api/reports/templates",
+					"name": "新建 Markdown 报告模板  POST /api/reports/templates",
 					"request": {
 						"method": "POST",
 						"header": [
@@ -5449,7 +5921,7 @@
 								}
 							],
 							"cookie": [],
-							"body": "{\n  \"builtin\": true,\n  \"createdAt\": \"2026-11-24T08:00:00.000Z\",\n  \"id\": \"item-1\",\n  \"markdown\": \"# 示例标题\\n\\n这里是正文。\\n\\n## 小节\\n\\n- 要点一\\n- 要点二\\n\",\n  \"name\": \"示例名称\",\n  \"revision\": \"1\",\n  \"updatedAt\": \"2026-11-24T08:00:00.000Z\"\n}"
+							"body": "{\n  \"builtin\": true,\n  \"createdAt\": \"2026-11-24T08:00:00.000Z\",\n  \"id\": \"item-1\",\n  \"kind\": \"markdown\",\n  \"markdown\": \"# 示例标题\\n\\n这里是正文。\\n\\n## 小节\\n\\n- 要点一\\n- 要点二\\n\",\n  \"name\": \"示例名称\",\n  \"revision\": \"1\",\n  \"updatedAt\": \"2026-11-24T08:00:00.000Z\"\n}"
 						},
 						{
 							"name": "400 请求不合格。",
@@ -5595,274 +6067,7 @@
 					]
 				},
 				{
-					"name": "设置项目的默认报告模板  PUT /api/reports/templates/default",
-					"request": {
-						"method": "PUT",
-						"header": [
-							{
-								"key": "Accept",
-								"value": "application/json"
-							},
-							{
-								"key": "Content-Type",
-								"value": "application/json"
-							}
-						],
-						"body": {
-							"mode": "raw",
-							"raw": "{\n  \"templateId\": \"tpl-1\"\n}",
-							"options": {
-								"raw": {
-									"language": "json"
-								}
-							}
-						},
-						"url": {
-							"raw": "{{baseUrl}}/api/reports/templates/default?projectId=project-1",
-							"host": [
-								"{{baseUrl}}"
-							],
-							"path": [
-								"api",
-								"reports",
-								"templates",
-								"default"
-							],
-							"query": [
-								{
-									"key": "projectId",
-									"value": "project-1",
-									"disabled": false
-								}
-							]
-						},
-						"description": "新启用报告的对话和新工程在没指定模板时用它。\n鉴权：需要入口 Cookie（先打开过入口地址）、登录后的会话 Cookie、账号已接受授权承诺。"
-					},
-					"response": [
-						{
-							"name": "200 已设置。",
-							"originalRequest": {
-								"method": "PUT",
-								"header": [
-									{
-										"key": "Accept",
-										"value": "application/json"
-									},
-									{
-										"key": "Content-Type",
-										"value": "application/json"
-									}
-								],
-								"body": {
-									"mode": "raw",
-									"raw": "{\n  \"templateId\": \"tpl-1\"\n}",
-									"options": {
-										"raw": {
-											"language": "json"
-										}
-									}
-								},
-								"url": {
-									"raw": "{{baseUrl}}/api/reports/templates/default?projectId=project-1",
-									"host": [
-										"{{baseUrl}}"
-									],
-									"path": [
-										"api",
-										"reports",
-										"templates",
-										"default"
-									],
-									"query": [
-										{
-											"key": "projectId",
-											"value": "project-1",
-											"disabled": false
-										}
-									]
-								}
-							},
-							"status": "OK",
-							"code": 200,
-							"_postman_previewlanguage": "json",
-							"header": [
-								{
-									"key": "Content-Type",
-									"value": "application/json; charset=utf-8"
-								}
-							],
-							"cookie": [],
-							"body": "{\n  \"defaultTemplateId\": \"tpl-1\"\n}"
-						},
-						{
-							"name": "400 请求不合格。",
-							"originalRequest": {
-								"method": "PUT",
-								"header": [
-									{
-										"key": "Accept",
-										"value": "application/json"
-									},
-									{
-										"key": "Content-Type",
-										"value": "application/json"
-									}
-								],
-								"body": {
-									"mode": "raw",
-									"raw": "{\n  \"templateId\": \"tpl-1\"\n}",
-									"options": {
-										"raw": {
-											"language": "json"
-										}
-									}
-								},
-								"url": {
-									"raw": "{{baseUrl}}/api/reports/templates/default?projectId=project-1",
-									"host": [
-										"{{baseUrl}}"
-									],
-									"path": [
-										"api",
-										"reports",
-										"templates",
-										"default"
-									],
-									"query": [
-										{
-											"key": "projectId",
-											"value": "project-1",
-											"disabled": false
-										}
-									]
-								}
-							},
-							"status": "Bad Request",
-							"code": 400,
-							"_postman_previewlanguage": "json",
-							"header": [
-								{
-									"key": "Content-Type",
-									"value": "application/json; charset=utf-8"
-								}
-							],
-							"cookie": [],
-							"body": "{\n  \"error\": \"请求不合格。\"\n}"
-						},
-						{
-							"name": "404 不存在。",
-							"originalRequest": {
-								"method": "PUT",
-								"header": [
-									{
-										"key": "Accept",
-										"value": "application/json"
-									},
-									{
-										"key": "Content-Type",
-										"value": "application/json"
-									}
-								],
-								"body": {
-									"mode": "raw",
-									"raw": "{\n  \"templateId\": \"tpl-1\"\n}",
-									"options": {
-										"raw": {
-											"language": "json"
-										}
-									}
-								},
-								"url": {
-									"raw": "{{baseUrl}}/api/reports/templates/default?projectId=project-1",
-									"host": [
-										"{{baseUrl}}"
-									],
-									"path": [
-										"api",
-										"reports",
-										"templates",
-										"default"
-									],
-									"query": [
-										{
-											"key": "projectId",
-											"value": "project-1",
-											"disabled": false
-										}
-									]
-								}
-							},
-							"status": "Not Found",
-							"code": 404,
-							"_postman_previewlanguage": "json",
-							"header": [
-								{
-									"key": "Content-Type",
-									"value": "application/json; charset=utf-8"
-								}
-							],
-							"cookie": [],
-							"body": "{\n  \"error\": \"不存在。\"\n}"
-						},
-						{
-							"name": "409 与当前状态冲突。",
-							"originalRequest": {
-								"method": "PUT",
-								"header": [
-									{
-										"key": "Accept",
-										"value": "application/json"
-									},
-									{
-										"key": "Content-Type",
-										"value": "application/json"
-									}
-								],
-								"body": {
-									"mode": "raw",
-									"raw": "{\n  \"templateId\": \"tpl-1\"\n}",
-									"options": {
-										"raw": {
-											"language": "json"
-										}
-									}
-								},
-								"url": {
-									"raw": "{{baseUrl}}/api/reports/templates/default?projectId=project-1",
-									"host": [
-										"{{baseUrl}}"
-									],
-									"path": [
-										"api",
-										"reports",
-										"templates",
-										"default"
-									],
-									"query": [
-										{
-											"key": "projectId",
-											"value": "project-1",
-											"disabled": false
-										}
-									]
-								}
-							},
-							"status": "Conflict",
-							"code": 409,
-							"_postman_previewlanguage": "json",
-							"header": [
-								{
-									"key": "Content-Type",
-									"value": "application/json; charset=utf-8"
-								}
-							],
-							"cookie": [],
-							"body": "{\n  \"error\": \"与当前状态冲突，请刷新后重试。\"\n}"
-						}
-					]
-				},
-				{
-					"name": "报告模板详情  GET /api/reports/templates/{id}",
+					"name": "Markdown 报告模板详情  GET /api/reports/templates/{id}",
 					"request": {
 						"method": "GET",
 						"header": [
@@ -5931,7 +6136,7 @@
 								}
 							],
 							"cookie": [],
-							"body": "{\n  \"builtin\": true,\n  \"createdAt\": \"2026-11-24T08:00:00.000Z\",\n  \"id\": \"item-1\",\n  \"markdown\": \"# 示例标题\\n\\n这里是正文。\\n\\n## 小节\\n\\n- 要点一\\n- 要点二\\n\",\n  \"name\": \"示例名称\",\n  \"revision\": \"1\",\n  \"updatedAt\": \"2026-11-24T08:00:00.000Z\"\n}"
+							"body": "{\n  \"builtin\": true,\n  \"createdAt\": \"2026-11-24T08:00:00.000Z\",\n  \"id\": \"item-1\",\n  \"kind\": \"markdown\",\n  \"markdown\": \"# 示例标题\\n\\n这里是正文。\\n\\n## 小节\\n\\n- 要点一\\n- 要点二\\n\",\n  \"name\": \"示例名称\",\n  \"revision\": \"1\",\n  \"updatedAt\": \"2026-11-24T08:00:00.000Z\"\n}"
 						},
 						{
 							"name": "404 不存在。",
@@ -5977,7 +6182,7 @@
 					]
 				},
 				{
-					"name": "修改报告模板  PUT /api/reports/templates/{id}",
+					"name": "修改 Markdown 报告模板  PUT /api/reports/templates/{id}",
 					"request": {
 						"method": "PUT",
 						"header": [
@@ -6072,7 +6277,7 @@
 								}
 							],
 							"cookie": [],
-							"body": "{\n  \"builtin\": true,\n  \"createdAt\": \"2026-11-24T08:00:00.000Z\",\n  \"id\": \"item-1\",\n  \"markdown\": \"# 示例标题\\n\\n这里是正文。\\n\\n## 小节\\n\\n- 要点一\\n- 要点二\\n\",\n  \"name\": \"示例名称\",\n  \"revision\": \"1\",\n  \"updatedAt\": \"2026-11-24T08:00:00.000Z\"\n}"
+							"body": "{\n  \"builtin\": true,\n  \"createdAt\": \"2026-11-24T08:00:00.000Z\",\n  \"id\": \"item-1\",\n  \"kind\": \"markdown\",\n  \"markdown\": \"# 示例标题\\n\\n这里是正文。\\n\\n## 小节\\n\\n- 要点一\\n- 要点二\\n\",\n  \"name\": \"示例名称\",\n  \"revision\": \"1\",\n  \"updatedAt\": \"2026-11-24T08:00:00.000Z\"\n}"
 						},
 						{
 							"name": "400 请求不合格。",
@@ -6347,7 +6552,7 @@
 					]
 				},
 				{
-					"name": "删除报告模板  DELETE /api/reports/templates/{id}",
+					"name": "删除 Markdown 报告模板  DELETE /api/reports/templates/{id}",
 					"request": {
 						"method": "DELETE",
 						"header": [
@@ -6387,7 +6592,7 @@
 								}
 							]
 						},
-						"description": "请求头 `Content-Type` 必须是 `application/json`（请求体可以是空对象），否则回 `415`。删除后，引用它的项目默认设置被清除，这些项目改为跟随全局默认模板；已有的对话、工程和报告不受影响，它们保存的是模板快照。内置模板不能删除，回 `400`。\n鉴权：需要入口 Cookie（先打开过入口地址）、登录后的会话 Cookie、账号已接受授权承诺。"
+						"description": "请求头 `Content-Type` 必须是 `application/json`（请求体可以是空对象），否则回 `415`。已有的对话、工程和已归档的报告不受影响：它们保存的是模板快照。内置模板不能删除，回 `400`。\n鉴权：需要入口 Cookie（先打开过入口地址）、登录后的会话 Cookie、账号已接受授权承诺。"
 					},
 					"response": [
 						{
@@ -6752,6 +6957,1270 @@
 										{
 											"key": "id",
 											"value": "tpl-1"
+										}
+									]
+								}
+							},
+							"status": "Unsupported Media Type",
+							"code": 415,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"请发送 JSON 请求。\"\n}"
+						}
+					]
+				},
+				{
+					"name": "HTML 报告模板列表  GET /api/reports/html-templates",
+					"request": {
+						"method": "GET",
+						"header": [
+							{
+								"key": "Accept",
+								"value": "application/json"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/api/reports/html-templates",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"reports",
+								"html-templates"
+							]
+						},
+						"description": "一份报告只属于一类，模板也分两类，各走各的路由。这里是 HTML 模板：它说一份 HTML 报告写什么、长什么样。章节表 `sections` 是 Agent 必须写的章节，\n每个章节写成一个同名的二级标题；字段表 `fields` 里 `source` 为 `agent` 的由 Agent 提交报告时上报；页面 `html` 是 HTML 和 CSS 加占位符，\n由浏览器把各章节、字段值和标题填进去。模板没有脚本、循环或条件；服务端拒绝带脚本、事件属性、iframe、外链样式表的模板。\nMarkdown 模板在 `/api/reports/templates`。\n\n模板是全局共享的，所有项目共用，也没有默认模板：一份报告按哪个模板写，由启用报告的对话或新建的工程自己选，\n选定的那份随之冻结在对话或工程上，之后改模板、删模板都影响不到它。\n\n内置模板随控制台提供，排在 `items` 最前面，不能修改或删除（回 `400`），可以复制后编辑。\n鉴权：需要入口 Cookie（先打开过入口地址）、登录后的会话 Cookie、账号已接受授权承诺。"
+					},
+					"response": [
+						{
+							"name": "200 items 每项有 id、name、revision、createdAt、upd",
+							"originalRequest": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/reports/html-templates",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"reports",
+										"html-templates"
+									]
+								}
+							},
+							"status": "OK",
+							"code": 200,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"items\": [\n    {\n      \"builtin\": true,\n      \"createdAt\": \"2026-11-24T08:00:00.000Z\",\n      \"id\": \"item-1\",\n      \"kind\": \"html\",\n      \"name\": \"示例名称\",\n      \"revision\": \"1\",\n      \"updatedAt\": \"2026-11-24T08:00:00.000Z\"\n    },\n    {\n      \"builtin\": true,\n      \"createdAt\": \"2026-11-24T09:30:00.000Z\",\n      \"id\": \"item-2\",\n      \"kind\": \"html\",\n      \"name\": \"示例名称\",\n      \"revision\": \"1\",\n      \"updatedAt\": \"2026-11-24T09:30:00.000Z\"\n    }\n  ]\n}"
+						},
+						{
+							"name": "401 没有会话 Cookie，或会话已失效。",
+							"originalRequest": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/reports/html-templates",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"reports",
+										"html-templates"
+									]
+								}
+							},
+							"status": "Unauthorized",
+							"code": 401,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"未登录\"\n}"
+						},
+						{
+							"name": "409 与当前状态冲突。",
+							"originalRequest": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/reports/html-templates",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"reports",
+										"html-templates"
+									]
+								}
+							},
+							"status": "Conflict",
+							"code": 409,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"与当前状态冲突，请刷新后重试。\"\n}"
+						}
+					]
+				},
+				{
+					"name": "新建 HTML 报告模板  POST /api/reports/html-templates",
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Accept",
+								"value": "application/json"
+							},
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"name\": \"正式交付\",\n  \"html\": \"<!doctype html>\\n<html lang=\\\"zh-CN\\\">\\n<head>\\n<meta charset=\\\"utf-8\\\">\\n<title>{{title}}</title>\\n</head>\\n<body>\\n<h1>{{title}}</h1>\\n<p>{{project}} · {{createdAt}}</p>\\n{{toc}}\\n<main>\\n{{body}}\\n</main>\\n</body>\\n</html>\\n\",\n  \"sections\": [],\n  \"fields\": [\n    {\n      \"name\": \"reportNo\",\n      \"label\": \"报告编号\",\n      \"description\": \"这份报告的编号；没有约定时留空。模板里用 `{{field:reportNo}}` 放置。\",\n      \"source\": \"operator\",\n      \"required\": false,\n      \"format\": \"text\"\n    }\n  ]\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"url": {
+							"raw": "{{baseUrl}}/api/reports/html-templates",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"reports",
+								"html-templates"
+							]
+						},
+						"description": "`html` 是完整的 HTML 文档，最大 256 KB。正文要么整篇放在一个地方，要么按章节分开放：用 `{{body}}` 放整篇，或用 `{{section:章节名}}`\n逐个放置章节表里的章节，两者只能选一种；章节表里的每个章节都要被放置。\n\n`sections` 是章节表，最多 40 项，每项有 `name`（章节名，1–60 个字符的单行文字，不含 `#`、花括号和竖线）和 `description`\n（填写说明，最多 500 个字符，Agent 写报告时读它）；不设章节的模板传空数组。\n`fields` 是字段表，最多 40 项：`source` 为 `agent` 的由 Agent 提交报告时上报（`required` 为 `true` 时缺了会被拒绝），\n为 `operator` 的由操作员在报告中心填写；模板里每个 `{{field:字段名}}` 都要在字段表里有定义。\n\n可用的占位符只有这些：\n`{{title}}`、`{{project}}`、`{{createdAt}}`、`{{toc}}`（目录）、`{{body}}`（整篇正文）、`{{section:章节名}}`（按二级标题拆出的一个章节）、\n`{{field:字段名}}`、`{{details:章节名}}`（章节，三级标题折叠）、`{{pie:字段名}}`（饼图）、`{{bars:字段名}}`（条形图）。别的一律拒绝。\n\n`{{details:章节名}}` 和 `{{section:章节名}}` 放置的是同一个章节，区别是它把章内每个三级标题连同其下的内容折成一项，默认收起，读者点标题才展开；章内第一个三级标题之前的内容照常显示。这是 HTML 自带的折叠元素，页面里没有脚本；目录里链接到这些三级标题时，浏览器会自己展开所在的一项。\n\n两个图表占位符各读一个 `format` 为 `markdown` 的字段，别的格式会被拒绝：字段内容是一张两列表格，第一列是名称，第二列是数量。\n`{{pie:字段名}}` 把它画成环形图（名称里是高危、中危、低危时用各自的固定颜色，其余按顺序取色），旁边是带数量和占比的图例；\n`{{bars:字段名}}` 把它画成条形图。画图在浏览器里完成，页面里没有脚本。字段为空时图表位置显示「暂无数据」；\n字段里有内容但不是这样的表格时，按原文显示并在报告页提示。\n\n下面示例里的 `{{title}}` 这类是模板自己的占位符，要原样发给服务端。Postman 环境里有同名的变量，值就是占位符本身，所以示例会原样发出，不要改这些变量的值。`{{field:字段名}}`、`{{section:章节名}}`、`{{details:章节名}}` 和两个图表占位符不在示例里：导入工具会把它们当成名字带冒号的变量。\n鉴权：需要入口 Cookie（先打开过入口地址）、登录后的会话 Cookie、账号已接受授权承诺。"
+					},
+					"response": [
+						{
+							"name": "201 新建的模板。",
+							"originalRequest": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"name\": \"正式交付\",\n  \"html\": \"<!doctype html>\\n<html lang=\\\"zh-CN\\\">\\n<head>\\n<meta charset=\\\"utf-8\\\">\\n<title>{{title}}</title>\\n</head>\\n<body>\\n<h1>{{title}}</h1>\\n<p>{{project}} · {{createdAt}}</p>\\n{{toc}}\\n<main>\\n{{body}}\\n</main>\\n</body>\\n</html>\\n\",\n  \"sections\": [],\n  \"fields\": [\n    {\n      \"name\": \"reportNo\",\n      \"label\": \"报告编号\",\n      \"description\": \"这份报告的编号；没有约定时留空。模板里用 `{{field:reportNo}}` 放置。\",\n      \"source\": \"operator\",\n      \"required\": false,\n      \"format\": \"text\"\n    }\n  ]\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/reports/html-templates",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"reports",
+										"html-templates"
+									]
+								}
+							},
+							"status": "Created",
+							"code": 201,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"builtin\": true,\n  \"createdAt\": \"2026-11-24T08:00:00.000Z\",\n  \"fields\": [\n    {\n      \"description\": \"示例说明\",\n      \"format\": \"text\",\n      \"required\": true,\n      \"label\": \"示例文字\",\n      \"name\": \"示例名称\",\n      \"source\": \"agent\"\n    },\n    {\n      \"description\": \"示例说明\",\n      \"format\": \"text\",\n      \"required\": true,\n      \"label\": \"示例文字\",\n      \"name\": \"示例名称\",\n      \"source\": \"agent\"\n    }\n  ],\n  \"html\": \"示例html\",\n  \"id\": \"item-1\",\n  \"kind\": \"html\",\n  \"name\": \"示例名称\",\n  \"revision\": \"1\",\n  \"sections\": [\n    {\n      \"description\": \"示例说明\",\n      \"name\": \"示例名称\"\n    },\n    {\n      \"description\": \"示例说明\",\n      \"name\": \"示例名称\"\n    }\n  ],\n  \"updatedAt\": \"2026-11-24T08:00:00.000Z\"\n}"
+						},
+						{
+							"name": "400 请求不合格。",
+							"originalRequest": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"name\": \"正式交付\",\n  \"html\": \"<!doctype html>\\n<html lang=\\\"zh-CN\\\">\\n<head>\\n<meta charset=\\\"utf-8\\\">\\n<title>{{title}}</title>\\n</head>\\n<body>\\n<h1>{{title}}</h1>\\n<p>{{project}} · {{createdAt}}</p>\\n{{toc}}\\n<main>\\n{{body}}\\n</main>\\n</body>\\n</html>\\n\",\n  \"sections\": [],\n  \"fields\": [\n    {\n      \"name\": \"reportNo\",\n      \"label\": \"报告编号\",\n      \"description\": \"这份报告的编号；没有约定时留空。模板里用 `{{field:reportNo}}` 放置。\",\n      \"source\": \"operator\",\n      \"required\": false,\n      \"format\": \"text\"\n    }\n  ]\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/reports/html-templates",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"reports",
+										"html-templates"
+									]
+								}
+							},
+							"status": "Bad Request",
+							"code": 400,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"请求不合格。\"\n}"
+						},
+						{
+							"name": "413 请求体超过这条路由的上限。",
+							"originalRequest": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"name\": \"正式交付\",\n  \"html\": \"<!doctype html>\\n<html lang=\\\"zh-CN\\\">\\n<head>\\n<meta charset=\\\"utf-8\\\">\\n<title>{{title}}</title>\\n</head>\\n<body>\\n<h1>{{title}}</h1>\\n<p>{{project}} · {{createdAt}}</p>\\n{{toc}}\\n<main>\\n{{body}}\\n</main>\\n</body>\\n</html>\\n\",\n  \"sections\": [],\n  \"fields\": [\n    {\n      \"name\": \"reportNo\",\n      \"label\": \"报告编号\",\n      \"description\": \"这份报告的编号；没有约定时留空。模板里用 `{{field:reportNo}}` 放置。\",\n      \"source\": \"operator\",\n      \"required\": false,\n      \"format\": \"text\"\n    }\n  ]\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/reports/html-templates",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"reports",
+										"html-templates"
+									]
+								}
+							},
+							"status": "Payload Too Large",
+							"code": 413,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"请求内容过大。\"\n}"
+						},
+						{
+							"name": "415 请求头 Content-Type 不是 application/json。",
+							"originalRequest": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"name\": \"正式交付\",\n  \"html\": \"<!doctype html>\\n<html lang=\\\"zh-CN\\\">\\n<head>\\n<meta charset=\\\"utf-8\\\">\\n<title>{{title}}</title>\\n</head>\\n<body>\\n<h1>{{title}}</h1>\\n<p>{{project}} · {{createdAt}}</p>\\n{{toc}}\\n<main>\\n{{body}}\\n</main>\\n</body>\\n</html>\\n\",\n  \"sections\": [],\n  \"fields\": [\n    {\n      \"name\": \"reportNo\",\n      \"label\": \"报告编号\",\n      \"description\": \"这份报告的编号；没有约定时留空。模板里用 `{{field:reportNo}}` 放置。\",\n      \"source\": \"operator\",\n      \"required\": false,\n      \"format\": \"text\"\n    }\n  ]\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/reports/html-templates",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"reports",
+										"html-templates"
+									]
+								}
+							},
+							"status": "Unsupported Media Type",
+							"code": 415,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"请发送 JSON 请求。\"\n}"
+						}
+					]
+				},
+				{
+					"name": "HTML 报告模板详情  GET /api/reports/html-templates/{id}",
+					"request": {
+						"method": "GET",
+						"header": [
+							{
+								"key": "Accept",
+								"value": "application/json"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/api/reports/html-templates/:id",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"reports",
+								"html-templates",
+								":id"
+							],
+							"variable": [
+								{
+									"key": "id",
+									"value": "tpl-html-1"
+								}
+							]
+						},
+						"description": "鉴权：需要入口 Cookie（先打开过入口地址）、登录后的会话 Cookie、账号已接受授权承诺。"
+					},
+					"response": [
+						{
+							"name": "200 模板，有 id、name、html、sections（章节表）、fields（字",
+							"originalRequest": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/reports/html-templates/:id",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"reports",
+										"html-templates",
+										":id"
+									],
+									"variable": [
+										{
+											"key": "id",
+											"value": "tpl-html-1"
+										}
+									]
+								}
+							},
+							"status": "OK",
+							"code": 200,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"builtin\": true,\n  \"createdAt\": \"2026-11-24T08:00:00.000Z\",\n  \"fields\": [\n    {\n      \"description\": \"示例说明\",\n      \"format\": \"text\",\n      \"required\": true,\n      \"label\": \"示例文字\",\n      \"name\": \"示例名称\",\n      \"source\": \"agent\"\n    },\n    {\n      \"description\": \"示例说明\",\n      \"format\": \"text\",\n      \"required\": true,\n      \"label\": \"示例文字\",\n      \"name\": \"示例名称\",\n      \"source\": \"agent\"\n    }\n  ],\n  \"html\": \"示例html\",\n  \"id\": \"item-1\",\n  \"kind\": \"html\",\n  \"name\": \"示例名称\",\n  \"revision\": \"1\",\n  \"sections\": [\n    {\n      \"description\": \"示例说明\",\n      \"name\": \"示例名称\"\n    },\n    {\n      \"description\": \"示例说明\",\n      \"name\": \"示例名称\"\n    }\n  ],\n  \"updatedAt\": \"2026-11-24T08:00:00.000Z\"\n}"
+						},
+						{
+							"name": "404 模板不存在，或者它不是 HTML 模板。",
+							"originalRequest": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/reports/html-templates/:id",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"reports",
+										"html-templates",
+										":id"
+									],
+									"variable": [
+										{
+											"key": "id",
+											"value": "tpl-html-1"
+										}
+									]
+								}
+							},
+							"status": "Not Found",
+							"code": 404,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"模板不存在，或者它不是 HTML 模板。\"\n}"
+						}
+					]
+				},
+				{
+					"name": "修改 HTML 报告模板  PUT /api/reports/html-templates/{id}",
+					"request": {
+						"method": "PUT",
+						"header": [
+							{
+								"key": "Accept",
+								"value": "application/json"
+							},
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"name\": \"正式交付\",\n  \"html\": \"<!doctype html>\\n<html lang=\\\"zh-CN\\\">\\n<head>\\n<meta charset=\\\"utf-8\\\">\\n<title>{{title}}</title>\\n</head>\\n<body>\\n<h1>{{title}}</h1>\\n{{toc}}\\n<main>\\n{{body}}\\n</main>\\n</body>\\n</html>\\n\",\n  \"sections\": [],\n  \"fields\": [\n    {\n      \"name\": \"client\",\n      \"label\": \"委托方\",\n      \"description\": \"委托本次工作的单位名称。\",\n      \"source\": \"agent\",\n      \"required\": true,\n      \"format\": \"text\"\n    }\n  ],\n  \"revision\": \"1\"\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"url": {
+							"raw": "{{baseUrl}}/api/reports/html-templates/:id",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"reports",
+								"html-templates",
+								":id"
+							],
+							"variable": [
+								{
+									"key": "id",
+									"value": "tpl-html-1"
+								}
+							]
+						},
+						"description": "带版本号，防止两个人的修改互相覆盖。内置模板不能修改，回 `400`；要改动先复制一份。`sections` 和 `fields` 是模板的一部分，每次都要带上完整的表。\n鉴权：需要入口 Cookie（先打开过入口地址）、登录后的会话 Cookie、账号已接受授权承诺。"
+					},
+					"response": [
+						{
+							"name": "200 保存后的模板，revision 已经是新版本号。",
+							"originalRequest": {
+								"method": "PUT",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"name\": \"正式交付\",\n  \"html\": \"<!doctype html>\\n<html lang=\\\"zh-CN\\\">\\n<head>\\n<meta charset=\\\"utf-8\\\">\\n<title>{{title}}</title>\\n</head>\\n<body>\\n<h1>{{title}}</h1>\\n{{toc}}\\n<main>\\n{{body}}\\n</main>\\n</body>\\n</html>\\n\",\n  \"sections\": [],\n  \"fields\": [\n    {\n      \"name\": \"client\",\n      \"label\": \"委托方\",\n      \"description\": \"委托本次工作的单位名称。\",\n      \"source\": \"agent\",\n      \"required\": true,\n      \"format\": \"text\"\n    }\n  ],\n  \"revision\": \"1\"\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/reports/html-templates/:id",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"reports",
+										"html-templates",
+										":id"
+									],
+									"variable": [
+										{
+											"key": "id",
+											"value": "tpl-html-1"
+										}
+									]
+								}
+							},
+							"status": "OK",
+							"code": 200,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"builtin\": true,\n  \"createdAt\": \"2026-11-24T08:00:00.000Z\",\n  \"fields\": [\n    {\n      \"description\": \"示例说明\",\n      \"format\": \"text\",\n      \"required\": true,\n      \"label\": \"示例文字\",\n      \"name\": \"示例名称\",\n      \"source\": \"agent\"\n    },\n    {\n      \"description\": \"示例说明\",\n      \"format\": \"text\",\n      \"required\": true,\n      \"label\": \"示例文字\",\n      \"name\": \"示例名称\",\n      \"source\": \"agent\"\n    }\n  ],\n  \"html\": \"示例html\",\n  \"id\": \"item-1\",\n  \"kind\": \"html\",\n  \"name\": \"示例名称\",\n  \"revision\": \"1\",\n  \"sections\": [\n    {\n      \"description\": \"示例说明\",\n      \"name\": \"示例名称\"\n    },\n    {\n      \"description\": \"示例说明\",\n      \"name\": \"示例名称\"\n    }\n  ],\n  \"updatedAt\": \"2026-11-24T08:00:00.000Z\"\n}"
+						},
+						{
+							"name": "400 请求不合格。",
+							"originalRequest": {
+								"method": "PUT",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"name\": \"正式交付\",\n  \"html\": \"<!doctype html>\\n<html lang=\\\"zh-CN\\\">\\n<head>\\n<meta charset=\\\"utf-8\\\">\\n<title>{{title}}</title>\\n</head>\\n<body>\\n<h1>{{title}}</h1>\\n{{toc}}\\n<main>\\n{{body}}\\n</main>\\n</body>\\n</html>\\n\",\n  \"sections\": [],\n  \"fields\": [\n    {\n      \"name\": \"client\",\n      \"label\": \"委托方\",\n      \"description\": \"委托本次工作的单位名称。\",\n      \"source\": \"agent\",\n      \"required\": true,\n      \"format\": \"text\"\n    }\n  ],\n  \"revision\": \"1\"\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/reports/html-templates/:id",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"reports",
+										"html-templates",
+										":id"
+									],
+									"variable": [
+										{
+											"key": "id",
+											"value": "tpl-html-1"
+										}
+									]
+								}
+							},
+							"status": "Bad Request",
+							"code": 400,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"请求不合格。\"\n}"
+						},
+						{
+							"name": "404 模板不存在，或者它不是 HTML 模板。",
+							"originalRequest": {
+								"method": "PUT",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"name\": \"正式交付\",\n  \"html\": \"<!doctype html>\\n<html lang=\\\"zh-CN\\\">\\n<head>\\n<meta charset=\\\"utf-8\\\">\\n<title>{{title}}</title>\\n</head>\\n<body>\\n<h1>{{title}}</h1>\\n{{toc}}\\n<main>\\n{{body}}\\n</main>\\n</body>\\n</html>\\n\",\n  \"sections\": [],\n  \"fields\": [\n    {\n      \"name\": \"client\",\n      \"label\": \"委托方\",\n      \"description\": \"委托本次工作的单位名称。\",\n      \"source\": \"agent\",\n      \"required\": true,\n      \"format\": \"text\"\n    }\n  ],\n  \"revision\": \"1\"\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/reports/html-templates/:id",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"reports",
+										"html-templates",
+										":id"
+									],
+									"variable": [
+										{
+											"key": "id",
+											"value": "tpl-html-1"
+										}
+									]
+								}
+							},
+							"status": "Not Found",
+							"code": 404,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"模板不存在，或者它不是 HTML 模板。\"\n}"
+						},
+						{
+							"name": "409 与当前状态冲突。",
+							"originalRequest": {
+								"method": "PUT",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"name\": \"正式交付\",\n  \"html\": \"<!doctype html>\\n<html lang=\\\"zh-CN\\\">\\n<head>\\n<meta charset=\\\"utf-8\\\">\\n<title>{{title}}</title>\\n</head>\\n<body>\\n<h1>{{title}}</h1>\\n{{toc}}\\n<main>\\n{{body}}\\n</main>\\n</body>\\n</html>\\n\",\n  \"sections\": [],\n  \"fields\": [\n    {\n      \"name\": \"client\",\n      \"label\": \"委托方\",\n      \"description\": \"委托本次工作的单位名称。\",\n      \"source\": \"agent\",\n      \"required\": true,\n      \"format\": \"text\"\n    }\n  ],\n  \"revision\": \"1\"\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/reports/html-templates/:id",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"reports",
+										"html-templates",
+										":id"
+									],
+									"variable": [
+										{
+											"key": "id",
+											"value": "tpl-html-1"
+										}
+									]
+								}
+							},
+							"status": "Conflict",
+							"code": 409,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"与当前状态冲突，请刷新后重试。\"\n}"
+						},
+						{
+							"name": "413 请求体超过这条路由的上限。",
+							"originalRequest": {
+								"method": "PUT",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"name\": \"正式交付\",\n  \"html\": \"<!doctype html>\\n<html lang=\\\"zh-CN\\\">\\n<head>\\n<meta charset=\\\"utf-8\\\">\\n<title>{{title}}</title>\\n</head>\\n<body>\\n<h1>{{title}}</h1>\\n{{toc}}\\n<main>\\n{{body}}\\n</main>\\n</body>\\n</html>\\n\",\n  \"sections\": [],\n  \"fields\": [\n    {\n      \"name\": \"client\",\n      \"label\": \"委托方\",\n      \"description\": \"委托本次工作的单位名称。\",\n      \"source\": \"agent\",\n      \"required\": true,\n      \"format\": \"text\"\n    }\n  ],\n  \"revision\": \"1\"\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/reports/html-templates/:id",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"reports",
+										"html-templates",
+										":id"
+									],
+									"variable": [
+										{
+											"key": "id",
+											"value": "tpl-html-1"
+										}
+									]
+								}
+							},
+							"status": "Payload Too Large",
+							"code": 413,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"请求内容过大。\"\n}"
+						},
+						{
+							"name": "415 请求头 Content-Type 不是 application/json。",
+							"originalRequest": {
+								"method": "PUT",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"name\": \"正式交付\",\n  \"html\": \"<!doctype html>\\n<html lang=\\\"zh-CN\\\">\\n<head>\\n<meta charset=\\\"utf-8\\\">\\n<title>{{title}}</title>\\n</head>\\n<body>\\n<h1>{{title}}</h1>\\n{{toc}}\\n<main>\\n{{body}}\\n</main>\\n</body>\\n</html>\\n\",\n  \"sections\": [],\n  \"fields\": [\n    {\n      \"name\": \"client\",\n      \"label\": \"委托方\",\n      \"description\": \"委托本次工作的单位名称。\",\n      \"source\": \"agent\",\n      \"required\": true,\n      \"format\": \"text\"\n    }\n  ],\n  \"revision\": \"1\"\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/reports/html-templates/:id",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"reports",
+										"html-templates",
+										":id"
+									],
+									"variable": [
+										{
+											"key": "id",
+											"value": "tpl-html-1"
+										}
+									]
+								}
+							},
+							"status": "Unsupported Media Type",
+							"code": 415,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"请发送 JSON 请求。\"\n}"
+						}
+					]
+				},
+				{
+					"name": "删除 HTML 报告模板  DELETE /api/reports/html-templates/{id}",
+					"request": {
+						"method": "DELETE",
+						"header": [
+							{
+								"key": "Accept",
+								"value": "application/json"
+							},
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"url": {
+							"raw": "{{baseUrl}}/api/reports/html-templates/:id",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"reports",
+								"html-templates",
+								":id"
+							],
+							"variable": [
+								{
+									"key": "id",
+									"value": "tpl-html-1"
+								}
+							]
+						},
+						"description": "请求头 `Content-Type` 必须是 `application/json`（请求体可以是空对象），否则回 `415`。已有的对话、工程和已归档的报告不受影响：它们保存的是模板快照。内置模板不能删除，回 `400`。\n鉴权：需要入口 Cookie（先打开过入口地址）、登录后的会话 Cookie、账号已接受授权承诺。"
+					},
+					"response": [
+						{
+							"name": "200 是否删掉了。",
+							"originalRequest": {
+								"method": "DELETE",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/reports/html-templates/:id",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"reports",
+										"html-templates",
+										":id"
+									],
+									"variable": [
+										{
+											"key": "id",
+											"value": "tpl-html-1"
+										}
+									]
+								}
+							},
+							"status": "OK",
+							"code": 200,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"ok\": true\n}"
+						},
+						{
+							"name": "400 请求不合格。",
+							"originalRequest": {
+								"method": "DELETE",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/reports/html-templates/:id",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"reports",
+										"html-templates",
+										":id"
+									],
+									"variable": [
+										{
+											"key": "id",
+											"value": "tpl-html-1"
+										}
+									]
+								}
+							},
+							"status": "Bad Request",
+							"code": 400,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"请求不合格。\"\n}"
+						},
+						{
+							"name": "401 没有会话 Cookie，或会话已失效。",
+							"originalRequest": {
+								"method": "DELETE",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/reports/html-templates/:id",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"reports",
+										"html-templates",
+										":id"
+									],
+									"variable": [
+										{
+											"key": "id",
+											"value": "tpl-html-1"
+										}
+									]
+								}
+							},
+							"status": "Unauthorized",
+							"code": 401,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"未登录\"\n}"
+						},
+						{
+							"name": "404 不存在。",
+							"originalRequest": {
+								"method": "DELETE",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/reports/html-templates/:id",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"reports",
+										"html-templates",
+										":id"
+									],
+									"variable": [
+										{
+											"key": "id",
+											"value": "tpl-html-1"
+										}
+									]
+								}
+							},
+							"status": "Not Found",
+							"code": 404,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"不存在。\"\n}"
+						},
+						{
+							"name": "409 与当前状态冲突。",
+							"originalRequest": {
+								"method": "DELETE",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/reports/html-templates/:id",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"reports",
+										"html-templates",
+										":id"
+									],
+									"variable": [
+										{
+											"key": "id",
+											"value": "tpl-html-1"
+										}
+									]
+								}
+							},
+							"status": "Conflict",
+							"code": 409,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"与当前状态冲突，请刷新后重试。\"\n}"
+						},
+						{
+							"name": "413 请求体超过这条路由的上限。",
+							"originalRequest": {
+								"method": "DELETE",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/reports/html-templates/:id",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"reports",
+										"html-templates",
+										":id"
+									],
+									"variable": [
+										{
+											"key": "id",
+											"value": "tpl-html-1"
+										}
+									]
+								}
+							},
+							"status": "Payload Too Large",
+							"code": 413,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"请求内容过大。\"\n}"
+						},
+						{
+							"name": "415 请求头 Content-Type 不是 application/json。",
+							"originalRequest": {
+								"method": "DELETE",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/reports/html-templates/:id",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"reports",
+										"html-templates",
+										":id"
+									],
+									"variable": [
+										{
+											"key": "id",
+											"value": "tpl-html-1"
 										}
 									]
 								}
@@ -19871,7 +21340,7 @@
 						],
 						"body": {
 							"mode": "raw",
-							"raw": "{\n  \"projectId\": \"project-1\",\n  \"requestId\": \"submit-1\",\n  \"rules\": [\n    {\n      \"id\": \"local:example-rule\",\n      \"version\": \"<规则的 version>\"\n    }\n  ],\n  \"input\": {\n    \"name\": \"示例安全检查\",\n    \"targets\": \"10.0.0.0/24\",\n    \"presetOptional\": true,\n    \"gateMode\": \"auto\",\n    \"limits\": {\n      \"concurrency\": 1,\n      \"roundLimit\": 5,\n      \"maxRetries\": 0,\n      \"tokenLimit\": null,\n      \"timeLimitMin\": 60\n    }\n  },\n  \"requirements\": \"重点检查暴露的管理入口\"\n}",
+							"raw": "{\n  \"projectId\": \"project-1\",\n  \"requestId\": \"submit-1\",\n  \"rules\": [\n    {\n      \"id\": \"local:example-rule\",\n      \"version\": \"<规则的 version>\"\n    }\n  ],\n  \"input\": {\n    \"name\": \"示例安全检查\",\n    \"reportTemplateId\": \"builtin-pentest\",\n    \"targets\": \"10.0.0.0/24\",\n    \"presetOptional\": true,\n    \"gateMode\": \"auto\",\n    \"limits\": {\n      \"concurrency\": 1,\n      \"roundLimit\": 5,\n      \"maxRetries\": 0,\n      \"tokenLimit\": null,\n      \"timeLimitMin\": 60\n    }\n  },\n  \"requirements\": \"重点检查暴露的管理入口\"\n}",
 							"options": {
 								"raw": {
 									"language": "json"
@@ -19889,7 +21358,7 @@
 								"submit"
 							]
 						},
-						"description": "提交后新建一个安全检查工程并立即开始，进度和结果通过 WebSocket 的 `engines`、`engine_*` 等消息跟进。\n\n- `projectId`：在哪个项目里检查。\n- `requestId`：调用方生成的唯一 ID。同一个 `requestId` 重复提交返回同一个工程，不会重复执行；\n  内容和第一次不同则回 `400`。\n- `rules`：选中的规则，每项带 `id` 和 `version`。规则在选中之后变过会回 `400`。\n- `input`：工程的设置，`name`（工程名称）和 `limits`（`concurrency`、`roundLimit`、`maxRetries`、\n  `tokenLimit`、`timeLimitMin`）必填；可选 `targets`（每行一个目标）、`presetIds`、`presetOptional`、\n  `gateMode`（`auto` 或 `ai`）、`recordWorkLinks`、`reportTemplateId`（总报告所用模板的 ID；不传时依次取项目默认模板、\n  全局默认模板）和 `schedule`（定时计划）。\n- `credentials`：选中的凭据，每项带 `id` 和 `revision`，只作为本轮的检查目标。\n- `requirements`：本轮的补充要求。\n\n`targets`、`credentials`、`requirements` 至少要有一样。\n鉴权：需要入口 Cookie（先打开过入口地址）、登录后的会话 Cookie、账号已接受授权承诺。"
+						"description": "提交后新建一个安全检查工程并立即开始，进度和结果通过 WebSocket 的 `engines`、`engine_*` 等消息跟进。\n\n- `projectId`：在哪个项目里检查。\n- `requestId`：调用方生成的唯一 ID。同一个 `requestId` 重复提交返回同一个工程，不会重复执行；\n  内容和第一次不同则回 `400`。\n- `rules`：选中的规则，每项带 `id` 和 `version`。规则在选中之后变过会回 `400`。\n- `input`：工程的设置，`name`（工程名称）、`limits`（`concurrency`、`roundLimit`、`maxRetries`、\n  `tokenLimit`、`timeLimitMin`）和 `reportTemplateId`（总报告所用模板的 ID，Markdown 模板或 HTML 模板都可以，\n  没有默认值，不传回 `400`）必填；可选 `targets`（每行一个目标）、`presetIds`、`presetOptional`、\n  `gateMode`（`auto` 或 `ai`）、`recordWorkLinks` 和 `schedule`（定时计划）。\n- `credentials`：选中的凭据，每项带 `id` 和 `revision`，只作为本轮的检查目标。\n- `requirements`：本轮的补充要求。\n\n`targets`、`credentials`、`requirements` 至少要有一样。\n鉴权：需要入口 Cookie（先打开过入口地址）、登录后的会话 Cookie、账号已接受授权承诺。"
 					},
 					"response": [
 						{
@@ -19908,7 +21377,7 @@
 								],
 								"body": {
 									"mode": "raw",
-									"raw": "{\n  \"projectId\": \"project-1\",\n  \"requestId\": \"submit-1\",\n  \"rules\": [\n    {\n      \"id\": \"local:example-rule\",\n      \"version\": \"<规则的 version>\"\n    }\n  ],\n  \"input\": {\n    \"name\": \"示例安全检查\",\n    \"targets\": \"10.0.0.0/24\",\n    \"presetOptional\": true,\n    \"gateMode\": \"auto\",\n    \"limits\": {\n      \"concurrency\": 1,\n      \"roundLimit\": 5,\n      \"maxRetries\": 0,\n      \"tokenLimit\": null,\n      \"timeLimitMin\": 60\n    }\n  },\n  \"requirements\": \"重点检查暴露的管理入口\"\n}",
+									"raw": "{\n  \"projectId\": \"project-1\",\n  \"requestId\": \"submit-1\",\n  \"rules\": [\n    {\n      \"id\": \"local:example-rule\",\n      \"version\": \"<规则的 version>\"\n    }\n  ],\n  \"input\": {\n    \"name\": \"示例安全检查\",\n    \"reportTemplateId\": \"builtin-pentest\",\n    \"targets\": \"10.0.0.0/24\",\n    \"presetOptional\": true,\n    \"gateMode\": \"auto\",\n    \"limits\": {\n      \"concurrency\": 1,\n      \"roundLimit\": 5,\n      \"maxRetries\": 0,\n      \"tokenLimit\": null,\n      \"timeLimitMin\": 60\n    }\n  },\n  \"requirements\": \"重点检查暴露的管理入口\"\n}",
 									"options": {
 										"raw": {
 											"language": "json"
@@ -21681,7 +23150,7 @@
 							}
 						}
 					},
-					"description": "控制台的大部分功能走一条 WebSocket：`{{wsHost}}/ws`。握手时要带入口 Cookie 和会话 Cookie，Postman 会附上它为这个域名保存的 Cookie。\n握手被拒时，先看请求右上角的 Cookies 里有没有 `sentinel-gate` 和 `sentinel-auth` 两个（域名要和 `baseUrl` 的一致），没有就照「0. 先做这三步」在同一个域名下请求一次。\n\n没带入口 Cookie 时握手回 `404`；没登录回 `401`；没接受授权承诺回 `403`。\n\n一帧一条 JSON 对象，`type` 是消息名，其余字段平铺在同一层。连接建立后服务端依次推 `ui_config`、`snapshot`、`projects` 等 11 种消息，\n每 25 秒 ping 一次。只记最后一次登录：别处登录后这条连接以关闭码 `4001` 关闭。\n\n348 种消息的结构、样例和服务端会回什么，在同目录的 websocket-messages.json；每种消息的完整说明在 docs/contract/websocket/ 下。\n下面每个功能域一条请求，说明里列了这个域全部上行消息的样例，复制一条发出去即可。",
+					"description": "控制台的大部分功能走一条 WebSocket：`{{wsHost}}/ws`。握手时要带入口 Cookie 和会话 Cookie，Postman 会附上它为这个域名保存的 Cookie。\n握手被拒时，先看请求右上角的 Cookies 里有没有 `sentinel-gate` 和 `sentinel-auth` 两个（域名要和 `baseUrl` 的一致），没有就照「0. 先做这三步」在同一个域名下请求一次。\n\n没带入口 Cookie 时握手回 `404`；没登录回 `401`；没接受授权承诺回 `403`。\n\n一帧一条 JSON 对象，`type` 是消息名，其余字段平铺在同一层。连接建立后服务端依次推 `ui_config`、`snapshot`、`projects` 等 11 种消息，\n每 25 秒 ping 一次。只记最后一次登录：别处登录后这条连接以关闭码 `4001` 关闭。\n\n352 种消息的结构、样例和服务端会回什么，在同目录的 websocket-messages.json；每种消息的完整说明在 docs/contract/websocket/ 下。\n下面每个功能域一条请求，说明里列了这个域全部上行消息的样例，复制一条发出去即可。",
 					"response": []
 				},
 				{
@@ -21849,7 +23318,7 @@
 							}
 						}
 					},
-					"description": "权限、通知、预设 Agent 与指挥思路。地址 `{{wsHost}}/ws`，先看「连接说明」。\n\n这个域有 14 种上行消息、11 种下行消息。下面是每种上行消息的样例，复制一条发送；\n它会回什么、会广播什么、失败时回什么，在 docs/contract/websocket/permissions-presets.md。\n\n### `get_permissions`\n\n取主 Agent 和子代理的工具权限、预设，以及当前会话实际挂载的工具。\n\n发送：\n```json\n{\n  \"type\": \"get_permissions\"\n}\n```\n\n回给发送方：`permissions`\n\n### `save_permissions`\n\n保存工具权限。有会话正在运行时拒绝；保存后重建所有活动会话。\n\n发送：\n```json\n{\n  \"type\": \"save_permissions\",\n  \"config\": {\n    \"main\": {\n      \"web_search\": true,\n      \"mcp\": true,\n      \"tool_search\": true,\n      \"edit\": true,\n      \"bash\": true,\n      \"codemode\": true,\n      \"read\": true,\n      \"write\": true,\n      \"spawn_agent\": true,\n      \"vuln_submit\": true,\n      \"vuln_read\": true,\n      \"poc_read\": true,\n      \"asset_read\": true,\n      \"asset_library_write\": true,\n      \"asset_library_read\": true,\n      \"mitm_read\": true\n    },\n    \"subagent\": {\n      \"web_search\": true,\n      \"mcp\": true,\n      \"tool_search\": true,\n      \"edit\": true,\n      \"bash\": true,\n      \"codemode\": true,\n      \"read\": true,\n      \"write\": true,\n      \"spawn_agent\": true,\n      \"vuln_submit\": true,\n      \"vuln_read\": true,\n      \"poc_read\": true,\n      \"asset_read\": true,\n      \"asset_library_write\": true,\n      \"asset_library_read\": true,\n      \"mitm_read\": true\n    },\n    \"commander\": {\n      \"bash\": true,\n      \"read\": true\n    },\n    \"subagentMaxTurns\": 100,\n    \"plugins\": {\n      \"main\": {\n        \"key-1\": true\n      },\n      \"subagent\": {\n        \"key-1\": true\n      }\n    }\n  }\n}\n```\n\n回给发送方：`error`\n广播给所有连接：`permissions`、`snapshot`\n失败时：`有会话正在运行，请先中止再修改{what}`\n\n### `get_notify_config`\n\n取通知配置和最近一次投递的结果。\n\n发送：\n```json\n{\n  \"type\": \"get_notify_config\"\n}\n```\n\n回给发送方：`notify_config`\n\n### `save_notify_config`\n\n保存通知配置。\n\n发送：\n```json\n{\n  \"type\": \"save_notify_config\",\n  \"config\": {\n    \"groups\": [\n      {\n        \"id\": \"id-1\",\n        \"name\": \"示例文本\",\n        \"enabled\": true,\n        \"kinds\": {\n          \"runs\": true,\n          \"vulns\": true,\n          \"codeIntel\": true,\n          \"goals\": true,\n          \"engines\": true,\n          \"pocs\": true\n        },\n        \"targets\": [\n          {\n            \"id\": \"id-1\",\n            \"name\": \"示例文本\",\n            \"channel\": \"dingtalk\",\n            \"enabled\": true,\n            \"webhook\": \"https://example.com\",\n            \"secret\": \"example-credential\",\n            \"keyword\": \"text\"\n          }\n        ]\n      }\n    ],\n    \"summaryLimit\": 3\n  }\n}\n```\n\n回给发送方：`notify_config`\n失败时：`{…} / {…}：{error}`、`请填写通知组名称`、`通知组标识重复`、`请填写机器人名称`、`机器人标识重复`、`启用的通知组至少需要一个已启用的机器人`\n\n### `test_notify`\n\n向一个通知目标发送一条测试消息。\n\n发送：\n```json\n{\n  \"type\": \"test_notify\",\n  \"target\": {\n    \"id\": \"id-1\",\n    \"name\": \"示例文本\",\n    \"channel\": \"dingtalk\",\n    \"enabled\": true,\n    \"webhook\": \"https://example.com\",\n    \"secret\": \"example-credential\",\n    \"keyword\": \"text\"\n  }\n}\n```\n\n回给发送方：`notify_test_result`\n\n### `list_presets`\n\n取预设 Agent 列表。\n\n发送：\n```json\n{\n  \"type\": \"list_presets\"\n}\n```\n\n回给发送方：`presets`\n\n### `save_preset`\n\n新建或修改一个预设 Agent。\n\n发送：\n```json\n{\n  \"type\": \"save_preset\",\n  \"input\": {\n    \"name\": \"示例文本\",\n    \"description\": \"nmap -sV -p 443 example.com\",\n    \"tags\": [\n      \"text\"\n    ],\n    \"placeholder\": \"text\",\n    \"text\": \"示例文本\",\n    \"enabled\": false\n  }\n}\n```\n\n回给发送方：`error`、`preset_saved`\n广播给所有连接：`snapshot`\n失败时：`未配置配置目录，无法保存预设 Agent`\n\n### `delete_preset`\n\n删除一个预设 Agent。\n\n发送：\n```json\n{\n  \"type\": \"delete_preset\",\n  \"id\": \"id-1\"\n}\n```\n\n回给发送方：`preset_deleted`\n广播给所有连接：`snapshot`\n\n### `set_preset_enabled`\n\n启用或禁用一个预设 Agent。\n\n发送：\n```json\n{\n  \"type\": \"set_preset_enabled\",\n  \"id\": \"id-1\",\n  \"enabled\": true\n}\n```\n\n回给发送方：`error`、`preset_saved`\n广播给所有连接：`snapshot`\n失败时：`未配置配置目录，无法修改预设 Agent`\n\n### `export_presets`\n\n把预设 Agent 导出成文件。\n\n发送：\n```json\n{\n  \"type\": \"export_presets\",\n  \"ids\": [\n    \"id-1\"\n  ]\n}\n```\n\n回给发送方：`error`、`presets_export`\n失败时：`未配置配置目录，无法导出预设 Agent`\n\n### `import_presets`\n\n从导出的内容导入预设 Agent。\n\n发送：\n```json\n{\n  \"type\": \"import_presets\",\n  \"content\": \"{\\n\\t\\\"format\\\": \\\"sentinel-presets\\\",\\n\\t\\\"version\\\": 1,\\n\\t\\\"exportedAt\\\": 1763973000000,\\n\\t\\\"presets\\\": [\\n\\t\\t{\\n\\t\\t\\t\\\"id\\\": \\\"preset-1\\\",\\n\\t\\t\\t\\\"name\\\": \\\"只读侦察\\\",\\n\\t\\t\\t\\\"description\\\": \\\"只做侦察，不改动目标\\\",\\n\\t\\t\\t\\\"tags\\\": [\\n\\t\\t\\t\\t\\\"recon\\\"\\n\\t\\t\\t],\\n\\t\\t\\t\\\"placeholder\\\": \\\"\\\",\\n\\t\\t\\t\\\"text\\\": \\\"只使用只读工具：端口扫描、目录枚举、指纹识别。不执行写入、不利用漏洞。\\\",\\n\\t\\t\\t\\\"enabled\\\": true\\n\\t\\t}\\n\\t]\\n}\"\n}\n```\n\n回给发送方：`error`、`presets_imported`\n失败时：`未配置配置目录，无法导入预设 Agent`、`导入失败：文件内容不是合法的 JSON`\n\n### `list_doctrines`\n\n取指挥思路列表。\n\n发送：\n```json\n{\n  \"type\": \"list_doctrines\"\n}\n```\n\n回给发送方：`doctrines`\n\n### `save_doctrine`\n\n新建或修改一条指挥思路。\n\n发送：\n```json\n{\n  \"type\": \"save_doctrine\",\n  \"input\": {\n    \"name\": \"示例文本\",\n    \"text\": \"示例文本\"\n  }\n}\n```\n\n回给发送方：`error`、`doctrine_saved`\n失败时：`未配置配置目录，无法保存指挥思路`\n\n### `delete_doctrine`\n\n删除一条指挥思路。\n\n发送：\n```json\n{\n  \"type\": \"delete_doctrine\",\n  \"id\": \"id-1\"\n}\n```\n\n回给发送方：`doctrine_deleted`",
+					"description": "权限、通知、预设 Agent 与指挥思路。地址 `{{wsHost}}/ws`，先看「连接说明」。\n\n这个域有 14 种上行消息、11 种下行消息。下面是每种上行消息的样例，复制一条发送；\n它会回什么、会广播什么、失败时回什么，在 docs/contract/websocket/permissions-presets.md。\n\n### `get_permissions`\n\n取主 Agent 和子代理的工具权限、预设，以及当前会话实际挂载的工具。\n\n发送：\n```json\n{\n  \"type\": \"get_permissions\"\n}\n```\n\n回给发送方：`permissions`\n\n### `save_permissions`\n\n保存工具权限。有会话正在运行时拒绝；保存后重建所有活动会话。\n\n发送：\n```json\n{\n  \"type\": \"save_permissions\",\n  \"config\": {\n    \"main\": {\n      \"web_search\": true,\n      \"mcp\": true,\n      \"tool_search\": true,\n      \"edit\": true,\n      \"bash\": true,\n      \"codemode\": true,\n      \"read\": true,\n      \"write\": true,\n      \"spawn_agent\": true,\n      \"vuln_submit\": true,\n      \"vuln_read\": true,\n      \"vuln_update\": true,\n      \"vuln_delete\": false,\n      \"poc_read\": true,\n      \"asset_read\": true,\n      \"asset_library_write\": true,\n      \"asset_library_read\": true,\n      \"mitm_read\": true\n    },\n    \"subagent\": {\n      \"web_search\": true,\n      \"mcp\": true,\n      \"tool_search\": true,\n      \"edit\": true,\n      \"bash\": true,\n      \"codemode\": true,\n      \"read\": true,\n      \"write\": true,\n      \"spawn_agent\": true,\n      \"vuln_submit\": true,\n      \"vuln_read\": true,\n      \"vuln_update\": true,\n      \"vuln_delete\": false,\n      \"poc_read\": true,\n      \"asset_read\": true,\n      \"asset_library_write\": true,\n      \"asset_library_read\": true,\n      \"mitm_read\": true\n    },\n    \"commander\": {\n      \"bash\": true,\n      \"read\": true\n    },\n    \"subagentMaxTurns\": 100,\n    \"plugins\": {\n      \"main\": {\n        \"key-1\": true\n      },\n      \"subagent\": {\n        \"key-1\": true\n      }\n    }\n  }\n}\n```\n\n回给发送方：`error`\n广播给所有连接：`permissions`、`snapshot`\n失败时：`有会话正在运行，请先中止再修改{what}`\n\n### `get_notify_config`\n\n取通知配置和最近一次投递的结果。\n\n发送：\n```json\n{\n  \"type\": \"get_notify_config\"\n}\n```\n\n回给发送方：`notify_config`\n\n### `save_notify_config`\n\n保存通知配置。\n\n发送：\n```json\n{\n  \"type\": \"save_notify_config\",\n  \"config\": {\n    \"groups\": [\n      {\n        \"id\": \"id-1\",\n        \"name\": \"示例文本\",\n        \"enabled\": true,\n        \"kinds\": {\n          \"runs\": true,\n          \"vulns\": true,\n          \"codeIntel\": true,\n          \"goals\": true,\n          \"engines\": true,\n          \"pocs\": true\n        },\n        \"targets\": [\n          {\n            \"id\": \"id-1\",\n            \"name\": \"示例文本\",\n            \"channel\": \"dingtalk\",\n            \"enabled\": true,\n            \"webhook\": \"https://example.com\",\n            \"secret\": \"example-credential\",\n            \"keyword\": \"text\"\n          }\n        ]\n      }\n    ],\n    \"summaryLimit\": 3\n  }\n}\n```\n\n回给发送方：`notify_config`\n失败时：`{…} / {…}：{error}`、`请填写通知组名称`、`通知组标识重复`、`请填写机器人名称`、`机器人标识重复`、`启用的通知组至少需要一个已启用的机器人`\n\n### `test_notify`\n\n向一个通知目标发送一条测试消息。\n\n发送：\n```json\n{\n  \"type\": \"test_notify\",\n  \"target\": {\n    \"id\": \"id-1\",\n    \"name\": \"示例文本\",\n    \"channel\": \"dingtalk\",\n    \"enabled\": true,\n    \"webhook\": \"https://example.com\",\n    \"secret\": \"example-credential\",\n    \"keyword\": \"text\"\n  }\n}\n```\n\n回给发送方：`notify_test_result`\n\n### `list_presets`\n\n取预设 Agent 列表。\n\n发送：\n```json\n{\n  \"type\": \"list_presets\"\n}\n```\n\n回给发送方：`presets`\n\n### `save_preset`\n\n新建或修改一个预设 Agent。\n\n发送：\n```json\n{\n  \"type\": \"save_preset\",\n  \"input\": {\n    \"name\": \"示例文本\",\n    \"description\": \"nmap -sV -p 443 example.com\",\n    \"tags\": [\n      \"text\"\n    ],\n    \"placeholder\": \"text\",\n    \"text\": \"示例文本\",\n    \"enabled\": false\n  }\n}\n```\n\n回给发送方：`error`、`preset_saved`\n广播给所有连接：`snapshot`\n失败时：`未配置配置目录，无法保存预设 Agent`\n\n### `delete_preset`\n\n删除一个预设 Agent。\n\n发送：\n```json\n{\n  \"type\": \"delete_preset\",\n  \"id\": \"id-1\"\n}\n```\n\n回给发送方：`preset_deleted`\n广播给所有连接：`snapshot`\n\n### `set_preset_enabled`\n\n启用或禁用一个预设 Agent。\n\n发送：\n```json\n{\n  \"type\": \"set_preset_enabled\",\n  \"id\": \"id-1\",\n  \"enabled\": true\n}\n```\n\n回给发送方：`error`、`preset_saved`\n广播给所有连接：`snapshot`\n失败时：`未配置配置目录，无法修改预设 Agent`\n\n### `export_presets`\n\n把预设 Agent 导出成文件。\n\n发送：\n```json\n{\n  \"type\": \"export_presets\",\n  \"ids\": [\n    \"id-1\"\n  ]\n}\n```\n\n回给发送方：`error`、`presets_export`\n失败时：`未配置配置目录，无法导出预设 Agent`\n\n### `import_presets`\n\n从导出的内容导入预设 Agent。\n\n发送：\n```json\n{\n  \"type\": \"import_presets\",\n  \"content\": \"{\\n\\t\\\"format\\\": \\\"sentinel-presets\\\",\\n\\t\\\"version\\\": 1,\\n\\t\\\"exportedAt\\\": 1763973000000,\\n\\t\\\"presets\\\": [\\n\\t\\t{\\n\\t\\t\\t\\\"id\\\": \\\"preset-1\\\",\\n\\t\\t\\t\\\"name\\\": \\\"只读侦察\\\",\\n\\t\\t\\t\\\"description\\\": \\\"只做侦察，不改动目标\\\",\\n\\t\\t\\t\\\"tags\\\": [\\n\\t\\t\\t\\t\\\"recon\\\"\\n\\t\\t\\t],\\n\\t\\t\\t\\\"placeholder\\\": \\\"\\\",\\n\\t\\t\\t\\\"text\\\": \\\"只使用只读工具：端口扫描、目录枚举、指纹识别。不执行写入、不利用漏洞。\\\",\\n\\t\\t\\t\\\"enabled\\\": true\\n\\t\\t}\\n\\t]\\n}\"\n}\n```\n\n回给发送方：`error`、`presets_imported`\n失败时：`未配置配置目录，无法导入预设 Agent`、`导入失败：文件内容不是合法的 JSON`\n\n### `list_doctrines`\n\n取指挥思路列表。\n\n发送：\n```json\n{\n  \"type\": \"list_doctrines\"\n}\n```\n\n回给发送方：`doctrines`\n\n### `save_doctrine`\n\n新建或修改一条指挥思路。\n\n发送：\n```json\n{\n  \"type\": \"save_doctrine\",\n  \"input\": {\n    \"name\": \"示例文本\",\n    \"text\": \"示例文本\"\n  }\n}\n```\n\n回给发送方：`error`、`doctrine_saved`\n失败时：`未配置配置目录，无法保存指挥思路`\n\n### `delete_doctrine`\n\n删除一条指挥思路。\n\n发送：\n```json\n{\n  \"type\": \"delete_doctrine\",\n  \"id\": \"id-1\"\n}\n```\n\n回给发送方：`doctrine_deleted`",
 					"response": []
 				},
 				{
@@ -21989,7 +23458,7 @@
 							}
 						}
 					},
-					"description": "漏洞。地址 `{{wsHost}}/ws`，先看「连接说明」。\n\n这个域有 8 种上行消息、8 种下行消息。下面是每种上行消息的样例，复制一条发送；\n它会回什么、会广播什么、失败时回什么，在 docs/contract/websocket/vulns.md。\n\n### `list_vulns`\n\n按条件列出当前项目的漏洞，一次一页。页码从 1 开始，默认第 1 页；每页默认 50 条，最多 200 条。筛选、排序和分页都在数据库里做，一页只读出一页的记录。\n\n发送：\n```json\n{\n  \"type\": \"list_vulns\",\n  \"filters\": {\n    \"ids\": [\n      \"id-1\"\n    ],\n    \"status\": \"fixed\",\n    \"severity\": [\n      \"low\"\n    ],\n    \"target\": \"text\",\n    \"search\": \"text\",\n    \"dubious\": false\n  },\n  \"page\": 1,\n  \"pageSize\": 50,\n  \"withIds\": false\n}\n```\n\n回给发送方：`vulns`\n\n### `get_vuln`\n\n取一条漏洞记录的详情。\n\n发送：\n```json\n{\n  \"type\": \"get_vuln\",\n  \"id\": \"id-1\"\n}\n```\n\n回给发送方：`error`、`vuln`\n失败时：`该漏洞记录不存在（可能属于其他项目，或已被删除）`\n\n### `update_vuln`\n\n复核一条漏洞：确认、改等级、改 CVSS、标误报、写备注。\n\n发送：\n```json\n{\n  \"type\": \"update_vuln\",\n  \"id\": \"id-1\",\n  \"patch\": {\n    \"status\": \"fixed\",\n    \"severity\": \"low\",\n    \"cvss\": 2,\n    \"note\": \"示例文本\"\n  }\n}\n```\n\n回给发送方：`vuln_result`、`vuln`\n广播给所有连接：`vulns_changed`\n\n### `retry_vuln_review`\n\n让评审模型重新评审一条漏洞。\n\n发送：\n```json\n{\n  \"type\": \"retry_vuln_review\",\n  \"id\": \"id-1\",\n  \"force\": false\n}\n```\n\n回给发送方：`error`、`vuln_review_result`\n失败时：`未配置配置目录，无法评审`\n\n### `review_pending_vulns`\n\n让评审模型处理所有待评审的漏洞。\n\n发送：\n```json\n{\n  \"type\": \"review_pending_vulns\"\n}\n```\n\n回给发送方：`error`\n广播给所有连接：`vulns_changed`\n失败时：`未配置配置目录，无法评审`\n\n### `preview_vuln_delete`\n\n预览删除若干条漏洞会影响什么。\n\n发送：\n```json\n{\n  \"type\": \"preview_vuln_delete\",\n  \"ids\": [\n    \"id-1\"\n  ]\n}\n```\n\n回给发送方：`vuln_delete_preview`\n\n### `delete_vulns`\n\n删除若干条漏洞。\n\n发送：\n```json\n{\n  \"type\": \"delete_vulns\",\n  \"ids\": [\n    \"id-1\"\n  ]\n}\n```\n\n回给发送方：`vulns_deleted`\n广播给所有连接：`vulns_changed`\n\n### `export_vulns`\n\n把当前筛选出的漏洞导出成 Markdown 报告。\n\n发送：\n```json\n{\n  \"type\": \"export_vulns\",\n  \"filters\": {\n    \"ids\": [\n      \"id-1\"\n    ],\n    \"status\": \"fixed\",\n    \"severity\": [\n      \"low\"\n    ],\n    \"target\": \"text\",\n    \"search\": \"text\",\n    \"dubious\": false\n  }\n}\n```\n\n回给发送方：`vulns_export`",
+					"description": "漏洞。地址 `{{wsHost}}/ws`，先看「连接说明」。\n\n这个域有 10 种上行消息、10 种下行消息。下面是每种上行消息的样例，复制一条发送；\n它会回什么、会广播什么、失败时回什么，在 docs/contract/websocket/vulns.md。\n\n### `list_vulns`\n\n按条件列出当前项目的漏洞，一次一页。页码从 1 开始，默认第 1 页；每页默认 50 条，最多 200 条。筛选、排序和分页都在数据库里做，一页只读出一页的记录。\n\n发送：\n```json\n{\n  \"type\": \"list_vulns\",\n  \"filters\": {\n    \"ids\": [\n      \"id-1\"\n    ],\n    \"status\": \"fixed\",\n    \"severity\": [\n      \"low\"\n    ],\n    \"target\": \"text\",\n    \"search\": \"text\",\n    \"dubious\": false\n  },\n  \"page\": 1,\n  \"pageSize\": 50,\n  \"withIds\": false\n}\n```\n\n回给发送方：`vulns`\n\n### `get_vuln`\n\n取一条漏洞记录的详情。\n\n发送：\n```json\n{\n  \"type\": \"get_vuln\",\n  \"id\": \"id-1\"\n}\n```\n\n回给发送方：`error`、`vuln`\n失败时：`该漏洞记录不存在（可能属于其他项目，或已被删除）`\n\n### `update_vuln`\n\n复核一条漏洞：确认、改等级、改 CVSS、标误报、写备注。回收站里的记录不能复核，要先恢复。\n\n发送：\n```json\n{\n  \"type\": \"update_vuln\",\n  \"id\": \"id-1\",\n  \"patch\": {\n    \"status\": \"fixed\",\n    \"severity\": \"low\",\n    \"cvss\": 2,\n    \"note\": \"示例文本\"\n  }\n}\n```\n\n回给发送方：`vuln_result`、`vuln`\n广播给所有连接：`vulns_changed`\n\n### `retry_vuln_review`\n\n让评审模型重新评审一条漏洞。\n\n发送：\n```json\n{\n  \"type\": \"retry_vuln_review\",\n  \"id\": \"id-1\",\n  \"force\": false\n}\n```\n\n回给发送方：`error`、`vuln_review_result`\n失败时：`未配置配置目录，无法评审`\n\n### `review_pending_vulns`\n\n让评审模型处理所有待评审的漏洞。\n\n发送：\n```json\n{\n  \"type\": \"review_pending_vulns\"\n}\n```\n\n回给发送方：`error`\n广播给所有连接：`vulns_changed`\n失败时：`未配置配置目录，无法评审`\n\n### `preview_vuln_delete`\n\n预览一次删除会影响什么。请求带 `purge` 时，统计的是把这些记录从回收站里彻底删除；否则统计的是把它们移入回收站。\n\n发送：\n```json\n{\n  \"type\": \"preview_vuln_delete\",\n  \"ids\": [\n    \"id-1\"\n  ],\n  \"purge\": false\n}\n```\n\n回给发送方：`vuln_delete_preview`\n\n### `delete_vulns`\n\n把若干条漏洞移入回收站。\n\n发送：\n```json\n{\n  \"type\": \"delete_vulns\",\n  \"ids\": [\n    \"id-1\"\n  ]\n}\n```\n\n回给发送方：`vulns_deleted`\n广播给所有连接：`vulns_changed`\n\n### `restore_vulns`\n\n把若干条漏洞从回收站恢复。\n\n发送：\n```json\n{\n  \"type\": \"restore_vulns\",\n  \"ids\": [\n    \"id-1\"\n  ]\n}\n```\n\n回给发送方：`vulns_restored`\n广播给所有连接：`vulns_changed`\n\n### `purge_vulns`\n\n把若干条已在回收站里的漏洞彻底删除。\n\n发送：\n```json\n{\n  \"type\": \"purge_vulns\",\n  \"ids\": [\n    \"id-1\"\n  ]\n}\n```\n\n回给发送方：`vulns_purged`\n广播给所有连接：`vulns_changed`\n\n### `export_vulns`\n\n把当前筛选出的漏洞导出成 Markdown 报告。\n\n发送：\n```json\n{\n  \"type\": \"export_vulns\",\n  \"filters\": {\n    \"ids\": [\n      \"id-1\"\n    ],\n    \"status\": \"fixed\",\n    \"severity\": [\n      \"low\"\n    ],\n    \"target\": \"text\",\n    \"search\": \"text\",\n    \"dubious\": false\n  }\n}\n```\n\n回给发送方：`vulns_export`",
 					"response": []
 				},
 				{
@@ -22157,7 +23626,7 @@
 							}
 						}
 					},
-					"description": "凭证、报告开关与 MCP 服务器。地址 `{{wsHost}}/ws`，先看「连接说明」。\n\n这个域有 8 种上行消息、2 种下行消息。下面是每种上行消息的样例，复制一条发送；\n它会回什么、会广播什么、失败时回什么，在 docs/contract/websocket/credentials-mcp.md。\n\n### `get_mcp_servers`\n\n取 MCP 服务器列表。\n\n发送：\n```json\n{\n  \"type\": \"get_mcp_servers\"\n}\n```\n\n回给发送方：`mcp_servers`\n\n### `save_mcp_server`\n\n新建或修改一个 MCP 服务器。保存后重建活动会话。\n\n发送：\n```json\n{\n  \"type\": \"save_mcp_server\",\n  \"server\": {\n    \"name\": \"example-mcp\",\n    \"enabled\": true,\n    \"transport\": \"sse\",\n    \"command\": \"curl -s https://example.com/\",\n    \"args\": [\n      \"text\"\n    ],\n    \"env\": {\n      \"key-1\": \"text\"\n    },\n    \"cwd\": \"/work\",\n    \"url\": \"https://example.com\",\n    \"headers\": {\n      \"key-1\": \"text\"\n    },\n    \"description\": \"nmap -sV -p 443 example.com\",\n    \"exposure\": \"deferred\",\n    \"timeout\": 2,\n    \"hostExecAcknowledged\": true\n  }\n}\n```\n\n回给发送方：`error`\n广播给所有连接：`mcp_servers`、`snapshot`\n失败时：`有会话正在运行，请先中止再修改{what}`\n\n### `delete_mcp_server`\n\n删除一个 MCP 服务器。\n\n发送：\n```json\n{\n  \"type\": \"delete_mcp_server\",\n  \"name\": \"示例文本\"\n}\n```\n\n回给发送方：`error`\n广播给所有连接：`mcp_servers`、`snapshot`\n失败时：`有会话正在运行，请先中止再修改{what}`\n\n### `set_mcp_server_enabled`\n\n启用或禁用一个 MCP 服务器。\n\n发送：\n```json\n{\n  \"type\": \"set_mcp_server_enabled\",\n  \"name\": \"example-mcp\",\n  \"enabled\": true\n}\n```\n\n回给发送方：`error`\n广播给所有连接：`mcp_servers`、`snapshot`\n失败时：`有会话正在运行，请先中止再修改{what}`、`{path} 无法解析，请先修复或删除该文件再修改`\n\n### `test_mcp_server`\n\n测试一个 MCP 服务器的连接。\n\n发送：\n```json\n{\n  \"type\": \"test_mcp_server\",\n  \"name\": \"示例文本\",\n  \"draft\": {\n    \"name\": \"示例文本\",\n    \"enabled\": true,\n    \"transport\": \"sse\",\n    \"command\": \"curl -s https://example.com/\",\n    \"args\": [\n      \"text\"\n    ],\n    \"env\": {\n      \"key-1\": \"text\"\n    },\n    \"cwd\": \"/work\",\n    \"url\": \"https://example.com\",\n    \"headers\": {\n      \"key-1\": \"text\"\n    },\n    \"description\": \"nmap -sV -p 443 example.com\",\n    \"exposure\": \"deferred\",\n    \"timeout\": 2,\n    \"hostExecAcknowledged\": true\n  }\n}\n```\n\n回给发送方：`mcp_test_result`\n广播给所有连接：`mcp_servers`\n\n### `credentials_set_enabled`\n\n开关当前项目的凭证功能。要先选中项目里的一个普通对话，工程任务的会话不行。\n\n发送：\n```json\n{\n  \"type\": \"credentials_set_enabled\",\n  \"enabled\": true\n}\n```\n\n广播给所有连接：`snapshot`\n失败时：`凭据开关格式错误`、`请先选择项目中的普通对话`\n\n### `reports_set_enabled`\n\n开关当前对话的报告中心。要先选中项目里的一个普通对话，工程任务的会话不行。\n\n发送：\n```json\n{\n  \"type\": \"reports_set_enabled\",\n  \"enabled\": true\n}\n```\n\n广播给所有连接：`snapshot`\n失败时：`报告中心开关格式错误`、`请先选择项目中的普通对话`、`报告模板选择格式错误`、`会话正在运行，请结束或中止后再选择报告模板`、`请先选择项目`、`报告模板不存在或已删除，请重新选择。`\n\n### `credentials_verify`\n\n验证当前项目的凭证是否可用。\n\n发送：\n```json\n{\n  \"type\": \"credentials_verify\",\n  \"projectId\": \"project-1\",\n  \"refs\": [\n    {\n      \"id\": \"id-1\",\n      \"revision\": \"text\"\n    }\n  ]\n}\n```\n\n回给发送方：`error`\n广播给所有连接：`environment`、`sessions`、`session_event`、`snapshot`\n失败时：`环境检查未通过`、`Docker 环境不可用（{detail}）。请在「设置 → 环境」中修复后复检。`、`项目已切换，请重新选择凭据`、`正在创建凭据验证对话，请稍后重试`、`凭据已修改，请刷新后重新选择`、`项目或对话已切换，请重新发起验证`、`请选择 1–1000 条凭据`、`凭据选择格式错误或重复`、`凭据开关格式错误`、`请先选择项目中的普通对话`、`请先创建或选择一个项目`、`会话尚未就绪，请重新选择项目`、`正在压缩上下文，暂时不能发送；可等待压缩完成，或点「中止压缩」放弃这次压缩`",
+					"description": "凭证、报告开关与 MCP 服务器。地址 `{{wsHost}}/ws`，先看「连接说明」。\n\n这个域有 8 种上行消息、2 种下行消息。下面是每种上行消息的样例，复制一条发送；\n它会回什么、会广播什么、失败时回什么，在 docs/contract/websocket/credentials-mcp.md。\n\n### `get_mcp_servers`\n\n取 MCP 服务器列表。\n\n发送：\n```json\n{\n  \"type\": \"get_mcp_servers\"\n}\n```\n\n回给发送方：`mcp_servers`\n\n### `save_mcp_server`\n\n新建或修改一个 MCP 服务器。保存后重建活动会话。\n\n发送：\n```json\n{\n  \"type\": \"save_mcp_server\",\n  \"server\": {\n    \"name\": \"example-mcp\",\n    \"enabled\": true,\n    \"transport\": \"sse\",\n    \"command\": \"curl -s https://example.com/\",\n    \"args\": [\n      \"text\"\n    ],\n    \"env\": {\n      \"key-1\": \"text\"\n    },\n    \"cwd\": \"/work\",\n    \"url\": \"https://example.com\",\n    \"headers\": {\n      \"key-1\": \"text\"\n    },\n    \"description\": \"nmap -sV -p 443 example.com\",\n    \"exposure\": \"deferred\",\n    \"timeout\": 2,\n    \"hostExecAcknowledged\": true\n  }\n}\n```\n\n回给发送方：`error`\n广播给所有连接：`mcp_servers`、`snapshot`\n失败时：`有会话正在运行，请先中止再修改{what}`\n\n### `delete_mcp_server`\n\n删除一个 MCP 服务器。\n\n发送：\n```json\n{\n  \"type\": \"delete_mcp_server\",\n  \"name\": \"示例文本\"\n}\n```\n\n回给发送方：`error`\n广播给所有连接：`mcp_servers`、`snapshot`\n失败时：`有会话正在运行，请先中止再修改{what}`\n\n### `set_mcp_server_enabled`\n\n启用或禁用一个 MCP 服务器。\n\n发送：\n```json\n{\n  \"type\": \"set_mcp_server_enabled\",\n  \"name\": \"example-mcp\",\n  \"enabled\": true\n}\n```\n\n回给发送方：`error`\n广播给所有连接：`mcp_servers`、`snapshot`\n失败时：`有会话正在运行，请先中止再修改{what}`、`{path} 无法解析，请先修复或删除该文件再修改`\n\n### `test_mcp_server`\n\n测试一个 MCP 服务器的连接。\n\n发送：\n```json\n{\n  \"type\": \"test_mcp_server\",\n  \"name\": \"示例文本\",\n  \"draft\": {\n    \"name\": \"示例文本\",\n    \"enabled\": true,\n    \"transport\": \"sse\",\n    \"command\": \"curl -s https://example.com/\",\n    \"args\": [\n      \"text\"\n    ],\n    \"env\": {\n      \"key-1\": \"text\"\n    },\n    \"cwd\": \"/work\",\n    \"url\": \"https://example.com\",\n    \"headers\": {\n      \"key-1\": \"text\"\n    },\n    \"description\": \"nmap -sV -p 443 example.com\",\n    \"exposure\": \"deferred\",\n    \"timeout\": 2,\n    \"hostExecAcknowledged\": true\n  }\n}\n```\n\n回给发送方：`mcp_test_result`\n广播给所有连接：`mcp_servers`\n\n### `credentials_set_enabled`\n\n开关当前项目的凭证功能。要先选中项目里的一个普通对话，工程任务的会话不行。\n\n发送：\n```json\n{\n  \"type\": \"credentials_set_enabled\",\n  \"enabled\": true\n}\n```\n\n广播给所有连接：`snapshot`\n失败时：`凭据开关格式错误`、`请先选择项目中的普通对话`\n\n### `reports_set_enabled`\n\n开关当前对话的报告中心。要先选中项目里的一个普通对话，工程任务的会话不行。\n\n发送：\n```json\n{\n  \"type\": \"reports_set_enabled\",\n  \"enabled\": true,\n  \"templateId\": \"id-1\"\n}\n```\n\n广播给所有连接：`snapshot`\n失败时：`报告中心开关格式错误`、`请先选择项目中的普通对话`、`报告模板选择格式错误`、`请先选择报告类型和模板`、`会话正在运行，请结束或中止后再选择报告模板`、`请先选择项目`、`报告模板不存在或已删除，请重新选择。`\n\n### `credentials_verify`\n\n验证当前项目的凭证是否可用。\n\n发送：\n```json\n{\n  \"type\": \"credentials_verify\",\n  \"projectId\": \"project-1\",\n  \"refs\": [\n    {\n      \"id\": \"id-1\",\n      \"revision\": \"text\"\n    }\n  ]\n}\n```\n\n回给发送方：`error`\n广播给所有连接：`environment`、`sessions`、`session_event`、`snapshot`\n失败时：`环境检查未通过`、`Docker 环境不可用（{detail}）。请在「设置 → 环境」中修复后复检。`、`项目已切换，请重新选择凭据`、`正在创建凭据验证对话，请稍后重试`、`凭据已修改，请刷新后重新选择`、`项目或对话已切换，请重新发起验证`、`请选择 1–1000 条凭据`、`凭据选择格式错误或重复`、`凭据开关格式错误`、`请先选择项目中的普通对话`、`请先创建或选择一个项目`、`会话尚未就绪，请重新选择项目`、`正在压缩上下文，暂时不能发送；可等待压缩完成，或点「中止压缩」放弃这次压缩`",
 					"response": []
 				},
 				{
@@ -22213,7 +23682,7 @@
 							}
 						}
 					},
-					"description": "工程模式。地址 `{{wsHost}}/ws`，先看「连接说明」。\n\n这个域有 19 种上行消息、7 种下行消息。下面是每种上行消息的样例，复制一条发送；\n它会回什么、会广播什么、失败时回什么，在 docs/contract/websocket/engine.md。\n\n### `list_engines`\n\n取工程列表。\n\n发送：\n```json\n{\n  \"type\": \"list_engines\"\n}\n```\n\n回给发送方：`engines`\n\n### `engine_create`\n\n新建一个工程。`input.reportTemplateId` 指定总报告所用的模板；不传时依次取项目默认模板、全局默认模板。每份总报告都按某个模板撰写，没有「不用模板」的取值。\n\n发送：\n```json\n{\n  \"type\": \"engine_create\",\n  \"input\": {\n    \"recordWorkLinks\": false,\n    \"name\": \"示例文本\",\n    \"targets\": \"text\",\n    \"doctrines\": [\n      \"text\"\n    ],\n    \"presetIds\": [\n      \"preset-1\"\n    ],\n    \"presetOptional\": false,\n    \"limits\": {\n      \"concurrency\": 2,\n      \"roundLimit\": 3,\n      \"tokenLimit\": 3,\n      \"timeLimitMin\": 3,\n      \"maxRetries\": 100\n    },\n    \"gateMode\": \"ai\",\n    \"schedule\": {\n      \"timezone\": \"text\",\n      \"startAt\": 1763973000000,\n      \"pauseAt\": 1763973000000,\n      \"resumeAt\": 1763973000000,\n      \"deadlineAt\": 1763973000000,\n      \"repeatDaily\": false\n    }\n  }\n}\n```\n\n回给发送方：`error`\n广播给所有连接：`environment`、`engines`\n失败时：`未配置配置目录，无法使用工程模式`、`请先创建或选择一个项目，工程属于项目`、`环境检查未通过`、`Docker 环境不可用（{detail}）。请在「设置 → 环境」中修复后复检。`\n\n### `engine_set_gate_mode`\n\n设置一个工程的命令门模式。\n\n发送：\n```json\n{\n  \"type\": \"engine_set_gate_mode\",\n  \"id\": \"id-1\",\n  \"gateMode\": \"ai\"\n}\n```\n\n回给发送方：`error`\n广播给所有连接：`engines`\n失败时：`未配置配置目录，无法使用工程模式`、`工程不存在`、`有任务正在运行或排队，请先暂停工程并等任务结束再修改`、`未配置守门模型：请在 设置 → 模型 给「守门模型」选一条模型（或让它跟随主模型）后再选「AI 裁判」`\n\n### `engine_set_presets`\n\n设置一个工程的指挥官可以使用的预设 Agent。\n\n发送：\n```json\n{\n  \"type\": \"engine_set_presets\",\n  \"id\": \"id-1\",\n  \"presetIds\": [\n    \"preset-1\"\n  ]\n}\n```\n\n回给发送方：`error`\n广播给所有连接：`engines`\n失败时：`未配置配置目录，无法使用工程模式`、`工程不存在`\n\n### `engine_set_preset_optional`\n\n设置工程派发任务时是否必须指定预设 Agent。\n\n发送：\n```json\n{\n  \"type\": \"engine_set_preset_optional\",\n  \"id\": \"id-1\",\n  \"optional\": true\n}\n```\n\n回给发送方：`error`\n广播给所有连接：`engines`\n失败时：`未配置配置目录，无法使用工程模式`、`工程不存在`\n\n### `engine_set_report_template`\n\n更换一个工程总报告所用的报告模板。\n\n发送：\n```json\n{\n  \"type\": \"engine_set_report_template\",\n  \"id\": \"id-1\",\n  \"templateId\": \"id-1\"\n}\n```\n\n回给发送方：`error`\n广播给所有连接：`engines`、`engine_update`\n失败时：`未配置配置目录，无法使用工程模式`、`工程不存在`、`运行中或已结束的工程不能更换报告模板`、`报告模板不存在或已删除，请重新选择。`、`报告模板选择格式错误。`\n\n### `engine_pause`\n\n暂停一个工程：从此不再派发，正在运行的任务停下。\n\n发送：\n```json\n{\n  \"type\": \"engine_pause\",\n  \"id\": \"id-1\"\n}\n```\n\n失败时：`工程不存在`、`只有运行中的工程才能暂停`\n\n### `engine_resume`\n\n继续一个已暂停的工程，并把暂停打断的工作放回去。\n\n发送：\n```json\n{\n  \"type\": \"engine_resume\",\n  \"id\": \"id-1\"\n}\n```\n\n回给发送方：`error`\n失败时：`环境检查未通过`、`Docker 环境不可用（{detail}）。请在「设置 → 环境」中修复后复检。`、`工程不存在`、`只有已暂停的工程才能继续`\n\n### `engine_abort`\n\n中止一个工程。\n\n发送：\n```json\n{\n  \"type\": \"engine_abort\",\n  \"id\": \"id-1\"\n}\n```\n\n失败时：`工程不存在`\n\n### `engine_set_schedule`\n\n为一个工程设置定时计划。\n\n发送：\n```json\n{\n  \"type\": \"engine_set_schedule\",\n  \"id\": \"id-1\",\n  \"schedule\": {\n    \"timezone\": \"text\",\n    \"startAt\": 1763973000000,\n    \"pauseAt\": 1763973000000,\n    \"resumeAt\": 1763973000000,\n    \"deadlineAt\": 1763973000000,\n    \"repeatDaily\": false\n  }\n}\n```\n\n回给发送方：`error`\n广播给所有连接：`engines`\n失败时：`工程不存在`、`只有尚未启动的计划工程才能修改计划；运行中的工程请先停用计划`、`定时计划无效`、`计划时区无效，请重新打开页面后再试`、`开始时间必须晚于当前时间`、`暂停时间和恢复时间必须同时填写，或同时留空`、`暂停时间必须晚于开始时间`、`恢复时间必须晚于暂停时间`、`最晚停止时间必须晚于最后一次计划动作`\n\n### `engine_cancel_schedule`\n\n取消一个工程的定时计划。\n\n发送：\n```json\n{\n  \"type\": \"engine_cancel_schedule\",\n  \"id\": \"id-1\"\n}\n```\n\n回给发送方：`error`\n广播给所有连接：`engines`\n失败时：`工程不存在`、`该工程没有生效中的定时计划`\n\n### `engine_delete`\n\n删除一个工程。\n\n发送：\n```json\n{\n  \"type\": \"engine_delete\",\n  \"id\": \"id-1\"\n}\n```\n\n广播给所有连接：`engines`\n失败时：`工程不存在`\n\n### `engine_add_targets`\n\n给一个工程追加目标。\n\n发送：\n```json\n{\n  \"type\": \"engine_add_targets\",\n  \"id\": \"id-1\",\n  \"targets\": \"text\"\n}\n```\n\n失败时：`工程不存在`、`追加的目标列表为空`\n\n### `engine_steer_commander`\n\n给工程的指挥官追加指令。\n\n发送：\n```json\n{\n  \"type\": \"engine_steer_commander\",\n  \"id\": \"id-1\",\n  \"text\": \"示例文本\"\n}\n```\n\n回给发送方：`error`\n失败时：`工程不存在`、`消息不能为空`、`只有运行中或已完成的工程可以和指挥官对话`、`指挥官模型未配置：请先在「设置 → 模型」配置端点，或在工程页配置指挥官专用端点`\n\n### `engine_abort_task`\n\n中止工程里的一个任务。`queued`、`running` 和 `paused` 的任务都可以：\n\n发送：\n```json\n{\n  \"type\": \"engine_abort_task\",\n  \"taskId\": \"task-1\"\n}\n```\n\n回给发送方：`error`\n失败时：`任务 {id} 不存在（可能已完成、已删除或 id 有误）`\n\n### `engine_task_events`\n\n取一个任务的事件记录。\n\n发送：\n```json\n{\n  \"type\": \"engine_task_events\",\n  \"taskId\": \"task-1\"\n}\n```\n\n回给发送方：`engine_task_events`\n\n### `engine_commander_events`\n\n取工程指挥官的事件记录。\n\n发送：\n```json\n{\n  \"type\": \"engine_commander_events\",\n  \"id\": \"id-1\"\n}\n```\n\n回给发送方：`engine_commander_events`\n\n### `engine_open_task_session`\n\n打开一个任务对应的会话。\n\n发送：\n```json\n{\n  \"type\": \"engine_open_task_session\",\n  \"taskId\": \"task-1\"\n}\n```\n\n回给发送方：`error`\n广播给所有连接：`snapshot`、`sessions`、`session_event`\n失败时：`该任务没有会话（可能尚未启动或已被删除）`、`任务所属工程不存在`、`该任务的会话文件不存在（可能已被删除）`、`工程所属项目「{project}」已不存在，无法继续执行`\n\n### `engine_report_snapshot`\n\n取工程的报告快照。\n\n发送：\n```json\n{\n  \"type\": \"engine_report_snapshot\",\n  \"id\": \"id-1\"\n}\n```\n\n回给发送方：`engine_report`\n失败时：`工程不存在`",
+					"description": "工程模式。地址 `{{wsHost}}/ws`，先看「连接说明」。\n\n这个域有 19 种上行消息、7 种下行消息。下面是每种上行消息的样例，复制一条发送；\n它会回什么、会广播什么、失败时回什么，在 docs/contract/websocket/engine.md。\n\n### `list_engines`\n\n取工程列表。\n\n发送：\n```json\n{\n  \"type\": \"list_engines\"\n}\n```\n\n回给发送方：`engines`\n\n### `engine_create`\n\n新建一个工程。每份总报告都按一个模板撰写，没有「不用模板」的取值，也没有默认模板：`input.reportTemplateId` 必填，指定总报告所用的模板，可以是 `/api/reports/templates` 里的 Markdown 模板，也可以是 `/api/reports/html-templates` 里的 HTML 模板。模板属于哪一类，总报告就是哪一类：Markdown 文档，或由 HTML 模板排版的网页。工程创建时把这份模板冻结在自己身上。不传 `reportTemplateId` 回 `请选择报告类型和模板`。\n\n发送：\n```json\n{\n  \"type\": \"engine_create\",\n  \"input\": {\n    \"recordWorkLinks\": false,\n    \"name\": \"示例文本\",\n    \"reportTemplateId\": \"id-1\",\n    \"targets\": \"text\",\n    \"doctrines\": [\n      \"text\"\n    ],\n    \"presetIds\": [\n      \"preset-1\"\n    ],\n    \"presetOptional\": false,\n    \"limits\": {\n      \"concurrency\": 2,\n      \"roundLimit\": 3,\n      \"tokenLimit\": 3,\n      \"timeLimitMin\": 3,\n      \"maxRetries\": 100\n    },\n    \"gateMode\": \"ai\",\n    \"schedule\": {\n      \"timezone\": \"text\",\n      \"startAt\": 1763973000000,\n      \"pauseAt\": 1763973000000,\n      \"resumeAt\": 1763973000000,\n      \"deadlineAt\": 1763973000000,\n      \"repeatDaily\": false\n    }\n  }\n}\n```\n\n回给发送方：`error`\n广播给所有连接：`environment`、`engines`\n失败时：`未配置配置目录，无法使用工程模式`、`请先创建或选择一个项目，工程属于项目`、`环境检查未通过`、`Docker 环境不可用（{detail}）。请在「设置 → 环境」中修复后复检。`\n\n### `engine_set_gate_mode`\n\n设置一个工程的命令门模式。\n\n发送：\n```json\n{\n  \"type\": \"engine_set_gate_mode\",\n  \"id\": \"id-1\",\n  \"gateMode\": \"ai\"\n}\n```\n\n回给发送方：`error`\n广播给所有连接：`engines`\n失败时：`未配置配置目录，无法使用工程模式`、`工程不存在`、`有任务正在运行或排队，请先暂停工程并等任务结束再修改`、`未配置守门模型：请在 设置 → 模型 给「守门模型」选一条模型（或让它跟随主模型）后再选「AI 裁判」`\n\n### `engine_set_presets`\n\n设置一个工程的指挥官可以使用的预设 Agent。\n\n发送：\n```json\n{\n  \"type\": \"engine_set_presets\",\n  \"id\": \"id-1\",\n  \"presetIds\": [\n    \"preset-1\"\n  ]\n}\n```\n\n回给发送方：`error`\n广播给所有连接：`engines`\n失败时：`未配置配置目录，无法使用工程模式`、`工程不存在`\n\n### `engine_set_preset_optional`\n\n设置工程派发任务时是否必须指定预设 Agent。\n\n发送：\n```json\n{\n  \"type\": \"engine_set_preset_optional\",\n  \"id\": \"id-1\",\n  \"optional\": true\n}\n```\n\n回给发送方：`error`\n广播给所有连接：`engines`\n失败时：`未配置配置目录，无法使用工程模式`、`工程不存在`\n\n### `engine_set_report_template`\n\n更换工程总报告所用的模板。模板属于哪一类，总报告就是哪一类：换成 Markdown 模板，总报告是一份 Markdown 文档；换成 HTML 模板，总报告是由它排版的网页，它要求的章节和由 Agent 上报的字段会写进指挥官的指令。\n\n发送：\n```json\n{\n  \"type\": \"engine_set_report_template\",\n  \"id\": \"id-1\",\n  \"templateId\": \"id-1\"\n}\n```\n\n回给发送方：`error`\n广播给所有连接：`engines`、`engine_update`\n失败时：`未配置配置目录，无法使用工程模式`、`工程不存在`、`运行中或已结束的工程不能更换报告模板`、`报告模板不存在或已删除，请重新选择。`\n\n### `engine_pause`\n\n暂停一个工程：从此不再派发，正在运行的任务停下。\n\n发送：\n```json\n{\n  \"type\": \"engine_pause\",\n  \"id\": \"id-1\"\n}\n```\n\n失败时：`工程不存在`、`只有运行中的工程才能暂停`\n\n### `engine_resume`\n\n继续一个已暂停的工程，并把暂停打断的工作放回去。\n\n发送：\n```json\n{\n  \"type\": \"engine_resume\",\n  \"id\": \"id-1\"\n}\n```\n\n回给发送方：`error`\n失败时：`环境检查未通过`、`Docker 环境不可用（{detail}）。请在「设置 → 环境」中修复后复检。`、`工程不存在`、`只有已暂停的工程才能继续`、`工程还没有报告模板：请先选择报告类型和模板`\n\n### `engine_abort`\n\n中止一个工程。\n\n发送：\n```json\n{\n  \"type\": \"engine_abort\",\n  \"id\": \"id-1\"\n}\n```\n\n失败时：`工程不存在`\n\n### `engine_set_schedule`\n\n为一个工程设置定时计划。\n\n发送：\n```json\n{\n  \"type\": \"engine_set_schedule\",\n  \"id\": \"id-1\",\n  \"schedule\": {\n    \"timezone\": \"text\",\n    \"startAt\": 1763973000000,\n    \"pauseAt\": 1763973000000,\n    \"resumeAt\": 1763973000000,\n    \"deadlineAt\": 1763973000000,\n    \"repeatDaily\": false\n  }\n}\n```\n\n回给发送方：`error`\n广播给所有连接：`engines`\n失败时：`工程不存在`、`只有尚未启动的计划工程才能修改计划；运行中的工程请先停用计划`、`定时计划无效`、`计划时区无效，请重新打开页面后再试`、`开始时间必须晚于当前时间`、`暂停时间和恢复时间必须同时填写，或同时留空`、`暂停时间必须晚于开始时间`、`恢复时间必须晚于暂停时间`、`最晚停止时间必须晚于最后一次计划动作`\n\n### `engine_cancel_schedule`\n\n取消一个工程的定时计划。\n\n发送：\n```json\n{\n  \"type\": \"engine_cancel_schedule\",\n  \"id\": \"id-1\"\n}\n```\n\n回给发送方：`error`\n广播给所有连接：`engines`\n失败时：`工程不存在`、`该工程没有生效中的定时计划`\n\n### `engine_delete`\n\n删除一个工程。\n\n发送：\n```json\n{\n  \"type\": \"engine_delete\",\n  \"id\": \"id-1\"\n}\n```\n\n广播给所有连接：`engines`\n失败时：`工程不存在`\n\n### `engine_add_targets`\n\n给一个工程追加目标。\n\n发送：\n```json\n{\n  \"type\": \"engine_add_targets\",\n  \"id\": \"id-1\",\n  \"targets\": \"text\"\n}\n```\n\n失败时：`工程不存在`、`追加的目标列表为空`\n\n### `engine_steer_commander`\n\n给工程的指挥官追加指令。\n\n发送：\n```json\n{\n  \"type\": \"engine_steer_commander\",\n  \"id\": \"id-1\",\n  \"text\": \"示例文本\"\n}\n```\n\n回给发送方：`error`\n失败时：`工程不存在`、`消息不能为空`、`只有运行中或已完成的工程可以和指挥官对话`、`指挥官模型未配置：请先在「设置 → 模型」配置端点，或在工程页配置指挥官专用端点`\n\n### `engine_abort_task`\n\n中止工程里的一个任务。`queued`、`running` 和 `paused` 的任务都可以：\n\n发送：\n```json\n{\n  \"type\": \"engine_abort_task\",\n  \"taskId\": \"task-1\"\n}\n```\n\n回给发送方：`error`\n失败时：`任务 {id} 不存在（可能已完成、已删除或 id 有误）`\n\n### `engine_task_events`\n\n取一个任务的事件记录。\n\n发送：\n```json\n{\n  \"type\": \"engine_task_events\",\n  \"taskId\": \"task-1\"\n}\n```\n\n回给发送方：`engine_task_events`\n\n### `engine_commander_events`\n\n取工程指挥官的事件记录。\n\n发送：\n```json\n{\n  \"type\": \"engine_commander_events\",\n  \"id\": \"id-1\"\n}\n```\n\n回给发送方：`engine_commander_events`\n\n### `engine_open_task_session`\n\n打开一个任务对应的会话。\n\n发送：\n```json\n{\n  \"type\": \"engine_open_task_session\",\n  \"taskId\": \"task-1\"\n}\n```\n\n回给发送方：`error`\n广播给所有连接：`snapshot`、`sessions`、`session_event`\n失败时：`该任务没有会话（可能尚未启动或已被删除）`、`任务所属工程不存在`、`该任务的会话文件不存在（可能已被删除）`、`工程所属项目「{project}」已不存在，无法继续执行`\n\n### `engine_report_snapshot`\n\n取工程的报告快照。\n\n发送：\n```json\n{\n  \"type\": \"engine_report_snapshot\",\n  \"id\": \"id-1\"\n}\n```\n\n回给发送方：`engine_report`\n失败时：`工程不存在`",
 					"response": []
 				},
 				{
