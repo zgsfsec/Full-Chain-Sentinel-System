@@ -1482,6 +1482,10 @@ export const EN_MESSAGES: Record<string, string> = {
 	只有运行中的工程才能暂停: "Only a running engagement can be paused",
 	运行中或已结束的工程不能更换报告模板: "A running or finished engagement cannot change its report template",
 	工程缺少报告模板: "The engagement has no report template",
+	"工程还没有报告模板：请先选择报告类型和模板":
+		"The engagement has no report template yet: choose a report kind and a template first",
+	请选择报告类型和模板: "Choose a report kind and a template",
+	请先选择报告类型和模板: "Choose a report kind and a template first",
 	只看失败: "Failures only",
 	"只看评审 LLM 标记为「存疑」的记录：证据不足以支撑结论":
 		"Only show records the review LLM flagged as Dubious: the evidence does not support the conclusion",

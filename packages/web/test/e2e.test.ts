@@ -3183,6 +3183,7 @@ test("the commander dispatches with a whitelisted preset and has an outsider ref
 		input: {
 			name: "预设工程 e2e",
 			targets: "10.0.0.7\n10.0.0.8",
+			reportTemplateId: "builtin-pentest",
 			doctrines: ["standard"],
 			presetIds: [enginePresetId],
 			limits: { concurrency: 1, roundLimit: 3, tokenLimit: null, timeLimitMin: null, maxRetries: 1 },

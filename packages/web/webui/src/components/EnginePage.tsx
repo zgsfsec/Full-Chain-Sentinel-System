@@ -42,7 +42,7 @@ import type { UploadFile } from "antd";
 import type { CredentialView } from "../../../src/credential-types.ts";
 import type { SecurityCheckRuleSummary } from "../../../src/security-check-types.ts";
 import { securityCheckRequest } from "../security-check-api.ts";
-import { ReportTemplateSelect } from "./ReportTemplateSelect.tsx";
+import { type ReportTemplateChoice, ReportTemplatePicker, reportKindLabel, reportKindOf } from "./ReportTemplateSelect.tsx";
 import { EngineTabs, SecurityCheckRules } from "./SecurityChecksPage.tsx";
 import { SecurityCheckCredentials } from "./SecurityCheckCredentials.tsx";
 import { engineTargetText } from "../engine-targets.ts";
@@ -839,17 +839,19 @@ function EngineStats({
 }
 
 /**
- * The template the final report follows, on the board itself. Only a scheduled or
- * a paused engine can switch it: the commander takes the template from the
+ * The template the final report is written against, on the board itself. Its kind
+ * is what the report is: a Markdown document, or a web page. Only a scheduled or a
+ * paused engine can change it: the commander takes the template from the
  * instructions built when its session starts, which for those two is still ahead.
  */
 export function EngineReportTemplate({ engine, onSend }: { engine: SentinelEngine; onSend: (message: unknown) => void }) {
 	const [open, setOpen] = useState(false);
 	const en = getLanguage() === "en";
-	const name = engine.reportTemplate?.name ?? (en ? "No template" : "未使用模板");
+	const kind = reportKindOf(engine.reportTemplate);
+	const name = engine.reportTemplate?.name ?? (en ? "No template chosen" : "未选择模板");
 	return (
 		<Popover
-			title={en ? "Report template" : "报告模板"}
+			title={en ? "Report type and template" : "报告类型与模板"}
 			trigger="click"
 			placement="bottomRight"
 			open={open}
@@ -866,36 +868,44 @@ export function EngineReportTemplate({ engine, onSend }: { engine: SentinelEngin
 			}
 		>
 			<Button size="small" type="text" icon={<FileTextOutlined />}>
-				{en ? "Report template" : "报告模板"} · {name}
+				{en ? "Report template" : "报告模板"} · {kind ? `${reportKindLabel(kind)} · ` : ""}
+				{name}
 			</Button>
 		</Popover>
 	);
 }
 
-/** Exported for its test: which engines can switch the template is the console's one rule about it. */
+/** Exported for its test: which engines can change the template is the console's one rule about it. */
 export function EngineReportTemplateBody({ engine, onPick }: { engine: SentinelEngine; onPick: (templateId: string) => void }) {
 	const en = getLanguage() === "en";
 	const changeable = engine.status === "scheduled" || engine.status === "paused";
-	const note = engine.status === "scheduled"
-		? (en ? "Not started. The commander writes the final report with the template set when it starts." : "尚未启动：指挥官启动时，按当时设置的模板撰写总报告。")
-		: engine.status === "paused"
-			? (en ? "Paused. The commander writes the final report with the template set when the run resumes." : "已暂停：继续工程时，指挥官按当时设置的模板撰写总报告。")
-			: engine.status === "running"
-				? (en ? "Running. The commander already holds this template; pause the engine to change it." : "运行中：指挥官已按此模板撰写，暂停后可更换。")
-				: (en ? "Finished. The final report was written with the template of that time." : "已结束：总报告沿用当时的模板。");
+	const frozen = engine.reportTemplate;
+	const kind = reportKindOf(frozen);
+	// A run from before templates were required has none: it cannot start until one is chosen here.
+	const note = !frozen
+		? changeable
+			? (en ? "No report type and template is chosen. Pick both before the run starts or resumes." : "还没有选择报告类型和模板：启动或继续工程前请先选择。")
+			: (en ? "This run's final report was written without a template." : "这份工程的总报告没有使用模板。")
+		: engine.status === "scheduled"
+			? (en ? "Not started. The commander writes the final report with the template set when it starts." : "尚未启动：指挥官启动时，按这里的模板撰写总报告。")
+			: engine.status === "paused"
+				? (en ? "Paused. The commander writes the final report with the template set when the run resumes." : "已暂停：继续工程时，指挥官按这里的模板撰写总报告。")
+				: engine.status === "running"
+					? (en ? "Running. The commander already holds this template; pause the engine to change it." : "运行中：指挥官已按此模板撰写，暂停后可更换。")
+					: (en ? "Finished. The final report was written with the template of that time." : "已结束：总报告沿用当时的模板。");
 	return (
 		<Space orientation="vertical" size={8} style={{ width: "100%" }}>
 			{changeable ? (
-				<ReportTemplateSelect
+				<ReportTemplatePicker
 					key={engine.id}
-					projectId={engine.projectId}
-					value={engine.reportTemplate?.id}
-					snapshot={engine.reportTemplate}
-					onChange={(templateId) => {
-						if (templateId !== undefined) onPick(templateId);
+					value={frozen && kind ? { kind, templateId: frozen.id } : undefined}
+					snapshot={frozen}
+					onChange={(next) => {
+						if (next) onPick(next.templateId);
 					}}
 				/>
 			) : null}
+			{frozen ? <Text type="secondary">{en ? "Report type" : "报告类型"} · {kind ? reportKindLabel(kind) : ""}</Text> : null}
 			<Text type="secondary">{note}</Text>
 		</Space>
 	);
@@ -1344,8 +1354,8 @@ function CreateEngineForm(props: {
 	onSubmit(input: {
 		recordWorkLinks: boolean;
 		name: string;
-		/** Names the template the final report follows; left out, the server follows the project default, then the global default. */
-		reportTemplateId?: string;
+		/** Names the template the final report follows; its kind is what the report is. */
+		reportTemplateId: string;
 		targets: string;
 		doctrines: string[];
 		presetIds: string[];
@@ -1354,7 +1364,7 @@ function CreateEngineForm(props: {
 		gateMode: SentinelEngineGateMode;
 		schedule?: SentinelEngineScheduleInput;
 	}): void;
-}) {
+	}) {
 	type WizardStep = 1 | 2 | 3 | 4;
 	const [step, setStep] = useState<WizardStep>(1);
 	const [name, setName] = useState(props.securityCheck ? "安全检查" : "");
@@ -1378,8 +1388,8 @@ function CreateEngineForm(props: {
 	const [presetQuery, setPresetQuery] = useState("");
 	/** A task may run without a preset; allowing it is the default. */
 	const [presetOptional, setPresetOptional] = useState(true);
-	/** undefined follows the project default template, then the global default. */
-	const [reportTemplateId, setReportTemplateId] = useState<string | undefined>();
+	/** The kind of report the run writes and the template it follows. Nothing is chosen by default. */
+	const [reportChoice, setReportChoice] = useState<ReportTemplateChoice | undefined>();
 	const [recordWorkLinks, setRecordWorkLinks] = useState(false);
 	const [concurrency, setConcurrency] = useState(3);
 	const [roundLimit, setRoundLimit] = useState(5);
@@ -1435,6 +1445,7 @@ function CreateEngineForm(props: {
 				? null : "请关联凭据目标，或返回上一步输入目标或检查要求。";
 		}
 		if (!props.securityCheck && !selectedDoctrine) return "请选择一个指挥思路";
+		if (!reportChoice) return t("请选择报告类型和模板");
 		if (startMode === "scheduled") {
 			const parsed = parseScheduleDraft(scheduleDraft);
 			return parsed.schedule ? null : (parsed.error ?? t("定时计划无效"));
@@ -1474,10 +1485,12 @@ function CreateEngineForm(props: {
 		}
 		setFormError(null);
 		if (!props.securityCheck && !selectedDoctrine) return;
+		// Every step was validated above, the settings step included: the report has its template.
+		if (!reportChoice) return;
 		const input = {
 			recordWorkLinks,
 			name: name.trim(),
-			reportTemplateId,
+			reportTemplateId: reportChoice.templateId,
 			targets: engineTargetText(targets, attachments, props.project?.id ?? ""),
 			doctrines: props.securityCheck ? ["security-check"] : selectedDoctrine ? [selectedDoctrine.id] : [],
 			presetIds: selectedPresets,
@@ -1663,7 +1676,7 @@ function CreateEngineForm(props: {
 								<Form layout="vertical"><Form.Item extra={getLanguage() === "en" ? "Trace commander decisions, task execution and subagents. Uses additional work-links model calls; pause recording from Work links." : "记录指挥决策、任务执行和子 Agent 分支。会额外调用工作链路模型，可在工作链路页面暂停。"}>
 									<Checkbox checked={recordWorkLinks} disabled={submitting} onChange={(event) => setRecordWorkLinks(event.target.checked)}>{getLanguage() === "en" ? "Record work links" : "记录工作链路"}</Checkbox>
 								</Form.Item></Form>
-								{props.project ? <Form layout="vertical"><Form.Item label={getLanguage() === "en" ? "Final report template" : "工程总报告模板"} required extra={getLanguage() === "en" ? "The final report follows this template. It defaults to the project's template; change it before the engine starts or while it is paused." : "总报告按此模板撰写。默认跟随项目默认模板；工程未启动或已暂停时可以更换。"}><ReportTemplateSelect key={props.project.id} projectId={props.project.id} value={reportTemplateId} onChange={setReportTemplateId} disabled={submitting} /></Form.Item></Form> : null}
+								{props.project ? <Form layout="vertical"><Form.Item label={getLanguage() === "en" ? "Final report" : "工程总报告"} required extra={getLanguage() === "en" ? "Pick the kind of report, then a template of that kind. The final report follows it; change it before the engine starts or while it is paused." : "先选报告类型，再选该类型的模板。总报告按它撰写；工程未启动或已暂停时可以更换。"}><ReportTemplatePicker value={reportChoice} onChange={(next) => { setReportChoice(next); setFormError(null); }} disabled={submitting} /></Form.Item></Form> : null}
 								<Space size={8} className="enginewiz-section">
 									<Text strong>{t("启动方式")}</Text>
 									<Text type="secondary">{t("时区 {timezone}", { timezone: browserTimezone() })}</Text>

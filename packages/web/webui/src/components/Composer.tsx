@@ -9,7 +9,6 @@ import {
 } from "@ant-design/icons";
 import { Alert, Button, Input, Progress, Segmented, Space, Tooltip, Typography } from "antd";
 import { useEffect, useRef, useState } from "react";
-import type { ReportTemplateSummary } from "../../../src/report-types.ts";
 import { getLanguage, t } from "../i18n.ts";
 import { formatSize, formatTokens } from "../transcript.ts";
 import type {
@@ -27,6 +26,7 @@ import { attachmentManifest, planAttachments, staleUploads, type UploadedFile, u
 import { ApiModelIcon, DroidIcon, IosIcon, SubagentIcon, SupervisorIcon, TargetIcon } from "./icons.tsx";
 import { ModelingMenu } from "./ModelingMenu.tsx";
 import { ReportComposerControl } from "./ReportComposerControl.tsx";
+import type { ReportTemplateRef } from "./ReportTemplateSelect.tsx";
 import { PresetMenu, type PresetMenuAnchor, presetMenuPosition } from "./PresetMenu.tsx";
 import { SupervisorStartMenu, type SupervisorLaunchMode } from "./SupervisorStartMenu.tsx";
 import { supervisorStrategyKey } from "../supervisor-strategy.ts";
@@ -176,10 +176,11 @@ export function Composer({
 	credentialsEnabled: boolean;
 	onToggleCredentials: (next: boolean) => void;
 	reportsEnabled: boolean;
-	reportTemplate?: Pick<ReportTemplateSummary, "id" | "name" | "revision"> | null;
+	/** The template the conversation's reports are written against, which says what kind of report it writes; null while none is chosen. */
+	reportTemplate?: ReportTemplateRef | null;
 	/** An engineering task's conversation writes no report: the commander's final report is the run's only one. */
 	reportsReadOnly: boolean;
-	/** `templateId` freezes another template for this conversation; left out, enabling takes the default. */
+	/** Turning reports on takes a template: `templateId` names one when none is frozen, or replaces the frozen one. */
 	onToggleReports: (next: boolean, templateId?: string) => void;
 	/** True while the conversation has no messages yet: supervision is armed before the first message, not after. */
 	freshConversation: boolean;

@@ -53,8 +53,15 @@ export interface CommanderPort {
 	): MaybePromise<{ task?: SentinelEngineTask; position?: number; error?: string }>;
 	/** The task board right now, for `list_tasks`. */
 	board(): SentinelEngineTask[];
-	/** Declare the engine finished; refused while work is outstanding. */
-	finish(report: string, reproduction?: CodeReproductionResult): MaybePromise<{ ok: boolean; error?: string }>;
+	/**
+	 * Declare the engine finished; refused while work is outstanding. `fields`
+	 * holds the values of the report's HTML template that the agent reports.
+	 */
+	finish(
+		report: string,
+		reproduction?: CodeReproductionResult,
+		fields?: Record<string, string>,
+	): MaybePromise<{ ok: boolean; error?: string }>;
 }
 
 const TASK_STATUS_LABELS: Record<SentinelEngineTaskStatus, string> = {
@@ -343,7 +350,7 @@ export function createCommanderTools(port: CommanderPort): ToolDefinition[] {
 		name: "engine_done",
 		label: "Finish engine",
 		description:
-			"Archive the final Markdown report and its local images in the project report center, then finish the engineering run. Relative image paths use /work. Download remote images into the project first. If archiving fails, correct the report and retry. Refused while tasks are queued, running, or paused: settle those first. This is the run's only report, because workers write none: follow the report template and cover every task.",
+			"Archive the final Markdown report and its local images in the project report center, then finish the engineering run. Relative image paths use /work. Download remote images into the project first. If archiving fails, correct the report and retry. Refused while tasks are queued, running, or paused: settle those first. This is the run's only report, because workers write none: follow the report template and cover every task. Pass fields when the brief lists report fields.",
 		parameters: Type.Object({
 			report: Type.String({
 				description:
@@ -389,9 +396,15 @@ export function createCommanderTools(port: CommanderPort): ToolDefinition[] {
 					),
 				}),
 			),
+			fields: Type.Optional(
+				Type.Record(Type.String(), Type.String(), {
+					description:
+						"Values for the report's HTML template, by field name. Only the fields the brief lists; a required one that is missing refuses the report.",
+				}),
+			),
 		}),
 		async execute(_toolCallId, params): Promise<AgentToolResult> {
-			const result = await port.finish(params.report.trim(), params.reproduction);
+			const result = await port.finish(params.report.trim(), params.reproduction, params.fields);
 			if (!result.ok) {
 				return {
 					content: [{ type: "text", text: `不能结束工程：${result.error}` }],

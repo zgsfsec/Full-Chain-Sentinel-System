@@ -31,6 +31,7 @@ function input(startAt: number): SentinelEngineCreateInput {
 	return {
 		name: "定时工程",
 		targets: "10.0.0.1",
+		reportTemplateId: "builtin-pentest",
 		doctrines: ["attack-defense-web"],
 		presetIds: [],
 		presetOptional: true,

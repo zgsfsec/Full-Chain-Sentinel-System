@@ -1,7 +1,7 @@
 /**
- * Built-in report templates: a general one every report falls back to, and one
- * for each kind of engineering run. Like built-in doctrines they cannot be
- * edited or deleted in the console; an operator who wants a variant copies one.
+ * Built-in Markdown report templates: a general one, listed first, and one for
+ * each kind of engineering run. Like built-in doctrines they cannot be edited or
+ * deleted in the console; an operator who wants a variant copies one.
  *
  * Unlike doctrines they are stored like any other template (see
  * `ReportTemplateStore`), and each console start brings the stored copies to
@@ -20,15 +20,30 @@ export interface BuiltinReportTemplate {
 	markdown: string;
 }
 
-/** The template a report falls back to when neither a selection nor a project default names one. */
-export const GLOBAL_DEFAULT_TEMPLATE_ID = "builtin-pentest";
+/** The general built-in, listed first: a penetration test report. */
+export const BUILTIN_PENTEST_TEMPLATE_ID = "builtin-pentest";
+
+/**
+ * Runs no operator creates: a code monitor reproducing a fix, an intelligence
+ * push. Nobody picks a template for them, so each takes the built-in written for
+ * its kind of work, by doctrine, and the operator can switch it on the board.
+ */
+const AUTOMATIC_TEMPLATES: Readonly<Record<string, string>> = {
+	"oss-1day-repro": "builtin-1day-repro",
+	"threat-ip-analysis": "builtin-threat-ip",
+};
+
+/** The template an automatic run writes its report against. */
+export function automaticReportTemplateId(doctrines: readonly string[]): string {
+	return doctrines.map((id) => AUTOMATIC_TEMPLATES[id]).find(Boolean) ?? BUILTIN_PENTEST_TEMPLATE_ID;
+}
 
 /** When the built-in texts last changed; what their `createdAt` and `updatedAt` report. */
 export const BUILTIN_TEMPLATE_DATE = "2026-11-27T00:00:00.000Z";
 
 export const BUILTIN_REPORT_TEMPLATES: readonly BuiltinReportTemplate[] = [
 	{
-		id: GLOBAL_DEFAULT_TEMPLATE_ID,
+		id: BUILTIN_PENTEST_TEMPLATE_ID,
 		name: "渗透测试报告",
 		markdown: [
 			"# 渗透测试报告",

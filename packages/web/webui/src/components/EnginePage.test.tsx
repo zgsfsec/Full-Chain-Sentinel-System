@@ -95,23 +95,43 @@ test("a board without tasks says where the tasks will come from", () => {
 	expect(html).not.toContain("engine-workspace-task__abort");
 });
 
-test("the board names the template the final report follows", () => {
+test("the board names the template the final report follows, and the kind of report it makes", () => {
 	const html = renderToStaticMarkup(
 		createElement(EngineReportTemplate, { engine: fixtureEngine([], "running"), onSend: () => {} }),
 	);
 	expect(html).toContain("报告模板");
-	expect(html).toContain("渗透测试报告");
+	expect(html).toContain("Markdown 报告 · 渗透测试报告");
+	// The kind is the template's: an HTML one makes the run's report a web page.
+	const htmlTemplate = {
+		id: "builtin-html-doc", name: "简洁文档", revision: "r1", html: "<main>{{body}}</main>", sections: [], fields: [],
+	};
+	const page = renderToStaticMarkup(
+		createElement(EngineReportTemplate, { engine: { ...fixtureEngine([], "running"), reportTemplate: htmlTemplate }, onSend: () => {} }),
+	);
+	expect(page).toContain("HTML 报告 · 简洁文档");
+	// A run from before templates were required has none, and says so rather than naming a default.
+	const legacy = renderToStaticMarkup(
+		createElement(EngineReportTemplate, { engine: { ...fixtureEngine([], "paused"), reportTemplate: null }, onSend: () => {} }),
+	);
+	expect(legacy).toContain("未选择模板");
+	expect(legacy).not.toContain("默认");
 });
 
 test("only a scheduled or a paused engine offers another template", () => {
-	const body = (status: SentinelEngine["status"]) =>
-		renderToStaticMarkup(createElement(EngineReportTemplateBody, { engine: fixtureEngine([], status), onPick: () => {} }));
-	// The select is what offers another template.
+	const body = (status: SentinelEngine["status"], template: SentinelEngine["reportTemplate"] = TEMPLATE) =>
+		renderToStaticMarkup(createElement(EngineReportTemplateBody, { engine: { ...fixtureEngine([], status), reportTemplate: template }, onPick: () => {} }));
+	// The select is what offers another template, under the type it is chosen by.
 	expect(body("scheduled")).toContain("combobox");
 	expect(body("scheduled")).toContain("尚未启动");
+	expect(body("scheduled")).toContain("Markdown 报告");
+	expect(body("scheduled")).toContain("HTML 报告");
 	expect(body("paused")).toContain("combobox");
 	expect(body("paused")).toContain("继续工程时");
 	for (const status of ["running", "completed", "stopped"] as const) expect(body(status)).not.toContain("combobox");
 	expect(body("running")).toContain("暂停后可更换");
 	expect(body("completed")).toContain("已结束");
+	// One that can still start is told to choose before it does; a finished one records that it had none.
+	expect(body("scheduled", null)).toContain("还没有选择报告类型和模板");
+	expect(body("scheduled", null)).toContain("ant-segmented");
+	expect(body("completed", null)).toContain("没有使用模板");
 });

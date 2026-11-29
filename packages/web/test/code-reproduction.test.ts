@@ -7,6 +7,7 @@ import type { CommanderPort } from "../src/commander-tools.ts";
 import { type EngineHooks, EngineManager } from "../src/engine.ts";
 import { EngineStore } from "../src/engine-store.ts";
 import type { SentinelEngine } from "../src/protocol.ts";
+import type { HtmlReportTemplateSnapshot } from "../src/report-types.ts";
 import { openSqliteDatabase } from "../src/sqlite.ts";
 
 const confirmed: CodeReproductionResult = {
@@ -118,7 +119,17 @@ test("migrating an old completed report leaves its reproduction conclusion unkno
 	expect(store.getEngine("old")?.reproduction).toBeNull();
 });
 
-function finishHarness(doctrines = ["oss-1day-repro"], archiveReport?: EngineHooks["archiveReport"]) {
+/** An engine with a live commander but no model session, its template frozen as `template` says; null is a run from before templates were required. */
+function finishHarness(
+	doctrines = ["oss-1day-repro"],
+	archiveReport?: EngineHooks["archiveReport"],
+	template: SentinelEngine["reportTemplate"] = {
+		id: "fixture",
+		name: "复现模板",
+		revision: "r1",
+		markdown: "## 复现结论",
+	},
+) {
 	const dir = directory();
 	const manager = new EngineManager(
 		dir,
@@ -139,7 +150,7 @@ function finishHarness(doctrines = ["oss-1day-repro"], archiveReport?: EngineHoo
 		limits,
 		gateMode: "auto",
 		// Every engine carries the template its final report follows.
-		reportTemplate: { id: "fixture", name: "复现模板", revision: "r1", markdown: "## 复现结论" },
+		reportTemplate: template,
 	});
 	// Exercise the real commander finish boundary without opening a model session.
 	type Entry = { engine: SentinelEngine; reportSettled: boolean };
@@ -191,10 +202,12 @@ test("ordinary engineering can finish without a reproduction conclusion", async 
 
 test("archiving must succeed before an engine is completed, and failures can be retried", async () => {
 	let fail = true;
-	const harness = finishHarness(["standard"], async (engine, report, reportTemplate) => {
+	const harness = finishHarness(["standard"], async (engine, report, reportTemplate, fields) => {
 		expect(engine.status).toBe("running");
 		expect(report).toBe("final");
-		expect(reportTemplate.markdown).toBe("## 复现结论");
+		// The archive gets the run's frozen template, whichever kind, and the fields the commander reported.
+		expect(reportTemplate).toEqual({ id: "fixture", name: "复现模板", revision: "r1", markdown: "## 复现结论" });
+		expect(fields).toBeUndefined();
 		if (fail) throw new Error("missing.png");
 	});
 	expect(await harness.port.finish("final")).toMatchObject({
@@ -206,6 +219,39 @@ test("archiving must succeed before an engine is completed, and failures can be 
 	fail = false;
 	expect(await harness.port.finish("final")).toEqual({ ok: true });
 	expect(harness.store.getEngine(harness.engine.id)?.report).toBe("final");
+});
+
+test("an HTML template's run hands the archive the fields its commander reported", async () => {
+	const template: HtmlReportTemplateSnapshot = {
+		id: "fixture-html",
+		name: "交付版",
+		revision: "r1",
+		html: "<main>{{body}}</main>",
+		sections: [],
+		fields: [
+			{ name: "client", label: "委托方", description: "委托单位", source: "agent", required: true, format: "text" },
+		],
+	};
+	const seen: unknown[] = [];
+	const harness = finishHarness(
+		["standard"],
+		async (_engine, _report, reportTemplate, fields) => {
+			seen.push(reportTemplate, fields);
+		},
+		template,
+	);
+	expect(await harness.port.finish("final", undefined, { client: "甲公司" })).toEqual({ ok: true });
+	expect(seen).toEqual([template, { client: "甲公司" }]);
+});
+
+test("a run that somehow has no template cannot finish: nothing is archived, and the run stays as it was", async () => {
+	const harness = finishHarness(["standard"], undefined, null);
+	expect(await harness.port.finish("final")).toMatchObject({
+		ok: false,
+		error: expect.stringContaining("工程缺少报告模板"),
+	});
+	expect(harness.store.getEngine(harness.engine.id)?.report).toBeNull();
+	expect(harness.store.getEngine(harness.engine.id)?.status).toBe("running");
 });
 
 test("a pause during asynchronous archiving cannot be overwritten by completion", async () => {

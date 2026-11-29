@@ -67,6 +67,7 @@ export const client = {
 	reports_set_enabled: {
 		type: "reports_set_enabled",
 		enabled: true,
+		templateId: "id-1",
 	},
 	credentials_verify: {
 		type: "credentials_verify",

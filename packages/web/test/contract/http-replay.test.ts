@@ -280,6 +280,16 @@ const STEPS: Step[] = [
 		},
 	},
 	{
+		method: "PUT",
+		path: "/api/reports/{id}/fields",
+		status: 200,
+		changes: true,
+		prepare: (context, example) => ({
+			path: { id: text(context.kept.reportId) },
+			body: { ...(example as Json), revision: context.kept.revision },
+		}),
+	},
+	{
 		method: "GET",
 		path: "/api/reports/{id}/download",
 		status: 200,
@@ -328,18 +338,47 @@ const STEPS: Step[] = [
 		}),
 	},
 	{
-		method: "PUT",
-		path: "/api/reports/templates/default",
-		status: 200,
-		changes: true,
-		prepare: (context) => ({ body: { templateId: context.kept.templateId } }),
-	},
-	{
 		method: "DELETE",
 		path: "/api/reports/templates/{id}",
 		status: 200,
 		changes: true,
 		prepare: (context) => ({ path: { id: text(context.kept.templateId) } }),
+	},
+	{ method: "GET", path: "/api/reports/html-templates", status: 200 },
+	{
+		method: "POST",
+		path: "/api/reports/html-templates",
+		status: 201,
+		changes: true,
+		keep: (context, reply) => {
+			if (reply.status === 201) context.kept.htmlTemplateId = text(body(reply).id);
+		},
+	},
+	{
+		method: "GET",
+		path: "/api/reports/html-templates/{id}",
+		status: 200,
+		prepare: (context) => ({ path: { id: text(context.kept.htmlTemplateId) } }),
+		keep: (context, reply) => {
+			if (reply.status === 200) context.kept.htmlTemplateRevision = text(body(reply).revision);
+		},
+	},
+	{
+		method: "PUT",
+		path: "/api/reports/html-templates/{id}",
+		status: 200,
+		changes: true,
+		prepare: (context, example) => ({
+			path: { id: text(context.kept.htmlTemplateId) },
+			body: { ...(example as Json), revision: context.kept.htmlTemplateRevision },
+		}),
+	},
+	{
+		method: "DELETE",
+		path: "/api/reports/html-templates/{id}",
+		status: 200,
+		changes: true,
+		prepare: (context) => ({ path: { id: text(context.kept.htmlTemplateId) } }),
 	},
 
 	// Work processes

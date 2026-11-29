@@ -4,6 +4,7 @@ import { IntelligenceError } from "./intelligence-input.ts";
 import type { IntelligenceStore } from "./intelligence-store.ts";
 import type { IntelligenceBatch, IntelligenceEngineInput } from "./intelligence-types.ts";
 import type { SentinelEngineCreateInput, SentinelProjectInfo } from "./protocol.ts";
+import { automaticReportTemplateId } from "./report-template-builtins.ts";
 
 export interface IntelligenceEngineBridge {
 	createEngine: EngineManager["createEngine"];
@@ -23,6 +24,8 @@ export function intelligenceEngineSubmission(input: IntelligenceEngineInput): {
 			name: `${input.template.name} · ${input.items.length} IP · ${input.batchId.slice(0, 8)}`,
 			targets: input.items.map((item) => item.ip).join("\n"),
 			doctrines: [input.template.id],
+			// Nobody picks a template for a pushed run: it takes the built-in for its kind of work.
+			reportTemplateId: automaticReportTemplateId([input.template.id]),
 			limits: input.template.limits,
 			gateMode: "auto",
 		},

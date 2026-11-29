@@ -97,6 +97,7 @@ import { switchProjectNode } from "./proxy-switch.ts";
 import { handleRemoteModelsApi } from "./remote-models-api.ts";
 import { handleReportApi } from "./report-api.ts";
 import { submitReport } from "./report-content.ts";
+import { automaticReportTemplateId } from "./report-template-builtins.ts";
 import { VulnReviewer } from "./reviewer.ts";
 import { SecurityChecks } from "./security-checks.ts";
 import { SubscriptionScheduler } from "./subscription-scheduler.ts";
@@ -596,7 +597,7 @@ export async function startSentinelServer(
 						if (!workProcesses) throw new Error("工作链路服务不可用");
 						await workProcesses.control({ projectId: engine.projectId, kind: "engine", id: engine.id }, "enable");
 					},
-					archiveReport: async (engine, markdown, reportTemplate) => {
+					archiveReport: async (engine, markdown, reportTemplate, fields) => {
 						const project = listProjects(agentDir).projects.find((entry) => entry.id === engine.projectId);
 						if (!project) throw new Error("工程所属项目不存在，无法归档报告。");
 						await submitReport({
@@ -607,13 +608,14 @@ export async function startSentinelServer(
 								source: "engine",
 								engineId: engine.id,
 								engineName: engine.name,
-								reportTemplate,
 							},
 							key: `engine:${engine.id}:${createHash("sha256").update(markdown).digest("hex")}`,
 							title: `${engine.name.slice(0, 110)} 总报告`,
 							markdown,
 							workDir: project.workDir,
 							container: project.container,
+							template: reportTemplate,
+							fields,
 						});
 					},
 					onNotifyStatus: (status) => runtime.recordNotifyStatus(status),
@@ -720,6 +722,8 @@ export async function startSentinelServer(
 								name: `1day ${monitor.owner}/${monitor.repo} ${commit.shortSha}`,
 								targets: `${monitor.repoUrl} ${note}`,
 								doctrines: ["oss-1day-repro"],
+								// Nobody picks a template for a reproduction the monitor starts itself.
+								reportTemplateId: automaticReportTemplateId(["oss-1day-repro"]),
 								presetIds: [],
 								presetOptional: true,
 								limits: { concurrency: 1, roundLimit: 30, tokenLimit: null, timeLimitMin: 180, maxRetries: 1 },

@@ -17,7 +17,7 @@ import type { SentinelNotifyConfig, SentinelNotifyStatus, SentinelNotifyTarget }
 import type { SentinelPermissionPreset, SentinelPermissionSet, SentinelPermissionsConfig } from "./permissions.ts";
 import type { SentinelPluginManifest } from "./plugin-manifest.ts";
 import type { ProjectStorageUsage } from "./project-storage-types.ts";
-import type { ReportTemplateSnapshot } from "./report-types.ts";
+import type { AnyReportTemplateSnapshot, ReportTemplateKind } from "./report-types.ts";
 import type { SentinelSessionListEntry, SentinelSessionStatus } from "./session-status.ts";
 
 /**
@@ -1742,11 +1742,12 @@ export interface SentinelEngineTask {
 /** An engineering run: a commander plus its targets, tasks, and report. */
 export interface SentinelEngine {
 	/**
-	 * The template the final report is written against, frozen when the engine was
-	 * created or its template last changed. Null only on a run that finished
-	 * before templates were required.
+	 * The template the final report is written against, of either kind: it says
+	 * whether the report is a Markdown document or a web page. Frozen when the
+	 * engine was created or its template last changed; null only on a run that
+	 * predates required templates, which cannot start until one is chosen.
 	 */
-	reportTemplate?: ReportTemplateSnapshot | null;
+	reportTemplate?: AnyReportTemplateSnapshot | null;
 	id: string;
 	submissionSource?: string;
 	projectId: string;
@@ -2110,8 +2111,13 @@ export interface SentinelStateSnapshot {
 	credentialsEnabled: boolean;
 	/** Whether the viewed conversation has opted into report submission and evidence tools. */
 	reportsEnabled: boolean;
-	/** The template the viewed conversation's reports are written against; null while reports are off. */
-	reportTemplate?: Pick<ReportTemplateSnapshot, "id" | "name" | "revision"> | null;
+	/** The template the viewed conversation's reports are written against, with its kind; null while no template is chosen. */
+	reportTemplate?: {
+		id: string;
+		name: string;
+		revision: string;
+		kind: ReportTemplateKind;
+	} | null;
 	/** Supervision of the viewed conversation; null when it was never armed. */
 	supervisor: SentinelSupervisorView | null;
 	/** Global supervision settings shown under 设置 → 模型. */
@@ -2410,9 +2416,10 @@ export type SentinelClientMessage =
 	 */
 	| { type: "engine_set_preset_optional"; id: string; optional: boolean }
 	/**
-	 * Replace the template the engine's final report is written against. Refused
-	 * while the engine runs or after it finished: a running commander already
-	 * holds its template, and a finished report has been written.
+	 * Replace the template the engine's final report is written against; the
+	 * template's kind says whether the report is a Markdown document or a web
+	 * page. Refused while the engine runs or after it finished: a running
+	 * commander already holds its template, and a finished report has been written.
 	 */
 	| { type: "engine_set_report_template"; id: string; templateId: string }
 	| { type: "engine_pause"; id: string }
@@ -2541,9 +2548,9 @@ export type SentinelClientMessage =
 	| { type: "ios_set_enabled"; enabled: boolean }
 	| { type: "credentials_set_enabled"; enabled: boolean }
 	/**
-	 * `templateId` freezes another template for the viewed conversation; omitted
-	 * keeps the one already frozen, or takes the project default and then the
-	 * global default when the conversation has none.
+	 * Turning reports on takes a template, and nothing is chosen by default:
+	 * `templateId` names one, of either kind, unless the conversation froze one
+	 * earlier, which turning reports back on resumes. Naming another replaces it.
 	 */
 	| { type: "reports_set_enabled"; enabled: boolean; templateId?: string }
 	| { type: "credentials_verify"; projectId: string; refs: { id: string; revision: string }[] }
@@ -3467,8 +3474,11 @@ export interface SentinelSessionPresetView {
 export interface SentinelEngineCreateInput {
 	/** Opt in to recording this engineering run's work links; off when omitted. */
 	recordWorkLinks?: boolean;
-	/** Names the template the final report follows; omitted follows the project default, then the global default. */
-	reportTemplateId?: string;
+	/**
+	 * Names the template the final report is written against, of either kind; its
+	 * kind is what the report is. Required: no template is taken by default.
+	 */
+	reportTemplateId: string;
 	name: string;
 	/** One target per line, `target [note]`; blank lines dropped. */
 	targets: string;

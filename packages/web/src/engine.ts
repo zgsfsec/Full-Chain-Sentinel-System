@@ -72,7 +72,7 @@ import type {
 	SentinelProjectInfo,
 } from "./protocol.ts";
 import { reportTemplatePrompt, resolveReportTemplate } from "./report-templates.ts";
-import type { ReportTemplateSnapshot } from "./report-types.ts";
+import type { AnyReportTemplateSnapshot } from "./report-types.ts";
 import type { TaskSessionOptions } from "./sentinel-session.ts";
 import {
 	EngineWorker,
@@ -152,10 +152,15 @@ export interface EngineHooks {
 	/** Delivery results appear alongside chat and open-source notifications. */
 	onNotifyStatus?(status: SentinelNotifyStatus): void;
 	/**
-	 * Save the final report, its images and the template it was written against
-	 * before marking the engineering run complete.
+	 * Save the final report, its images, the template it was written against and
+	 * the fields reported for it, before marking the engineering run complete.
 	 */
-	archiveReport?(engine: SentinelEngine, report: string, reportTemplate: ReportTemplateSnapshot): Promise<void>;
+	archiveReport?(
+		engine: SentinelEngine,
+		report: string,
+		reportTemplate: AnyReportTemplateSnapshot,
+		fields: unknown,
+	): Promise<void>;
 	/** An engine's stored state changed; consoles refresh the board. */
 	onChange(engine: SentinelEngine): void;
 	/** One commander decision-log step, live. */
@@ -272,13 +277,9 @@ export class EngineManager {
 				);
 				engine = this.store.getEngine(engine.id) ?? engine;
 			}
-			// Every final report follows a template. An engine that can still run and has
-			// none predates required templates: it takes the default for its project now.
-			// A finished run keeps the record of having had none.
-			if (engine.reportTemplate == null && (engine.status === "scheduled" || engine.status === "paused")) {
-				this.store.setEngineReportTemplate(engine.id, resolveReportTemplate(this.agentDir, engine.projectId));
-				engine = this.store.getEngine(engine.id) ?? engine;
-			}
+			// Nothing is chosen for an engine by default. One from before templates
+			// were required has none: it cannot start until the operator picks one,
+			// which is what the guards on resume and on a scheduled start say.
 			this.live.set(engine.id, this.emptyLive(engine));
 		}
 		this.armScheduler();
@@ -390,9 +391,11 @@ export class EngineManager {
 				t("未配置守门模型：请在 设置 → 模型 给「守门模型」选一条模型（或让它跟随主模型）后再选「AI 裁判」"),
 			);
 		}
+		// A report template is never taken by default: whoever creates the engine names one.
+		if (!input.reportTemplateId) throw new Error(t("请选择报告类型和模板"));
 		const schedule = input.schedule ? normalizeSchedule(input.schedule, Date.now()) : null;
 		const stored = this.store.createEngine({
-			reportTemplate: resolveReportTemplate(this.agentDir, project.id, input.reportTemplateId),
+			reportTemplate: resolveReportTemplate(this.agentDir, input.reportTemplateId),
 			projectId: project.id,
 			projectName: project.name,
 			name,
@@ -461,6 +464,9 @@ export class EngineManager {
 		const entry = this.live.get(id);
 		if (!entry) throw new Error(t("工程不存在"));
 		if (entry.engine.status !== "paused") throw new Error(t("只有已暂停的工程才能继续"));
+		// Refused before anything changes: the commander would be briefed without a
+		// template and could not finish. The operator picks one on the board first.
+		if (!entry.engine.reportTemplate) throw new Error(t("工程还没有报告模板：请先选择报告类型和模板"));
 		this.disableActiveSchedule(entry, "manual");
 		if (entry.engine.startedAt === null) {
 			await this.startPausedEngine(entry);
@@ -651,6 +657,15 @@ export class EngineManager {
 	private async startScheduledEngine(entry: EngineLive): Promise<void> {
 		const id = entry.engine.id;
 		if (entry.engine.status !== "scheduled") return;
+		// An engine from before templates were required has none: the plan stops here,
+		// with the reason on the board, until the operator picks one.
+		if (!entry.engine.reportTemplate) {
+			await this.failScheduledStart(
+				entry,
+				t("定时启动失败：{error}", { error: t("工程还没有报告模板：请先选择报告类型和模板") }),
+			);
+			return;
+		}
 		const check = await this.hooks.beforeStart?.(entry.engine);
 		// The environment check is async: an operator may have canceled the plan
 		// or edited its start time while Docker was being inspected.
@@ -947,7 +962,7 @@ export class EngineManager {
 		if (entry.engine.status !== "scheduled" && entry.engine.status !== "paused") {
 			throw new Error(t("运行中或已结束的工程不能更换报告模板"));
 		}
-		this.store.setEngineReportTemplate(id, resolveReportTemplate(this.agentDir, entry.engine.projectId, templateId));
+		this.store.setEngineReportTemplate(id, resolveReportTemplate(this.agentDir, templateId));
 		entry.engine = this.store.getEngine(id) ?? entry.engine;
 		this.hooks.onChange(entry.engine);
 	}
@@ -1226,7 +1241,7 @@ export class EngineManager {
 				}
 			},
 			board: () => this.store.getEngine(entry.engine.id)?.tasks ?? entry.engine.tasks,
-			finish: async (report, reproduction) => {
+			finish: async (report, reproduction, fields) => {
 				if (entry.engine.status !== "running") {
 					return { ok: false, error: t("工程未在运行中，不能结束；请先继续工程") };
 				}
@@ -1271,7 +1286,9 @@ export class EngineManager {
 				}
 				const completingEngine = entry.engine;
 				try {
-					await this.hooks.archiveReport?.(completingEngine, report, reportTemplateOf(completingEngine));
+					// Checked whether or not the host archives: a run is never completed without its report's template.
+					const reportTemplate = reportTemplateOf(completingEngine);
+					await this.hooks.archiveReport?.(completingEngine, report, reportTemplate, fields);
 				} catch (error) {
 					return { ok: false, error: `报告归档失败，请修正后重试：${errorText(error)}` };
 				}
@@ -1363,6 +1380,8 @@ export class EngineManager {
 
 	/** Build (or rebuild) the commander session and give it its opening brief. */
 	private async startCommander(entry: EngineLive, kind: "initial" | "resume"): Promise<void> {
+		// Every start is guarded against this, so a commander is never briefed without a template.
+		reportTemplateOf(entry.engine);
 		if (entry.commander) {
 			entry.commanderUnsubscribe();
 			entry.commander.dispose();
@@ -2018,11 +2037,12 @@ export class EngineManager {
 // --- module helpers ---------------------------------------------------------
 
 /**
- * The template the final report is written against. The manager settles a legacy
- * engine's before its commander can start, so a start or a finish never meets an
- * engine without one; failing here beats a report that no template shaped.
+ * The template the final report is written against. Nothing is chosen by
+ * default, so an engine that has none cannot start (see the guards on resume and
+ * on a scheduled start): a start never meets an engine without one, and failing
+ * here beats a report that no template shaped.
  */
-function reportTemplateOf(engine: SentinelEngine): ReportTemplateSnapshot {
+function reportTemplateOf(engine: SentinelEngine): AnyReportTemplateSnapshot {
 	if (!engine.reportTemplate) throw new Error(t("工程缺少报告模板"));
 	return engine.reportTemplate;
 }

@@ -46,6 +46,7 @@ test("engine creation enables only opted-in work links and retains recording aft
 				name,
 				recordWorkLinks,
 				targets: "https://example.test",
+				reportTemplateId: "builtin-pentest",
 				doctrines: ["attack-defense-web"],
 				limits: { concurrency: 1, roundLimit: 1, maxRetries: 0, tokenLimit: null, timeLimitMin: null },
 				...(scheduled ? { schedule: { timezone: "UTC", startAt: Date.now() + 3600_000 } } : {}),

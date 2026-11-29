@@ -11,6 +11,7 @@ export const client = {
 		input: {
 			recordWorkLinks: false,
 			name: "示例文本",
+			reportTemplateId: "id-1",
 			targets: "text",
 			doctrines: ["text"],
 			presetIds: ["preset-1"],

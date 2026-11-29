@@ -2,6 +2,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as sdk from "@earendil-works/pi-coding-agent";
+import { Type } from "typebox";
 import { afterEach, expect, test, vi } from "vitest";
 import type { ModelingReadPort } from "../src/apimodel-tool.ts";
 import { ApiModelStore } from "../src/apimodels.ts";
@@ -16,7 +17,6 @@ import { submissionInputPath } from "../src/engine-submission.ts";
 import { intelligenceEngineSubmission } from "../src/intelligence.ts";
 import { DEFAULT_INTELLIGENCE_TEMPLATE } from "../src/intelligence-types.ts";
 import type { SentinelEngine } from "../src/protocol.ts";
-import { GLOBAL_DEFAULT_TEMPLATE_ID } from "../src/report-template-builtins.ts";
 import { ReportTemplateStore } from "../src/report-templates.ts";
 import type { WorkerSession } from "../src/worker.ts";
 import { writeTestModel } from "./model-fixtures.ts";
@@ -382,10 +382,12 @@ test("security-check engines pass persisted credential capability to workers and
 	env.internals.store.setEngineSchedule(engine.id, schedule);
 	resumed.engine = env.internals.store.getEngine(engine.id)!;
 	expect(await resumedPort.finish("# Security check report")).toEqual({ ok: true });
+	// An automatic run takes the built-in template written for its kind of work.
 	expect(env.archive).toHaveBeenCalledWith(
 		expect.objectContaining({ id: engine.id }),
 		"# Security check report",
-		expect.objectContaining({ id: GLOBAL_DEFAULT_TEMPLATE_ID }),
+		expect.objectContaining({ id: "builtin-threat-ip" }),
+		undefined,
 	);
 	expect(env.manager.getEngine(engine.id)).toMatchObject({ submissionSource: "security-check", status: "completed" });
 	const next = env.manager.listEngines().find((e) => e.id !== engine.id)!;
@@ -416,4 +418,26 @@ test("a paused engine's new report template is the one its resumed commander is 
 	await env.manager.resumeEngine(engine.id);
 	expect(brief()).toContain("## 换过的章节");
 	await env.manager.abortEngine(engine.id);
+});
+
+test("the commander is given the run's read-only hub tools and writes the report from them", async () => {
+	const probe = sdk.defineTool({
+		name: "vuln_list",
+		label: "List findings",
+		description: "probe",
+		parameters: Type.Object({}),
+		async execute() {
+			return { content: [{ type: "text", text: "" }], details: undefined };
+		},
+	});
+	const env = setup({ commanderVulnTools: () => [probe] });
+	const { pending, engine } = await env.begin();
+	const created = env.create.mock.calls[0]![0]!;
+	expect(created.customTools!.map((tool) => tool.name)).toContain("vuln_list");
+	const system = created.resourceLoader?.getAppendSystemPrompt().join("\n") ?? "";
+	expect(system).toContain("先用 vuln_list 列出本工程任务提交的漏洞");
+	expect(system).toContain("只能读，不能改漏洞中枢");
+	await env.manager.abortEngine(engine.id);
+	env.releaseOpening();
+	await pending;
 });

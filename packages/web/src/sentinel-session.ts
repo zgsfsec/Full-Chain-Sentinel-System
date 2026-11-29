@@ -303,8 +303,10 @@ import type {
 } from "./protocol.ts";
 import { createReplayTools, REPLAY_TOOL_NAMES, type ReplayToolContext } from "./replay-tool.ts";
 import { ensureReplayd, type ReplaydStatus } from "./replayd.ts";
+import { reportTemplateKind } from "./report-html-template.ts";
 import { resolveReportTemplate } from "./report-templates.ts";
 import { createReportTool } from "./report-tool.ts";
+import type { AnyReportTemplateSnapshot } from "./report-types.ts";
 import { ReportStore, reportsDbPath } from "./reports.ts";
 import { readSessionCredentials, SESSION_CREDENTIALS_CUSTOM_TYPE } from "./session-credentials.ts";
 import { readSessionDroid, SESSION_DROID_CUSTOM_TYPE } from "./session-droid.ts";
@@ -938,11 +940,9 @@ export class SentinelRuntime {
 			assetQueries: 0,
 			webQueries: 0,
 		};
-		// Reports always have a template. A conversation that enabled them before
-		// templates were required, or chose free-form back then, has none frozen on
-		// its branch: it takes the default now, before its first run is built.
-		if (managed.reportsOn && readSessionReportTemplate(manager.getBranch()) == null)
-			this.freezeReportTemplate(managed);
+		// Nothing is chosen for a conversation by default. One that enabled reports
+		// before templates were required has none on its branch, and submits nothing
+		// until the operator picks a template.
 		// An engineering task's mode comes from its engine, never from the console:
 		// a worker that waited for the operator would defeat the engine's purpose,
 		// and the console's mode may be `review` while the engine runs unattended.
@@ -1034,20 +1034,21 @@ export class SentinelRuntime {
 							store: this.reports,
 							workDir: cwd,
 							container,
+							template: () => readSessionReportTemplate(manager.getBranch()),
 							provenance: () => {
 								if (!sessionProject) return undefined;
 								const goal = managed.goal?.goal.status === "active" ? managed.goal.goal : undefined;
-								// Reports are mounted under a frozen template, so a missing one means the
-								// branch lost it: refuse rather than archive a report no template shaped.
+								// A conversation from before templates were required froze none, and
+								// nothing is taken by default: it submits nothing until the operator picks one.
 								const template = readSessionReportTemplate(manager.getBranch());
-								if (!template) throw new Error("当前对话没有报告模板，请重新启用报告中心");
+								if (!template)
+									throw new Error("当前对话还没有选择报告类型和模板，请在输入框上方的「报告中心」里选择");
 								return {
 									projectId: sessionProject.id,
 									projectName: sessionProject.name,
 									source: goal ? "goal" : "session",
 									sessionId: manager.getSessionId(),
 									sessionName: manager.getSessionName(),
-									reportTemplate: template,
 									...(goal ? { goalId: goal.id } : {}),
 								};
 							},
@@ -3301,15 +3302,19 @@ export class SentinelRuntime {
 			managed.session.setActiveToolsByName(wanted);
 	}
 
-	/** Update only the viewed ordinary conversation, without prompting or rebuilding it. */
+	/**
+	 * Update only the viewed ordinary conversation, without prompting or rebuilding it.
+	 * Turning reports on takes a template, and nothing is chosen by default: the
+	 * operator names one, of either kind, unless this conversation froze one
+	 * earlier, which turning reports back on resumes. Naming another replaces it.
+	 */
 	setReportsEnabled(enabled: boolean, templateId?: string): void {
 		if (typeof enabled !== "boolean") throw new Error("报告中心开关格式错误");
 		const active = this.active;
 		if (!active || active.taskSession) throw new Error("请先选择项目中的普通对话");
 		if (templateId !== undefined && typeof templateId !== "string") throw new Error("报告模板选择格式错误");
-		// A template already frozen stays unless the operator names another: turning
-		// reports back on resumes the earlier choice rather than today's default.
 		if (enabled && (templateId !== undefined || readSessionReportTemplate(active.manager.getBranch()) == null)) {
+			if (templateId === undefined) throw new Error("请先选择报告类型和模板");
 			if (active.session.isStreaming) throw new Error("会话正在运行，请结束或中止后再选择报告模板");
 			this.freezeReportTemplate(active, templateId);
 		}
@@ -3320,16 +3325,15 @@ export class SentinelRuntime {
 	}
 
 	/**
-	 * Freeze the template this conversation's reports are written against: the one
-	 * named here, else the project default, else the global default. Every report
-	 * has a template, and the frozen copy is what a later edit to the template or
-	 * to the project default cannot change.
+	 * Freeze the template this conversation's reports are written against, of
+	 * either kind: the copy on the branch is what a later edit to or deletion of
+	 * the template cannot change.
 	 */
-	private freezeReportTemplate(managed: ManagedSession, selection?: string): void {
+	private freezeReportTemplate(managed: ManagedSession, templateId: string): void {
 		if (!managed.projectId) throw new Error("请先选择项目");
 		managed.manager.appendCustomEntry(
 			SESSION_REPORT_TEMPLATE_CUSTOM_TYPE,
-			resolveReportTemplate(this.agentDir, managed.projectId, selection),
+			resolveReportTemplate(this.agentDir, templateId),
 		);
 	}
 
@@ -4564,8 +4568,6 @@ export class SentinelRuntime {
 		);
 		if (!active.taskSession) {
 			active.reportsOn = readSessionReports(active.manager.getBranch());
-			if (active.reportsOn && readSessionReportTemplate(active.manager.getBranch()) == null)
-				this.freezeReportTemplate(active);
 			this.applyReportTools(active);
 		}
 		this.hooks.onStateChange();
@@ -4813,12 +4815,7 @@ export class SentinelRuntime {
 			iosEnabled: active?.iosOn ?? false,
 			credentialsEnabled: active?.credentialsOn ?? false,
 			reportsEnabled: active?.reportsOn ?? false,
-			reportTemplate: active
-				? (() => {
-						const template = readSessionReportTemplate(active.manager.getBranch());
-						return template ? { id: template.id, name: template.name, revision: template.revision } : null;
-					})()
-				: null,
+			reportTemplate: active ? templateView(readSessionReportTemplate(active.manager.getBranch())) : null,
 			supervisor: this.activeKey ? this.supervisor.view(this.activeKey) : null,
 			supervisorConfig: readSupervisorConfig(this.agentDir),
 			gatekeeper,
@@ -5397,6 +5394,12 @@ function lastAssistantText(messages: readonly unknown[]): string | undefined {
 function lastAssistantStopReason(messages: readonly unknown[]): string | undefined {
 	const last = [...messages].reverse().find((message) => (message as { role?: string }).role === "assistant");
 	return (last as { stopReason?: string } | undefined)?.stopReason;
+}
+
+/** A frozen template as the snapshot names it: its kind and what identifies it, never its text. */
+function templateView(template: AnyReportTemplateSnapshot | null | undefined) {
+	const kind = reportTemplateKind(template);
+	return template && kind ? { id: template.id, name: template.name, revision: template.revision, kind } : null;
 }
 
 /** JSON-clone the message list, dropping it entirely when it is not serializable. */

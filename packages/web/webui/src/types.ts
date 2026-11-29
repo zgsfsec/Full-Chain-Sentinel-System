@@ -6,7 +6,7 @@ import type { CodeReproductionResult } from "../../src/code-reproduction.ts";
 import type { UiLanguage } from "../../src/i18n-messages.ts";
 import type { SentinelNotifyConfig, SentinelNotifyStatus, SentinelNotifyTarget } from "../../src/notify-types.ts";
 import type { ProjectStorageUsage } from "../../src/project-storage-types.ts";
-import type { ReportTemplateSnapshot } from "../../src/report-types.ts";
+import type { AnyReportTemplateSnapshot, ReportTemplateKind } from "../../src/report-types.ts";
 import { t } from "./i18n.ts";
 
 export type SentinelMode = "review" | "ai" | "auto";
@@ -1664,8 +1664,13 @@ export interface SentinelStateSnapshot {
 	credentialsEnabled: boolean;
 	/** Whether the viewed conversation has opted into report submission and evidence tools. */
 	reportsEnabled: boolean;
-	/** The template the viewed conversation's reports are written against; null while reports are off. */
-	reportTemplate?: Pick<ReportTemplateSnapshot, "id" | "name" | "revision"> | null;
+	/** The template the viewed conversation's reports are written against, with its kind; null while no template is chosen. */
+	reportTemplate?: {
+		id: string;
+		name: string;
+		revision: string;
+		kind: ReportTemplateKind;
+	} | null;
 	/** Supervision of the viewed conversation; null when it was never armed. */
 	supervisor: SentinelSupervisorView | null;
 	/** Global supervision settings shown under 设置 → 模型. */
@@ -2190,7 +2195,11 @@ export type SentinelClientMessage =
 	| { type: "ios_device_remove"; id: string }
 	| { type: "ios_set_enabled"; enabled: boolean }
 	| { type: "credentials_set_enabled"; enabled: boolean }
-	/** `templateId` freezes another template for the viewed conversation; left out, enabling takes the default. */
+	/**
+	 * Turning reports on takes a template, and nothing is chosen by default:
+	 * `templateId` names one, of either kind, unless the conversation froze one
+	 * earlier, which turning reports back on resumes. Naming another replaces it.
+	 */
 	| { type: "reports_set_enabled"; enabled: boolean; templateId?: string }
 	| { type: "credentials_verify"; projectId: string; refs: { id: string; revision: string }[] }
 	| { type: "ios_set_listen"; host: string; port: number }
@@ -2210,7 +2219,12 @@ export type SentinelClientMessage =
 	 * presets, and a dispatch that names none is refused with the list of choices.
 	 */
 	| { type: "engine_set_preset_optional"; id: string; optional: boolean }
-	/** Replace the template the final report follows; refused while the engine runs or after it finished. */
+	/**
+	 * Replace the template the engine's final report is written against; the
+	 * template's kind says whether the report is a Markdown document or a web
+	 * page. Refused while the engine runs or after it finished: a running
+	 * commander already holds its template, and a finished report has been written.
+	 */
 	| { type: "engine_set_report_template"; id: string; templateId: string };
 
 export type SentinelServerMessage =
@@ -3192,10 +3206,11 @@ export interface SentinelEngineTask {
 export interface SentinelEngine {
 	/**
 	 * The template the final report is written against, frozen when the engine was
-	 * created or its template last changed. Null only on a run that finished
-	 * before templates were required.
+	 * created or its template last changed; a Markdown template or an HTML one,
+	 * and its kind is what the report is. Null on a run from before templates
+	 * were required, which cannot start until one is chosen.
 	 */
-	reportTemplate?: ReportTemplateSnapshot | null;
+	reportTemplate?: AnyReportTemplateSnapshot | null;
 	id: string;
 	submissionSource?: string;
 	projectId: string;
@@ -3281,8 +3296,11 @@ export interface SentinelSessionPresetView {
 
 export interface SentinelEngineCreateInput {
 	recordWorkLinks?: boolean;
-	/** Names the template the final report follows; omitted follows the project default, then the global default. */
-	reportTemplateId?: string;
+	/**
+	 * Names the template the final report is written against, of either kind; its
+	 * kind is what the report is. Required: no template is taken by default.
+	 */
+	reportTemplateId: string;
 	name: string;
 	targets: string;
 	doctrines: string[];

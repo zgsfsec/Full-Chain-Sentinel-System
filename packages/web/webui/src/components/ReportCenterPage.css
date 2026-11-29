@@ -1,5 +1,4 @@
 .report-center { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; min-width: 0; }
-.report-template-default { padding: 16px; border: 1px solid var(--ant-color-border-secondary, #e4e4e7); border-radius: 8px; background: var(--ant-color-bg-container, #fff); }
 .report-title-button.ant-btn { display: block; max-width: 100%; height: auto; padding: 0; overflow: hidden; text-align: left; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
 .report-reader { min-width: 0; }
 .report-reader__toolbar { margin-bottom: 20px; }
@@ -42,6 +41,48 @@
 .report-editor__preview { min-height: 0; flex: 1; padding: 24px; overflow: auto; color: var(--ant-color-text, #18181b); }
 .report-editor__preview > h1 { margin: 0 0 24px; padding-bottom: 20px; border-bottom: 1px solid var(--ant-color-border-secondary, #e4e4e7); font-size: 24px; line-height: 1.5; overflow-wrap: anywhere; }
 .report-editor__error { margin-bottom: 16px; }
+.report-editor__label.ant-typography { color: var(--ant-color-text-secondary, #52525b); font-size: 12px; }
+/* The HTML template editor's form is taller than its pane: it scrolls instead of squeezing the HTML area. */
+.report-editor__fields.report-editor__fields--scroll { overflow: auto; }
+.report-editor__fields--scroll .report-editor__input { flex: none; min-height: 280px; }
+.report-editor__preview--flush { padding: 12px; }
+/* It is its own scroll area, so as a flexible child it would otherwise shrink to nothing: it keeps its height, up to the maximum. */
+.report-fields { display: flex; flex: none; flex-direction: column; gap: 8px; max-height: 320px; padding: 2px 4px 2px 0; overflow: auto; }
+.report-fields__row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; padding: 10px; border: 1px solid var(--ant-color-border-secondary, #e4e4e7); border-radius: 6px; }
+.report-fields__row > div { display: flex; min-width: 0; flex-direction: column; gap: 2px; }
+.report-fields__row > .report-fields__wide { grid-column: 1 / 4; }
+.report-fields__row > .report-fields__actions { flex-direction: row; align-items: center; justify-content: space-between; }
+.report-fields__label { color: var(--ant-color-text-secondary, #52525b); font-size: 12px; }
+/* A field row's own remark: what a new row still needs, or what is wrong with it. It runs under the row's inputs. */
+.report-fields__row > .report-fields__error { grid-column: 1 / -1; font-size: 12px; }
+/* A chapter row is a name and what the chapter holds: two inputs and the way to remove it. */
+.report-fields__row--sections { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) auto; }
+.report-fields__row--sections > .report-fields__wide { grid-column: auto; }
+.report-fields__row--sections > .report-fields__actions { justify-content: flex-end; }
+/* A finished HTML report: a frame that lets nothing in or out, in the report center and in the template editor. */
+.report-html { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.report-html__frame { flex: none; height: min(78vh, 960px); overflow: hidden; border: 1px solid var(--ant-color-border-secondary, #e4e4e7); border-radius: 8px; background: #fff; }
+.report-html__frame iframe { display: block; width: 100%; height: 100%; border: 0; }
+.report-editor__preview .report-html { height: 100%; }
+.report-editor__preview .report-html__frame { flex: 1; height: auto; min-height: 0; }
+.report-field-unfilled { padding: 0 4px; border: 1px dashed currentColor; border-radius: 4px; opacity: 0.85; }
+/* The report's own fields, filled in by the operator above the HTML view. */
+.report-info { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 16px; border: 1px solid var(--ant-color-border-secondary, #e4e4e7); border-radius: 8px; background: var(--ant-color-bg-container, #fff); }
+.report-info__head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; }
+.report-info__head > .ant-typography-secondary { flex-basis: 100%; font-size: 12px; }
+.report-info__grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px 16px; }
+.report-info__item { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.report-info__item > label { color: var(--ant-color-text-secondary, #52525b); font-size: 12px; }
+.report-info__hint.ant-typography { font-size: 12px; }
+/* A report as a page of its own, reached from its link: the report in the whole window, and nothing of the console. */
+.report-fullpage { position: fixed; inset: 0; height: 100dvh; min-width: 0; overflow: auto; background: var(--ant-color-bg-layout, #f5f5f5); color: var(--ant-color-text, #18181b); }
+/* What stands in for the report: why it cannot be shown, or that it is on its way. */
+.report-fullpage > .ant-result { width: fit-content; max-width: 100%; margin: 10vh auto 0; }
+.report-fullpage > .ant-skeleton { max-width: 720px; margin: 0 auto; padding: 32px 24px; }
+/* The report's own page: no border and no height of its own. It is the window, and scrolls there. */
+.report-fullpage--page { display: flex; overflow: hidden; background: #fff; }
+.report-fullpage__page { display: block; flex: 1; width: 100%; min-width: 0; border: 0; }
+.report-fullpage__paper { max-width: none; margin: 0; border: 0; border-radius: 0; }
 @media (max-width: 900px) {
 	.report-editor { grid-template-columns: minmax(0, 1fr); height: auto; }
 	.report-editor__pane { height: 520px; }

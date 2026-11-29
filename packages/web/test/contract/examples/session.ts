@@ -295,6 +295,7 @@ export const server = {
 				name: "示例文本",
 				id: "id-1",
 				revision: "text",
+				kind: "markdown",
 			},
 			supervisor: {
 				sessionId: "session-1",

@@ -172,9 +172,7 @@ test("multiple rules submit one ordinary engine with frozen inputs, project cred
 	const dir = root();
 	const templates = new ReportTemplateStore(dir);
 	cleanups.push(() => templates.close());
-	const defaultTemplate = templates.create("默认报告", "## 默认结构");
 	const chosenTemplate = templates.create("检查报告", "## 检查结论");
-	templates.setDefault("p", defaultTemplate.id);
 	const project = { id: "p", name: "P", cwd: dir, container: "fixture" };
 	writeFileSync(
 		join(dir, "projects.json"),
@@ -239,6 +237,12 @@ test("multiple rules submit one ordinary engine with frozen inputs, project cred
 	await expect(
 		service.submit({ ...body, requestId: "invalid-recording", input: { ...body.input, recordWorkLinks: "true" } }),
 	).rejects.toThrow("布尔值");
+	// A security check is an engineering run: it names a report template, and none is taken for it.
+	const { reportTemplateId: _chosen, ...withoutTemplate } = body.input;
+	await expect(service.submit({ ...body, requestId: "no-template", input: withoutTemplate })).rejects.toThrow(
+		"报告模板",
+	);
+	expect(manager.listEngines()).toHaveLength(1);
 	expect(manager.getEngine(submitted.engineId)?.reportTemplate?.id).toBe(chosenTemplate.id);
 	expect(manager.listEngines()).toHaveLength(1);
 	expect(await service.submit(structuredClone(body))).toEqual(submitted);

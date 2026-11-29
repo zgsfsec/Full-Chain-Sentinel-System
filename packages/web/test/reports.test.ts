@@ -7,6 +7,7 @@ import { afterEach, beforeEach, expect, test } from "vitest";
 import { handleReportApi } from "../src/report-api.ts";
 import { portableReportMarkdown, reportZip, submitReport, validateReportEdit } from "../src/report-content.ts";
 import { createReportTool } from "../src/report-tool.ts";
+import type { HtmlReportTemplateSnapshot } from "../src/report-types.ts";
 import { ReportStore } from "../src/reports.ts";
 
 const png = Buffer.from(
@@ -143,7 +144,13 @@ test("outside files, symlink escapes, external URLs, oversized bodies and non-im
 
 test("tool uses its session provenance and returns an error instead of claiming a failed submission succeeded", async () => {
 	let context: typeof provenance | undefined = provenance;
-	const tool = createReportTool({ enabled: () => true, store, provenance: () => context, workDir });
+	const tool = createReportTool({
+		enabled: () => true,
+		store,
+		provenance: () => context,
+		workDir,
+		template: () => ({ id: "tpl-markdown", name: "工程报告", revision: "r1", markdown: "## 结论" }),
+	});
 	const unusedContext = {} as ExtensionToolContext;
 	const success = await tool.execute(
 		"tool1",
@@ -153,7 +160,13 @@ test("tool uses its session provenance and returns an error instead of claiming 
 		unusedContext,
 	);
 	expect(success.isError).not.toBe(true);
-	expect(store.list("p1").items[0]).toMatchObject({ sessionId: "s1", projectId: "p1" });
+	// The template is a Markdown one, so the report is a Markdown document that carries it.
+	expect(store.list("p1").items[0]).toMatchObject({
+		sessionId: "s1",
+		projectId: "p1",
+		kind: "markdown",
+		reportTemplate: { id: "tpl-markdown", markdown: "## 结论" },
+	});
 	expect(
 		(
 			await tool.execute(
@@ -334,4 +347,182 @@ test("PUT validates edits, retains a failed draft's saved version, and downloads
 	expect(bundle.headers.get("content-type")).toBe("application/zip");
 	expect(Buffer.from(await bundle.arrayBuffer()).includes(Buffer.from(edit.markdown))).toBe(true);
 	expect(await (await fetch(`${base}/download?projectId=p1&format=md`)).text()).toBe(edit.markdown);
+});
+
+/** An HTML template as a report freezes it: a page, and a cover the agent and the operator each fill part of. */
+const htmlTemplate: HtmlReportTemplateSnapshot = {
+	id: "tpl-html",
+	name: "交付版",
+	revision: "r1",
+	html: "<main>{{body}}</main>",
+	sections: [],
+	fields: [
+		{ name: "reportNo", label: "报告编号", description: "编号", source: "operator", required: false, format: "text" },
+		{ name: "client", label: "委托方", description: "委托单位", source: "agent", required: true, format: "text" },
+	],
+};
+const markdownTemplate = { id: "tpl-markdown", name: "渗透测试报告", revision: "r1", markdown: "## 1. 概述" };
+const submitWithTemplate = (key: string, fields: unknown) =>
+	submitReport({
+		store,
+		provenance,
+		key,
+		title: "带字段的报告",
+		markdown: "# 报告",
+		workDir,
+		template: htmlTemplate,
+		fields,
+	});
+
+test("a report keeps the HTML template it was submitted with and the fields reported for it; a missing required field refuses it", async () => {
+	// What the agent reports is settled before anything is archived.
+	await expect(submitWithTemplate("missing", {})).rejects.toThrow("委托方（client）");
+	await expect(submitWithTemplate("foreign", { client: "甲公司", extra: "x" })).rejects.toThrow("extra");
+	await expect(submitWithTemplate("operator", { client: "甲公司", reportNo: "操作员填的" })).rejects.toThrow(
+		"reportNo",
+	);
+	await expect(submitWithTemplate("number", { client: 42 })).rejects.toThrow("文字");
+	expect(store.list("p1").total).toBe(0);
+	const report = await submitWithTemplate("fields", { client: " 甲公司 " });
+	// The report is a web page, laid out from that template.
+	expect(report).toMatchObject({ kind: "html", htmlTemplate: { id: "tpl-html" }, fields: { client: "甲公司" } });
+	expect(report).not.toHaveProperty("reportTemplate");
+	expect(store.list("p1").items[0]).toMatchObject({ kind: "html" });
+	// A Markdown report is no web page: it carries its own template, and has nothing to fill in.
+	const plain = await submitReport({
+		store,
+		provenance,
+		key: "markdown",
+		title: "Markdown 报告",
+		markdown: "# 普通报告",
+		workDir,
+		template: markdownTemplate,
+		fields: { client: "ignored" },
+	});
+	expect(plain).toMatchObject({ kind: "markdown", htmlTemplate: null, fields: {}, reportTemplate: markdownTemplate });
+	// A report from a branch that froze no template at all carries none.
+	expect(await submit("# 更早的报告")).toMatchObject({ kind: "markdown", htmlTemplate: null, fields: {} });
+	store.close();
+	store = new ReportStore(join(root, "reports.db"));
+	expect(store.get("p1", report.id)).toMatchObject({ htmlTemplate, fields: { client: "甲公司" } });
+	// Operator fields save on their own: they neither need nor change the revision that guards text edits.
+	const edited = store.updateText("p1", report.id, report.revision, "改标题", "# 改正文")!;
+	const saved = store.updateFields("p1", report.id, edited.revision, { client: "甲公司", reportNo: "SEC-2026-001" });
+	expect(saved).toMatchObject({
+		title: "改标题",
+		markdown: "# 改正文",
+		fields: { client: "甲公司", reportNo: "SEC-2026-001" },
+	});
+	expect(saved?.revision).toBe(edited.revision);
+	expect(store.updateFields("p1", report.id, "stale", {})).toBeUndefined();
+	expect(store.updateFields("p2", report.id, edited.revision, {})).toBeUndefined();
+});
+
+test("an HTML template that names chapters refuses a report without one of them, numbering aside", async () => {
+	const template: HtmlReportTemplateSnapshot = {
+		...htmlTemplate,
+		id: "tpl-chapters",
+		html: "<main>{{section:概述}}<hr>{{section:结论}}</main>",
+		sections: [
+			{ name: "概述", description: "目标与范围" },
+			{ name: "结论", description: "结论与建议" },
+		],
+	};
+	const chaptered = (key: string, markdown: string) =>
+		submitReport({
+			store,
+			provenance,
+			key,
+			title: "分章报告",
+			markdown,
+			workDir,
+			template,
+			fields: { client: "甲公司" },
+		});
+	await expect(chaptered("none", "# 报告\n\n正文")).rejects.toThrow("报告缺少模板要求的章节：概述、结论");
+	await expect(chaptered("one", "# 报告\n\n## 概述\n正文")).rejects.toThrow("报告缺少模板要求的章节：结论");
+	// A third-level heading is not a chapter, and neither is a mention in the text.
+	await expect(chaptered("third", "# 报告\n\n### 概述\n\n### 结论")).rejects.toThrow("报告缺少模板要求的章节");
+	expect(store.list("p1").total).toBe(0);
+	const report = await chaptered("both", "# 报告\n\n## 1. 概述\n正文\n\n## 二、结论\n正文");
+	expect(report).toMatchObject({ kind: "html", htmlTemplate: { sections: template.sections } });
+	// An edit is held to the same rule: the page is laid out on these chapters.
+	validateReportEdit(report, "改标题", "# 报告\n\n## 概述\n改过的正文\n\n## 结论\n正文");
+	store.close();
+	store = new ReportStore(join(root, "reports.db"));
+	server = createServer((request, response) =>
+		handleReportApi(request, response, store, (id) => ["p1", "p2"].includes(id)),
+	);
+	await new Promise<void>((resolve) => server?.listen(0, "127.0.0.1", resolve));
+	const address = server.address();
+	if (!address || typeof address === "string") throw new Error("No HTTP address");
+	const put = (markdown: string, revision = report.revision) =>
+		fetch(`http://127.0.0.1:${address.port}/api/reports/${report.id}?projectId=p1`, {
+			method: "PUT",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ title: report.title, markdown, revision }),
+		});
+	const dropped = await put("# 报告\n\n## 概述\n正文");
+	expect(dropped.status).toBe(400);
+	expect(((await dropped.json()) as { error: string }).error).toContain("修改后报告缺少模板要求的章节：结论");
+	expect(store.get("p1", report.id)?.markdown).toBe(report.markdown);
+	const kept = await put("# 报告\n\n## 1. 概述\n改过的正文\n\n## 结论\n正文");
+	expect(kept.status).toBe(200);
+	expect(store.get("p1", report.id)?.markdown).toBe("# 报告\n\n## 1. 概述\n改过的正文\n\n## 结论\n正文");
+	// A Markdown report has no chapters to keep.
+	const plain = await submit("# 原稿\n\n## 结论\n正文");
+	const edited = await fetch(`http://127.0.0.1:${address.port}/api/reports/${plain.id}?projectId=p1`, {
+		method: "PUT",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({ title: plain.title, markdown: "# 原稿", revision: plain.revision }),
+	});
+	expect(edited.status).toBe(200);
+});
+
+test("the operator fills a report's own fields over HTTP and cannot change what the agent reported", async () => {
+	const report = await submitWithTemplate("http", { client: "甲公司" });
+	let authorized = true;
+	server = createServer((request, response) => {
+		void handleReportApi(
+			request,
+			response,
+			store,
+			(id) => ["p1", "p2"].includes(id),
+			() => authorized,
+		);
+	});
+	await new Promise<void>((resolve) => server?.listen(0, "127.0.0.1", resolve));
+	const address = server.address();
+	if (!address || typeof address === "string") throw new Error("No HTTP address");
+	const fieldsUrl = (id: string, projectId = "p1") =>
+		`http://127.0.0.1:${address.port}/api/reports/${id}/fields?projectId=${projectId}`;
+	const put = (url: string, body: unknown) =>
+		fetch(url, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+	// The detail carries the template and the values, for the console to render and to edit.
+	expect(
+		await (await fetch(`http://127.0.0.1:${address.port}/api/reports/${report.id}?projectId=p1`)).json(),
+	).toMatchObject({ htmlTemplate: { id: "tpl-html" }, fields: { client: "甲公司" } });
+	for (const body of [
+		{ revision: report.revision, fields: { client: "改掉" } },
+		{ revision: report.revision, fields: { nobody: "x" } },
+		{ revision: report.revision },
+		{ revision: report.revision, fields: [] },
+		{ fields: {} },
+	])
+		expect((await put(fieldsUrl(report.id), body)).status).toBe(400);
+	expect((await fetch(fieldsUrl(report.id), { method: "PUT" })).status).toBe(415);
+	expect((await put(fieldsUrl(report.id, "p2"), { revision: report.revision, fields: {} })).status).toBe(404);
+	authorized = false;
+	expect((await put(fieldsUrl(report.id), { revision: report.revision, fields: { reportNo: "X" } })).status).toBe(401);
+	authorized = true;
+	const saved = await put(fieldsUrl(report.id), { revision: report.revision, fields: { reportNo: "SEC-1" } });
+	expect(saved.status).toBe(200);
+	expect(await saved.json()).toMatchObject({ fields: { client: "甲公司", reportNo: "SEC-1" } });
+	// The revision guards against a text edit made meanwhile; a report without an HTML template has nothing to fill.
+	expect((await put(fieldsUrl(report.id), { revision: "stale", fields: {} })).status).toBe(409);
+	const plain = await submit("# 普通报告");
+	expect((await put(fieldsUrl(plain.id), { revision: plain.revision, fields: { a: "1" } })).status).toBe(400);
+	expect(await (await put(fieldsUrl(plain.id), { revision: plain.revision, fields: {} })).json()).toMatchObject({
+		fields: {},
+	});
 });

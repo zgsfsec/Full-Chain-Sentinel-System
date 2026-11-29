@@ -1,13 +1,17 @@
-import { ArrowLeftOutlined, DeleteOutlined, DownloadOutlined, EditOutlined, ReloadOutlined, SaveOutlined } from "@ant-design/icons";
+import { ArrowLeftOutlined, DeleteOutlined, DownloadOutlined, EditOutlined, ExportOutlined, ReloadOutlined, SaveOutlined } from "@ant-design/icons";
 import { ProTable, type ProColumns } from "@ant-design/pro-components";
 import { Alert, App, Button, Empty, Flex, Image, Input, Segmented, Select, Skeleton, Space, Tabs, Tag, Typography } from "antd";
-import { useDeferredValue, useEffect, useRef, useState } from "react";
+import { useDeferredValue, useEffect, useRef, useState, type ReactNode } from "react";
 import Markdown, { defaultUrlTransform } from "react-markdown";
 import remarkGfm from "remark-gfm";
-import type { ReportDetail, ReportPage, ReportSource, ReportSummary } from "../../../src/report-types.ts";
+import type { ReportDetail, ReportPage, ReportSource, ReportSummary, ReportTemplateKind } from "../../../src/report-types.ts";
 import { getLanguage } from "../i18n.ts";
+import { downloadHtmlReport } from "../report-html.tsx";
 import { readJson } from "../read-json.ts";
+import { reportPageHref } from "../report-link.ts";
 import { Page } from "../ui/Page.tsx";
+import { ReportFieldsForm } from "./ReportFieldsForm.tsx";
+import { HtmlReportFrame, ReportHtmlView, useHtmlReport } from "./ReportHtmlView.tsx";
 import { ReportTemplatesPanel } from "./ReportTemplatesPanel.tsx";
 import "./ReportCenterPage.css";
 
@@ -15,8 +19,11 @@ const tx = (zh: string, en: string) => getLanguage() === "en" ? en : zh;
 const sourceLabels: Record<ReportSource, string> = {
 	session: tx("普通会话", "Conversation"), goal: tx("自主目标", "Autonomous goal"), engine: tx("工程", "Engineering"),
 };
+/** A report is one kind of document: a Markdown file, or a web page laid out from an HTML template. */
+const kindLabels: Record<ReportTemplateKind, string> = { markdown: "Markdown", html: "HTML" };
+const downloadName = (report: ReportSummary) => report.title.replace(/[\\/:*?"<>|]/g, "_");
 
-function reportUrl(projectId: string, id?: string, suffix = ""): string {
+export function reportUrl(projectId: string, id?: string, suffix = ""): string {
 	return `/api/reports${id ? `/${encodeURIComponent(id)}${suffix}` : ""}?projectId=${encodeURIComponent(projectId)}`;
 }
 
@@ -44,14 +51,23 @@ export function ReportMarkdown({ report }: { report: ReportDetail }) {
 	</div>;
 }
 
+/** The report's own heading above its text: where it came from, and what it holds. */
+export function ReportHeader({ report }: { report: ReportDetail }) {
+	return <header className="report-document__head">
+		<h1>{report.title}</h1>
+		<Space wrap size={[12, 8]}><Tag>{kindLabels[report.kind]}</Tag><Tag>{sourceLabels[report.source]}</Tag><Typography.Text type="secondary">{report.engineName ?? report.taskName ?? report.sessionName ?? report.sessionId ?? "—"}</Typography.Text><Typography.Text type="secondary">{new Date(report.createdAt).toLocaleString()}</Typography.Text><Typography.Text type="secondary">{tx(`${report.imageCount} 张图片`, `${report.imageCount} images`)}</Typography.Text></Space>
+	</header>;
+}
+
 export function ReportCenterPage({ projectId, refreshToken = 0 }: {
 	projectId: string | null; refreshToken?: number;
 }) {
 	return <Page title={tx("报告中心", "Reports")}
-		description={tx("按当前项目归档报告、截图、漏洞报文和脚本，容器停止后仍可查阅。", "Reports, screenshots, vulnerability packets and scripts for the current project, retained after containers stop.")}>
+		description={tx("按当前项目归档报告、截图、漏洞报文和脚本，容器停止后仍可查阅。报告分 Markdown 和 HTML 两类，各写各的模板。", "Reports, screenshots, vulnerability packets and scripts for the current project, retained after containers stop. A report is a Markdown document or an HTML page, each written against a template of its own kind.")}>
 		<Tabs items={[
 			{ key: "reports", label: tx("项目报告", "Project reports"), children: projectId ? <ProjectReports key={projectId} projectId={projectId} refreshToken={refreshToken} /> : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={tx("请先在全局选择项目，再查看报告。", "Select a project in the global navigation to view reports.")} /> },
-			{ key: "templates", label: tx("报告模板", "Report templates"), children: <ReportTemplatesPanel projectId={projectId} refreshToken={refreshToken} /> },
+			{ key: "templates", label: tx("Markdown 模板", "Markdown templates"), children: <ReportTemplatesPanel key="markdown" kind="markdown" refreshToken={refreshToken} /> },
+			{ key: "html-templates", label: tx("HTML 模板", "HTML templates"), children: <ReportTemplatesPanel key="html" kind="html" refreshToken={refreshToken} /> },
 		]} />
 	</Page>;
 }
@@ -101,7 +117,7 @@ function ProjectReports({ projectId, refreshToken }: { projectId: string; refres
 			const url = URL.createObjectURL(await response.blob());
 			const anchor = document.createElement("a");
 			anchor.href = url;
-			anchor.download = `${report.title.replace(/[\\/:*?"<>|]/g, "_")}.${format}`;
+			anchor.download = `${downloadName(report)}.${format}`;
 			document.body.appendChild(anchor);
 			anchor.click();
 			anchor.remove();
@@ -129,6 +145,7 @@ function ProjectReports({ projectId, refreshToken }: { projectId: string; refres
 
 	const columns: ProColumns<ReportSummary>[] = [
 		{ title: tx("报告标题", "Title"), dataIndex: "title", ellipsis: true, render: (_, report) => <Button type="link" className="report-title-button" onClick={() => setOpenId(report.id)}>{report.title}</Button> },
+		{ title: tx("类型", "Type"), dataIndex: "kind", width: 100, render: (_, report) => <Tag>{kindLabels[report.kind]}</Tag> },
 		{ title: tx("来源", "Source"), dataIndex: "source", width: 110, render: (_, report) => <Tag>{sourceLabels[report.source]}</Tag> },
 		{ title: tx("关联会话 / 工程", "Conversation / engine"), width: 220, ellipsis: true, render: (_, report) => report.taskName ?? report.engineName ?? report.sessionName ?? report.sessionId ?? "—" },
 		{ title: tx("图片", "Images"), dataIndex: "imageCount", width: 70, align: "right" },
@@ -141,9 +158,9 @@ function ProjectReports({ projectId, refreshToken }: { projectId: string; refres
 	];
 	return <div className="report-center">
 		{error ? <Alert type="error" showIcon title={error} action={<Button size="small" onClick={() => setRevision((value) => value + 1)}>{tx("重试", "Retry")}</Button>} /> : null}
-		{openId ? <ReportReader key={openId} projectId={projectId} id={openId} refreshToken={refreshToken} onBack={() => setOpenId(null)} onSaved={() => setRevision((value) => value + 1)} onDownload={download} onDelete={remove} downloading={downloading === openId} /> : <ProTable<ReportSummary>
+		{openId ? <ReportReader key={openId} projectId={projectId} id={openId} refreshToken={refreshToken} onBack={() => setOpenId(null)} onSaved={() => setRevision((value) => value + 1)} onDownload={download} onBusy={setDownloading} onDelete={remove} downloading={downloading === openId} /> : <ProTable<ReportSummary>
 			rowKey="id" columns={columns} dataSource={data?.items ?? []} loading={loading} search={false} options={false}
-			cardBordered headerTitle={`${tx("项目报告", "Project reports")} · ${data?.total ?? 0}`} scroll={{ x: 1050 }}
+			cardBordered headerTitle={`${tx("项目报告", "Project reports")} · ${data?.total ?? 0}`} scroll={{ x: 1150 }}
 			toolBarRender={() => [
 				<Input.Search key="search" allowClear aria-label={tx("搜索报告", "Search reports")} placeholder={tx("搜索标题、会话或工程", "Search titles, conversations or engines")} onSearch={(value) => { setSearch(value.trim()); setPage(1); }} style={{ width: 260 }} />,
 				<Select key="source" aria-label={tx("报告来源", "Report source")} allowClear placeholder={tx("全部来源", "All sources")} value={source} style={{ width: 130 }} onChange={(value: ReportSource | undefined) => { setSource(value); setPage(1); }} options={Object.entries(sourceLabels).map(([value, label]) => ({ value, label }))} />,
@@ -155,8 +172,11 @@ function ProjectReports({ projectId, refreshToken }: { projectId: string; refres
 	</div>;
 }
 
-export function ReportEditor({ report, onTitleChange, onMarkdownChange, disabled = false }: {
-	report: ReportDetail; onTitleChange: (value: string) => void; onMarkdownChange: (value: string) => void; disabled?: boolean;
+export function ReportEditor({ report, preview, onTitleChange, onMarkdownChange, disabled = false }: {
+	report: ReportDetail;
+	/** What the right-hand pane shows instead of the Markdown preview: an HTML report's page, as its draft stands. */
+	preview?: ReactNode;
+	onTitleChange: (value: string) => void; onMarkdownChange: (value: string) => void; disabled?: boolean;
 }) {
 	const markdown = useDeferredValue(report.markdown);
 	return <div className="report-editor">
@@ -171,28 +191,44 @@ export function ReportEditor({ report, onTitleChange, onMarkdownChange, disabled
 			</div>
 		</section>
 		<section className="report-editor__pane" aria-label={tx("报告实时预览", "Live report preview")}>
-			<div className="report-editor__head"><Typography.Text strong>{tx("实时预览", "Live preview")}</Typography.Text></div>
-			<div className="report-editor__preview"><h1>{report.title || tx("未命名报告", "Untitled report")}</h1><ReportMarkdown report={{ ...report, markdown }} /></div>
+			<div className="report-editor__head"><Typography.Text strong>{tx("实时预览", "Live preview")}</Typography.Text>{preview ? <Typography.Text type="secondary">{tx("按报告的 HTML 模板排版", "Laid out by the report's HTML template")}</Typography.Text> : null}</div>
+			{preview ?? <div className="report-editor__preview"><h1>{report.title || tx("未命名报告", "Untitled report")}</h1><ReportMarkdown report={{ ...report, markdown }} /></div>}
 		</section>
 	</div>;
 }
 
-function ReportReader({ projectId, id, refreshToken, onBack, onSaved, onDownload, onDelete, downloading }: {
+/** What the reader shows of a report: its rendered form, or the Markdown the agent wrote. */
+type ReaderMode = "preview" | "source";
+
+function ReportReader({ projectId, id, refreshToken, onBack, onSaved, onDownload, onBusy, onDelete, downloading }: {
 	projectId: string; id: string; refreshToken: number; onBack: () => void; onSaved: () => void;
-	onDownload: (report: ReportSummary, format?: "zip" | "md") => Promise<void>; onDelete: (report: ReportSummary) => void; downloading: boolean;
+	onDownload: (report: ReportSummary, format?: "zip" | "md") => Promise<void>;
+	/** Marks a download the reader performs itself, so the list's buttons wait for it. */
+	onBusy: (id: string | null) => void;
+	onDelete: (report: ReportSummary) => void; downloading: boolean;
 }) {
 	const { modal, message } = App.useApp();
 	const [report, setReport] = useState<ReportDetail | null>(null);
 	const [error, setError] = useState<string | null>(null);
-	const [mode, setMode] = useState("preview");
+	const [mode, setMode] = useState<ReaderMode>("preview");
 	const [retry, setRetry] = useState(0);
 	const [draft, setDraft] = useState<ReportDetail | null>(null);
 	const [saving, setSaving] = useState(false);
 	const [saveError, setSaveError] = useState<string | null>(null);
+	// What the operator is typing into the report's own fields; saved ones come from the report.
+	const [fieldDraft, setFieldDraft] = useState<Record<string, string>>({});
+	const [fieldSaving, setFieldSaving] = useState(false);
+	const [fieldError, setFieldError] = useState<string | null>(null);
 	const restored = useRef(false);
 	const draftKey = `sentinel-report-draft:${projectId}:${id}`;
 	const editing = draft !== null;
 	const dirty = draft !== null && (draft.title !== report?.title || draft.markdown !== report?.markdown);
+	const operatorFields = report?.htmlTemplate?.fields.filter((field) => field.source === "operator") ?? [];
+	const fieldValues = { ...(report?.fields ?? {}), ...fieldDraft };
+	const fieldsDirty = operatorFields.some((field) => (fieldDraft[field.name] ?? "") !== (report?.fields[field.name] ?? ""));
+	// An HTML report is laid out on its page both when read and while its draft is edited.
+	const isHtml = (draft ?? report)?.kind === "html";
+	const htmlReport = useHtmlReport(draft ?? report, fieldValues, isHtml && (editing || mode === "preview"));
 	useEffect(() => {
 		if (editing) return;
 		const controller = new AbortController();
@@ -254,6 +290,29 @@ function ReportReader({ projectId, id, refreshToken, onBack, onSaved, onDownload
 		} catch (failure) { setSaveError(failure instanceof Error ? failure.message : String(failure)); }
 		finally { setSaving(false); }
 	};
+	const saveFields = async () => {
+		if (!report) return;
+		setFieldSaving(true);
+		setFieldError(null);
+		try {
+			// Only the operator's own fields go back: what the agent reported is part of the report as it stands.
+			const values = Object.fromEntries(operatorFields.map((field) => [field.name, fieldDraft[field.name] ?? ""]));
+			const response = await reportResponse(reportUrl(projectId, id, "/fields"), { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ revision: report.revision, fields: values }) });
+			setReport(await response.json() as ReportDetail);
+			setFieldDraft({});
+			onSaved();
+			void message.success(tx("报告信息已保存", "Report information saved"));
+		} catch (failure) { setFieldError(failure instanceof Error ? failure.message : String(failure)); }
+		finally { setFieldSaving(false); }
+	};
+	const downloadHtml = async () => {
+		if (!report) return;
+		onBusy(report.id);
+		try { downloadHtmlReport(`${downloadName(report)}.html`, await htmlReport.document()); }
+		catch (failure) { void message.error(failure instanceof Error ? failure.message : String(failure)); }
+		finally { onBusy(null); }
+	};
+	const shown = draft ?? report;
 	return <section className="report-reader">
 		<Flex justify="space-between" align="center" gap={12} wrap className="report-reader__toolbar">
 			<Button icon={<ArrowLeftOutlined />} disabled={saving} onClick={() => leave(onBack)}>{tx("返回列表", "Back to reports")}</Button>
@@ -262,20 +321,35 @@ function ReportReader({ projectId, id, refreshToken, onBack, onSaved, onDownload
 				<Button disabled={saving} onClick={() => leave(() => { setDraft(null); setSaveError(null); })}>{tx("取消编辑", "Cancel editing")}</Button>
 				<Button type="primary" icon={<SaveOutlined />} loading={saving} disabled={!dirty || !draft.title.trim() || !draft.markdown.trim()} onClick={() => void save()}>{tx("保存修改", "Save changes")}</Button>
 			</Space> : <Space wrap>
-				<Segmented value={mode} onChange={setMode} options={[{ label: tx("预览", "Preview"), value: "preview" }, { label: tx("源文", "Markdown"), value: "source" }]} />
+				<Segmented value={mode} onChange={(next) => setMode(next as ReaderMode)} options={report.kind === "html"
+					? [{ label: tx("预览", "Preview"), value: "preview" }, { label: tx("源文（Markdown）", "Source (Markdown)"), value: "source" }]
+					: [{ label: tx("预览", "Preview"), value: "preview" }, { label: tx("源文", "Markdown"), value: "source" }]} />
 				<Button icon={<EditOutlined />} onClick={() => { setDraft(report); setSaveError(null); }}>{tx("编辑", "Edit")}</Button>
+				<Button icon={<ExportOutlined />} href={reportPageHref(report.projectId, report.id)} target="_blank" rel="noopener noreferrer">{tx("打开报告", "Open report")}</Button>
 				<Button icon={<DownloadOutlined />} loading={downloading} onClick={() => void onDownload(report)}>{tx("下载完整报告包", "Download complete bundle")}</Button>
-				<Button type="text" disabled={downloading} onClick={() => void onDownload(report, "md")}>{tx("仅 Markdown", "Markdown only")}</Button>
+				{report.kind === "html"
+					? <Button type="text" disabled={downloading} onClick={() => void downloadHtml()}>{tx("仅 HTML", "HTML only")}</Button>
+					: <Button type="text" disabled={downloading} onClick={() => void onDownload(report, "md")}>{tx("仅 Markdown", "Markdown only")}</Button>}
 				<Button danger icon={<DeleteOutlined />} onClick={() => onDelete(report)}>{tx("删除", "Delete")}</Button>
 			</Space> : null}
 		</Flex>
 		{saveError ? <Alert className="report-editor__error" type="error" showIcon title={saveError} /> : null}
-		{draft ? <ReportEditor report={draft} disabled={saving} onTitleChange={(title) => setDraft((current) => current ? { ...current, title } : null)} onMarkdownChange={(markdown) => setDraft((current) => current ? { ...current, markdown } : null)} /> : error ? <Alert type="error" showIcon title={error} action={<Button onClick={() => setRetry((value) => value + 1)}>{tx("重试", "Retry")}</Button>} /> : report ? <article className="report-document">
-			<header className="report-document__head">
-				<h1>{report.title}</h1>
-				<Space wrap size={[12, 8]}><Tag>{sourceLabels[report.source]}</Tag><Typography.Text type="secondary">{report.engineName ?? report.taskName ?? report.sessionName ?? report.sessionId ?? "—"}</Typography.Text><Typography.Text type="secondary">{new Date(report.createdAt).toLocaleString()}</Typography.Text><Typography.Text type="secondary">{tx(`${report.imageCount} 张图片`, `${report.imageCount} images`)}</Typography.Text></Space>
-			</header>
-			{mode === "source" ? <pre className="report-source">{report.markdown}</pre> : <ReportMarkdown report={report} />}
+		{draft ? <ReportEditor report={draft} disabled={saving}
+			preview={isHtml ? <div className="report-editor__preview report-editor__preview--flush">
+				{htmlReport.error ? <Alert type="error" showIcon title={htmlReport.error} /> : null}
+				{htmlReport.html ? <HtmlReportFrame html={htmlReport.html} title={tx("HTML 报告", "HTML report")} warnings={htmlReport.warnings} /> : null}
+			</div> : undefined}
+			onTitleChange={(title) => setDraft((current) => current ? { ...current, title } : null)} onMarkdownChange={(markdown) => setDraft((current) => current ? { ...current, markdown } : null)} />
+		: error ? <Alert type="error" showIcon title={error} action={<Button onClick={() => setRetry((value) => value + 1)}>{tx("重试", "Retry")}</Button>} /> : shown ? mode === "source" ? <article className="report-document">
+			<ReportHeader report={shown} />
+			<pre className="report-source">{shown.markdown}</pre>
+		</article> : shown.kind === "html" && shown.htmlTemplate ? <div className="report-html">
+			{operatorFields.length > 0 ? <ReportFieldsForm fields={operatorFields} values={fieldValues} saving={fieldSaving} dirty={fieldsDirty} error={fieldError}
+				onChange={(name, value) => setFieldDraft((current) => ({ ...current, [name]: value }))} onSave={() => void saveFields()} /> : null}
+			<ReportHtmlView state={htmlReport} downloading={downloading} onDownload={() => void downloadHtml()} />
+		</div> : <article className="report-document">
+			<ReportHeader report={shown} />
+			<ReportMarkdown report={shown} />
 		</article> : <Skeleton active paragraph={{ rows: 10 }} />}
 	</section>;
 }

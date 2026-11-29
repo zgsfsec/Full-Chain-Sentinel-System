@@ -127,6 +127,7 @@ export function createToolWorkflowExtension(): ExtensionFactory {
 			const available = pi.getAllTools().filter((tool) => selected.has(tool.name));
 			const names = new Set(available.map((tool) => tool.name));
 			if (names.has("report_submit")) {
+				// One section, whichever kind of template the conversation chose.
 				const template = reportTemplatePrompt(readSessionReportTemplate(ctx.sessionManager.getBranch()));
 				if (template) options.sections.report_template = template;
 			}

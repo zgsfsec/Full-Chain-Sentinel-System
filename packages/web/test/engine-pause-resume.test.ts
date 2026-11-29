@@ -190,6 +190,8 @@ function setup(
 		targets: [{ target: "example.test" }],
 		doctrines: [],
 		gateMode: "auto",
+		// What the run froze when it was created, as every engine does.
+		reportTemplate: { id: "builtin-pentest", name: "渗透测试报告", revision: "seeded", markdown: "## 结论" },
 		limits: {
 			concurrency: options.concurrency ?? 2,
 			roundLimit: 3,
@@ -498,6 +500,7 @@ test("the plan's own resume puts back everything its pause interrupted, started 
 		{
 			name: "定时工程",
 			targets: "example.test",
+			reportTemplateId: "builtin-pentest",
 			doctrines: ["attack-defense-web"],
 			presetIds: [],
 			presetOptional: true,

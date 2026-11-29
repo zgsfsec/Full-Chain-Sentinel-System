@@ -262,6 +262,33 @@ export async function openContractTarget(options: TargetOptions = {}): Promise<C
 			title: "示例报告",
 			markdown: "# 示例报告\n\n这是报告正文。\n",
 			images: [],
+			// The report's own operator fields, as the documented example of saving them names them.
+			htmlTemplate: {
+				id: "contract-html-template",
+				name: "契约示例",
+				revision: "contract",
+				html: '<!doctype html>\n<html lang="zh-CN">\n<body>\n<h1>{{title}}</h1>\n{{toc}}\n{{body}}\n</body>\n</html>\n',
+				sections: [],
+				fields: [
+					{
+						name: "reportNo",
+						label: "报告编号",
+						description: "",
+						source: "operator",
+						required: false,
+						format: "text",
+					},
+					{
+						name: "classification",
+						label: "保密等级",
+						description: "",
+						source: "operator",
+						required: false,
+						format: "text",
+					},
+				],
+			},
+			fields: {},
 		});
 		reports.close();
 	}

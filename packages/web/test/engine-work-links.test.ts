@@ -23,6 +23,7 @@ function harness(hooks: Partial<EngineHooks> = {}) {
 	const input: SentinelEngineCreateInput = {
 		name: "记录测试",
 		targets: "https://example.test",
+		reportTemplateId: "builtin-pentest",
 		doctrines: ["attack-defense-web"],
 		limits: { concurrency: 1, roundLimit: 1, maxRetries: 0, tokenLimit: null, timeLimitMin: null },
 		schedule: { timezone: "UTC", startAt: Date.now() + 3600_000 },

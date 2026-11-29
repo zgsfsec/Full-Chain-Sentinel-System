@@ -385,8 +385,23 @@ test("the first steps open the entry URL, create the account or log in, and acce
 
 test("every variable the Postman files use is one the environment defines", () => {
 	const keys = environment.values.map((entry) => entry.key);
-	expect([...keys].sort()).toEqual(["baseUrl", "gateToken", "password", "username", "wsHost"]);
+	expect([...keys].sort()).toEqual([
+		"baseUrl",
+		"body",
+		"createdAt",
+		"gateToken",
+		"password",
+		"project",
+		"title",
+		"toc",
+		"username",
+		"wsHost",
+	]);
 	expect(environment.values.every((entry) => typeof entry.value === "string")).toBe(true);
+	// A documented HTML template example sends its placeholders as written, and
+	// Postman substitutes them in a body: each must resolve to itself.
+	for (const name of ["title", "project", "createdAt", "toc", "body"])
+		expect(environment.values.find((entry) => entry.key === name)?.value).toBe(`{{${name}}}`);
 	expect(collection.variable.map((entry) => entry.key).sort()).toEqual([...keys].sort());
 	// Only where Postman substitutes them: names, descriptions and saved answers are text.
 	const requests = JSON.stringify(collection, (key, value) =>

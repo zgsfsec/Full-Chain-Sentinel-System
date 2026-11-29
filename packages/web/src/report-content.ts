@@ -10,8 +10,16 @@ import {
 	REPORT_BUNDLE_MAX_BYTES,
 	validateAttachmentLinks,
 } from "./report-attachments.ts";
+import { resolveReportedFields } from "./report-fields.ts";
 import { readProjectFile } from "./report-files.ts";
-import type { ReportAttachment, ReportDetail, ReportProvenance } from "./report-types.ts";
+import { isHtmlTemplateSnapshot, missingReportSections } from "./report-html-template.ts";
+import type {
+	AnyReportTemplateSnapshot,
+	ReportAttachment,
+	ReportDetail,
+	ReportProvenance,
+	ReportTemplateSnapshot,
+} from "./report-types.ts";
 import type { ArchivedReportImage, ReportStore } from "./reports.ts";
 
 const MAX_MARKDOWN_BYTES = 1024 * 1024;
@@ -88,12 +96,26 @@ export async function submitReport(options: {
 	attachments?: string[];
 	workDir: string;
 	container?: string;
+	/** The template the report is written against, frozen when reports were enabled; an HTML one also names the fields the agent reports. */
+	template?: AnyReportTemplateSnapshot | null;
+	fields?: unknown;
 }): Promise<ReportDetail> {
 	const prior = options.store.findSubmission(options.provenance.projectId, options.key);
 	if (prior) return prior;
 	const title = options.title.trim();
 	if (!title || title.length > 120 || /[\r\n]/.test(title))
 		throw new Error("报告标题需要 1–120 个字符，且只能占一行。");
+	// Settled before any file is read: a report missing what its template requires is refused as it is.
+	const htmlTemplate = isHtmlTemplateSnapshot(options.template) ? options.template : null;
+	// A Markdown report names the template it was written against; an HTML one is laid out from the page it freezes instead.
+	const markdownTemplate: ReportTemplateSnapshot | null =
+		!htmlTemplate && options.template && !isHtmlTemplateSnapshot(options.template) ? options.template : null;
+	let fields: Record<string, string> = {};
+	if (htmlTemplate) {
+		const reported = resolveReportedFields(htmlTemplate, options.fields);
+		if (reported.error) throw new Error(reported.error);
+		fields = reported.fields;
+	}
 	if ((options.markdown !== undefined) === (options.path !== undefined))
 		throw new Error("markdown 和 path 必须且只能提供一个。");
 	const markdown =
@@ -104,6 +126,14 @@ export async function submitReport(options: {
 			: (options.markdown ?? "");
 	if (!markdown.trim()) throw new Error("报告正文不能为空。");
 	if (Buffer.byteLength(markdown) > MAX_MARKDOWN_BYTES) throw new Error("报告正文超过 1 MB 上限。");
+	// The chapters an HTML template places are the ones it says the report has.
+	if (htmlTemplate) {
+		const missing = missingReportSections(htmlTemplate.sections, markdown);
+		if (missing.length > 0)
+			throw new Error(
+				`报告缺少模板要求的章节：${missing.join("、")}。请用这些二级标题补上后重新提交（标题逐字一致，可带编号）。`,
+			);
+	}
 	const documentPath = options.path ? toContainerWorkPath(options.path, options.workDir) : undefined;
 	const base = documentPath ? posix.dirname(documentPath) : "/work";
 	const sources = [...new Set(imageReferences(markdown).map((image) => image.source))];
@@ -157,12 +187,14 @@ export async function submitReport(options: {
 		reservedBytes: total,
 	});
 	return options.store.save({
-		provenance: options.provenance,
+		provenance: markdownTemplate ? { ...options.provenance, reportTemplate: markdownTemplate } : options.provenance,
 		key: options.key,
 		title,
 		markdown,
 		images,
 		attachments,
+		htmlTemplate,
+		fields,
 	});
 }
 

@@ -3,6 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type {
+	HtmlReportTemplateSnapshot,
 	ReportAttachment,
 	ReportDetail,
 	ReportImage,
@@ -26,6 +27,11 @@ interface ReportRow {
 	title: string;
 	provenance: string;
 	markdown?: string;
+	/** The HTML template frozen at submission, and the report's field values: both JSON. */
+	html_template?: string | null;
+	fields?: string | null;
+	/** 1 when the row froze an HTML template, which is what makes the report a web page. */
+	is_html?: number;
 	created_at: string;
 	image_count: number;
 	size: number;
@@ -40,7 +46,8 @@ interface ImageRow {
 	data?: Uint8Array;
 }
 
-const SUMMARY_COLUMNS = "id, title, provenance, created_at, image_count, size";
+/** The kind costs one bit per row, so a page of reports never loads the templates themselves. */
+const SUMMARY_COLUMNS = "id, title, provenance, created_at, image_count, size, html_template IS NOT NULL AS is_html";
 
 function revision(title: string, markdown: string): string {
 	return createHash("sha256")
@@ -56,6 +63,7 @@ function summary(row: ReportRow): ReportSummary {
 		createdAt: row.created_at,
 		imageCount: row.image_count,
 		size: row.size,
+		kind: row.is_html ? "html" : "markdown",
 	};
 }
 
@@ -97,6 +105,11 @@ export class ReportStore {
 				PRIMARY KEY(report_id, id)
 			);
 		`);
+		// Reports archived before HTML templates carry neither the template nor field values.
+		const columns = this.db.prepare("PRAGMA table_info(reports)").all() as Array<{ name: string }>;
+		for (const column of ["html_template", "fields"])
+			if (!columns.some((existing) => existing.name === column))
+				this.db.exec(`ALTER TABLE reports ADD COLUMN ${column} TEXT`);
 	}
 
 	findSubmission(projectId: string, key: string): ReportDetail | undefined {
@@ -113,6 +126,9 @@ export class ReportStore {
 		markdown: string;
 		images: ArchivedReportImage[];
 		attachments?: ArchivedReportAttachment[];
+		/** The HTML template frozen when the report was enabled, and the agent's field values for it. */
+		htmlTemplate?: HtmlReportTemplateSnapshot | null;
+		fields?: Record<string, string>;
 	}): ReportDetail {
 		const prior = this.findSubmission(input.provenance.projectId, input.key);
 		if (prior) return prior;
@@ -127,7 +143,7 @@ export class ReportStore {
 		try {
 			this.db
 				.prepare(
-					"INSERT INTO reports (id, project_id, submission_key, title, provenance, source, markdown, created_at, image_count, size) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+					"INSERT INTO reports (id, project_id, submission_key, title, provenance, source, markdown, created_at, image_count, size, html_template, fields) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
 				)
 				.run(
 					id,
@@ -140,6 +156,8 @@ export class ReportStore {
 					createdAt,
 					input.images.length,
 					size,
+					input.htmlTemplate ? JSON.stringify(input.htmlTemplate) : null,
+					JSON.stringify(input.fields ?? {}),
 				);
 			const insertImage = this.db.prepare(
 				"INSERT INTO report_images (id, report_id, source, filename, mime_type, size, data) VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -166,7 +184,10 @@ export class ReportStore {
 			createdAt,
 			imageCount: input.images.length,
 			size,
+			kind: input.htmlTemplate ? "html" : "markdown",
 			revision: revision(input.title, input.markdown),
+			htmlTemplate: input.htmlTemplate ?? null,
+			fields: { ...(input.fields ?? {}) },
 		};
 	}
 
@@ -200,7 +221,9 @@ export class ReportStore {
 
 	get(projectId: string, id: string): ReportDetail | undefined {
 		const row = this.db
-			.prepare(`SELECT ${SUMMARY_COLUMNS}, markdown FROM reports WHERE project_id = ? AND id = ?`)
+			.prepare(
+				`SELECT ${SUMMARY_COLUMNS}, markdown, html_template, fields FROM reports WHERE project_id = ? AND id = ?`,
+			)
 			.get(projectId, id) as ReportRow | undefined;
 		if (!row) return undefined;
 		const images = this.db
@@ -216,7 +239,28 @@ export class ReportStore {
 			images: images.map(imageInfo),
 			attachments,
 			revision: revision(row.title, markdown),
+			htmlTemplate: row.html_template ? (JSON.parse(row.html_template) as HtmlReportTemplateSnapshot) : null,
+			fields: row.fields ? (JSON.parse(row.fields) as Record<string, string>) : {},
 		};
+	}
+
+	/**
+	 * Save the report's field values alone. They do not enter the revision, which
+	 * covers title and Markdown: an operator filling in the report's information
+	 * never overwrites a text edit made in another browser meanwhile, nor the reverse.
+	 */
+	updateFields(
+		projectId: string,
+		id: string,
+		expectedRevision: string,
+		fields: Record<string, string>,
+	): ReportDetail | undefined {
+		const current = this.get(projectId, id);
+		if (!current || current.revision !== expectedRevision) return undefined;
+		const result = this.db
+			.prepare("UPDATE reports SET fields = ? WHERE project_id = ? AND id = ?")
+			.run(JSON.stringify(fields), projectId, id);
+		return Number(result.changes) > 0 ? this.get(projectId, id) : undefined;
 	}
 
 	/** Compare-and-swap protects edits made in another browser while the editor was open. */

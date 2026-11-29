@@ -26,7 +26,7 @@ import type {
 	SentinelEngineTaskStatus,
 	SentinelGoalUsage,
 } from "./protocol.ts";
-import type { ReportTemplateSnapshot } from "./report-types.ts";
+import type { AnyReportTemplateSnapshot } from "./report-types.ts";
 import { openSqliteDatabase, type SqliteDatabase } from "./sqlite.ts";
 
 const MAX_EVENT_BYTES = 64 * 1024;
@@ -237,7 +237,7 @@ export class EngineStore {
 	}
 
 	createEngine(input: {
-		reportTemplate?: ReportTemplateSnapshot | null;
+		reportTemplate?: AnyReportTemplateSnapshot | null;
 		projectId: string;
 		projectName: string;
 		name: string;
@@ -411,8 +411,8 @@ export class EngineStore {
 		this.db.prepare("UPDATE engines SET preset_optional = ? WHERE id = ?").run(optional ? 1 : 0, id);
 	}
 
-	/** Freeze the template the final report is written against; the manager refuses while the engine runs. */
-	setEngineReportTemplate(id: string, template: ReportTemplateSnapshot): void {
+	/** Freeze the template the final report is written against, of either kind; the manager refuses while the engine runs. */
+	setEngineReportTemplate(id: string, template: AnyReportTemplateSnapshot): void {
 		this.db.prepare("UPDATE engines SET report_template = ? WHERE id = ?").run(JSON.stringify(template), id);
 	}
 
@@ -597,7 +597,7 @@ export class EngineStore {
 
 function engineFromRow(row: EngineRow, tasks: SentinelEngineTask[]): SentinelEngine {
 	return {
-		reportTemplate: row.report_template ? (JSON.parse(row.report_template) as ReportTemplateSnapshot) : null,
+		reportTemplate: row.report_template ? (JSON.parse(row.report_template) as AnyReportTemplateSnapshot) : null,
 		id: row.id,
 		submissionSource: row.submission_source ?? undefined,
 		projectId: row.project_id,
