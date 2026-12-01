@@ -701,8 +701,7 @@ export function buildCodeMonitorNotification(
 }
 
 /**
- * Immediate notification for one critical/high finding, sent the moment it is
- * submitted instead of waiting for the run to end. It carries the headline, the
+ * Notification for one finding of any severity, sent only after model review. It carries the headline, the
  * score, the target, and as much of the packet as `limit` allows; the hub page
  * holds the rest.
  */
@@ -724,6 +723,7 @@ export function buildVulnNotification(
 		`- **项目**：${projectName || vuln.projectName}`,
 		`- **来源**：${vuln.source}`,
 	];
+	if (vuln.review.reason) lines.push(`- **评审意见**：${clipText(vuln.review.reason, limit)}`);
 	if (vuln.category) lines.push(`- **类型**：${vuln.category}`);
 	lines.push(`- **时间**：${new Date(vuln.createdAt).toLocaleString("zh-CN", { hour12: false })}`);
 	const packet = vuln.packet.trim();

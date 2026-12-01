@@ -4,7 +4,7 @@ import { VulnDetailRequest } from "./vuln-detail-request.ts";
 
 const vuln: SentinelVulnerability = {
 	id: "v1", label: "0001", number: 1, projectId: "p1", projectName: "项目",
-	title: "未授权访问", source: "主代理", severity: "high", cvss: 7.5, status: "pending", target: "127.0.0.1",
+	title: "未授权访问", source: "主代理", severity: "high", cvss: 7.5, status: "confirmed", target: "127.0.0.1",
 	description: "描述", packet: "GET / HTTP/1.1", evidence: [], notes: [],
 	createdAt: "2026-01-01", updatedAt: "2026-01-01", severityMismatch: false, review: { state: "skipped", at: 0 },
 };
@@ -22,6 +22,24 @@ test("opens a loading drawer before sending and replaces it with the requested d
 	expect(request.accept(vuln)).toBe(true);
 	expect(update).toHaveBeenLastCalledWith({ id: "v1", projectId: "p1", vuln, loading: false, error: null });
 	expect(vi.getTimerCount()).toBe(0);
+});
+
+test("review progress refreshes only an open loaded finding in the current project", () => {
+	const request = new VulnDetailRequest(() => {});
+	const send = vi.fn();
+	request.refresh("p1", send);
+	request.open("p1", "v1", () => {});
+	request.refresh("p1", send);
+	expect(send).not.toHaveBeenCalled();
+	request.accept(vuln);
+	request.refresh("p2", send);
+	expect(send).not.toHaveBeenCalled();
+	request.refresh("p1", send);
+	expect(send).toHaveBeenCalledWith({ type: "get_vuln", id: "v1" });
+	request.close();
+	send.mockClear();
+	request.refresh("p1", send);
+	expect(send).not.toHaveBeenCalled();
 });
 
 test("ignores another selection or project's reply while accepting reviews of the open finding", () => {

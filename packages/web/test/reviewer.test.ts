@@ -196,6 +196,63 @@ test("the reviewer never sees the submitter's own rating", () => {
 	expect(prompt).not.toContain("提交者自评");
 });
 
+test("model review upgrades a confirmed finding and sees the executed POC", async () => {
+	const original = reviewer.call;
+	const vuln = submit({
+		severity: "low",
+		cvss: 2,
+		poc: {
+			filename: "poc.sh",
+			script: "#!/bin/sh\nprintf proof",
+			command: "sh poc.sh",
+			successCriteria: "prints proof",
+			output: "proof",
+		},
+	});
+	expect(vuln.status).toBe("confirmed");
+	expect(buildUserPrompt(vuln)).toContain("成功判定：prints proof");
+	expect(buildUserPrompt(vuln)).toContain("实际输出：\nproof");
+	reviewer.call = async () => ({
+		metrics: { av: "N", ac: "L", pr: "N", ui: "N", s: "U", c: "H", i: "H", a: "H" },
+		dubious: false,
+		reason: "已证明完整影响",
+	});
+	reviewer.enqueue(vuln.id);
+	await new Promise((resolve) => setImmediate(resolve));
+	expect(store.get(vuln.id)).toMatchObject({
+		status: "confirmed",
+		severity: "critical",
+		cvss: 9.8,
+		review: { state: "done", agentSeverity: "low", agentCvss: 2 },
+	});
+	reviewer.call = original;
+});
+
+test("a superseded review cannot apply its late result to a new review generation", async () => {
+	const vuln = submit();
+	let release = () => {};
+	const waiting = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	const queue = new VulnReviewer(store, { onSettled: () => {} }, join(dir, "agent"));
+	queue.call = async () => {
+		await waiting;
+		return {
+			metrics: { av: "N", ac: "L", pr: "N", ui: "N", s: "U", c: "N", i: "N", a: "N" },
+			dubious: false,
+			reason: "过时结果",
+		};
+	};
+	queue.enqueue(vuln.id);
+	expect(store.get(vuln.id)?.review.state).toBe("running");
+	store.skipReview(vuln.id);
+	store.requeueReview(vuln.id, true);
+	release();
+	await new Promise((resolve) => setImmediate(resolve));
+	expect(store.get(vuln.id)).toMatchObject({ severity: "critical", review: { state: "queued" } });
+	store.skipReview(vuln.id);
+});
+
 test("dubious verdicts are filterable", async () => {
 	const vuln = submit({ title: "证据不足的漏洞" });
 	reviewer.call = async () => ({

@@ -39,7 +39,7 @@ test("a group editor renders all six categories and separate same-platform robot
 	);
 	for (const label of [
 		"运行报告",
-		"高危漏洞",
+		"漏洞评审结果",
 		"开源情报",
 		"持续目标结束",
 		"工程完成",

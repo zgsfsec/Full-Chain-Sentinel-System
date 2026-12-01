@@ -34,6 +34,11 @@ export class VulnDetailRequest {
 	}
 
 	/** Updates may refresh the selected record, but never open or replace another one. */
+	refresh(projectId: string, send: (request: Extract<SentinelClientMessage, { type: "get_vuln" }>) => void): void {
+		if (this.view?.projectId === projectId && this.view.vuln && !this.view.error) send({ type: "get_vuln", id: this.view.id });
+	}
+
+	/** Updates may refresh the selected record, but never open or replace another one. */
 	accept(vuln: SentinelVulnerability): boolean {
 		if (!this.view || this.view.error || vuln.id !== this.view.id || vuln.projectId !== this.view.projectId) return false;
 		clearTimeout(this.timer);

@@ -1623,7 +1623,6 @@ export class SentinelRuntime {
 						},
 					}
 				: {}),
-			onHighSeverity: (vuln) => this.notifyHighSeverity(vuln),
 			onChange: () => this.hooks.onVulnChange(),
 			onSubmit: (vuln) => {
 				options.onSubmit();
@@ -1678,20 +1677,23 @@ export class SentinelRuntime {
 		});
 	}
 
-	/**
-	 * Push a critical/high finding the moment it is submitted. The run-end report
-	 * still arrives later; this exists because a serious finding should not wait
-	 * for a run that may take another hour.
-	 */
-	private notifyHighSeverity(vuln: SentinelVulnerability): void {
+	/** Notify every severity only after its model review has completed. */
+	private notifyReviewedFinding(vuln: SentinelVulnerability): void {
+		const current = this.vulnerabilities.get(vuln.id);
+		if (
+			!current ||
+			current.deletedAt ||
+			current.review.state !== "done" ||
+			current.review.at !== vuln.review.at ||
+			current.status !== "confirmed"
+		)
+			return;
 		const config = readNotifyConfig(this.agentDir);
 		if (!hasEnabledNotifyChannel(config, "vulns")) return;
-		// One push per record. A high finding is pushed the moment it is
-		// submitted; the reviewer's calibration pushes again only when it raised
-		// a record the submission did not already push, instead of confirming
-		// every submitted high with a second, identical notification.
-		if (this.notifiedVulns.has(vuln.id)) return;
-		this.notifiedVulns.add(vuln.id);
+		// A successful re-review is a new final result; repeated callbacks are deduplicated.
+		const reviewKey = `${vuln.id}:${vuln.review.at}`;
+		if (this.notifiedVulns.has(reviewKey)) return;
+		this.notifiedVulns.add(reviewKey);
 		// The record's own project, not the one on screen: a finding submitted by a
 		// background session must not be announced under another project's name.
 		const report = buildVulnNotification(vuln, vuln.projectName, config.summaryLimit);
@@ -4048,13 +4050,9 @@ export class SentinelRuntime {
 		return this.vulnerabilities;
 	}
 
-	/**
-	 * A reviewer calibration raised a record into critical/high: push it now,
-	 * the same way a freshly submitted high finding is pushed. The agent's own
-	 * rating may have undersold it.
-	 */
-	notifyReviewedHighSeverity(vuln: SentinelVulnerability): void {
-		this.notifyHighSeverity(vuln);
+	/** Publish a completed model verdict, using its final rating. */
+	notifyReviewedVuln(vuln: SentinelVulnerability): void {
+		this.notifyReviewedFinding(vuln);
 	}
 
 	/** Notification configuration, for the settings screen. */
@@ -5191,15 +5189,11 @@ export class SentinelRuntime {
 		return this.vulnerabilities.backfillEngineRefs(engineRefs) + this.vulnerabilities.backfillSessionNames(names);
 	}
 
-	/**
-	 * Ids of the active project's still-pending findings: the scope of the hub's
-	 * "re-review everything pending" button. Records the operator already moved
-	 * on from are never handed to the reviewer.
-	 */
-	pendingVulnIds(): string[] {
+	/** Live confirmed findings included by the hub bulk re-review action. */
+	confirmedVulnIds(): string[] {
 		const projectId = this.activeProjectId;
 		if (!projectId) return [];
-		return this.vulnerabilities.list(projectId, { status: "pending" }).map((summary) => summary.id);
+		return this.vulnerabilities.list(projectId, { status: "confirmed" }).map((summary) => summary.id);
 	}
 
 	/** Markdown report of the active project's findings. */

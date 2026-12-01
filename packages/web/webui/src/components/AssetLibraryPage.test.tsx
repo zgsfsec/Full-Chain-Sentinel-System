@@ -170,7 +170,7 @@ test("the detail renders both timeline kinds, linked findings and the warning", 
 		id: "v1",
 		label: "E2E-0003",
 		severity: "high",
-		status: "pending",
+		status: "confirmed",
 		title: "注入",
 	} as SentinelVulnSummary;
 	const withVuln = renderToStaticMarkup(

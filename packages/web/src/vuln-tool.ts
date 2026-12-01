@@ -3,7 +3,7 @@
  *
  * `vuln_submit` is how a finding reaches the hub: the agent states the target,
  * the severity, a CVSS score, and the raw packet that proves it, and the record
- * lands as "待确认" for the operator to reproduce. `vuln_list` and `vuln_get`
+ * lands as confirmed with independent model review progress. `vuln_list` and `vuln_get`
  * let it read back what the project already holds, so a second pass reports a
  * new finding instead of re-submitting an old one.
  *
@@ -22,10 +22,12 @@ import type {
 	SentinelVulnEvidence,
 	SentinelVulnerability,
 	SentinelVulnFilters,
+	SentinelVulnPoc,
 	SentinelVulnSeverity,
 	SentinelVulnStatus,
 	SentinelVulnUpdate,
 } from "./protocol.ts";
+import { normalizeVulnPoc, vulnPocSchema } from "./vuln-poc.ts";
 import {
 	isSeverityMismatch,
 	SENTINEL_VULN_SEVERITY_LABELS,
@@ -142,6 +144,19 @@ function renderFull(vuln: SentinelVulnerability): string {
 	if (vuln.assetLabel) lines.push(`关联资产：${vuln.assetLabel}`);
 	lines.push("", "漏洞详情：", vuln.description);
 	if (vuln.packet.trim()) lines.push("", "原始数据包：", vuln.packet);
+	if (vuln.poc)
+		lines.push(
+			"",
+			`POC 文件：${vuln.poc.filename}`,
+			"执行命令：",
+			vuln.poc.command,
+			"成功判定：",
+			vuln.poc.successCriteria,
+			"实际输出：",
+			vuln.poc.output,
+			"完整脚本：",
+			vuln.poc.script,
+		);
 	if (vuln.repro) lines.push("", "复现步骤：", vuln.repro);
 	if (vuln.evidence.length > 0) {
 		lines.push("", "证据：");
@@ -227,8 +242,6 @@ export interface VulnerabilityToolOptions {
 	getSource: () => string;
 	/** Host project work directory; evidence paths under it are stored as /work/... */
 	getWorkDir: () => string;
-	/** Called for critical/high findings so the runtime can push a notification. */
-	onHighSeverity?: (vuln: SentinelVulnerability) => void;
 	/** Called after a record is created, so connected consoles refresh the hub page. */
 	onChange?: () => void;
 	/** Called once per created record, so a running goal can count it as its own finding. */
@@ -279,6 +292,7 @@ const submitSchema = Type.Object({
 		minLength: 1,
 		description: "The raw request or packet that proves it, verbatim (HTTP request/response, or the packet bytes)",
 	}),
+	poc: vulnPocSchema,
 	repro: Type.Optional(Type.String({ description: "Steps to reproduce, in order" })),
 	remediation: Type.Optional(Type.String({ description: "How to fix it" })),
 	references: Type.Optional(Type.Array(Type.String(), { description: "CVE/CWE ids or reference links" })),
@@ -305,12 +319,9 @@ const submitSchema = Type.Object({
 
 const listSchema = Type.Object({
 	status: Type.Optional(
-		Type.Union(
-			[Type.Literal("pending"), Type.Literal("confirmed"), Type.Literal("false_positive"), Type.Literal("fixed")],
-			{
-				description: "Only findings in this state",
-			},
-		),
+		Type.Union([Type.Literal("confirmed"), Type.Literal("false_positive"), Type.Literal("fixed")], {
+			description: "Only findings in this state",
+		}),
 	),
 	severity: Type.Optional(
 		Type.Union(
@@ -335,13 +346,10 @@ const getSchema = Type.Object({
 const updateSchema = Type.Object({
 	id: Type.String({ minLength: 1, description: "Finding id or label, e.g. 'E2E-PROJECT-0003'" }),
 	status: Type.Optional(
-		Type.Union(
-			[Type.Literal("pending"), Type.Literal("confirmed"), Type.Literal("false_positive"), Type.Literal("fixed")],
-			{
-				description:
-					"New status. confirmed: you reproduced the flaw yourself; false_positive: it does not exist; fixed: the target no longer shows it",
-			},
-		),
+		Type.Union([Type.Literal("confirmed"), Type.Literal("false_positive"), Type.Literal("fixed")], {
+			description:
+				"New status. confirmed: you reproduced the flaw yourself; false_positive: it does not exist; fixed: the target no longer shows it",
+		}),
 	),
 	severity: Type.Optional(
 		Type.Union(
@@ -410,10 +418,11 @@ export function createVulnerabilityTools(options: VulnerabilityToolOptions): Too
 		name: "vuln_submit",
 		label: "Submit finding",
 		description:
-			"Submit one confirmed finding to the project's vulnerability hub. Call it once per finding, as soon as the finding is validated, instead of waiting for the final summary. The record lands as 待确认 for the operator to reproduce, so state the evidence you actually have.",
+			"Submit one confirmed finding to the project's vulnerability hub. Call it once per finding, as soon as the finding is validated, instead of waiting for the final summary. A complete POC script, its exact invocation, success criteria, and actual execution output are required. Run it before submitting. The record starts confirmed and the dedicated reviewer sets its final rating.",
 		promptSnippet:
 			"Submit a validated finding (severity, CVSS, target, raw packet) to the project's vulnerability hub",
 		promptGuidelines: [
+			"Before submitting, write and execute the complete POC. Submit its filename, script, command, successCriteria and actual output in poc; document dependencies and necessary manual interaction. Never invent execution output",
 			"Submit every validated finding with vuln_submit as soon as it is confirmed, not only in the final report",
 			"Give vuln_submit the raw request or packet that proves the finding, plus a CVSS score that matches the severity bucket",
 			"Your severity and CVSS are a first estimate: the hub recalibrates a fresh finding from CVSS v3.1 metrics, so rate the flaw honestly for the evidence you have instead of reaching for the highest bucket",
@@ -458,6 +467,16 @@ export function createVulnerabilityTools(options: VulnerabilityToolOptions): Too
 				return {
 					content: [{ type: "text", text: normalizedEvidence.error }],
 					details: { ok: false, error: "invalid-evidence-path" },
+					isError: true,
+				};
+			}
+			let poc: SentinelVulnPoc;
+			try {
+				poc = normalizeVulnPoc(params.poc);
+			} catch (error) {
+				return {
+					content: [{ type: "text", text: error instanceof Error ? error.message : String(error) }],
+					details: { ok: false, error: "invalid-poc" },
 					isError: true,
 				};
 			}
@@ -509,6 +528,7 @@ export function createVulnerabilityTools(options: VulnerabilityToolOptions): Too
 				...(params.category?.trim() ? { category: params.category.trim() } : {}),
 				description: params.description,
 				packet: params.packet,
+				poc,
 				...(params.repro?.trim() ? { repro: params.repro } : {}),
 				...(params.remediation?.trim() ? { remediation: params.remediation } : {}),
 				...(params.references?.length ? { references: params.references } : {}),
@@ -526,20 +546,17 @@ export function createVulnerabilityTools(options: VulnerabilityToolOptions): Too
 					// turn a successful submission into an error.
 				}
 			}
-			if (vuln.severity === "critical" || vuln.severity === "high") {
-				options.onHighSeverity?.(vuln);
-			}
 			options.onSubmit?.(vuln);
 			options.onChange?.();
 			const warning = vuln.severityMismatch
-				? `\n注意：等级与 CVSS 分数不一致（${vuln.cvss.toFixed(1)} 对应 ${severityForCvss(vuln.cvss)}），已照你给的等级记录，操作员会复核。`
+				? `\n注意：等级与 CVSS 分数不一致（${vuln.cvss.toFixed(1)} 对应 ${severityForCvss(vuln.cvss)}），已照你给的等级记录，以评审模型最终结果为准。`
 				: "";
 			const titleNote = title === submittedTitle ? "" : `（标题已规范化为「${title}」：去掉了前缀与末尾标点）`;
 			return {
 				content: [
 					{
 						type: "text",
-						text: `已提交到漏洞中枢：${vuln.label} ${vuln.title}（${severityTag(vuln.severity, vuln.cvss)}），状态：待确认。${linkedAsset ? `已关联资产 ${linkedAsset.label}。` : ""}${titleNote}${warning}`,
+						text: `已提交到漏洞中枢：${vuln.label} ${vuln.title}（${severityTag(vuln.severity, vuln.cvss)}），状态：已确认，等级待评审模型校准。${linkedAsset ? `已关联资产 ${linkedAsset.label}。` : ""}${titleNote}${warning}`,
 					},
 				],
 				details: { ok: true, id: vuln.id, label: vuln.label, severity: vuln.severity, status: vuln.status },
@@ -656,6 +673,14 @@ export function createVulnerabilityTools(options: VulnerabilityToolOptions): Too
 					isError: true,
 				};
 			}
+			if (vuln.review.verdict && (params.severity !== undefined || params.cvss !== undefined))
+				return {
+					content: [
+						{ type: "text", text: "漏洞等级和 CVSS 以评审模型为准，Agent 不能覆盖；请向操作员说明更正依据。" },
+					],
+					details: { ok: false, error: "reviewer-rating" },
+					isError: true,
+				};
 			const patch: SentinelVulnUpdate = {
 				...(params.status ? { status: params.status } : {}),
 				...(params.severity ? { severity: params.severity } : {}),

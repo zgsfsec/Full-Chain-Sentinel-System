@@ -39,7 +39,7 @@ const CHANNELS: Record<SentinelNotifyChannel, string> = {
 };
 const KINDS: readonly [SentinelNotifyKind, string, string][] = [
 	["runs", t("运行报告"), t("每次运行结束（含失败/中止）的汇总报告")],
-	["vulns", t("高危漏洞"), t("提交或被审查抬级为 high/critical 的漏洞")],
+	["vulns", t("漏洞评审结果"), t("所有等级的漏洞在评审完成后推送；评审中、失败或跳过时不推送")],
 	["codeIntel", t("开源情报"), t("监测提交被判定为安全更新时推送")],
 	["goals", t("持续目标结束"), t("目标完成、阻塞、暂停或轮数用完")],
 	["engines", t("工程完成"), t("工程总报告提交时")],

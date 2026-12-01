@@ -14,6 +14,8 @@ import { afterEach, expect, test } from "vitest";
 import { AssetLibraryStore } from "../src/asset-library.ts";
 import { createVulnerabilityTools, evidencePathsToContainer } from "../src/vuln-tool.ts";
 import { VulnerabilityStore } from "../src/vulnerabilities.ts";
+import { buildVulnReport } from "../src/vulnerability-markdown.ts";
+import { fixturePoc } from "./vuln-poc-fixture.ts";
 
 let root = "";
 let store: VulnerabilityStore | undefined;
@@ -68,6 +70,7 @@ test("vuln_submit stores a host work-directory path as its /work name", async ()
 		target: "http://10.0.166.153:8000/",
 		description: "getattr 白名单绕过导致命令执行",
 		packet: "POST /",
+		poc: fixturePoc,
 		evidence: [{ kind: "file", path: join(workDir, "build2.py"), note: "利用脚本" }],
 	} as never);
 	expect(result.isError).not.toBe(true);
@@ -88,10 +91,90 @@ test("vuln_submit rejects evidence outside the work directory", async () => {
 		target: "http://10.0.166.153:8000/",
 		description: "getattr 白名单绕过导致命令执行",
 		packet: "POST /",
+		poc: fixturePoc,
 		evidence: [{ kind: "file", path: "/etc/passwd", note: "越界文件" }],
 	} as never);
 	expect(result.isError).toBe(true);
 	expect(hub.list("p1")).toHaveLength(0);
+});
+
+test("submissions require a complete executed POC and retain its exact script", async () => {
+	const { tools, store: hub } = createTools(tmpdir());
+	const submit = tool(tools, "vuln_submit");
+	const base = {
+		title: "POC 校验",
+		severity: "high",
+		cvss: 8,
+		target: "example.test",
+		description: "fixture",
+		packet: "GET /",
+	};
+	for (const poc of [
+		undefined,
+		{ ...fixturePoc, script: " " },
+		{ ...fixturePoc, command: "" },
+		{ ...fixturePoc, successCriteria: "" },
+		{ ...fixturePoc, output: "" },
+		{ ...fixturePoc, filename: "../poc.sh" },
+		{ ...fixturePoc, script: "x".repeat(65537) },
+	]) {
+		expect((await submit.execute("invalid", { ...base, poc } as never)).isError).toBe(true);
+		expect(hub.list("p1")).toHaveLength(0);
+	}
+	const result = await submit.execute("valid", { ...base, poc: fixturePoc } as never);
+	expect(result.isError).not.toBe(true);
+	expect(hub.get(result.details?.id as string)).toMatchObject({
+		status: "confirmed",
+		review: { state: "queued" },
+		poc: fixturePoc,
+	});
+	expect(hub.list("p1")[0]).not.toHaveProperty("poc");
+	const report = buildVulnReport({
+		projectId: "p1",
+		projectName: "项目",
+		vulns: [hub.get(result.details?.id as string)!],
+	});
+	expect(report.markdown).toContain(fixturePoc.script.trim());
+	expect(report.markdown).toContain(fixturePoc.command);
+	expect(report.markdown).toContain(fixturePoc.successCriteria);
+	expect(report.markdown).toContain(fixturePoc.output.trim());
+});
+
+test("Agent edits preserve queued review and cannot replace a model rating", async () => {
+	const { tools, store: hub } = createTools(tmpdir());
+	const created = hub.create({
+		projectId: "p1",
+		projectName: "项目",
+		source: "主代理",
+		title: "评级",
+		severity: "critical",
+		cvss: 9.8,
+		target: "example.test",
+		description: "d",
+		packet: "GET /",
+		poc: fixturePoc,
+	});
+	const update = tool(tools, "vuln_update");
+	expect((await update.execute("note", { id: created.id, note: "补充证据" } as never)).isError).not.toBe(true);
+	expect(hub.get(created.id)?.review.state).toBe("queued");
+	hub.applyReview(created.id, { severity: "low", cvss: 2, dubious: false, reason: "实际影响有限", model: "reviewer" });
+	const result = await update.execute("replace", {
+		id: created.id,
+		severity: "critical",
+		cvss: 9.8,
+		note: "Agent 想升为严重",
+	} as never);
+	expect(result.isError).toBe(true);
+	expect(result.content[0].text).toContain("以评审模型为准");
+	expect(hub.get(created.id)).toMatchObject({
+		severity: "low",
+		cvss: 2,
+		review: { agentSeverity: "critical", agentCvss: 9.8 },
+	});
+	expect(hub.update(created.id, { severity: "medium", cvss: 5, note: "人工复核依据" })).toMatchObject({
+		severity: "medium",
+		cvss: 5,
+	});
 });
 
 test("evidencePathsToContainer maps legacy host paths only inside the work directory", () => {
@@ -107,6 +190,7 @@ test("evidencePathsToContainer maps legacy host paths only inside the work direc
 		target: "http://10.0.166.153:8000/",
 		description: "旧记录里的宿主路径",
 		packet: "POST /",
+		poc: fixturePoc,
 		evidence: [
 			{ kind: "file", path: join(workDir, "build2.py") },
 			{ kind: "file", path: "/work/evidence/nmap.txt" },
@@ -162,6 +246,7 @@ test("vuln_submit links an asset and appends its timeline entry", async () => {
 			target: "http://10.0.166.153:8000/",
 			description: "描述",
 			packet: "GET /",
+			poc: fixturePoc,
 			asset: asset.label,
 		} as never);
 		expect(result.isError).not.toBe(true);
@@ -186,6 +271,7 @@ test("vuln_submit links an asset and appends its timeline entry", async () => {
 			target: "http://10.0.166.153:8000/",
 			description: "描述",
 			packet: "GET /",
+			poc: fixturePoc,
 			asset: "NOPE-A9999",
 		} as never);
 		expect(unknown.isError).toBe(true);
@@ -219,6 +305,7 @@ test("a scoped caller lists and reads its own run's findings only", async () => 
 			target: "http://example.com",
 			description: "d",
 			packet: "GET /",
+			poc: fixturePoc,
 		} as never);
 		expect(result.isError).not.toBe(true);
 	}
@@ -247,10 +334,11 @@ test("an agent corrects or recycles a finding the operator has not ruled on, and
 			target: "http://example.com",
 			description: "d",
 			packet: "GET /",
+			poc: fixturePoc,
 		} as never);
 	const mine = await finding("待确认的漏洞");
 	const ruled = await finding("操作员处理过的漏洞");
-	hub.update(ruled.details?.id as string, { status: "confirmed" });
+	hub.update(ruled.details?.id as string, { status: "confirmed", note: "操作员已复核" });
 	const label = mine.details?.label as string;
 
 	const update = tool(tools, "vuln_update");
@@ -266,7 +354,7 @@ test("an agent corrects or recycles a finding the operator has not ruled on, and
 	// Who changed what, and why, is on the record.
 	expect(hub.find("p1", label)?.notes.at(-1)).toMatchObject({
 		author: "agent",
-		text: "状态 待确认 → 已确认；等级 高危 → 严重；CVSS 8 → 9.1；自己复现了",
+		text: "等级 高危 → 严重；CVSS 8 → 9.1；自己复现了",
 	});
 	expect(hub.stats("p1").total).toBe(2);
 	const invalid = await update.execute("c3", { id: label, cvss: 11, note: "x" } as never);
@@ -285,9 +373,9 @@ test("an agent corrects or recycles a finding the operator has not ruled on, and
 	}
 	expect(hub.find("p1", ruled.details?.id as string)?.status).toBe("confirmed");
 	// A record the agent itself confirmed is still its own to correct.
-	const again = await update.execute("c7", { id: label, status: "pending", note: "复现不了，退回" } as never);
+	const again = await update.execute("c7", { id: label, status: "false_positive", note: "复现后证实误报" } as never);
 	expect(again.isError).not.toBe(true);
-	expect(hub.find("p1", label)?.status).toBe("pending");
+	expect(hub.find("p1", label)?.status).toBe("false_positive");
 
 	const remove = tool(tools, "vuln_delete");
 	expect((await remove.execute("c5", { id: label, reason: "重复提交" } as never)).isError).not.toBe(true);

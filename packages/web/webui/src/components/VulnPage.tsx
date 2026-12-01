@@ -83,13 +83,12 @@ const SELECTION_COLUMN_WIDTH = 44;
 const VULN_TABLE_COMPONENTS = { header: { cell: ResizableTitle } };
 
 const STATUS_COLORS: Record<SentinelVulnStatus, string> = {
-	pending: "gold",
 	confirmed: "green",
 	false_positive: "default",
 	fixed: "blue",
 };
 
-const STATUSES: readonly SentinelVulnStatus[] = ["pending", "confirmed", "false_positive", "fixed"];
+const STATUSES: readonly SentinelVulnStatus[] = ["confirmed", "false_positive", "fixed"];
 
 function formatVulnNumber(number: number): string {
 	return String(number).padStart(4, "0");
@@ -107,11 +106,12 @@ function formatWhen(value: string): string {
 
 /** Small state chip next to the severity: the reviewer's calibration status. */
 function ReviewChip({ review }: { review?: SentinelVulnReview }) {
-	if (!review || review.state === "skipped") return null;
+	if (!review || review.state === "skipped") return <Tag variant="filled">{t("未评审")}</Tag>;
+	if (review.state === "running") return <Tag color="processing" variant="filled">{t("评审中")}</Tag>;
 	if (review.state === "queued") {
 		return (
 			<Tooltip title={t("评审 LLM 排队中")}>
-				<Tag variant="filled">{t("…评")}</Tag>
+				<Tag variant="filled">{t("排队中")}</Tag>
 			</Tooltip>
 		);
 	}
@@ -119,7 +119,7 @@ function ReviewChip({ review }: { review?: SentinelVulnReview }) {
 		return (
 			<Tooltip title={t("评审失败：{error}", { error: review.error ?? "" })}>
 				<Tag color="error" variant="filled">
-					{t("未评")}
+					{t("评审失败")}
 				</Tag>
 			</Tooltip>
 		);
@@ -155,7 +155,7 @@ function severityClass(severity: SentinelVulnSeverity): string {
  */
 function isAgentRating(review?: SentinelVulnReview): boolean {
 	if (!review) return false;
-	return review.state === "failed" || review.state === "queued";
+	return review.verdict === undefined;
 }
 
 /** The severity bucket a CVSS base score maps to; used for the mismatch hint. */
@@ -258,7 +258,7 @@ export function VulnPage({
 	onOpenSession,
 	onExport,
 	onRetryReview,
-	onReviewAllPending,
+	onReviewAllConfirmed,
 	onRequestDelete,
 	onConfirmDelete,
 	onCancelDelete,
@@ -297,7 +297,7 @@ export function VulnPage({
 	onOpenSession: (sessionId: string) => void;
 	onExport: (filters: SentinelVulnFilters) => void;
 	onRetryReview: (id: string, force: boolean) => void;
-	onReviewAllPending: () => void;
+	onReviewAllConfirmed: () => void;
 	onRequestDelete: (ids: string[]) => void;
 	onConfirmDelete: (ids: string[]) => void;
 	onCancelDelete: () => void;
@@ -710,7 +710,7 @@ export function VulnPage({
 				) : (
 					<>
 						{projectName ? `${projectName} · ` : ""}
-						{t("{total} 条 · 待确认 {pending}", { total: stats.total, pending: stats.byStatus.pending })}
+						{t("{total} 条 · 已确认 {confirmed}", { total: stats.total, confirmed: stats.byStatus.confirmed })}
 					</>
 				)
 			}
@@ -719,13 +719,13 @@ export function VulnPage({
 					{inRecycleBin ? null : (
 						<Button
 							icon={<ReloadOutlined />}
-							disabled={stats.byStatus.pending === 0}
+							disabled={stats.byStatus.confirmed === 0}
 							title={t(
-								"把本项目所有「待确认」记录重新交给评审 LLM：按 CVSS 3.1 指标重算等级与分数（会覆盖这些记录现有的等级，时间线里会记录）",
+								"把本项目所有「已确认」记录重新交给评审 LLM：按 CVSS 3.1 指标重算等级与分数（会覆盖这些记录现有的等级，时间线里会记录）",
 							)}
-							onClick={onReviewAllPending}
+							onClick={onReviewAllConfirmed}
 						>
-							{t("重新评审待确认")}
+							{t("重新评审已确认")}
 						</Button>
 					)}
 					<Button
@@ -763,7 +763,6 @@ export function VulnPage({
 						</Tag>
 					))}
 					<Text type="secondary" className="vulnhub-status-counts">
-						{t("待确认 {count}", { count: stats.byStatus.pending })} ·{" "}
 						{t("已确认 {count}", { count: stats.byStatus.confirmed })} ·{" "}
 						{t("误报 {count}", { count: stats.byStatus.false_positive })} ·{" "}
 						{t("已修复 {count}", { count: stats.byStatus.fixed })}
@@ -1078,7 +1077,7 @@ export function VulnDetailBody({
 			<Button size="small" onClick={() => onRetryReview(vuln.id, false)}>
 				{t("重试评审")}
 			</Button>
-		) : vuln.review.state === "queued" ? (
+		) : (vuln.review.state === "queued" || vuln.review.state === "running") ? (
 			<Button size="small" disabled>
 				{t("评审中…")}
 			</Button>
@@ -1086,7 +1085,7 @@ export function VulnDetailBody({
 			<Button
 				size="small"
 				title={t(
-					"按 CVSS 3.1 指标重新计算等级与分数。这条如果已被手动改过等级（或状态），也会一并覆盖，时间线里会记录",
+					"按 CVSS 3.1 指标重新计算等级与分数。这条如果已被手动改过等级，也会覆盖等级；状态保留，时间线里会记录",
 				)}
 				onClick={() => onRetryReview(vuln.id, true)}
 			>
@@ -1131,6 +1130,7 @@ export function VulnDetailBody({
 					},
 				]
 			: []),
+		...(vuln.review.agentSeverity && vuln.review.agentCvss !== undefined ? [{ key: "agent-rating", label: t("Agent 原始评级"), children: `${SENTINEL_VULN_SEVERITY_LABELS[vuln.review.agentSeverity]} · CVSS ${vuln.review.agentCvss.toFixed(1)}` }] : []),
 		{
 			key: "review",
 			label: t("评审"),
@@ -1229,20 +1229,9 @@ export function VulnDetailBody({
 					</>
 				) : (
 					<>
-						{vuln.status === "pending" ? (
-							<>
-								<Button type="primary" onClick={() => transition("confirmed")}>
-									{t("✓ 确认")}
-								</Button>
-								<Button danger onClick={() => transition("false_positive")}>
-									{t("✕ 标误报")}
-								</Button>
-							</>
-						) : null}
-						{vuln.status !== "fixed" ? <Button onClick={() => transition("fixed")}>{t("✔ 标已修复")}</Button> : null}
-						{vuln.status !== "pending" ? (
-							<Button onClick={() => transition("pending")}>{t("↩ 退回待确认")}</Button>
-						) : null}
+						{vuln.status !== "confirmed" ? <Button type="primary" onClick={() => transition("confirmed")}>{t("确认漏洞")}</Button> : null}
+						{vuln.status !== "false_positive" ? <Button danger onClick={() => transition("false_positive")}>{t("标记误报")}</Button> : null}
+						{vuln.status !== "fixed" ? <Button onClick={() => transition("fixed")}>{t("标记已修复")}</Button> : null}
 					</>
 				)}
 			</Space>
@@ -1311,6 +1300,18 @@ export function VulnDetailBody({
 			>
 				<pre className="vulnhub-pre">{vuln.packet}</pre>
 			</Section>
+
+			{vuln.poc ? <Section title={t("一键复现 POC")} extra={<Space><CopyButton text={vuln.poc.script} label={t("复制脚本")} /><Button icon={<DownloadOutlined />} onClick={() => {
+				if (!vuln.poc) return;
+				const url = URL.createObjectURL(new Blob([vuln.poc.script], { type: "text/plain;charset=utf-8" }));
+				const link = document.createElement("a"); link.href = url; link.download = vuln.poc.filename; document.body.appendChild(link); link.click(); link.remove(); window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+			}}>{t("下载 POC")}</Button></Space>}>
+				<Text code>{vuln.poc.filename}</Text>
+				<pre className="vulnhub-pre">{vuln.poc.script}</pre>
+				<Text strong>{t("执行命令")}</Text><pre className="vulnhub-pre">{vuln.poc.command}</pre>
+				<Text strong>{t("成功判定")}</Text><pre className="vulnhub-pre">{vuln.poc.successCriteria}</pre>
+				<Text strong>{t("实际执行输出")}</Text><pre className="vulnhub-pre">{vuln.poc.output}</pre>
+			</Section> : <Alert type="info" showIcon title={t("历史记录未提供一键复现 POC")} />}
 
 			{vuln.repro ? (
 				<Section title={t("复现步骤")}>

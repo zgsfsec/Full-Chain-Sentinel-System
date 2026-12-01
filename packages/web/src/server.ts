@@ -782,8 +782,8 @@ export async function startSentinelServer(
 				{
 					onSettled: (vuln) => {
 						void broadcastVulns();
-						if (vuln && (vuln.severity === "critical" || vuln.severity === "high")) {
-							runtime.notifyReviewedHighSeverity(vuln);
+						if (vuln?.review.state === "done") {
+							runtime.notifyReviewedVuln(vuln);
 						}
 					},
 				},
@@ -3493,14 +3493,14 @@ export async function startSentinelServer(
 					});
 					return;
 				}
-				case "review_pending_vulns": {
+				case "review_confirmed_vulns": {
 					if (!reviewer) {
 						sendError(socket, t("未配置配置目录，无法评审"));
 						return;
 					}
 					// The requeue itself is the feedback: the refreshed list shows
 					// every record flipping to 评审中.
-					reviewer.requeueAll(runtime.pendingVulnIds());
+					reviewer.requeueAll(runtime.confirmedVulnIds());
 					broadcastVulns();
 					return;
 				}

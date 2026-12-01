@@ -99,7 +99,7 @@ export function DashboardPage({
 			label: t("漏洞"),
 			value: vulnStats.total,
 			icon: <BugOutlined />,
-			hint: tx(`待确认 ${vulnStats.byStatus.pending}`, `${vulnStats.byStatus.pending} pending review`),
+			hint: tx(`已确认 ${vulnStats.byStatus.confirmed}`, `${vulnStats.byStatus.confirmed} confirmed`),
 			page: "vulns" as const,
 		},
 		{

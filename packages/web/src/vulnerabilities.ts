@@ -27,6 +27,7 @@ import type {
 	SentinelVulnFilters,
 	SentinelVulnNote,
 	SentinelVulnPage,
+	SentinelVulnPoc,
 	SentinelVulnReview,
 	SentinelVulnSeverity,
 	SentinelVulnStats,
@@ -35,14 +36,10 @@ import type {
 	SentinelVulnUpdate,
 } from "./protocol.ts";
 import { openSqliteDatabase, type SqliteDatabase, type SqliteValue } from "./sqlite.ts";
+import { normalizeVulnPoc } from "./vuln-poc.ts";
 
 export const SENTINEL_VULN_SEVERITIES: readonly SentinelVulnSeverity[] = ["critical", "high", "medium", "low", "info"];
-export const SENTINEL_VULN_STATUSES: readonly SentinelVulnStatus[] = [
-	"pending",
-	"confirmed",
-	"false_positive",
-	"fixed",
-];
+export const SENTINEL_VULN_STATUSES: readonly SentinelVulnStatus[] = ["confirmed", "false_positive", "fixed"];
 /** A page of the hub's list: fifty rows unless the operator asks for fewer or more, never more than two hundred. */
 export const DEFAULT_VULN_PAGE_SIZE = 50;
 export const MAX_VULN_PAGE_SIZE = 200;
@@ -57,7 +54,6 @@ export const SENTINEL_VULN_SEVERITY_LABELS: Record<SentinelVulnSeverity, string>
 };
 
 export const SENTINEL_VULN_STATUS_LABELS: Record<SentinelVulnStatus, string> = {
-	pending: "待确认",
 	confirmed: "已确认",
 	false_positive: "误报",
 	fixed: "已修复",
@@ -124,6 +120,7 @@ export interface SentinelVulnCreateInput {
 	/** Raw request or packet, verbatim. */
 	packet: string;
 	repro?: string;
+	poc?: SentinelVulnPoc;
 	remediation?: string;
 	references?: string[];
 	evidence?: SentinelVulnEvidence[];
@@ -160,6 +157,7 @@ CREATE TABLE IF NOT EXISTS vulnerabilities (
   description TEXT NOT NULL,
   packet TEXT NOT NULL,
   repro TEXT,
+  poc TEXT,
   remediation TEXT,
   refs TEXT,
   review TEXT,
@@ -219,6 +217,7 @@ interface VulnRow {
 	description: string;
 	packet: string;
 	repro: string | null;
+	poc: string | null;
 	remediation: string | null;
 	refs: string | null;
 	review: string | null;
@@ -278,7 +277,7 @@ export function emptyVulnStats(): SentinelVulnStats {
 	return {
 		total: 0,
 		bySeverity: { critical: 0, high: 0, medium: 0, low: 0, info: 0 },
-		byStatus: { pending: 0, confirmed: 0, false_positive: 0, fixed: 0 },
+		byStatus: { confirmed: 0, false_positive: 0, fixed: 0 },
 		recycled: 0,
 	};
 }
@@ -298,6 +297,52 @@ export class VulnerabilityStore {
 		this.addProvenanceColumns();
 		this.addAssetColumns();
 		this.addRecycleColumns();
+		this.migrateReviewLifecycle();
+	}
+
+	/** Preserve historical findings while retiring the pending lifecycle state. */
+	private migrateReviewLifecycle(): void {
+		const columns = this.db.prepare("PRAGMA table_info(vulnerabilities)").all() as unknown as Array<{ name: string }>;
+		if (!columns.some((column) => column.name === "poc"))
+			this.db.exec("ALTER TABLE vulnerabilities ADD COLUMN poc TEXT");
+		this.db.exec("BEGIN");
+		try {
+			const rows = this.db
+				.prepare("SELECT * FROM vulnerabilities WHERE status = 'pending'")
+				.all() as unknown as VulnRow[];
+			for (const row of rows) {
+				const review = normalizeReview(row.review);
+				const done = review.state === "done" && review.severity !== undefined && review.cvss !== undefined;
+				const migrated: SentinelVulnReview = done
+					? review
+					: {
+							...review,
+							state: "queued",
+							agentSeverity: review.agentSeverity ?? (row.severity as SentinelVulnSeverity),
+							agentCvss: review.agentCvss ?? row.cvss,
+							at: Date.now(),
+						};
+				this.db
+					.prepare(
+						"UPDATE vulnerabilities SET status='confirmed', severity=?, cvss=?, cvss_vector=?, review=? WHERE id=?",
+					)
+					.run(
+						done ? review.severity! : row.severity,
+						done ? review.cvss! : row.cvss,
+						done ? (review.cvssVector ?? null) : row.cvss_vector,
+						JSON.stringify(migrated),
+						row.id,
+					);
+				this.appendNote(row.id, { author: "system", text: t("历史待确认状态已迁移为已确认；评审进度独立显示。") });
+			}
+			this.db.exec(
+				"UPDATE vulnerabilities SET review=json_set(review, '$.state', 'queued') WHERE json_valid(review) AND json_extract(review, '$.state')='running'",
+			);
+			this.db.exec("COMMIT");
+		} catch (error) {
+			this.db.exec("ROLLBACK");
+			throw error;
+		}
 	}
 
 	/** Databases created before the recycle bin existed have no columns for it; every record there is live. */
@@ -393,8 +438,8 @@ export class VulnerabilityStore {
 					id, label, number, project_id, project_name, session_id, engine_id, task_id, session_name,
 					asset_id, asset_label, source, title, severity, cvss,
 					cvss_vector, status, target, category, platform, app_package, app_version, description, packet,
-					repro, remediation, refs, review, created_at, updated_at
-				) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+					repro, poc, remediation, refs, review, created_at, updated_at
+				) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'confirmed', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			)
 			.run(
 				id,
@@ -421,6 +466,7 @@ export class VulnerabilityStore {
 				input.description,
 				input.packet,
 				input.repro ?? null,
+				input.poc ? JSON.stringify(normalizeVulnPoc(input.poc)) : null,
 				input.remediation ?? null,
 				input.references && input.references.length > 0 ? JSON.stringify(input.references) : null,
 				JSON.stringify(review),
@@ -487,7 +533,7 @@ export class VulnerabilityStore {
 
 	/**
 	 * Apply the reviewer LLM's verdict. An automatic review only calibrates a
-	 * still-pending record with a queued review — anything the operator already
+	 * record with an active review — anything the operator already
 	 * touched is out of the machine's hands. `force` is the operator's own
 	 * re-review from the hub, which does overwrite their edits; the timeline
 	 * says so. Either way the change rides the same timeline as every other
@@ -504,12 +550,14 @@ export class VulnerabilityStore {
 			model: string;
 		},
 		force = false,
+		expectedAt?: number,
 	): SentinelVulnerability | undefined {
 		const existing = this.get(id);
 		// A recycled record is read-only: nothing recalibrates it where it sits.
 		if (!existing || existing.deletedAt) return undefined;
-		if (existing.review.state !== "queued") return existing;
-		if (existing.status !== "pending" && !force) return existing;
+		if (existing.review.state !== "queued" && existing.review.state !== "running") return existing;
+		if (expectedAt !== undefined && existing.review.at !== expectedAt) return undefined;
+
 		const review: SentinelVulnReview = {
 			state: "done",
 			severity: verdict.severity,
@@ -522,7 +570,7 @@ export class VulnerabilityStore {
 			// the console can show what the claim was before the calibration.
 			...(existing.review.agentSeverity ? { agentSeverity: existing.review.agentSeverity } : {}),
 			...(typeof existing.review.agentCvss === "number" ? { agentCvss: existing.review.agentCvss } : {}),
-			at: Date.now(),
+			at: Math.max(Date.now(), existing.review.at + 1),
 		};
 		this.db
 			.prepare(
@@ -554,14 +602,24 @@ export class VulnerabilityStore {
 		return this.get(id);
 	}
 
+	markReviewRunning(id: string): boolean {
+		const existing = this.get(id);
+		if (!existing || existing.deletedAt || existing.review.state !== "queued") return false;
+		this.db
+			.prepare("UPDATE vulnerabilities SET review=? WHERE id=?")
+			.run(JSON.stringify({ ...existing.review, state: "running" }), id);
+		return true;
+	}
+
 	/**
 	 * The reviewer could not produce a verdict; keep the values in place and
 	 * record why. A failed first review leaves the agent's rating untouched, and
 	 * a failed re-review keeps the verdict it was re-reviewing.
 	 */
-	markReviewFailed(id: string, error: string): void {
+	markReviewFailed(id: string, error: string, expectedAt?: number): void {
 		const existing = this.get(id);
-		if (!existing || existing.review.state !== "queued") return;
+		if (!existing || (existing.review.state !== "queued" && existing.review.state !== "running")) return;
+		if (expectedAt !== undefined && existing.review.at !== expectedAt) return;
 		const review: SentinelVulnReview = { ...existing.review, state: "failed", error, at: Date.now() };
 		this.db.prepare("UPDATE vulnerabilities SET review = ? WHERE id = ?").run(JSON.stringify(review), id);
 	}
@@ -577,11 +635,16 @@ export class VulnerabilityStore {
 	requeueReview(id: string, force = false): boolean {
 		const existing = this.get(id);
 		if (!existing) return false;
-		if (existing.review.state === "queued") return false;
+		if (existing.deletedAt || existing.review.state === "queued" || existing.review.state === "running") return false;
 		if (!force && existing.review.state !== "failed") return false;
-		this.db
-			.prepare("UPDATE vulnerabilities SET review = ? WHERE id = ?")
-			.run(JSON.stringify({ ...existing.review, state: "queued", at: Date.now() } satisfies SentinelVulnReview), id);
+		this.db.prepare("UPDATE vulnerabilities SET review = ? WHERE id = ?").run(
+			JSON.stringify({
+				...existing.review,
+				state: "queued",
+				at: Math.max(Date.now(), existing.review.at + 1),
+			} satisfies SentinelVulnReview),
+			id,
+		);
 		return true;
 	}
 
@@ -592,7 +655,7 @@ export class VulnerabilityStore {
 	 */
 	skipReview(id: string): void {
 		const existing = this.get(id);
-		if (!existing || existing.review.state !== "queued") return;
+		if (!existing || (existing.review.state !== "queued" && existing.review.state !== "running")) return;
 		this.db
 			.prepare("UPDATE vulnerabilities SET review = ? WHERE id = ?")
 			.run(
@@ -610,7 +673,8 @@ export class VulnerabilityStore {
 
 	/** Records still waiting for the reviewer, oldest first (crash recovery); a recycled one is not reviewed. */
 	queuedReviewIds(projectId?: string): string[] {
-		const live = "review IS NOT NULL AND json_extract(review, '$.state') = 'queued' AND deleted_at IS NULL";
+		const live =
+			"review IS NOT NULL AND json_extract(review, '$.state') IN ('queued', 'running') AND deleted_at IS NULL";
 		const rows = (projectId
 			? this.db
 					.prepare(`SELECT id FROM vulnerabilities WHERE project_id = ? AND ${live} ORDER BY number ASC`)
@@ -848,6 +912,9 @@ export class VulnerabilityStore {
 		const existing = this.get(id);
 		if (!existing) return undefined;
 		if (existing.deletedAt) throw new Error(t("该漏洞在回收站里，恢复后才能修改"));
+		if (patch.status && !SENTINEL_VULN_STATUSES.includes(patch.status)) throw new Error(t("漏洞状态无效。"));
+		if (author === "agent" && existing.review.verdict && (patch.severity !== undefined || patch.cvss !== undefined))
+			throw new Error(t("漏洞等级和 CVSS 以评审模型为准，Agent 不能覆盖；请向操作员说明更正依据。"));
 		const severity = patch.severity ?? existing.severity;
 		const cvss = patch.cvss ?? existing.cvss;
 		const status = patch.status ?? existing.status;
@@ -886,7 +953,7 @@ export class VulnerabilityStore {
 				new Date().toISOString(),
 				// The operator acted before the reviewer did: their decision outranks
 				// the machine's, so the pending review is skipped for good.
-				existing.review.state === "queued"
+				author === "operator" && (existing.review.state === "queued" || existing.review.state === "running")
 					? JSON.stringify({ ...existing.review, state: "skipped" })
 					: JSON.stringify(existing.review),
 				id,
@@ -1131,7 +1198,13 @@ function normalizeReview(raw: string | null): SentinelVulnReview {
 	if (!raw) return { state: "skipped", at: 0 };
 	try {
 		const value = JSON.parse(raw) as Partial<SentinelVulnReview>;
-		if (value.state !== "queued" && value.state !== "done" && value.state !== "failed" && value.state !== "skipped") {
+		if (
+			value.state !== "queued" &&
+			value.state !== "running" &&
+			value.state !== "done" &&
+			value.state !== "failed" &&
+			value.state !== "skipped"
+		) {
 			return { state: "skipped", at: 0 };
 		}
 		return {
@@ -1162,7 +1235,7 @@ const RECYCLE_SIDE = { live: "deleted_at IS NULL", recycled: "deleted_at IS NOT 
 
 /** A row without its heavy fields; the list and the asset view share this shape. */
 function summaryOf(row: VulnRow): SentinelVulnSummary {
-	const { packet: _packet, evidence: _evidence, notes: _notes, ...summary } = toVulnerability(row, [], []);
+	const { packet: _packet, evidence: _evidence, notes: _notes, poc: _poc, ...summary } = toVulnerability(row, [], []);
 	return summary;
 }
 
@@ -1196,6 +1269,7 @@ function toVulnerability(row: VulnRow, evidence: EvidenceRow[], notes: NoteRow[]
 		description: row.description,
 		packet: row.packet,
 		...(optional(row.repro) ? { repro: row.repro as string } : {}),
+		...(row.poc ? { poc: normalizeVulnPoc(JSON.parse(row.poc)) } : {}),
 		...(optional(row.remediation) ? { remediation: row.remediation as string } : {}),
 		...(parseReferences(row.refs) ? { references: parseReferences(row.refs) as string[] } : {}),
 		...(row.deleted_at

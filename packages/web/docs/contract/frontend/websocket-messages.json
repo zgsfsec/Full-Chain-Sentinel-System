@@ -874,7 +874,7 @@
 			},
 			"set_reviewer_auto": {
 				"domain": "models",
-				"description": "开关「漏洞自动评审」。关闭时顺带清掉还没处理的评审队列。",
+				"description": "开关「漏洞自动评审」。关闭时顺带清掉还没处理的评审队列，并忽略仍在运行请求的迟到结果。关闭期间新提交标为未评审，漏洞类别的外部通知不发送。",
 				"fields": "`enabled` 开或关",
 				"replies": [
 					"model_library"
@@ -2248,9 +2248,9 @@
 					"force": false
 				}
 			},
-			"review_pending_vulns": {
+			"review_confirmed_vulns": {
 				"domain": "vulns",
-				"description": "让评审模型处理所有待评审的漏洞。",
+				"description": "让评审模型重新处理当前项目全部在册的 `confirmed` 漏洞，不受列表筛选与分页影响；已在队列中或运行中的不重复入队，误报、已修复和回收站记录不进入此次批量操作。",
 				"fields": "无",
 				"replies": [
 					"error"
@@ -2260,10 +2260,10 @@
 				],
 				"failures": "`未配置配置目录，无法评审`",
 				"schema": {
-					"$ref": "#/$defs/Ws.client.review_pending_vulns"
+					"$ref": "#/$defs/Ws.client.review_confirmed_vulns"
 				},
 				"example": {
-					"type": "review_pending_vulns"
+					"type": "review_confirmed_vulns"
 				}
 			},
 			"preview_vuln_delete": {
@@ -2351,7 +2351,7 @@
 			},
 			"export_vulns": {
 				"domain": "vulns",
-				"description": "把当前筛选出的漏洞导出成 Markdown 报告。",
+				"description": "把当前筛选出的漏洞导出成 Markdown 报告，包含已保存的完整 POC 内容。",
 				"fields": "`filters`（可选）：SentinelVulnFilters",
 				"replies": [
 					"vulns_export"
@@ -7289,7 +7289,6 @@
 						},
 						"byStatus": {
 							"fixed": 2,
-							"pending": 2,
 							"confirmed": 2,
 							"false_positive": 2
 						},
@@ -7325,7 +7324,6 @@
 						},
 						"byStatus": {
 							"fixed": 2,
-							"pending": 2,
 							"confirmed": 2,
 							"false_positive": 2
 						},
@@ -7335,7 +7333,7 @@
 			},
 			"vuln": {
 				"domain": "vulns",
-				"description": "一条漏洞记录的详情。回收站里的记录带有 `deletedAt`、`deletedBy`、`deleteReason`：何时被谁因何移入回收站。",
+				"description": "一条漏洞记录的详情，带完整 `poc`（历史记录可缺失）。列表摘要不携带 POC 脚本与输出。回收站里的记录带有 `deletedAt`、`deletedBy`、`deleteReason`：何时被谁因何移入回收站。",
 				"fields": "`vuln`：SentinelVulnerability",
 				"sentWhen": "回复 `get_vuln`、`update_vuln` 时，只发给发出消息的连接",
 				"schema": {
@@ -7377,6 +7375,13 @@
 						"appVersion": "text",
 						"description": "nmap -sV -p 443 example.com",
 						"packet": "text",
+						"poc": {
+							"filename": "poc.sh",
+							"script": "#!/bin/sh\necho proof\n",
+							"command": "sh poc.sh",
+							"successCriteria": "输出 proof",
+							"output": "proof"
+						},
 						"repro": "text",
 						"remediation": "text",
 						"references": [
@@ -21003,7 +21008,6 @@
 				"status": {
 					"enum": [
 						"fixed",
-						"pending",
 						"confirmed",
 						"false_positive"
 					]
@@ -21085,7 +21089,6 @@
 				"status": {
 					"enum": [
 						"fixed",
-						"pending",
 						"confirmed",
 						"false_positive"
 					]
@@ -21110,11 +21113,11 @@
 				"id"
 			]
 		},
-		"Ws.client.review_pending_vulns": {
+		"Ws.client.review_confirmed_vulns": {
 			"type": "object",
 			"properties": {
 				"type": {
-					"const": "review_pending_vulns"
+					"const": "review_confirmed_vulns"
 				}
 			},
 			"required": [
@@ -21451,11 +21454,12 @@
 					]
 				},
 				"state": {
-					"description": "queued = waiting for the reviewer; done = verdict applied; failed = endpoint/parse error; skipped = operator acted first.",
+					"description": "queued = waiting; running = model request in progress; done = verdict applied; failed = endpoint/parse error; skipped = automatic review disabled or operator acted first.",
 					"enum": [
 						"done",
 						"failed",
 						"queued",
+						"running",
 						"skipped"
 					]
 				},
@@ -21473,10 +21477,9 @@
 			]
 		},
 		"SentinelVulnStatus": {
-			"description": "Lifecycle of one finding. The agent creates `pending`. It may move a record on itself only while the operator has not acted on it: a finding the model believes in is still a hypothesis until someone reproduces it, and once the operator has ruled, only the operator changes the record.",
+			"description": "Lifecycle of one finding. Submissions start confirmed; reviewer progress is independent.",
 			"enum": [
 				"fixed",
-				"pending",
 				"confirmed",
 				"false_positive"
 			]
@@ -21544,14 +21547,10 @@
 				},
 				"fixed": {
 					"type": "number"
-				},
-				"pending": {
-					"type": "number"
 				}
 			},
 			"required": [
 				"fixed",
-				"pending",
 				"confirmed",
 				"false_positive"
 			]
@@ -21669,6 +21668,10 @@
 						"android",
 						"web"
 					]
+				},
+				"poc": {
+					"$ref": "#/$defs/SentinelVulnPoc",
+					"description": "Required for new Agent submissions; absent on historical records."
 				},
 				"projectId": {
 					"type": "string"
@@ -21817,6 +21820,33 @@
 				"at",
 				"author",
 				"text"
+			]
+		},
+		"SentinelVulnPoc": {
+			"type": "object",
+			"properties": {
+				"command": {
+					"type": "string"
+				},
+				"filename": {
+					"type": "string"
+				},
+				"output": {
+					"type": "string"
+				},
+				"script": {
+					"type": "string"
+				},
+				"successCriteria": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"filename",
+				"script",
+				"command",
+				"successCriteria",
+				"output"
 			]
 		},
 		"Ws.server.vuln_result": {

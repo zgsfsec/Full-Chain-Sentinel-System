@@ -7,7 +7,7 @@
  * It lives entirely at the hub layer: submissions still land instantly with
  * the agent's own rating, the review happens asynchronously through a serial
  * queue, and the main agent never sees or waits for any of it. The verdict
- * overwrites severity/CVSS only while the record is still pending and no
+ * overwrites severity/CVSS only while the record is queued for review and no
  * operator has touched it — after that the machine defers to the human, except
  * when the operator asks for a re-review by hand.
  *
@@ -152,6 +152,10 @@ export function buildUserPrompt(vuln: SentinelVulnerability): string {
 		"",
 		`证据列表：\n${evidence || "（无）"}`,
 		"",
+		vuln.poc
+			? `一键复现 POC（提交者声称已执行，需核对脚本、输出和成功判定是否一致）：\n文件：${vuln.poc.filename}\n命令：${vuln.poc.command}\n成功判定：${vuln.poc.successCriteria}\n脚本：\n${clip(vuln.poc.script, 16000)}\n实际输出：\n${clip(vuln.poc.output, 6000)}`
+			: "POC：（历史记录未提供）",
+		"",
 		vuln.repro ? `复现步骤：\n${clip(vuln.repro, TEXT_LIMIT)}` : "复现步骤：（无）",
 		"",
 		"请给出评审 JSON。",
@@ -233,7 +237,7 @@ async function callReviewer(config: AuxiliaryModelConfig, vuln: SentinelVulnerab
 	}
 }
 
-/** Fires whenever a review settles, so consoles and notifications refresh. */
+/** Fires when review progress or its result changes; only done results may notify. */
 export interface ReviewerHooks {
 	onSettled(vuln: SentinelVulnerability | undefined): void;
 }
@@ -328,7 +332,9 @@ export class VulnReviewer {
 		const vuln = this.store.get(id);
 		// Re-check arbitration at execution time: the operator may have acted
 		// while the record sat in the queue.
-		if (!vuln || vuln.review.state !== "queued" || (vuln.status !== "pending" && !force)) return;
+		if (!vuln || vuln.review.state !== "queued" || vuln.deletedAt) return;
+		if (!this.store.markReviewRunning(id)) return;
+		this.hooks.onSettled(this.store.get(id));
 		if (!config) {
 			this.store.markReviewFailed(id, t("未配置模型端点，无法评审"));
 			this.hooks.onSettled(this.store.get(id));
@@ -381,11 +387,12 @@ export class VulnReviewer {
 					model: config.modelId,
 				},
 				force,
+				vuln.review.at,
 			);
 			this.hooks.onSettled(updated ?? undefined);
 		} catch (error) {
 			const message = error instanceof Error ? error.message : String(error);
-			this.store.markReviewFailed(id, message);
+			this.store.markReviewFailed(id, message, vuln.review.at);
 			this.hooks.onSettled(this.store.get(id));
 		}
 	}

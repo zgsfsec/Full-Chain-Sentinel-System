@@ -1,6 +1,12 @@
 # 漏洞
 
-Agent 用工具提交漏洞，操作员在控制台复核。开了 `vuln_update` 和 `vuln_delete` 权限时，Agent 还能更正自己提交、操作员还没处理过的记录，或把它移入回收站，都要写明原因；时间线里有操作员记录的漏洞，只有操作员能改。确认、改级、改分、标误报和备注，每次改动都追加到时间线。
+Agent 用工具提交漏洞，操作员在控制台复核。新提交必须包含 `poc`：`filename`、完整 `script`、已执行的 `command`、`successCriteria` 和实际 `output`，缺失或空白即拒绝上报。POC 随记录持久保存，详情可复制和下载脚本，Markdown 导出包含脚本、命令、成功判定与输出。历史无 POC 记录保留并明确标注。
+
+漏洞生命周期仅有 `confirmed`、`false_positive`、`fixed`，上报即 `confirmed`。评审进度独立于生命周期：`queued`（排队）、`running`（模型请求中）、`done`（完成）、`failed`（失败）、`skipped`（未评审）。Agent 原始等级与评分保存在 `review.agentSeverity`、`review.agentCvss`，成功评审后以模型给出的指标计算最终等级、CVSS 与向量，支持升级或降级；Agent 不得覆盖已有模型评级。人工仍可修改并留痕，人工在评审期间处理记录会跳过本次自动评审；手动重新评审会覆盖评级并保留生命周期状态。
+
+钉钉、飞书和企微的漏洞类别通知在评审成功完成后发送，所有等级均发送，采用最终评级与评审意见。排队、运行、失败、跳过或关闭自动评审时均不发送漏洞通知；同一次成功评审重复回调不重复发送。成功重新评审可发送新的结果。任务运行报告等其他通知类别继续使用各自的规则。
+
+启动时把历史 `pending` 转为 `confirmed`：已有完整成功评审结果的直接采用模型评级，其余排队重新评审（自动评审开启时执行）。历史时间线仍可保留 `statusFrom`、`statusTo` 的 `pending` 值，用于准确呈现旧操作。开了 `vuln_update` 和 `vuln_delete` 权限时，Agent 还能更正自己提交、操作员还没处理过的记录，或把它移入回收站，都要写明原因；时间线里有操作员记录的漏洞，只有操作员能改。确认、改级、改分、标误报和备注，每次改动都追加到时间线。
 
 删除不直接抹掉记录，而是把它移入当前项目的回收站：记录退出列表、统计、导出和报告包，证据和备注都还在。操作员在回收站里恢复它，或彻底删除。
 
@@ -85,7 +91,7 @@ Agent 用工具提交漏洞，操作员在控制台复核。开了 `vuln_update`
 | 广播 | `vulns_changed` |
 | 失败文案 | 无 |
 
-处理的结果通过 `vuln_result`、`vuln` 回给发出消息的连接。状态实际发生变化时，还会向所有控制台广播 `vulns_changed`；什么都没变时不发。失败不回 `error`，而是回 `vuln_result`，其中 `ok` 为 `false`，`error` 是：`该漏洞记录不存在（可能属于其他项目，或已被删除）`、`该漏洞在回收站里，恢复后才能修改`。
+处理的结果通过 `vuln_result`、`vuln` 回给发出消息的连接。状态实际发生变化时，还会向所有控制台广播 `vulns_changed`；什么都没变时不发。失败不回 `error`，而是回 `vuln_result`，其中 `ok` 为 `false`，`error` 是：`该漏洞记录不存在（可能属于其他项目，或已被删除）`、`该漏洞在回收站里，恢复后才能修改`、`漏洞状态无效。`。
 
 ```json
 {
@@ -121,9 +127,9 @@ Agent 用工具提交漏洞，操作员在控制台复核。开了 `vuln_update`
 }
 ```
 
-### `review_pending_vulns`
+### `review_confirmed_vulns`
 
-让评审模型处理所有待评审的漏洞。
+让评审模型重新处理当前项目全部在册的 `confirmed` 漏洞，不受列表筛选与分页影响；已在队列中或运行中的不重复入队，误报、已修复和回收站记录不进入此次批量操作。
 
 | 项目 | 内容 |
 | --- | --- |
@@ -136,7 +142,7 @@ Agent 用工具提交漏洞，操作员在控制台复核。开了 `vuln_update`
 
 ```json
 {
-	"type": "review_pending_vulns"
+	"type": "review_confirmed_vulns"
 }
 ```
 
@@ -231,7 +237,7 @@ Agent 用工具提交漏洞，操作员在控制台复核。开了 `vuln_update`
 
 ### `export_vulns`
 
-把当前筛选出的漏洞导出成 Markdown 报告。
+把当前筛选出的漏洞导出成 Markdown 报告，包含已保存的完整 POC 内容。
 
 | 项目 | 内容 |
 | --- | --- |
@@ -320,7 +326,6 @@ Agent 用工具提交漏洞，操作员在控制台复核。开了 `vuln_update`
 		},
 		"byStatus": {
 			"fixed": 2,
-			"pending": 2,
 			"confirmed": 2,
 			"false_positive": 2
 		},
@@ -358,7 +363,6 @@ Agent 用工具提交漏洞，操作员在控制台复核。开了 `vuln_update`
 		},
 		"byStatus": {
 			"fixed": 2,
-			"pending": 2,
 			"confirmed": 2,
 			"false_positive": 2
 		},
@@ -369,7 +373,7 @@ Agent 用工具提交漏洞，操作员在控制台复核。开了 `vuln_update`
 
 ### `vuln`
 
-一条漏洞记录的详情。回收站里的记录带有 `deletedAt`、`deletedBy`、`deleteReason`：何时被谁因何移入回收站。
+一条漏洞记录的详情，带完整 `poc`（历史记录可缺失）。列表摘要不携带 POC 脚本与输出。回收站里的记录带有 `deletedAt`、`deletedBy`、`deleteReason`：何时被谁因何移入回收站。
 
 | 项目 | 内容 |
 | --- | --- |
@@ -413,6 +417,7 @@ Agent 用工具提交漏洞，操作员在控制台复核。开了 `vuln_update`
 		"appVersion": "text",
 		"description": "nmap -sV -p 443 example.com",
 		"packet": "text",
+		"poc": { "filename": "poc.sh", "script": "#!/bin/sh\necho proof\n", "command": "sh poc.sh", "successCriteria": "输出 proof", "output": "proof" },
 		"repro": "text",
 		"remediation": "text",
 		"references": [

@@ -5598,14 +5598,10 @@
 				},
 				"fixed": {
 					"type": "number"
-				},
-				"pending": {
-					"type": "number"
 				}
 			},
 			"required": [
 				"fixed",
-				"pending",
 				"confirmed",
 				"false_positive"
 			]
@@ -14929,6 +14925,10 @@
 						"web"
 					]
 				},
+				"poc": {
+					"$ref": "#/$defs/SentinelVulnPoc",
+					"description": "Required for new Agent submissions; absent on historical records."
+				},
 				"projectId": {
 					"type": "string"
 				},
@@ -15083,7 +15083,6 @@
 				"status": {
 					"enum": [
 						"fixed",
-						"pending",
 						"confirmed",
 						"false_positive"
 					]
@@ -15138,6 +15137,33 @@
 				"text"
 			]
 		},
+		"SentinelVulnPoc": {
+			"type": "object",
+			"properties": {
+				"command": {
+					"type": "string"
+				},
+				"filename": {
+					"type": "string"
+				},
+				"output": {
+					"type": "string"
+				},
+				"script": {
+					"type": "string"
+				},
+				"successCriteria": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"filename",
+				"script",
+				"command",
+				"successCriteria",
+				"output"
+			]
+		},
 		"SentinelVulnReview": {
 			"type": "object",
 			"description": "The dedicated reviewer LLM's verdict on one finding.",
@@ -15187,11 +15213,12 @@
 					]
 				},
 				"state": {
-					"description": "queued = waiting for the reviewer; done = verdict applied; failed = endpoint/parse error; skipped = operator acted first.",
+					"description": "queued = waiting; running = model request in progress; done = verdict applied; failed = endpoint/parse error; skipped = automatic review disabled or operator acted first.",
 					"enum": [
 						"done",
 						"failed",
 						"queued",
+						"running",
 						"skipped"
 					]
 				},
@@ -15244,10 +15271,9 @@
 			]
 		},
 		"SentinelVulnStatus": {
-			"description": "Lifecycle of one finding. The agent creates `pending`. It may move a record on itself only while the operator has not acted on it: a finding the model believes in is still a hypothesis until someone reproduces it, and once the operator has ruled, only the operator changes the record.",
+			"description": "Lifecycle of one finding. Submissions start confirmed; reviewer progress is independent.",
 			"enum": [
 				"fixed",
-				"pending",
 				"confirmed",
 				"false_positive"
 			]
@@ -15422,7 +15448,6 @@
 				"status": {
 					"enum": [
 						"fixed",
-						"pending",
 						"confirmed",
 						"false_positive"
 					]
@@ -19323,11 +19348,11 @@
 				"id"
 			]
 		},
-		"Ws.client.review_pending_vulns": {
+		"Ws.client.review_confirmed_vulns": {
 			"type": "object",
 			"properties": {
 				"type": {
-					"const": "review_pending_vulns"
+					"const": "review_confirmed_vulns"
 				}
 			},
 			"required": [
@@ -24161,8 +24186,8 @@
 		"Ws.client.retry_vuln_review": {
 			"$ref": "#/$defs/Ws.client.retry_vuln_review"
 		},
-		"Ws.client.review_pending_vulns": {
-			"$ref": "#/$defs/Ws.client.review_pending_vulns"
+		"Ws.client.review_confirmed_vulns": {
+			"$ref": "#/$defs/Ws.client.review_confirmed_vulns"
 		},
 		"Ws.client.save_asset_platform": {
 			"$ref": "#/$defs/Ws.client.save_asset_platform"
@@ -24763,7 +24788,7 @@
 		}
 	},
 	"typesSource": {
-		"hash": "2090e9ca59bcc037287b3fc1ef5c59437b0736175495bea3bd2f536c9dc15763",
+		"hash": "a7f7002cc4da5bcb5b7f62f13711254073e82a93e6207769822a9bf955148dd0",
 		"files": [
 			"packages/agent/src/agent-loop.ts",
 			"packages/agent/src/agent.ts",
@@ -25465,6 +25490,7 @@
 			"packages/web/src/tool-workflow.ts",
 			"packages/web/src/transcript.ts",
 			"packages/web/src/upload.ts",
+			"packages/web/src/vuln-poc.ts",
 			"packages/web/src/vuln-tool.ts",
 			"packages/web/src/vulnerabilities.ts",
 			"packages/web/src/vulnerability-markdown.ts",

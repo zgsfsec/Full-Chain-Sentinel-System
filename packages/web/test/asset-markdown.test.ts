@@ -54,7 +54,7 @@ test("groups by kind, prints the timeline and linked findings, and names the fil
 		id: "v1",
 		label: "E2E-0003",
 		severity: "high",
-		status: "pending",
+		status: "confirmed",
 		title: "后台登录处 SQL 注入",
 		target: "admin.example.com",
 	} as SentinelVulnSummary;

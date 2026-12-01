@@ -16,7 +16,7 @@ import { getDefaultSessionDir, SessionManager } from "@earendil-works/pi-coding-
 import { afterAll, beforeAll, expect, test } from "vitest";
 import WebSocket from "ws";
 import { modelsJsonPath } from "../src/model-config.ts";
-import { readStoredModelLibrary, setLibraryRole } from "../src/model-library.ts";
+import { readStoredModelLibrary, setLibraryRole, setReviewerAuto } from "../src/model-library.ts";
 import type { SentinelPermissionsConfig } from "../src/permissions.ts";
 import type {
 	SentinelApiModelSummary,
@@ -42,6 +42,7 @@ import type {
 import { startSentinelServer } from "../src/server.ts";
 import { type FakeDocker, installFakeDocker, projectSlug } from "./fake-docker.ts";
 import { writeTestModel } from "./model-fixtures.ts";
+import { fixturePoc } from "./vuln-poc-fixture.ts";
 
 /** Scripted assistant turns the fake endpoint serves in order. */
 type ScriptStep = {
@@ -125,6 +126,7 @@ const VULN_SCENARIOS = [
 		prompt: "submit the finding to the hub",
 		done: "VULN_SUBMIT_DONE",
 		args: {
+			poc: fixturePoc,
 			title: "后台登录处 SQL 注入",
 			severity: "medium",
 			cvss: 6.5,
@@ -145,6 +147,7 @@ const VULN_SCENARIOS = [
 		prompt: "submit a critical finding",
 		done: "VULN_CRITICAL_DONE",
 		args: {
+			poc: fixturePoc,
 			title: "命令注入",
 			severity: "critical",
 			cvss: 9.8,
@@ -647,6 +650,27 @@ function startFakeEndpoint(): Promise<void> {
 		request.on("end", () => {
 			// Consume the request so keep-alive does not stall.
 			lastRequestBody = body;
+			if (body.includes("你是一名严谨的漏洞评审员")) {
+				response.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
+				response.end(
+					textResponse(
+						"chatcmpl-reviewer",
+						JSON.stringify({
+							av: "N",
+							ac: "L",
+							pr: "N",
+							ui: "N",
+							s: "U",
+							c: "H",
+							i: "H",
+							a: "H",
+							dubious: false,
+							reason: "fixture completed review",
+						}),
+					),
+				);
+				return;
+			}
 			// A gatekeeper judgment: a non-streaming completion whose system prompt is
 			// the judge's own. Answered out of band, so it consumes no scripted step
 			// and never looks like an agent turn.
@@ -1114,6 +1138,7 @@ beforeAll(async () => {
 		apiKey: "test-key",
 		modelId: "sentinel-fake-model",
 	});
+	setReviewerAuto(agentDir, false);
 	// The console refuses to run without a project, and projects need a container.
 	// The fake docker supplies one on PATH so the real container scripts still run.
 	workDir = join(tempRoot, "projects", projectSlug(PROJECT_NAME));
@@ -1876,13 +1901,13 @@ test("a finished run notifies the DingTalk group, and the composer flag can forc
 	]);
 });
 
-test("the agent's finding lands in the hub as pending, and the operator reviews and exports it", async () => {
+test("the agent's finding lands in the hub as confirmed, and the operator reviews and exports it", async () => {
 	const scenario = VULN_SCENARIOS[0];
 	const vuln = await submitViaAgent(scenario.prompt, scenario.done);
 
 	// What the agent submitted is stored verbatim, and it is never the agent's
-	// record to approve: it starts as 待确认.
-	expect(vuln.status).toBe("pending");
+	// model rating yet: review progress is independent.
+	expect(vuln.status).toBe("confirmed");
 	expect(vuln.label).toBe("E2E-PROJECT-0001");
 	expect(vuln.severity).toBe("medium");
 	expect(vuln.cvss).toBe(6.5);
@@ -1920,8 +1945,8 @@ test("the agent's finding lands in the hub as pending, and the operator reviews 
 	expect(record.severityMismatch).toBe(true);
 	expect(record.notes).toHaveLength(2);
 	expect(record.notes.at(-1)?.author).toBe("operator");
-	expect(record.notes.at(-1)?.statusFrom).toBe("pending");
-	expect(record.notes.at(-1)?.statusTo).toBe("confirmed");
+	expect(record.notes.at(-1)?.statusFrom).toBeUndefined();
+	expect(record.notes.at(-1)?.statusTo).toBeUndefined();
 	const ack = await waitFor((message) => message.type === "vuln_result" && message.action === "复核");
 	expect((ack as { ok: boolean }).ok).toBe(true);
 
@@ -1942,7 +1967,7 @@ test("the agent's finding lands in the hub as pending, and the operator reviews 
 	await waitFor((message) => message.type === "error" && message.message.includes("不存在"));
 });
 
-test("a critical finding is pushed to DingTalk the moment it is submitted", async () => {
+test("a critical finding reaches DingTalk only after its model review completes", async () => {
 	// Enable high-severity notifications against the local robot.
 	drainIncoming();
 	send({
@@ -1978,6 +2003,8 @@ test("a critical finding is pushed to DingTalk the moment it is submitted", asyn
 	expect(vuln.severity).toBe("critical");
 	expect(vuln.label).toBe("E2E-PROJECT-0002");
 
+	expect(dingtalk.some((entry) => entry.title.includes("严重"))).toBe(false);
+	send({ type: "retry_vuln_review", id: vuln.id, force: true });
 	await waitUntil(() => dingtalk.some((entry) => entry.title.includes("严重")));
 	const notice = dingtalk.find((entry) => entry.title.includes("严重"));
 	expect(notice?.title).toBe("全链哨兵 发现严重漏洞");

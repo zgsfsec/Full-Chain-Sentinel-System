@@ -36,8 +36,8 @@ export const client = {
 		id: "id-1",
 		force: false,
 	},
-	review_pending_vulns: {
-		type: "review_pending_vulns",
+	review_confirmed_vulns: {
+		type: "review_confirmed_vulns",
 	},
 	preview_vuln_delete: {
 		type: "preview_vuln_delete",
@@ -117,7 +117,6 @@ export const server = {
 			},
 			byStatus: {
 				fixed: 2,
-				pending: 2,
 				confirmed: 2,
 				false_positive: 2,
 			},
@@ -142,7 +141,6 @@ export const server = {
 			},
 			byStatus: {
 				fixed: 2,
-				pending: 2,
 				confirmed: 2,
 				false_positive: 2,
 			},
@@ -185,6 +183,13 @@ export const server = {
 			appVersion: "text",
 			description: "nmap -sV -p 443 example.com",
 			packet: "text",
+			poc: {
+				filename: "poc.sh",
+				script: "#!/bin/sh\necho proof\n",
+				command: "sh poc.sh",
+				successCriteria: "输出 proof",
+				output: "proof",
+			},
 			repro: "text",
 			remediation: "text",
 			references: ["text"],

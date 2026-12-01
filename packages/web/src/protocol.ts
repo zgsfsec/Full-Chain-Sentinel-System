@@ -655,12 +655,9 @@ export interface SentinelSubagentRun {
 export type SentinelVulnSeverity = "critical" | "high" | "medium" | "low" | "info";
 
 /**
- * Lifecycle of one finding. The agent creates `pending`. It may move a record on
- * itself only while the operator has not acted on it: a finding the model believes
- * in is still a hypothesis until someone reproduces it, and once the operator has
- * ruled, only the operator changes the record.
+ * Lifecycle of one finding. Submissions start confirmed; reviewer progress is independent.
  */
-export type SentinelVulnStatus = "pending" | "confirmed" | "false_positive" | "fixed";
+export type SentinelVulnStatus = "confirmed" | "false_positive" | "fixed";
 
 /** One piece of supporting evidence: a command with its output, or a container file. */
 export interface SentinelVulnEvidence {
@@ -677,8 +674,8 @@ export interface SentinelVulnNote {
 	at: string;
 	author: "agent" | "operator" | "system";
 	text: string;
-	statusFrom?: SentinelVulnStatus;
-	statusTo?: SentinelVulnStatus;
+	statusFrom?: SentinelVulnStatus | "pending";
+	statusTo?: SentinelVulnStatus | "pending";
 }
 
 /**
@@ -687,8 +684,8 @@ export interface SentinelVulnNote {
  */
 /** The dedicated reviewer LLM's verdict on one finding. */
 export interface SentinelVulnReview {
-	/** queued = waiting for the reviewer; done = verdict applied; failed = endpoint/parse error; skipped = operator acted first. */
-	state: "queued" | "done" | "failed" | "skipped";
+	/** queued = waiting; running = model request in progress; done = verdict applied; failed = endpoint/parse error; skipped = automatic review disabled or operator acted first. */
+	state: "queued" | "running" | "done" | "failed" | "skipped";
 	/** The reviewer's own rating, present when state is "done". */
 	severity?: SentinelVulnSeverity;
 	cvss?: number;
@@ -711,6 +708,14 @@ export interface SentinelVulnReview {
 	agentSeverity?: SentinelVulnSeverity;
 	agentCvss?: number;
 	at: number;
+}
+
+export interface SentinelVulnPoc {
+	filename: string;
+	script: string;
+	command: string;
+	successCriteria: string;
+	output: string;
 }
 
 export interface SentinelVulnerability {
@@ -756,6 +761,8 @@ export interface SentinelVulnerability {
 	/** Raw request or packet, verbatim. */
 	packet: string;
 	repro?: string;
+	/** Required for new Agent submissions; absent on historical records. */
+	poc?: SentinelVulnPoc;
 	remediation?: string;
 	references?: string[];
 	createdAt: string;
@@ -774,7 +781,7 @@ export interface SentinelVulnerability {
 }
 
 /** A finding without its heavy fields, for the list and for the agent's query. */
-export type SentinelVulnSummary = Omit<SentinelVulnerability, "packet" | "evidence" | "notes">;
+export type SentinelVulnSummary = Omit<SentinelVulnerability, "packet" | "evidence" | "notes" | "poc">;
 
 /** List filters; every field is optional and they combine with AND. */
 export interface SentinelVulnFilters {
@@ -2265,7 +2272,7 @@ export type SentinelClientMessage =
 	| { type: "export_vulns"; filters?: SentinelVulnFilters }
 	/** `force` is the hub's manual re-review: it overwrites an already-settled verdict. */
 	| { type: "retry_vuln_review"; id: string; force?: boolean }
-	| { type: "review_pending_vulns" }
+	| { type: "review_confirmed_vulns" }
 	| { type: "list_assets"; filters?: SentinelAssetFilters; page?: number; pageSize?: number }
 	| { type: "get_asset"; id: string }
 	| { type: "update_asset"; id: string; patch: SentinelAssetUpdate }

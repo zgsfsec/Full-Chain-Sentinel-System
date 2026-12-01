@@ -72,6 +72,46 @@ test("provenance is stored with the finding", () => {
 	expect(found?.sessionName).toBe("10.0.0.5 侦察");
 });
 
+test("legacy pending records adopt completed model ratings or queue a review once", () => {
+	const { store, path } = openStore();
+	const first = submit(store);
+	const second = submit(store);
+	const legacy = openSqliteDatabase(path);
+	legacy.prepare("UPDATE vulnerabilities SET status='pending', review=? WHERE id=?").run(
+		JSON.stringify({
+			state: "done",
+			at: 1,
+			severity: "low",
+			cvss: 2,
+			verdict: "solid",
+			reason: "已有评审结论",
+			model: "fixture",
+		}),
+		first,
+	);
+	legacy.prepare("UPDATE vulnerabilities SET status='pending', review=NULL WHERE id=?").run(second);
+	legacy.close();
+	const migrated = new VulnerabilityStore(path);
+	stores.push(migrated);
+	expect(migrated.get(first)).toMatchObject({
+		status: "confirmed",
+		severity: "low",
+		cvss: 2,
+		review: { state: "done", reason: "已有评审结论" },
+	});
+	expect(migrated.get(second)).toMatchObject({
+		status: "confirmed",
+		review: { state: "queued", agentSeverity: "high", agentCvss: 7.5 },
+	});
+	expect(migrated.get(first)?.poc).toBeUndefined();
+	expect(migrated.queuedReviewIds("p1")).toEqual([second]);
+	expect(migrated.stats("p1").byStatus).toEqual({ confirmed: 2, false_positive: 0, fixed: 0 });
+	const notes = migrated.get(first)?.notes.length;
+	const reopened = new VulnerabilityStore(path);
+	stores.push(reopened);
+	expect(reopened.get(first)?.notes).toHaveLength(notes as number);
+});
+
 test("filters by session, engine and task, and search covers the source text", () => {
 	const { store } = openStore();
 	submit(store, { sessionId: "s-a", engineId: "e1", taskId: "t1", source: "工程任务「内网打点」" });
@@ -218,9 +258,7 @@ test("an edit says on the timeline who made it", () => {
 	expect(updated).toMatchObject({ status: "confirmed", severity: "critical", cvss: 9.1 });
 	expect(updated.notes.at(-1)).toMatchObject({
 		author: "agent",
-		text: "状态 待确认 → 已确认；等级 高危 → 严重；CVSS 8 → 9.1；自己复现了",
-		statusFrom: "pending",
-		statusTo: "confirmed",
+		text: "等级 高危 → 严重；CVSS 8 → 9.1；自己复现了",
 	});
 });
 

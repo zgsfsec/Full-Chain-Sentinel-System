@@ -199,7 +199,7 @@ export const DOMAINS = {
 			"get_vuln",
 			"update_vuln",
 			"retry_vuln_review",
-			"review_pending_vulns",
+			"review_confirmed_vulns",
 			"preview_vuln_delete",
 			"delete_vulns",
 			"restore_vulns",

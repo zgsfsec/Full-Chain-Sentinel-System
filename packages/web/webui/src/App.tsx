@@ -437,7 +437,7 @@ export function App() {
 	const [vulnStats, setVulnStats] = useState<SentinelVulnStats>({
 		total: 0,
 		bySeverity: { critical: 0, high: 0, medium: 0, low: 0, info: 0 },
-		byStatus: { pending: 0, confirmed: 0, false_positive: 0, fixed: 0 },
+		byStatus: { confirmed: 0, false_positive: 0, fixed: 0 },
 		recycled: 0,
 	});
 	const [vulnFilters, setVulnFilters] = useState<SentinelVulnFilters>({});
@@ -1387,6 +1387,7 @@ export function App() {
 					// it is showing. The counts come with the notice, for the badge and the dashboard.
 					setVulnStats(message.stats);
 					if (pageRef.current === "vulns") {
+						vulnDetailRequest.refresh(snapshotRef.current?.project?.id ?? "", send);
 						send({
 							type: "list_vulns",
 							filters: vulnFiltersRef.current,
@@ -2969,7 +2970,7 @@ export function App() {
 				authUser={authUser}
 				modelConfigured={snapshot?.modelConfigured ?? false}
 				pendingApprovals={pendingApprovals.length}
-				pendingVulns={vulnStats.byStatus.pending}
+				confirmedVulns={vulnStats.byStatus.confirmed}
 				pluginPages={pluginPages}
 				projects={projects}
 				activeProject={snapshot?.project ?? null}
@@ -3507,7 +3508,7 @@ export function App() {
 							onRetryReview={(id, force) =>
 								send({ type: "retry_vuln_review", id, ...(force ? { force: true } : {}) })
 							}
-							onReviewAllPending={() => send({ type: "review_pending_vulns" })}
+							onReviewAllConfirmed={() => send({ type: "review_confirmed_vulns" })}
 						/>
 					) : page === "assets" ? (
 						<AssetLibraryPage

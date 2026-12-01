@@ -163,7 +163,7 @@ test("asset_get includes the timeline and linked findings", async () => {
 	const vuln = {
 		label: "E2E-0003",
 		severity: "high",
-		status: "pending",
+		status: "confirmed",
 		target: "10.0.0.8",
 		title: "未授权访问",
 	} as SentinelVulnSummary;

@@ -15,6 +15,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test } from "vitest";
+import { fixturePoc } from "../../../test/vuln-poc-fixture.ts";
 import type {
 	SentinelEngine,
 	SentinelVulnerability,
@@ -28,7 +29,7 @@ import { VulnDeleteBody, VulnDetailBody, VulnPage } from "./VulnPage.tsx";
 const stats: SentinelVulnStats = {
 	total: 2,
 	bySeverity: { critical: 0, high: 2, medium: 0, low: 0, info: 0 },
-	byStatus: { pending: 2, confirmed: 0, false_positive: 0, fixed: 0 },
+	byStatus: { confirmed: 2, false_positive: 0, fixed: 0 },
 	recycled: 0,
 };
 
@@ -47,7 +48,7 @@ function summary(overrides: Partial<SentinelVulnSummary> = {}): SentinelVulnSumm
 		title: "未授权访问",
 		severity: "high",
 		cvss: 7.5,
-		status: "pending",
+		status: "confirmed",
 		target: "10.0.0.5",
 		description: "描述",
 		createdAt: "2026-01-01T00:00:00.000Z",
@@ -173,7 +174,7 @@ function renderPage(options: {
 			onOpenSession: () => {},
 			onExport: () => {},
 			onRetryReview: () => {},
-			onReviewAllPending: () => {},
+			onReviewAllConfirmed: () => {},
 			onRequestDelete: () => {},
 			onConfirmDelete: () => {},
 			onCancelDelete: () => {},
@@ -188,7 +189,7 @@ test("the page states the project, the totals and the severity breakdown", () =>
 	expect(html).toContain("漏洞中枢");
 	expect(html).toContain("靶场");
 	expect(html).toContain("2 条");
-	expect(html).toContain("待确认 2");
+	expect(html).toContain("已确认 2");
 	// Severity counts are tags, status counts are one dim line.
 	expect(html).toContain("高危 2");
 	expect(html).toContain("误报 0");
@@ -212,13 +213,15 @@ test("the ledger shows the columns and the submitted content", () => {
 });
 
 test("the review chip distinguishes queued, failed, dubious and done", () => {
+	const running = renderPage({ items: [summary({ review: { state: "running", at: 0 } })] });
+	expect(running).toContain("评审中");
 	const queued = renderPage({ items: [summary({ review: { state: "queued", at: 0 } })] });
-	expect(queued).toContain("…评");
+	expect(queued).toContain("排队中");
 	// A queued or failed review leaves the level as the agent's own guess.
 	expect(queued).toContain("自评");
 
 	const failed = renderPage({ items: [summary({ review: { state: "failed", at: 0, error: "超时" } })] });
-	expect(failed).toContain("未评");
+	expect(failed).toContain("评审失败");
 
 	const dubious = renderPage({
 		items: [summary({ review: { state: "done", at: 0, verdict: "dubious", reason: "证据不足" } })],
@@ -266,7 +269,7 @@ test("without a project the page says so instead of rendering an empty ledger", 
 			onOpenSession: () => {},
 			onExport: () => {},
 			onRetryReview: () => {},
-			onReviewAllPending: () => {},
+			onReviewAllConfirmed: () => {},
 			onRequestDelete: () => {},
 			onConfirmDelete: () => {},
 			onCancelDelete: () => {},
@@ -321,7 +324,7 @@ test("the recycle bin lists deleted records with who deleted them and why, and o
 	// Restoring is offered on every row; reviewing the live findings is not this page's business.
 	expect(html).toContain("还原");
 	expect(html).toContain("返回漏洞列表");
-	expect(html).not.toContain("重新评审待确认");
+	expect(html).not.toContain("重新评审已确认");
 	expect(html).not.toContain("高危 2");
 	// Without the filter the same counts name the bin on the button that opens it.
 	expect(renderPage({ stats: { ...stats, recycled: 3 } })).toContain("回收站 (3)");
@@ -342,6 +345,7 @@ test("the detail pane shows provenance, review opinion and the timeline", () => 
 	const vuln: SentinelVulnerability = {
 		...summary(),
 		packet: "GET / HTTP/1.1",
+		poc: fixturePoc,
 		evidence: [],
 		notes: [{ at: "2026-01-02T00:00:00.000Z", author: "operator", text: "已确认可复现" }],
 		review: { state: "done", at: 0, verdict: "dubious", reason: "证据不足以支撑结论" },
@@ -369,6 +373,11 @@ test("the detail pane shows provenance, review opinion and the timeline", () => 
 	expect(html).toContain("已确认可复现");
 	expect(html).toContain("漏洞详情");
 	expect(html).toContain("原始数据包");
+	expect(html).toContain("一键复现 POC");
+	expect(html).toContain("下载 POC");
+	expect(html).toContain("sh poc.sh");
+	expect(html).toContain("fixture proof");
+	expect(html).not.toContain("退回待确认");
 });
 
 test("a recycled record opens read-only: it says who deleted it, and offers restore or erase instead of a review", () => {
@@ -388,7 +397,7 @@ test("a recycled record opens read-only: it says who deleted it, and offers rest
 			}),
 		);
 	const base: SentinelVulnerability = {
-		...summary({ status: "pending", deletedAt: "2026-01-03T00:00:00.000Z", deletedBy: "操作员", deleteReason: "靶点已下线" }),
+		...summary({ status: "confirmed", deletedAt: "2026-01-03T00:00:00.000Z", deletedBy: "操作员", deleteReason: "靶点已下线" }),
 		packet: "GET / HTTP/1.1",
 		evidence: [],
 		notes: [
@@ -403,14 +412,14 @@ test("a recycled record opens read-only: it says who deleted it, and offers rest
 	expect(html).toContain("彻底删除");
 	// No status transition, no rating, no note, no re-review: the record goes back first.
 	expect(html).not.toContain("✓ 确认");
-	expect(html).not.toContain("标误报");
-	expect(html).not.toContain("标已修复");
+	expect(html).not.toContain("标记误报");
+	expect(html).not.toContain("标记已修复");
 	expect(html).not.toContain("重试评审");
 	expect(html).not.toContain("复核备注（回车提交，追加到时间线）…");
 	// The timeline it carries is still there to read.
 	expect(html).toContain("移入回收站：靶点已下线");
 	// A live record keeps its review controls.
 	const { deletedAt: _at, deletedBy: _by, deleteReason: _reason, ...live } = base;
-	expect(render(live)).toContain("标误报");
+	expect(render(live)).toContain("标记误报");
 	expect(render(live)).toContain("重试评审");
 });

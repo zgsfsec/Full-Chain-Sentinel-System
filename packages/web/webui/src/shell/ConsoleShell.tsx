@@ -85,7 +85,7 @@ export interface ConsoleShellProps {
 	authUser: string | null;
 	modelConfigured: boolean;
 	pendingApprovals: number;
-	pendingVulns: number;
+	confirmedVulns: number;
 	pluginPages: PluginNavEntry[];
 	projects: SentinelProjectInfo[];
 	activeProject: SentinelProjectInfo | null;
@@ -127,7 +127,7 @@ export function ConsoleShell({
 	authUser,
 	modelConfigured,
 	pendingApprovals,
-	pendingVulns,
+	confirmedVulns,
 	pluginPages,
 	projects,
 	activeProject,
@@ -192,7 +192,7 @@ export function ConsoleShell({
 				</Tooltip>
 			);
 		}
-		const count = entry.page === "chat" ? pendingApprovals : entry.page === "vulns" ? pendingVulns : 0;
+		const count = entry.page === "chat" ? pendingApprovals : entry.page === "vulns" ? confirmedVulns : 0;
 		return count > 0 ? <Badge count={count} overflowCount={count} size="small" /> : null;
 	};
 

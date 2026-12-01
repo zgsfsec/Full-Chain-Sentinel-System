@@ -28,6 +28,28 @@ export function interpolate(source: string, vars?: Record<string, string | numbe
  * string still renders (in Chinese) until its translation lands.
  */
 export const EN_MESSAGES: Record<string, string> = {
+	"一键复现 POC": "Reproduction POC",
+	"下载 POC": "Download POC",
+	复制脚本: "Copy script",
+	成功判定: "Success criteria",
+	实际执行输出: "Actual execution output",
+	"历史记录未提供一键复现 POC": "This historical record has no reproduction POC",
+	"Agent 原始评级": "Original Agent rating",
+	漏洞评审结果: "Vulnerability review results",
+	"所有等级的漏洞在评审完成后推送；评审中、失败或跳过时不推送":
+		"Notify all severities after review completes; no notifications while reviewing, failed or skipped",
+	"{total} 条 · 已确认 {confirmed}": "{total} records · {confirmed} confirmed",
+	重新评审已确认: "Re-review confirmed findings",
+	确认漏洞: "Confirm finding",
+	标记误报: "Mark false positive",
+	标记已修复: "Mark fixed",
+	"把本项目所有「已确认」记录重新交给评审 LLM：按 CVSS 3.1 指标重算等级与分数（会覆盖这些记录现有的等级，时间线里会记录）":
+		"Re-review all confirmed findings in this project using CVSS 3.1; replaces their ratings and records the change on the timeline",
+	"按 CVSS 3.1 指标重新计算等级与分数。这条如果已被手动改过等级，也会覆盖等级；状态保留，时间线里会记录":
+		"Recalculate the rating using CVSS 3.1, replacing manual ratings while preserving status and recording the change",
+	"漏洞状态无效。": "Invalid finding status.",
+	"历史待确认状态已迁移为已确认；评审进度独立显示。":
+		"Migrated the historical pending status to confirmed; review progress is shown separately.",
 	获取远端模型列表: "Fetch remote models",
 	远端模型列表: "Remote model list",
 	"使用当前 Base URL 和 API Key 查询，无需先保存；也可手动填写模型 ID。":
