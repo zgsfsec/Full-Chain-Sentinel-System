@@ -105,7 +105,7 @@ func classifyError(err error, phase string) *Error {
 func parseProxy(raw string) (scheme, host string, userinfo *url.Userinfo, err error) {
 	u, err := url.Parse(raw)
 	if err != nil {
-		return "", "", nil, fmt.Errorf("代理地址不合法: %v", err)
+		return "", "", nil, errors.New("代理地址不合法")
 	}
 	scheme = strings.ToLower(u.Scheme)
 	if scheme == "" {
@@ -114,9 +114,20 @@ func parseProxy(raw string) (scheme, host string, userinfo *url.Userinfo, err er
 	if scheme != "http" && scheme != "https" && scheme != "socks5" {
 		return "", "", nil, fmt.Errorf("不支持的代理协议 %q（支持 http/https/socks5）", u.Scheme)
 	}
+	if u.Hostname() == "" || (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" {
+		return "", "", nil, errors.New("代理地址必须包含主机，不能包含路径、查询或片段")
+	}
+	if u.Port() != "" {
+		port, err := strconv.Atoi(u.Port())
+		if err != nil || port < 1 || port > 65535 {
+			return "", "", nil, errors.New("代理端口应为 1–65535")
+		}
+	}
 	host = u.Host
 	if u.Port() == "" {
-		if scheme == "https" || scheme == "socks5" {
+		if scheme == "socks5" {
+			host = net.JoinHostPort(u.Hostname(), "1080")
+		} else if scheme == "https" {
 			host = net.JoinHostPort(u.Hostname(), "443")
 		} else {
 			host = net.JoinHostPort(u.Hostname(), "80")

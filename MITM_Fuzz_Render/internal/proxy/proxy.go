@@ -19,6 +19,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -42,12 +43,13 @@ const (
 
 // Server 是代理实例；用 Start/Stop 控制生命周期。
 type Server struct {
-	store  *store.Store
-	bus    *eventbus.Broker
-	ca     *cert.Manager
-	client *httpreplay.Client
-	log    *slog.Logger
-	auth   *proxyCredentials // Immutable while running; loaded before accepting connections.
+	store      *store.Store
+	bus        *eventbus.Broker
+	ca         *cert.Manager
+	client     *httpreplay.Client
+	log        *slog.Logger
+	auth       *proxyCredentials // Immutable while running; loaded before accepting connections.
+	downstream string            // Immutable while running; credentials never enter captured requests.
 
 	mu      sync.Mutex
 	ln      net.Listener
@@ -251,7 +253,6 @@ func (s *Server) handleConnect(conn net.Conn, br *bufio.Reader, requestLine stri
 	}
 	// ---- bypass：盲隧道 ----
 	if s.isBypassed(host) {
-		_, _ = conn.Write([]byte("HTTP/1.1 200 Connection established\r\n\r\n"))
 		s.blindTunnel(conn, host, port, "tunnel(bypass)")
 		return
 	}
@@ -325,6 +326,7 @@ func (s *Server) relayLoop(client net.Conn, br *bufio.Reader, firstLine string, 
 			return
 		}
 		opts := httpreplay.Options{
+			UpstreamProxy:    s.downstream,
 			FallbackURL:      req.URL.Scheme + "://" + hostPortOf(req.URL),
 			InsecureTLS:      s.insecure.Load(),
 			ResponseWriter:   client,
@@ -357,15 +359,27 @@ func (s *Server) relayLoop(client net.Conn, br *bufio.Reader, firstLine string, 
 // tunnelUpgrade 处理 WebSocket/Upgrade 请求：原样转发后双向透传。
 func (s *Server) tunnelUpgrade(client net.Conn, reqRaw []byte, req *httpreplay.Request) {
 	fallback := req.URL
-	upConn, err := dialUpstream(fallback, s.insecure.Load())
+	ctx, cancel := context.WithTimeout(context.Background(), handshakeTimeout)
+	defer cancel()
+	upConn, err := s.client.DialTunnel(ctx, fallback, httpreplay.Options{UpstreamProxy: s.downstream, InsecureTLS: s.insecure.Load()}, false)
 	if err != nil {
-		s.log.Warn("ws 上游连接失败", "target", fallback, "err", err)
+		s.record(req, httpreplay.Result{Err: err})
 		s.writeBadGateway(client, err)
 		return
 	}
 	defer func() { _ = upConn.Close() }()
 	_ = upConn.SetDeadline(time.Time{})
-	if _, err := upConn.Write(reqRaw); err != nil {
+	forwarded := reqRaw
+	if fallback.Scheme == "http" {
+		if s.downstream == "" {
+			forwarded = httpreplay.OriginRequest(reqRaw, fallback)
+		} else if proxyURL, parseErr := url.Parse(s.downstream); parseErr == nil && (proxyURL.Scheme == "http" || proxyURL.Scheme == "https") {
+			forwarded = httpreplay.ProxyForwardRequest(reqRaw, fallback, s.downstream)
+		} else {
+			forwarded = httpreplay.OriginRequest(reqRaw, fallback)
+		}
+	}
+	if _, err := upConn.Write(forwarded); err != nil {
 		s.writeBadGateway(client, httpreplay.ClassifyError(err, "connect"))
 		return
 	}
@@ -375,12 +389,15 @@ func (s *Server) tunnelUpgrade(client net.Conn, reqRaw []byte, req *httpreplay.R
 
 // blindTunnel 对 bypass 的 CONNECT 只做 TCP 层透传（不做 TLS、不感知内容）。
 func (s *Server) blindTunnel(client net.Conn, host string, port int, note string) {
-	dialer := &net.Dialer{Timeout: 10 * time.Second}
-	up, err := dialer.Dial("tcp", net.JoinHostPort(host, strconv.Itoa(port)))
+	ctx, cancel := context.WithTimeout(context.Background(), handshakeTimeout)
+	defer cancel()
+	up, err := s.client.DialTunnel(ctx, httpreplay.Target{Scheme: "http", Host: host, Port: port}, httpreplay.Options{UpstreamProxy: s.downstream}, true)
 	if err != nil {
+		s.writeBadGateway(client, err)
 		return
 	}
 	defer func() { _ = up.Close() }()
+	_, _ = client.Write([]byte("HTTP/1.1 200 Connection established\r\n\r\n"))
 	s.recordTunnelFlow(host, port, note)
 	blindCopy(client, up)
 }

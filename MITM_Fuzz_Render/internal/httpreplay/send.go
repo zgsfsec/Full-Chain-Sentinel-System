@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"strconv"
 	"strings"
 	"syscall"
@@ -162,7 +163,19 @@ func (c *Client) Send(ctx context.Context, raw []byte, opts Options) Result {
 		return res
 	}
 	if viaHTTPProxy, _ := usingHTTPProxy(opts, target); viaHTTPProxy {
-		out = absoluteForm(req)
+		// Keep the computed Host/length/connection headers when switching request form.
+		outReq, parseErr := ParseRequest(out, target)
+		if parseErr != nil {
+			res.Err = errCode("bad_request", "无法构造代理请求", false)
+			return res
+		}
+		_, _, user, _ := parseProxy(opts.UpstreamProxy)
+		if auth := proxyAuthHeader(user); auth != "" {
+			if _, exists := outReq.Header("Proxy-Authorization"); !exists {
+				outReq.Raw = RebuildWith(outReq, []Header{{Name: "Proxy-Authorization", Value: auth}})
+			}
+		}
+		out = absoluteForm(outReq)
 	}
 	_ = conn.SetWriteDeadline(time.Now().Add(30 * time.Second))
 	if _, err := conn.Write(out); err != nil {
@@ -196,6 +209,8 @@ func (c *Client) Send(ctx context.Context, raw []byte, opts Options) Result {
 // dial 建立 TCP 连接；UpstreamProxy 非空时经过上游代理。
 func (c *Client) dial(ctx context.Context, address string, target Target, opts Options) (net.Conn, int64, *Error) {
 	start := time.Now()
+	ctx, cancel := context.WithTimeout(ctx, opts.ConnectTimeout+opts.HeaderTimeout)
+	defer cancel()
 	dialer := &net.Dialer{Timeout: opts.ConnectTimeout}
 
 	if opts.UpstreamProxy == "" {
@@ -241,6 +256,16 @@ func (c *Client) dial(ctx context.Context, address string, target Target, opts O
 		if err != nil {
 			return nil, 0, classifyError(err, "proxy")
 		}
+		_ = pConn.SetDeadline(time.Now().Add(opts.ConnectTimeout + opts.HeaderTimeout))
+		if scheme == "https" {
+			host, _, _ := net.SplitHostPort(pAddr)
+			tc := tls.Client(pConn, &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12, NextProtos: []string{"http/1.1"}})
+			if err := tc.HandshakeContext(ctx); err != nil {
+				_ = pConn.Close()
+				return nil, 0, errCode("upstream_connect", "HTTPS 代理 TLS 握手或证书校验失败", false)
+			}
+			pConn = tc
+		}
 		if target.Scheme == "https" {
 			// CONNECT 隧道
 			req := "CONNECT " + address + " HTTP/1.1\r\nHost: " + address + "\r\n"
@@ -253,13 +278,13 @@ func (c *Client) dial(ctx context.Context, address string, target Target, opts O
 				_ = pConn.Close()
 				return nil, 0, classifyError(err, "proxy")
 			}
-			br := bufio.NewReader(pConn)
-			status, err := br.ReadString('\n')
+			br := bufio.NewReader(io.LimitReader(pConn, 64<<10))
+			response, err := http.ReadResponse(br, &http.Request{Method: "CONNECT"})
 			if err != nil {
 				_ = pConn.Close()
-				return nil, 0, errCode("upstream_connect", "代理无响应: "+err.Error(), true)
+				return nil, 0, errCode("upstream_connect", "代理未返回有效的 CONNECT 响应", true)
 			}
-			code := parseStatusLine(status)
+			code := response.StatusCode
 			if code < 200 || code >= 300 {
 				_ = pConn.Close()
 				if code == 407 {
@@ -268,12 +293,10 @@ func (c *Client) dial(ctx context.Context, address string, target Target, opts O
 				return nil, 0, errCode("upstream_connect",
 					fmt.Sprintf("代理拒绝建立隧道（HTTP %d）", code), true)
 			}
-			// 丢弃剩余响应头
-			for {
-				line, err := br.ReadString('\n')
-				if err != nil || line == "\r\n" || line == "\n" {
-					break
-				}
+			// Preserve any tunnel bytes read along with the CONNECT response.
+			if br.Buffered() > 0 {
+				buffered, _ := br.Peek(br.Buffered())
+				pConn = &bufferedProxyConn{Conn: pConn, prefix: bytes.NewReader(bytes.Clone(buffered))}
 			}
 			_ = pConn.SetDeadline(time.Time{})
 			return pConn, msSince(start), nil
@@ -282,6 +305,73 @@ func (c *Client) dial(ctx context.Context, address string, target Target, opts O
 		_ = pConn.SetDeadline(time.Time{})
 		return pConn, msSince(start), nil
 	}
+}
+
+type bufferedProxyConn struct {
+	net.Conn
+	prefix *bytes.Reader
+}
+
+func (c *bufferedProxyConn) Read(p []byte) (int, error) {
+	if c.prefix.Len() > 0 {
+		return c.prefix.Read(p)
+	}
+	return c.Conn.Read(p)
+}
+
+// DialTunnel connects through the configured proxy for Upgrade and blind CONNECT.
+// HTTP proxies always receive CONNECT, including when the target is plain HTTP.
+func (c *Client) DialTunnel(ctx context.Context, target Target, opts Options, forceTunnel bool) (net.Conn, *Error) {
+	opts.defaults()
+	if !forceTunnel && target.Scheme == "http" && opts.UpstreamProxy != "" {
+		scheme, _, _, err := parseProxy(opts.UpstreamProxy)
+		if err != nil {
+			return nil, errCode("bad_request", "下游代理配置无效", false)
+		}
+		if scheme != "socks5" {
+			conn, _, dialErr := c.dial(ctx, hostPort(target), target, opts)
+			return conn, dialErr
+		}
+	}
+	dialTarget := target
+	dialTarget.Scheme = "https"
+	conn, _, err := c.dial(ctx, hostPort(target), dialTarget, opts)
+	if err != nil {
+		return nil, err
+	}
+	if target.Scheme == "https" {
+		tc, _, tlsErr := c.upgradeTLS(ctx, conn, target, opts)
+		if tlsErr != nil {
+			_ = conn.Close()
+			return nil, tlsErr
+		}
+		return tc, nil
+	}
+	return conn, nil
+}
+
+// ProxyForwardRequest writes an absolute-form HTTP request and optional Basic auth.
+func ProxyForwardRequest(raw []byte, target Target, proxyURL string) []byte {
+	req, err := ParseRequest(raw, target)
+	if err != nil {
+		return raw
+	}
+	_, _, user, err := parseProxy(proxyURL)
+	if err == nil && user != nil {
+		if _, exists := req.Header("Proxy-Authorization"); !exists {
+			req.Raw = RebuildWith(req, []Header{{Name: "Proxy-Authorization", Value: proxyAuthHeader(user)}})
+		}
+	}
+	return absoluteForm(req)
+}
+
+// OriginRequest changes a client-facing absolute-form request into origin-form.
+func OriginRequest(raw []byte, target Target) []byte {
+	req, err := ParseRequest(raw, target)
+	if err != nil {
+		return raw
+	}
+	return originForm(req)
 }
 
 // usingHTTPProxy 判断是否需要绝对形式请求行（http 明文走 http 代理）。

@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"fmt"
+	"html"
 	"net"
 	"strconv"
 	"time"
@@ -21,32 +22,6 @@ func (s *Server) isBypassed(host string) bool {
 
 func tlsServer(conn net.Conn, cfg *tls.Config) *tls.Conn {
 	return tls.Server(conn, cfg)
-}
-
-// dialUpstream 建立到目标的上游连接（https 时做证书校验的 TLS 握手）。
-func dialUpstream(t httpreplay.Target, insecure bool) (net.Conn, *httpreplay.Error) {
-	address := net.JoinHostPort(t.Host, strconv.Itoa(t.Port))
-	dialer := &net.Dialer{Timeout: 10 * time.Second}
-	conn, err := dialer.DialContext(context.Background(), "tcp", address)
-	if err != nil {
-		return nil, httpreplay.ClassifyError(err, "connect")
-	}
-	if t.Scheme != "https" {
-		return conn, nil
-	}
-	tc := tls.Client(conn, &tls.Config{
-		ServerName:         t.Host,
-		NextProtos:         []string{"http/1.1"},
-		MinVersion:         tls.VersionTLS12,
-		InsecureSkipVerify: insecure,
-	})
-	hsCtx, cancel := context.WithTimeout(context.Background(), handshakeTimeout)
-	defer cancel()
-	if err := tc.HandshakeContext(hsCtx); err != nil {
-		_ = conn.Close()
-		return nil, httpreplay.ClassifyError(err, "tls")
-	}
-	return tc, nil
 }
 
 func hostPortOf(t httpreplay.Target) string {
@@ -66,7 +41,7 @@ func (s *Server) writeBadGateway(client net.Conn, e *httpreplay.Error) {
 	}
 	body := fmt.Sprintf(`<!doctype html><html lang="zh-CN"><meta charset="utf-8">
 <title>replayd · 502</title><body style="font-family:monospace;background:#0b0f14;color:#e5e7eb;padding:40px">
-<h2>上游请求失败（replayd MITM）</h2><p>%s</p><p style="color:#94a3b8">%s</p></body></html>`, msg, detail)
+<h2>上游请求失败（replayd MITM）</h2><p>%s</p><p style="color:#94a3b8">%s</p></body></html>`, html.EscapeString(msg), html.EscapeString(detail))
 	head := fmt.Sprintf("HTTP/1.1 502 Bad Gateway\r\n"+
 		"Content-Type: text/html; charset=utf-8\r\n"+
 		"Content-Length: %d\r\n"+

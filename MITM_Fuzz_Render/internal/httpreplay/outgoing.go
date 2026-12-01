@@ -76,6 +76,28 @@ func absoluteForm(req *Request) []byte {
 	return append([]byte(newLine+eol), []byte(rest)...)
 }
 
+func originForm(req *Request) []byte {
+	raw := Rebuild(req, "", "")
+	path := req.URL.Path
+	if path == "" {
+		path = "/"
+	}
+	first, rest, ok := strings.Cut(string(raw), "\n")
+	if !ok {
+		return raw
+	}
+	line := strings.TrimRight(first, "\r")
+	parts := strings.SplitN(line, " ", 3)
+	if len(parts) != 3 {
+		return raw
+	}
+	eol := "\n"
+	if strings.HasSuffix(first, "\r\n") {
+		eol = "\r\n"
+	}
+	return append([]byte(parts[0]+" "+path+" "+parts[2]+eol), []byte(rest)...)
+}
+
 // parseSimpleURL 解析 "https://example.com:8443/base" 形式的目标。
 func parseSimpleURL(raw string) (Target, error) {
 	if !strings.Contains(raw, "://") {
