@@ -17,10 +17,11 @@ import {
 	CodeOutlined,
 	DownOutlined,
 	FileOutlined,
+	MoreOutlined,
 	ScissorOutlined,
 	TeamOutlined,
 } from "@ant-design/icons";
-import { Badge, Button, Divider, Input, Modal, Segmented, Select, Tag, Tooltip, Typography } from "antd";
+import { Badge, Button, Dropdown, Input, Modal, Segmented, Select, Tag, Tooltip, Typography } from "antd";
 import { useEffect, useState } from "react";
 import { t } from "../i18n.ts";
 import type {
@@ -35,6 +36,7 @@ import type {
 import { SENTINEL_MODE_LABELS, SENTINEL_MODES } from "../types.ts";
 import { SESSION_STATUS_LABELS } from "./SessionStatusControl.tsx";
 import { ChatModelPicker } from "./ChatModelPicker.tsx";
+import "./chat-toolbar.css";
 
 const { Text } = Typography;
 
@@ -163,198 +165,184 @@ export function ChatToolbar({
 	);
 
 	return (
-		<div className="chat-toolbar">
-			<div className="chat-toolbar__group">
-				<Tooltip title={MODE_HINT}>
-					<Segmented
-						size="small"
-						value={mode}
-						onChange={(value) => onSetMode(value as SentinelMode)}
-						options={SENTINEL_MODES.map((item) => ({
-							value: item,
-							label: SENTINEL_MODE_LABELS[item],
-						}))}
-					/>
-				</Tooltip>
-				{sessionOverride === null ? (
-					<Tooltip
-						title={t("本会话跟随全局默认（{mode}）。点任一模式可为本会话单独设定", {
-							mode: SENTINEL_MODE_LABELS[globalMode],
-						})}
-					>
-						<Text type="secondary" className="chat-toolbar__hint">
-							{t("跟随全局")}
-						</Text>
-					</Tooltip>
-				) : (
-					<Button
-						type="link"
-						size="small"
-						onClick={() => onSetMode(null)}
-						title={t("清除本会话的单独设定，重新跟随全局默认（{mode}）", {
-							mode: SENTINEL_MODE_LABELS[globalMode],
-						})}
-					>
-						{t("跟随全局")}
-					</Button>
-				)}
-			</div>
-
-			<Divider orientation="vertical" className="chat-toolbar__divider" />
-
-			<div className="chat-toolbar__group chat-toolbar__group--model">
-				<ChatModelPicker library={modelLibrary} currentModel={currentModel} connected={connected}
-					onSelect={onSetMainModel} onManage={onManageModels} />
-				<Tooltip title={t("模型的推理强度（仅对本次会话生效）")}>
-					<span className="chat-toolbar__field">
-						<Text type="secondary">{t("思考")}</Text>
-						<Select
+		<div className="chat-toolbar chat-controls">
+			<div className="chat-controls__configuration" role="group" aria-label={t("模式")}>
+				<div className="chat-toolbar__group chat-controls__mode">
+					<Tooltip title={MODE_HINT}>
+						<Segmented
 							size="small"
-							variant="borderless"
-							disabled={thinkingDisabled}
-							value={thinkingLevel}
-							onChange={(value) => onSetThinkingLevel(value as SentinelThinkingLevel)}
-							options={thinkingOptions}
-							style={{ width: 84 }}
-							suffixIcon={<DownOutlined />}
+							value={mode}
+							onChange={(value) => onSetMode(value as SentinelMode)}
+							options={SENTINEL_MODES.map((item) => ({
+								value: item,
+								label: SENTINEL_MODE_LABELS[item],
+							}))}
 						/>
-					</span>
-				</Tooltip>
-				{preset ? (
-					<Tooltip
-						title={
-							preset.missing
-								? t(
-										"预设「{name}」已被删除或正文缺失，本会话现按默认 Agent 运行；可在输入框上方的「预设 Agent」里换一个，或换回默认 Agent",
-										{ name: preset.name },
-									)
-								: t("预设 Agent：{name}（在输入框上方的「预设 Agent」里可随时更换，只影响之后的回合）", {
-										name: preset.name,
-									})
-						}
-					>
-						<Tag color={preset.missing ? "error" : "blue"} variant="filled" className="chat-toolbar__tag">
-							{t("预设：{name}", { name: preset.name })}
-							{preset.missing ? t(" · 已失效") : ""}
-						</Tag>
 					</Tooltip>
-				) : null}
-			</div>
+					{sessionOverride === null ? (
+						<Tooltip
+							title={t("本会话跟随全局默认（{mode}）。点任一模式可为本会话单独设定", {
+								mode: SENTINEL_MODE_LABELS[globalMode],
+							})}
+						>
+							<Text type="secondary" className="chat-toolbar__hint">
+								{t("跟随全局")}
+							</Text>
+						</Tooltip>
+					) : (
+						<Button
+							type="link"
+							size="small"
+							onClick={() => onSetMode(null)}
+							title={t("清除本会话的单独设定，重新跟随全局默认（{mode}）", {
+								mode: SENTINEL_MODE_LABELS[globalMode],
+							})}
+						>
+							{t("跟随全局")}
+						</Button>
+					)}
+				</div>
 
-			<Divider orientation="vertical" className="chat-toolbar__divider" />
-
-			<div className="chat-toolbar__group">
-				<Button
-					size="small"
-					type={branchOpen ? "primary" : "text"}
-					icon={<BranchesOutlined />}
-					onClick={onToggleBranch}
-					title={branchOpen ? t("收起分支视图") : t("查看会话分支树，可从任意历史消息处分叉")}
-				>
-					{t("分支")}
-				</Button>
-				{compacting ? (
-					<>
+				<div className="chat-toolbar__group chat-toolbar__group--model">
+					<ChatModelPicker library={modelLibrary} currentModel={currentModel} connected={connected}
+						onSelect={onSetMainModel} onManage={onManageModels} />
+					<Tooltip title={t("模型的推理强度（仅对本次会话生效）")}>
+						<span className="chat-toolbar__field">
+							<Text type="secondary">{t("思考")}</Text>
+							<Select
+								aria-label={t("思考")}
+								size="small"
+								variant="borderless"
+								disabled={thinkingDisabled}
+								value={thinkingLevel}
+								onChange={(value) => onSetThinkingLevel(value as SentinelThinkingLevel)}
+								options={thinkingOptions}
+								style={{ width: 84 }}
+								suffixIcon={<DownOutlined />}
+							/>
+						</span>
+					</Tooltip>
+				</div>
+				<div className="chat-toolbar__group chat-controls__utilities">
+					<Dropdown
+						trigger={["click"]}
+						placement="bottomLeft"
+						menu={{
+							selectable: true,
+							selectedKeys: [
+								...(branchOpen ? ["branch"] : []),
+								...(filesOpen ? ["files"] : []),
+								...(subagentsOpen ? ["subagents"] : []),
+								...(terminalOpen ? ["terminal"] : []),
+							],
+							items: [
+								{
+									key: "branch", icon: <BranchesOutlined />, label: t("分支"),
+									title: branchOpen ? t("收起分支视图") : t("查看会话分支树，可从任意历史消息处分叉"),
+									onClick: onToggleBranch,
+								},
+								{
+									key: "compact",
+									icon: compacting ? <CloseOutlined /> : <ScissorOutlined />,
+									label: compacting ? t("中止压缩") : t("压缩上下文"),
+									danger: compacting,
+									disabled: !compacting && streaming,
+									title: compacting
+										? t("放弃这次压缩，立刻恢复发送（会话内容不会丢失，压缩只有拿到摘要才会改写上下文）")
+										: streaming ? t("Agent 正在运行，先中止再压缩")
+											: t("把当前上下文压缩成摘要，保留结论、丢弃过程（也可直接输入 /compact）"),
+									onClick: compacting ? onAbortCompaction : onCompact,
+								},
+								{ type: "divider" },
+								{
+									key: "files", icon: <FileOutlined />, label: t("文件"),
+									title: t("浏览容器工作目录 /work（可编辑、上传、下载）"),
+									onClick: onToggleFiles,
+								},
+								{
+									key: "subagents", icon: <TeamOutlined />,
+									label: (
+										<span className="chat-controls__menu-label">
+											{t("子代理")}<Badge count={subagentRunning} size="small" />
+										</span>
+									),
+									title: t("查看当前会话的子代理运行，可中止或追加指令"),
+									onClick: onToggleSubagents,
+								},
+								{
+									key: "terminal", icon: <CodeOutlined />, label: t("终端"), disabled: !project,
+									title: project ? t("在项目容器里开一个自己的 shell：不过审批，不进会话记录")
+										: t("先选择项目，终端只连项目容器"),
+									onClick: onToggleTerminal,
+								},
+							],
+						}}
+					>
+						<Badge count={subagentRunning} size="small" offset={[-2, 2]}>
+							<Button size="small" type="text" icon={<MoreOutlined />} aria-label={t("其他")}>
+								{t("其他")} <DownOutlined />
+							</Button>
+						</Badge>
+					</Dropdown>
+					{compacting ? (
 						<Tooltip title={t("压缩期间不能发送新消息")}>
 							<Tag color="processing" icon={<ScissorOutlined />} className="chat-toolbar__tag">
 								{t("压缩中")} {compactionElapsed(compactionStartedAt, now)}
 							</Tag>
 						</Tooltip>
-						<Button
-							size="small"
-							danger
-							type="text"
-							icon={<CloseOutlined />}
-							onClick={onAbortCompaction}
-							title={t("放弃这次压缩，立刻恢复发送（会话内容不会丢失，压缩只有拿到摘要才会改写上下文）")}
-						>
-							{t("中止压缩")}
-						</Button>
-					</>
-				) : (
-					<Button
+					) : null}
+				</div>
+
+				<div className="chat-toolbar__right">
+					{pendingApprovals > 0 ? <Tag color="error">{t("待审批 {count}", { count: pendingApprovals })}</Tag> : null}
+					<Select
+						aria-label={t("会话")}
 						size="small"
-						type="text"
-						icon={<ScissorOutlined />}
-						onClick={onCompact}
-						disabled={streaming}
-						title={
-							streaming
-								? t("Agent 正在运行，先中止再压缩")
-								: t("把当前上下文压缩成摘要，保留结论、丢弃过程（也可直接输入 /compact）")
-						}
-					>
-						{t("压缩上下文")}
-					</Button>
-				)}
-			</div>
+						variant="borderless"
+						value={sessionStatus ?? "none"}
+						onChange={(value) => onSetSessionStatus(value === "none" ? null : (value as SentinelSessionStatus))}
+						style={{ width: 108 }}
+						suffixIcon={<DownOutlined />}
+						options={[
+							{ value: "none", label: t("未标记") },
+							...Object.entries(SESSION_STATUS_LABELS).map(([value, label]) => ({
+								value,
+								label: (
+									<Tag color={STATUS_COLORS[value as SentinelSessionStatus]} variant="filled">
+										{label}
+									</Tag>
+								),
+							})),
+						]}
+						labelRender={({ value }) => (
+							<Text type="secondary" className="chat-toolbar__status-current">
+								{value === "none" ? t("未标记") : SESSION_STATUS_LABELS[value as SentinelSessionStatus]}
+							</Text>
+						)}
+					/>
+				</div>
 
-			<Divider orientation="vertical" className="chat-toolbar__divider" />
-
-			<div className="chat-toolbar__group">
-				<Button
-					size="small"
-					type={filesOpen ? "primary" : "text"}
-					icon={<FileOutlined />}
-					onClick={onToggleFiles}
-					title={t("浏览容器工作目录 /work（可编辑、上传、下载）")}
-				>
-					{t("文件")}
-				</Button>
-				<Tooltip title={t("查看当前会话的子代理运行，可中止或追加指令")}>
-					<Badge count={subagentRunning} size="small" offset={[-2, 2]}>
-						<Button
-							size="small"
-							type={subagentsOpen ? "primary" : "text"}
-							icon={<TeamOutlined />}
-							onClick={onToggleSubagents}
+				<div className="chat-controls__context">
+					{preset ? (
+						<Tooltip
+							title={
+								preset.missing
+									? t(
+											"预设「{name}」已被删除或正文缺失，本会话现按默认 Agent 运行；可在输入框上方的「预设 Agent」里换一个，或换回默认 Agent",
+											{ name: preset.name },
+										)
+									: t("预设 Agent：{name}（在输入框上方的「预设 Agent」里可随时更换，只影响之后的回合）", {
+											name: preset.name,
+										})
+							}
 						>
-							{t("子代理")}
-						</Button>
-					</Badge>
-				</Tooltip>
-				<Button
-					size="small"
-					type={terminalOpen ? "primary" : "text"}
-					icon={<CodeOutlined />}
-					onClick={onToggleTerminal}
-					disabled={!project}
-					title={
-						project
-							? t("在项目容器里开一个自己的 shell：不过审批，不进会话记录")
-							: t("先选择项目，终端只连项目容器")
-					}
-				>
-					{t("终端")}
-				</Button>
-			</div>
-
-			<div className="chat-toolbar__right">
-				{pendingApprovals > 0 ? <Tag color="error">{t("待审批 {count}", { count: pendingApprovals })}</Tag> : null}
-				<Select
-					size="small"
-					variant="borderless"
-					value={sessionStatus ?? "none"}
-					onChange={(value) => onSetSessionStatus(value === "none" ? null : (value as SentinelSessionStatus))}
-					style={{ width: 108 }}
-					suffixIcon={<DownOutlined />}
-					options={[
-						{ value: "none", label: t("未标记") },
-						...Object.entries(SESSION_STATUS_LABELS).map(([value, label]) => ({
-							value,
-							label: (
-								<Tag color={STATUS_COLORS[value as SentinelSessionStatus]} variant="filled">
-									{label}
-								</Tag>
-							),
-						})),
-					]}
-					labelRender={({ value }) => (
-						<Text type="secondary" className="chat-toolbar__status-current">
-							{value === "none" ? t("未标记") : SESSION_STATUS_LABELS[value as SentinelSessionStatus]}
-						</Text>
-					)}
-				/>
+							<Tag color={preset.missing ? "error" : "blue"} variant="filled" className="chat-toolbar__tag">
+								{t("预设：{name}", { name: preset.name })}
+								{preset.missing ? t(" · 已失效") : ""}
+							</Tag>
+						</Tooltip>
+					) : null}
+				</div>
 			</div>
 
 			{mode === "review" && allowedPrefixes.length > 0 ? (

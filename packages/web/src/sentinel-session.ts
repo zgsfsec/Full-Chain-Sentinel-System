@@ -108,6 +108,7 @@ import {
 import { readGatekeeperConfig, writeGatekeeperConfig } from "./gatekeeper-config.ts";
 import { GatekeeperStore, gatekeeperDbPath } from "./gatekeeper-store.ts";
 import {
+	addUsage,
 	advanceGoal,
 	blockGoal,
 	buildGoalContract,
@@ -407,6 +408,16 @@ export interface SentinelRuntimeHooks {
  */
 interface ManagedGoal {
 	goal: SentinelGoal;
+	/** Only this goal's run may be stopped or settled by goal controls. */
+	running: boolean;
+	/** Shared stop barrier: a new prompt waits until the old run has settled. */
+	stopping?: Promise<void>;
+	/** Closed-round usage, persisted independently of ordinary conversation. */
+	usage: SentinelGoalUsage;
+	/** Runs launched by goal rounds, including rounds no longer in the timeline. */
+	subagentIds: string[];
+	/** A terminal transition is announced once, even when a tool ends it mid-run. */
+	notifiedStop?: string;
 	/** Cumulative usage when the round started, so the round can report its delta. */
 	roundUsageStart: SentinelGoalUsage;
 	/** Tool calls seen in the round in flight; zero for three rounds trips the fuse. */
@@ -1273,7 +1284,7 @@ export class SentinelRuntime {
 			// Only the viewed session streams events; background sessions run silently.
 			if (managed.key === this.activeKey) this.hooks.onSessionEvent(event);
 			if (event.type === "tool_execution_start") {
-				if (managed.goal) managed.goal.roundToolCalls += 1;
+				if (managed.goal?.running) managed.goal.roundToolCalls += 1;
 				if (!task && !event.parentToolCallId) {
 					managed.toolStarts ??= new Map();
 					const at = Date.now();
@@ -1696,15 +1707,54 @@ export class SentinelRuntime {
 	 * instead of pretending to be running.
 	 */
 	private restoreGoal(managed: ManagedSession): ManagedGoal | undefined {
-		const goal = readGoalState(managed.manager.getBranch());
+		const branch = managed.manager.getBranch();
+		let goal = readGoalState(branch);
 		if (!goal) return undefined;
+		const state = branch.findLast((entry) => entry.type === "custom" && entry.customType === GOAL_STATE_CUSTOM_TYPE);
+		const stored =
+			state?.type === "custom"
+				? (state.data as { accounting?: Pick<ManagedGoal, "usage" | "roundUsageStart" | "subagentIds"> })
+				: undefined;
+		const accounting = stored?.accounting;
+		const currentUsage = usageOf(managed.session.getSessionStats());
 		const managedGoal: ManagedGoal = {
 			goal,
-			roundUsageStart: usageOf(managed.session.getSessionStats()),
+			running: false,
+			usage:
+				accounting?.usage ??
+				goal.rounds.reduce((sum, round) => addUsage(sum, round.usage ?? emptyUsage()), emptyUsage()),
+			subagentIds: accounting?.subagentIds ?? [],
+			roundUsageStart:
+				accounting?.roundUsageStart ??
+				addUsage(
+					goal.baseline,
+					goal.rounds.reduce((sum, round) => addUsage(sum, round.usage ?? emptyUsage()), emptyUsage()),
+				),
 			roundToolCalls: 0,
 			stutterStreak: 0,
 			submitted: goal.submitted,
 		};
+		// A process cannot resume a tool call. Close the interrupted record now,
+		// before another prompt can supply its text or usage to that old round.
+		const last = goal.rounds.at(-1);
+		if (last && last.endedAt === undefined) {
+			const at = goal.endedAt ?? Date.now();
+			const usage = diffUsage(currentUsage, managedGoal.roundUsageStart);
+			managedGoal.usage = addUsage(managedGoal.usage, usage);
+			const sessionId = managed.manager.getSessionId();
+			managedGoal.subagentIds = [
+				...new Set([
+					...managedGoal.subagentIds,
+					...this.subagents
+						.list(sessionId, this.subagents.count(sessionId))
+						.filter((run) => Date.parse(run.startedAt) >= last.startedAt && Date.parse(run.startedAt) <= at)
+						.map((run) => run.id),
+				]),
+			];
+			goal = finishRound(goal, { at, toolCalls: last.toolCalls, usage, outcome: "aborted" });
+			managedGoal.goal = goal;
+		}
+		managedGoal.roundUsageStart = currentUsage;
 		if (goal.status === "active") {
 			managedGoal.goal = pauseGoal(
 				goal,
@@ -1712,15 +1762,29 @@ export class SentinelRuntime {
 				t("控制台重启或会话重建，目标已暂停；点「继续」恢复自动续跑"),
 				Date.now(),
 			);
-			this.persistGoal(managed, managedGoal.goal);
-			this.notifyGoal(managed, managedGoal);
 		}
+		managed.goal = managedGoal;
+		this.persistGoal(managed, managedGoal.goal);
+		if (goal.status === "active") this.notifyGoal(managed, managedGoal);
 		return managedGoal;
 	}
 
 	/** The goal state is a session entry, so it travels with the conversation. */
 	private persistGoal(managed: ManagedSession, goal: SentinelGoal | null): void {
-		managed.manager.appendCustomEntry(GOAL_STATE_CUSTOM_TYPE, goal);
+		const live = managed.goal;
+		managed.manager.appendCustomEntry(
+			GOAL_STATE_CUSTOM_TYPE,
+			goal && live
+				? {
+						...goal,
+						accounting: {
+							usage: live.usage,
+							roundUsageStart: live.roundUsageStart,
+							subagentIds: live.subagentIds,
+						},
+					}
+				: goal,
+		);
 	}
 
 	/**
@@ -3431,11 +3495,17 @@ export class SentinelRuntime {
 	 */
 	private afterRoundSettled(managed: ManagedSession, aborted: boolean): void {
 		const managedGoal = managed.goal;
-		if (!managedGoal) return;
+		if (!managedGoal?.running) return;
 		const at = Date.now();
 		let goal = managedGoal.goal;
 		const last = goal.rounds[goal.rounds.length - 1];
 		const roundOpen = last !== undefined && last.endedAt === undefined;
+		const currentUsage = usageOf(managed.session.getSessionStats());
+		const usage = diffUsage(currentUsage, managedGoal.roundUsageStart);
+		managedGoal.usage = addUsage(managedGoal.usage, usage);
+		managedGoal.subagentIds = this.goalSubagents(managed, managedGoal).map((run) => run.id);
+		managedGoal.roundUsageStart = currentUsage;
+		managedGoal.running = false;
 
 		// A stutter abort is the loop-guard at work, not the operator pulling the
 		// plug: the guard trimmed the degenerate output and is nudging the model to
@@ -3445,10 +3515,9 @@ export class SentinelRuntime {
 		// in a row mean the model cannot shake the repetition: stand down for the
 		// operator instead of letting the guard and the goal take turns burning
 		// the budget.
-		if (aborted && isStutterAbort(managed)) {
+		if (goal.status === "active" && aborted && isStutterAbort(managed)) {
 			managedGoal.stutterStreak += 1;
 			if (goal.status === "active" && roundOpen) {
-				const usage = diffUsage(usageOf(managed.session.getSessionStats()), managedGoal.roundUsageStart);
 				goal = refundRound(
 					finishRound(goal, { at, toolCalls: managedGoal.roundToolCalls, usage, outcome: "aborted" }),
 					at,
@@ -3469,6 +3538,10 @@ export class SentinelRuntime {
 				this.persistGoal(managed, goal);
 				this.notifyGoal(managed, managedGoal);
 			}
+			// The guard's nudge still belongs to this goal, although its original
+			// round has already been closed and refunded.
+			managedGoal.running = goal.status === "active";
+			this.persistGoal(managed, managedGoal.goal);
 			this.hooks.onStateChange();
 			return;
 		}
@@ -3478,7 +3551,6 @@ export class SentinelRuntime {
 		// the loop-guard's nudge run finishing after the round it belonged to was
 		// already closed and refunded.
 		if (roundOpen) {
-			const usage = diffUsage(usageOf(managed.session.getSessionStats()), managedGoal.roundUsageStart);
 			// A round that called goal_progress already wrote its own summary; the
 			// prose fallback is for rounds that never did.
 			const summary =
@@ -3511,8 +3583,8 @@ export class SentinelRuntime {
 				goal = pauseGoal(goal, "manual", t("运行被中止，目标已暂停"), at);
 			}
 			managedGoal.goal = goal;
-			this.persistGoal(managed, goal);
 		}
+		this.persistGoal(managed, managedGoal.goal);
 		if (goal.status !== "active") {
 			if (roundOpen) this.notifyGoal(managed, managedGoal);
 			return;
@@ -3540,6 +3612,12 @@ export class SentinelRuntime {
 	private notifyGoal(managed: ManagedSession, managedGoal: ManagedGoal): void {
 		const goal = managedGoal.goal;
 		if (goal.status === "active") return;
+		const stop = `${goal.status}:${goal.endedAt}:${goal.rounds.at(-1)?.index}`;
+		if (managedGoal.notifiedStop === stop) return;
+		managedGoal.notifiedStop = stop;
+		void this.sendGoalStoppedContext(managed).catch((error: unknown) => {
+			console.error(`[sentinel] Goal state context failed: ${String(error)}`);
+		});
 		const config = readNotifyConfig(this.agentDir);
 		if (!hasEnabledNotifyChannel(config, "goals")) return;
 		const lastRound = goal.rounds[goal.rounds.length - 1];
@@ -3584,49 +3662,77 @@ export class SentinelRuntime {
 	}
 
 	/**
-	 * Pause the viewed session's goal. Only the viewed one: a pause is an operator
-	 * action on the conversation on screen, and a goal running in the background
-	 * keeps working (its notifications still arrive).
-	 */
-	private pauseActiveGoal(reason: SentinelGoalPauseReason, note?: string): void {
-		if (this.active) this.pauseGoalOf(this.active, reason, note);
-	}
-
-	/**
 	 * Start a round by injecting its contract. `triggerTurn` defers the run until
 	 * the settle emission is over, so a round can never fork into two runs; when
 	 * the run cannot start at all, the goal pauses with the reason instead of
 	 * sitting there as if it were still working.
 	 */
 	private startContinuation(managed: ManagedSession, contract: string): void {
+		const managedGoal = managed.goal;
+		if (!managedGoal || managedGoal.goal.status !== "active") return;
+		const round = managedGoal.goal.rounds.at(-1)?.index;
+		managedGoal.running = true;
 		void managed.session
 			.sendCustomMessage(
 				{ customType: GOAL_MESSAGE_CUSTOM_TYPE, content: contract, display: true },
 				{ triggerTurn: true },
 			)
 			.catch((error: unknown) => {
+				if (managed.goal !== managedGoal || managedGoal.goal.rounds.at(-1)?.index !== round) return;
 				this.pauseGoalOf(
 					managed,
 					"manual",
 					t("续跑启动失败：{error}", { error: error instanceof Error ? error.message : String(error) }),
 				);
+				this.afterRoundSettled(managed, true);
 			});
+	}
+
+	/** Override old goal contracts without triggering a turn or interrupting tools. */
+	private async sendGoalStoppedContext(managed: ManagedSession): Promise<void> {
+		await managed.session.sendCustomMessage(
+			{
+				customType: GOAL_MESSAGE_CUSTOM_TYPE,
+				content:
+					"【持续目标当前未运行】之前的目标启动、续跑和每轮汇报要求现已失效。接下来的用户消息按普通对话处理，不自动恢复旧目标，不调用 goal_progress、goal_complete 或 goal_blocked。只有操作员点击「继续」或启动新目标后，新的目标指令才生效。",
+				display: false,
+			},
+			{ triggerTurn: false },
+		);
+	}
+
+	/** Include only runs launched during a goal round, even after its timeline is trimmed. */
+	private goalSubagents(managed: ManagedSession, managedGoal: ManagedGoal): SentinelSubagentRun[] {
+		const ids = new Set(managedGoal.subagentIds);
+		const last = managedGoal.goal.rounds.at(-1);
+		const sessionId = managed.manager.getSessionId();
+		return this.subagents
+			.list(sessionId, this.subagents.count(sessionId))
+			.filter(
+				(run) =>
+					ids.has(run.id) ||
+					(managedGoal.running && last !== undefined && Date.parse(run.startedAt) >= last.startedAt),
+			);
 	}
 
 	/** The goal as the console shows it: the stored record plus live counters. */
 	private goalView(managed: ManagedSession | undefined): SentinelGoalView | null {
 		if (!managed?.goal) return null;
-		const goal = managed.goal.goal;
+		const managedGoal = managed.goal;
+		const goal = managedGoal.goal;
 		// Sub-agent usage is shown for context. It does not consume rounds: the
 		// budget counts continuations, and there is no token budget to charge.
-		const runs = this.subagents
-			.list(managed.manager.getSessionId())
-			.filter((run) => Date.parse(run.startedAt) >= goal.startedAt);
+		const runs = this.goalSubagents(managed, managedGoal);
 		return {
 			...goal,
-			usage: diffUsage(usageOf(managed.session.getSessionStats()), goal.baseline),
+			usage: managedGoal.running
+				? addUsage(
+						managedGoal.usage,
+						diffUsage(usageOf(managed.session.getSessionStats()), managedGoal.roundUsageStart),
+					)
+				: managedGoal.usage,
 			subagent: { runs: runs.length, turns: runs.reduce((sum, run) => sum + run.turns, 0) },
-			running: managed.session.isStreaming,
+			running: managedGoal.running && managed.session.isStreaming,
 		};
 	}
 
@@ -3643,7 +3749,7 @@ export class SentinelRuntime {
 		if (this.effectiveMode(active) === "review") {
 			throw new Error(t("持续目标只在自动执行或 AI 审批模式下可用：审批模式下命令要等人放行"));
 		}
-		if (active.session.isStreaming) throw new Error(t("Agent 正在运行，请先中止或等本轮结束再启动目标"));
+		if (!active.session.isIdle) throw new Error(t("Agent 正在运行，请先中止或等本轮结束再启动目标"));
 		const text = objective.trim();
 		if (!text) throw new Error(t("目标不能为空"));
 		const existing = active.goal;
@@ -3662,6 +3768,9 @@ export class SentinelRuntime {
 		});
 		const managedGoal: ManagedGoal = {
 			goal: startRound(goal, "initial", at),
+			running: true,
+			usage: emptyUsage(),
+			subagentIds: [],
 			roundUsageStart: baseline,
 			roundToolCalls: 0,
 			stutterStreak: 0,
@@ -3672,26 +3781,29 @@ export class SentinelRuntime {
 		// The contract is a visible row of its own rather than part of the operator's
 		// message: the objective stays exactly what they typed, and the transcript
 		// shows what goal mode added around it.
-		await active.session.sendCustomMessage(
-			{
-				customType: GOAL_MESSAGE_CUSTOM_TYPE,
-				content: buildGoalContract(managedGoal.goal, "initial"),
-				display: true,
-			},
-			{ triggerTurn: false },
-		);
-		// Goal-driven runs skip the per-run report: goal notifications cover the
-		// states that matter, and one report per round would be noise.
-		active.run = { startedAt: at, notify: false, instruction: text };
 		try {
+			await active.session.sendCustomMessage(
+				{
+					customType: GOAL_MESSAGE_CUSTOM_TYPE,
+					content: buildGoalContract(managedGoal.goal, "initial"),
+					display: true,
+				},
+				{ triggerTurn: false },
+			);
+			if (active.goal !== managedGoal || managedGoal.goal.status !== "active") return;
+			// Goal-driven runs skip the per-run report: goal notifications cover the
+			// states that matter, and one report per round would be noise.
+			active.run = { startedAt: at, notify: false, instruction: text };
 			await active.session.prompt(text, {});
 		} catch (error) {
+			if (active.goal !== managedGoal) throw error;
 			// The run never started, so the goal cannot be left looking active.
 			this.pauseGoalOf(
 				active,
 				"manual",
 				t("启动失败：{error}", { error: error instanceof Error ? error.message : String(error) }),
 			);
+			this.afterRoundSettled(active, true);
 			throw error;
 		}
 		this.hooks.onStateChange();
@@ -3699,8 +3811,33 @@ export class SentinelRuntime {
 
 	/** Operator pause: stop the run in flight and keep the goal for later. */
 	async pauseGoal(): Promise<void> {
-		this.pauseActiveGoal("manual", t("操作员在目标条上暂停"));
-		await this.active?.session.abort();
+		const active = this.active;
+		if (!active?.goal) return;
+		this.pauseGoalOf(active, "manual", t("操作员在目标条上暂停"));
+		await this.stopGoalRun(active, active.goal);
+	}
+
+	/** Serialize stopping with resume and the first ordinary message after pause. */
+	private stopGoalRun(managed: ManagedSession, managedGoal: ManagedGoal): Promise<void> {
+		if (managedGoal.stopping) return managedGoal.stopping;
+		if (!managedGoal.running) return Promise.resolve();
+		const round = managedGoal.goal.rounds.at(-1)?.index;
+		const stopping = managed.session
+			.abort()
+			.then(() => {
+				if (
+					managed.goal === managedGoal &&
+					managedGoal.goal.rounds.at(-1)?.index === round &&
+					managed.session.isIdle
+				) {
+					this.afterRoundSettled(managed, true);
+				}
+			})
+			.finally(() => {
+				managedGoal.stopping = undefined;
+			});
+		managedGoal.stopping = stopping;
+		return stopping;
 	}
 
 	/**
@@ -3716,7 +3853,8 @@ export class SentinelRuntime {
 		if (this.effectiveMode(active) === "review") {
 			throw new Error(t("持续目标只在自动执行或 AI 审批模式下可用：请先切到非审批模式"));
 		}
-		if (active.session.isStreaming) throw new Error(t("Agent 正在运行，请先中止再继续目标"));
+		if (!active.session.isIdle || managedGoal.running || managedGoal.stopping)
+			throw new Error(t("Agent 正在运行，请先中止再继续目标"));
 		if (managedGoal.goal.status === "active") return;
 		const at = Date.now();
 		const resumed = resumeGoal(managedGoal.goal, extraRounds ?? DEFAULT_ROUND_LIMIT, at);
@@ -3734,9 +3872,15 @@ export class SentinelRuntime {
 	async clearGoal(): Promise<void> {
 		const active = this.active;
 		if (!active?.goal) return;
-		if (active.session.isStreaming) await active.session.abort();
+		const managedGoal = active.goal;
+		if (managedGoal.running) {
+			this.pauseGoalOf(active, "manual", t("操作员在目标条上暂停"));
+		}
+		await this.stopGoalRun(active, managedGoal);
+		if (active.goal !== managedGoal) return;
 		active.goal = undefined;
 		this.persistGoal(active, null);
+		await this.sendGoalStoppedContext(active);
 		this.hooks.onStateChange();
 	}
 
@@ -3813,6 +3957,7 @@ export class SentinelRuntime {
 		if (!this.activeProjectId) throw new Error(t("请先创建或选择一个项目"));
 		const active = this.active;
 		if (!active) throw new Error(t("会话尚未就绪，请重新选择项目"));
+		await active.goal?.stopping;
 		// pi's built-in slash commands only exist in interactive mode, so the console
 		// honors the one its own context-overflow hint references.
 		if (text.trim() === "/compact") {
@@ -3828,6 +3973,9 @@ export class SentinelRuntime {
 		// is never rebuilt behind the operator's back.
 		await this.ensureModelRuntime();
 		await this.syncMainModel(active);
+		if (active.goal && active.goal.goal.status !== "active") {
+			await this.sendGoalStoppedContext(active);
+		}
 		// Supervision was armed before the conversation; the first prompt is what
 		// starts collecting. An unarmed session has no supervisor state at all.
 		if (this.supervisor.statusOf(active.key) === "waiting") this.supervisor.start(active.key);
@@ -3986,8 +4134,11 @@ export class SentinelRuntime {
 	async abort(): Promise<void> {
 		// Aborting a goal's run pauses the goal: the run is the goal's work, and an
 		// abort is an intervention, not a reason to throw the objective away.
-		this.pauseActiveGoal("manual", t("运行被中止，目标已暂停"));
-		await this.active?.session.abort();
+		const active = this.active;
+		if (!active) return;
+		this.pauseGoalOf(active, "manual", t("运行被中止，目标已暂停"));
+		if (active.goal?.running || active.goal?.stopping) await this.stopGoalRun(active, active.goal);
+		else await active.session.abort();
 	}
 
 	/**

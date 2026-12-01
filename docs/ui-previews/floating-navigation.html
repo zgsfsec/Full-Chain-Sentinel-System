@@ -1,0 +1,382 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>全链哨兵 · 悬浮导航预览</title>
+  <style>
+    :root { color-scheme: light; --bg:#f3f5fa; --surface:#fff; --ink:#1d293d; --muted:#68758a; --line:#e6eaf1; --blue:#315cef; --blue-soft:#edf2ff; --green:#168367; --side:248px; --ease:cubic-bezier(.22,.68,0,1.01); }
+    * { box-sizing:border-box; }
+    body { margin:0; background:var(--bg); color:var(--ink); font:14px/1.6 "Avenir Next","PingFang SC","Microsoft YaHei",sans-serif; -webkit-font-smoothing:antialiased; }
+    button,input { font:inherit; }
+    button,a { -webkit-tap-highlight-color:transparent; }
+    button { cursor:pointer; color:inherit; }
+    button:disabled { cursor:default; }
+    button:focus-visible,a:focus-visible,input:focus-visible { outline:3px solid #7996ff; outline-offset:3px; }
+    button { border:0; }
+    svg { width:19px; height:19px; flex-shrink:0; fill:none; stroke:currentColor; stroke-width:1.65; stroke-linecap:round; stroke-linejoin:round; vertical-align:middle; }
+    .svg-defs { position:absolute; width:0; height:0; overflow:hidden; }
+    .skip { position:fixed; top:-70px; left:20px; z-index:20; background:white; padding:10px; color:var(--blue); }
+    .skip:focus { top:20px; }
+    .sidebar { position:fixed; inset:18px auto 18px 18px; z-index:10; display:flex; flex-direction:column; width:var(--side); background:var(--surface); border:1px solid #fff; border-radius:18px; box-shadow:0 8px 32px #22345c09,0 1px 3px #22345c05; transition:width .3s var(--ease),transform .3s var(--ease); }
+    .brand { height:80px; display:flex; align-items:center; gap:11px; margin:0 18px; border-bottom:1px solid var(--line); white-space:nowrap; }
+    .brandmark { display:grid; place-items:center; height:35px; width:35px; flex-shrink:0; background:var(--blue); color:white; border-radius:11px; }
+    .brandmark svg { width:23px; height:23px; stroke-width:1.8; }
+    .brandname { font-size:17px; font-weight:650; letter-spacing:.04em; }
+    .brandname small { display:block; color:var(--muted); font-size:10px; font-weight:500; letter-spacing:.08em; line-height:1.3; }
+    .iconbtn { display:grid; place-items:center; width:32px; height:32px; background:transparent; border-radius:8px; color:var(--muted); flex-shrink:0; }
+    .iconbtn:hover { background:var(--bg); color:var(--ink); }
+    .collapse { margin-left:auto; }
+    .workspace { margin:18px 15px 12px; padding:11px; border:1px solid var(--line); border-radius:10px; display:flex; align-items:center; gap:10px; text-align:left; background:white; }
+    .projectmark { height:31px; width:31px; display:grid; place-items:center; background:#f0f3fa; border-radius:8px; font-size:12px; font-weight:650; color:#4a5c80; flex-shrink:0; }
+    .workspace-copy { flex:1; min-width:0; }
+    .workspace strong { display:block; font-size:12px; font-weight:600; }
+    .workspace small { display:block; font-size:10px; color:var(--muted); }
+    .workspace > svg { width:13px; color:var(--muted); }
+    .nav-caption { padding:7px 24px 9px; display:flex; justify-content:space-between; color:#8490a2; font-size:11px; }
+    .nav-caption span:last-child { color:#a2abba; }
+    .navigation { overflow-y:auto; overflow-x:hidden; padding:0 12px 12px; flex:1; scrollbar-width:thin; scrollbar-color:#dce2ed transparent; }
+    .nav-group { margin-bottom:5px; }
+    .group-toggle { display:flex; align-items:center; gap:11px; width:100%; min-height:43px; padding:0 11px; border-radius:9px; background:transparent; color:#59667b; text-align:left; white-space:nowrap; }
+    .group-toggle:hover { background:#f5f7fb; }
+    .group-toggle .group-label { flex:1; font-size:12px; font-weight:550; }
+    .group-toggle .chevron { width:13px; height:13px; color:#8e98a9; transition:transform .28s var(--ease); }
+    .nav-group.open .group-toggle { color:var(--ink); }
+    .nav-group.open .chevron { transform:rotate(180deg); }
+    .nav-group.has-active > .group-toggle { color:var(--blue); }
+    .group-count { font-size:10px; border-radius:5px; background:#f0f3f9; padding:0 5px; color:#8490a2; }
+    .accordion { display:grid; grid-template-rows:0fr; opacity:0; transition:grid-template-rows .3s var(--ease),opacity .2s; }
+    .nav-group.open > .accordion { grid-template-rows:1fr; opacity:1; }
+    .accordion-inner { min-height:0; overflow:hidden; }
+    .nav-items { padding:4px 0 6px 12px; }
+    .nav-item { position:relative; display:flex; align-items:center; gap:10px; width:100%; min-height:38px; padding:0 11px 0 16px; margin:3px 0; border-radius:8px; background:transparent; color:#657187; text-align:left; white-space:nowrap; font-size:12px; transition:background .16s,color .16s; }
+    .nav-item svg { width:16px; height:16px; }
+    .nav-item:hover { background:#f4f6fc; color:var(--ink); }
+    .nav-item.active { color:var(--blue); background:var(--blue-soft); font-weight:600; }
+    .nav-item.active::before { content:""; position:absolute; left:0; top:11px; bottom:11px; width:3px; border-radius:3px; background:var(--blue); }
+    .badge { margin-left:auto; min-width:19px; text-align:center; padding:0 5px; border-radius:5px; color:#9a6b24; background:#fff4e3; font-size:10px; font-weight:600; }
+    .nav-item.active .badge { background:#dae4ff; color:var(--blue); }
+    .side-footer { padding:13px 19px; border-top:1px solid var(--line); display:flex; align-items:center; gap:9px; color:var(--muted); font-size:10px; }
+    .dot { width:6px; height:6px; display:inline-block; flex-shrink:0; background:var(--green); border-radius:50%; }
+    .version { margin-left:auto; color:#929cad; }
+    .main { margin-left:calc(var(--side) + 42px); padding:18px 24px 26px 0; transition:margin-left .3s var(--ease); }
+    .topbar { position:sticky; top:18px; z-index:5; height:62px; display:flex; align-items:center; gap:12px; padding:0 22px; background:#ffffffed; border:1px solid #ffffff; border-radius:14px; box-shadow:0 3px 16px #22345c04; backdrop-filter:blur(14px); }
+    .breadcrumb { display:flex; align-items:center; gap:11px; color:#8691a3; font-size:12px; white-space:nowrap; }
+    .breadcrumb svg { width:15px; }
+    .breadcrumb strong { color:var(--ink); font-weight:550; }
+    .topbar-spacer { flex:1; }
+    .preview-tag { font-size:10px; color:#7a8698; background:#f4f6fa; border:1px solid var(--line); padding:3px 9px; border-radius:6px; white-space:nowrap; }
+    .topbar-separator { width:1px; height:19px; background:var(--line); }
+    .account { display:flex; align-items:center; gap:9px; font-size:12px; }
+    .avatar { height:29px; width:29px; display:grid; place-items:center; border-radius:50%; background:#e9edfa; color:#536999; font-size:11px; font-weight:650; }
+    .content { max-width:1450px; margin:0 auto; padding:32px 10px 0; }
+    .page-heading { display:flex; align-items:center; gap:20px; justify-content:space-between; margin-bottom:26px; }
+    h1 { font-size:27px; font-weight:650; letter-spacing:-.03em; line-height:1.4; margin:0 0 7px; }
+    .page-heading p { font-size:12px; color:var(--muted); margin:0; }
+    .project-meta { display:flex; align-items:center; flex-wrap:wrap; gap:13px; margin-top:13px; font-size:11px; color:#7d889a; }
+    .project-meta .running { display:flex; gap:6px; align-items:center; color:var(--green); }
+    .project-meta code { font-size:10px; color:#8490a2; }
+    .actions { display:flex; align-items:center; gap:9px; flex-shrink:0; }
+    .btn { display:inline-flex; align-items:center; justify-content:center; gap:7px; height:36px; padding:0 13px; background:white; border:1px solid #dfe5ef; border-radius:8px; font-size:12px; font-weight:550; white-space:nowrap; }
+    .btn svg { width:15px; height:15px; }
+    .btn:hover { background:#f8faff; border-color:#c7d2eb; }
+    .btn.primary { background:var(--blue); color:white; border-color:var(--blue); box-shadow:0 3px 6px #315cef12; }
+    .btn.primary:hover { background:#254cdb; }
+    .metrics { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); padding:20px 0; background:white; border:1px solid var(--line); border-radius:12px; margin-bottom:24px; }
+    .metric { background:transparent; text-align:left; border-right:1px solid var(--line); padding:0 24px; }
+    .metric:last-child { border:0; }
+    .metric-label { display:flex; align-items:center; gap:7px; font-size:11px; color:var(--muted); }
+    .metric-label svg { width:15px; height:15px; color:#8391ab; }
+    .metric-label .metric-arrow { margin-left:auto; width:12px; opacity:0; transition:opacity .2s; }
+    .metric:hover .metric-arrow { opacity:1; }
+    .metric-value { display:flex; gap:10px; align-items:baseline; margin:5px 0 2px; }
+    .metric-value strong { font-size:30px; line-height:1.5; font-weight:600; letter-spacing:-.04em; font-variant-numeric:tabular-nums; }
+    .metric-value small { color:var(--green); background:#eef8f4; border-radius:4px; padding:1px 5px; font-size:9px; }
+    .metric.attention .metric-value strong { color:#ae792b; }
+    .metric-note { font-size:10px; color:#8792a3; }
+    .dashboard-grid { display:grid; grid-template-columns:minmax(0,1.8fr) minmax(265px,1fr); gap:22px; align-items:start; }
+    .panel { background:white; border:1px solid var(--line); border-radius:12px; overflow:hidden; min-width:0; }
+    .panel-heading { display:flex; align-items:center; justify-content:space-between; gap:10px; min-height:58px; padding:0 21px; border-bottom:1px solid #eef1f6; }
+    h2 { font-size:13px; font-weight:600; margin:0; }
+    .heading-count { margin-left:7px; font-size:10px; color:#8792a3; font-weight:400; }
+    .textbtn { display:inline-flex; align-items:center; gap:5px; padding:5px 0; background:transparent; color:#79869b; font-size:10px; }
+    .textbtn:hover { color:var(--blue); }
+    .textbtn svg { width:12px; height:12px; }
+    .sessions { padding:0 20px; }
+    .session { width:100%; display:flex; gap:12px; align-items:center; min-height:81px; padding:12px 0; border-bottom:1px solid #eef1f6; background:transparent; text-align:left; }
+    .session:last-child { border-bottom:0; }
+    .session:hover .session-name { color:var(--blue); }
+    .session-icon { width:35px; height:35px; flex-shrink:0; display:grid; place-items:center; background:#f4f6fb; color:#8290a8; border-radius:10px; }
+    .session-icon.is-running { background:#edf2ff; color:var(--blue); }
+    .session-copy { min-width:0; flex:1; }
+    .session-name { display:block; font-size:12px; font-weight:550; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    .session-meta { display:flex; align-items:center; gap:8px; font-size:10px; color:#8a94a6; margin-top:4px; }
+    .session-meta .dot { width:4px; height:4px; }
+    .session-time { font-size:10px; color:#8a94a6; white-space:nowrap; }
+    .session > svg { width:13px; color:#a8b1c0; }
+    .panel-footer { display:flex; align-items:center; justify-content:space-between; padding:12px 21px; font-size:10px; color:#8a94a6; background:#fcfdff; border-top:1px solid #eef1f6; }
+    .side-stack { display:grid; gap:22px; }
+    .status-tag { display:inline-flex; align-items:center; gap:5px; font-size:9px; color:var(--green); padding:2px 7px; background:#edf8f3; border-radius:5px; }
+    .status-tag .dot { width:4px; height:4px; }
+    .runtime { padding:17px 21px 19px; }
+    .runtime-row { display:flex; align-items:center; justify-content:space-between; gap:12px; font-size:11px; color:var(--muted); margin-bottom:12px; }
+    .runtime-row strong { color:#43516a; font-size:11px; font-weight:550; }
+    .runtime-row:last-child { margin:0; }
+    .severity { padding:18px 21px; display:grid; gap:14px; }
+    .severity-row { display:grid; grid-template-columns:32px 1fr 24px; align-items:center; gap:12px; font-size:10px; color:var(--muted); }
+    .severity-row strong { text-align:right; font-weight:550; color:#4a5870; }
+    .track { height:5px; border-radius:3px; background:#f1f3f8; overflow:hidden; }
+    .track span { display:block; height:100%; border-radius:3px; background:var(--bar); }
+    .activity { margin-top:22px; }
+    .activity-row { display:grid; grid-template-columns:53px 8px minmax(0,1fr) auto; align-items:center; gap:12px; padding:15px 21px; font-size:11px; }
+    .activity-row + .activity-row { border-top:1px solid #f1f3f8; }
+    .activity-row time,.activity-row small { font-size:10px; color:#8b95a6; }
+    .activity-row .dot { width:5px; height:5px; background:#a9b8d3; }
+    .activity-row span:nth-child(3) { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    .bottom-note { display:flex; justify-content:space-between; gap:14px; font-size:10px; color:#929cad; padding:22px 2px 0; }
+    .detail-panel { min-height:380px; }
+    .detail-toolbar { display:flex; justify-content:space-between; gap:12px; align-items:center; padding:18px 21px; border-bottom:1px solid var(--line); }
+    .search { display:flex; align-items:center; gap:9px; padding:6px 11px; border:1px solid var(--line); border-radius:7px; color:#8a97ad; max-width:260px; width:100%; }
+    .search svg { width:15px; height:15px; }
+    .search input { background:transparent; border:0; outline:0; width:100%; min-width:0; font-size:11px; color:var(--ink); }
+    .search input::placeholder { color:#929cad; }
+    .table-scroll { overflow-x:auto; }
+    table { width:100%; border-collapse:collapse; text-align:left; font-size:12px; white-space:nowrap; }
+    th { font-weight:500; font-size:10px; color:#8a95a7; background:#fafbfe; }
+    th,td { padding:16px 21px; border-bottom:1px solid #eef1f6; }
+    td:first-child { font-weight:550; }
+    td:not(:first-child) { color:#78859a; font-size:11px; }
+    .table-status { color:var(--green); font-size:10px; padding:3px 8px; border-radius:5px; background:#edf8f3; }
+    .table-empty { padding:50px; text-align:center; color:var(--muted); font-size:12px; }
+    .toast { position:fixed; bottom:26px; left:50%; z-index:30; max-width:calc(100vw - 32px); padding:10px 18px; border:1px solid #dce4f1; background:white; box-shadow:0 6px 25px #22345c15; border-radius:10px; font-size:12px; opacity:0; transform:translate(-50%,12px); transition:opacity .2s,transform .2s; pointer-events:none; }
+    .toast.visible { opacity:1; transform:translate(-50%,0); }
+    .mobile-menu,.scrim { display:none; }
+    [hidden] { display:none !important; }
+    body.collapsed { --side:76px; }
+    .collapsed .brand { justify-content:center; margin:0 12px; }
+    .collapsed .brandname,.collapsed .collapse,.collapsed .workspace,.collapsed .nav-caption,.collapsed .group-label,.collapsed .group-count,.collapsed .chevron,.collapsed .side-footer span:not(.dot) { display:none; }
+    .collapsed .navigation { padding:20px 12px; }
+    .collapsed .group-toggle { justify-content:center; padding:0; height:43px; margin-bottom:7px; }
+    .collapsed .has-active > .group-toggle { background:var(--blue-soft); }
+    .collapsed .accordion { grid-template-rows:0fr !important; opacity:0 !important; visibility:hidden; }
+    .collapsed .side-footer { justify-content:center; padding:18px; }
+    .expand-rail { display:none; margin:12px auto 0; }
+    .collapsed .expand-rail { display:grid; }
+    @media(min-width:1500px) { .content { padding-top:40px; } .session { min-height:89px; } }
+    @media(max-width:1150px) { .dashboard-grid { grid-template-columns:minmax(0,1.4fr) minmax(240px,1fr); gap:16px; } .main { padding-right:18px; margin-left:calc(var(--side) + 34px); } .content { padding-inline:0; } .metric { padding:0 16px; } .account-name { display:none; } .topbar { padding-inline:18px; } }
+    @media(max-width:980px) { .dashboard-grid { grid-template-columns:1fr; } .side-stack { grid-template-columns:1fr 1fr; gap:16px; } .page-heading { align-items:flex-start; } .actions { flex-direction:column-reverse; align-items:stretch; } .metric-value strong { font-size:27px; } .metric-note { font-size:9px; } .activity { margin-top:16px; } }
+    @media(max-width:760px) { :root { --side:248px; } .sidebar { transform:translateX(calc(-100% - 24px)); inset:12px auto 12px 12px; } body.mobile-open .sidebar { transform:none; } .scrim { position:fixed; inset:0; z-index:9; background:#1d293d38; border-radius:0; } .mobile-open .scrim { display:block; } .main,.collapsed .main { margin-left:0; padding:12px; } .mobile-menu { display:grid; } .topbar { top:12px; height:56px; padding:0 12px; gap:8px; } .preview-tag { font-size:9px; padding:3px 5px; } .breadcrumb { gap:6px; font-size:11px; } .breadcrumb > svg,.breadcrumb-category,.breadcrumb-slash,.account,.topbar-separator { display:none; } .content { padding-top:26px; } h1 { font-size:24px; } .page-heading { gap:12px; margin-bottom:20px; } .metrics { margin-bottom:16px; padding:5px 0; grid-template-columns:repeat(2,minmax(0,1fr)); } .metric { margin:13px 0; padding:0 20px; } .metric:nth-child(2) { border:0; } .metric:nth-child(-n+2) { padding-bottom:12px; margin-bottom:0; } .metric:nth-child(n+3) { padding-top:12px; border-top:1px solid var(--line); } .metric-note { font-size:10px; } .side-stack { gap:16px; } .panel-heading { padding-inline:16px; } .bottom-note { padding-top:18px; } .collapse { display:grid; } }
+    @media(max-width:480px) { .side-stack { grid-template-columns:1fr; } .page-heading { flex-direction:column; } .actions { flex-direction:row; } .page-heading p { font-size:11px; } .project-meta { margin-top:9px; } .session { gap:9px; } .sessions { padding-inline:15px; } .session-time { font-size:9px; } .session > svg { display:none; } .activity-row { grid-template-columns:40px 5px minmax(0,1fr); padding-inline:16px; gap:9px; } .activity-row small { display:none; } .bottom-note { flex-direction:column; gap:3px; } .detail-toolbar { padding:15px; } }
+    @media(prefers-reduced-motion:reduce) { *,*::before,*::after { transition:none !important; scroll-behavior:auto !important; } }
+  </style>
+</head>
+<body>
+  <svg class="svg-defs" aria-hidden="true"><defs>
+    <symbol id="shield" viewBox="0 0 24 24"><path d="m12 3 8 3v6c0 5-8 9-8 9s-8-4-8-9V6z"/><path d="m8 12 3 3 5-6"/></symbol>
+    <symbol id="grid" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="6.5" height="6.5" rx="1.5"/><rect x="14" y="3.5" width="6.5" height="6.5" rx="1.5"/><rect x="3.5" y="14" width="6.5" height="6.5" rx="1.5"/><rect x="14" y="14" width="6.5" height="6.5" rx="1.5"/></symbol>
+    <symbol id="chevron" viewBox="0 0 24 24"><path d="m7 10 5 5 5-5"/></symbol>
+    <symbol id="right" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+    <symbol id="panel" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16m8-11-3 3 3 3"/></symbol>
+    <symbol id="chat" viewBox="0 0 24 24"><path d="M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-6 3V6a2 2 0 0 1 2-2Z"/><path d="M8 9h8M8 13h5"/></symbol>
+    <symbol id="folder" viewBox="0 0 24 24"><path d="M3 7V5a1 1 0 0 1 1-1h6l2 3h8a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V7Z"/><path d="M3 9h18"/></symbol>
+    <symbol id="database" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v7c0 4 16 4 16 0V5M4 12v7c0 4 16 4 16 0v-7"/></symbol>
+    <symbol id="radar" viewBox="0 0 24 24"><path d="M20.5 8a9 9 0 1 1-5-4.5M12 12l8-8"/><path d="M16.5 10a5 5 0 1 1-3-2.9"/><circle cx="12" cy="12" r="1"/></symbol>
+    <symbol id="layers" viewBox="0 0 24 24"><path d="m12 3 10 5-10 5L2 8Zm-9 10 9 5 9-5M3 18l9 5 9-5"/></symbol>
+    <symbol id="settings" viewBox="0 0 24 24"><path d="m9 3-1 3-3 1-2 4 2 2v4l4 3 3-1 3 1 4-3v-4l2-2-2-4-3-1-1-3Z"/><circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="file" viewBox="0 0 24 24"><path d="M14 3H5v18h14V8Zm0 0v5h5M8 12h8m-8 4h6"/></symbol>
+    <symbol id="bug" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="14" rx="5"/><path d="M9 7V5a3 3 0 0 1 6 0v2M3 9l4 2m14-2-4 2M2 15h5m10 0h5M4 21l4-3m12 3-4-3M12 8v12"/></symbol>
+    <symbol id="key" viewBox="0 0 24 24"><circle cx="8" cy="8" r="5"/><path d="m12 12 9 9m-3-3 3-3m-6 0 3-3"/></symbol>
+    <symbol id="terminal" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3m6 0h4"/></symbol>
+    <symbol id="bolt" viewBox="0 0 24 24"><path d="m13 2-9 12h7l-1 8 10-13h-8Z"/></symbol>
+    <symbol id="search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></symbol>
+    <symbol id="bell" viewBox="0 0 24 24"><path d="M5 16V9a7 7 0 0 1 14 0v7l2 2H3Zm5 5h4"/></symbol>
+    <symbol id="plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="refresh" viewBox="0 0 24 24"><path d="M20 10a8 8 0 1 0 0 6M20 4v6h-6"/></symbol>
+    <symbol id="menu" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol>
+    <symbol id="globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></symbol>
+  </defs></svg>
+  <a class="skip" href="#main-content">跳到主内容</a>
+  <button class="scrim" aria-label="关闭导航"></button>
+  <aside class="sidebar" aria-label="主导航">
+    <div class="brand"><span class="brandmark"><svg><use href="#shield"/></svg></span><span class="brandname">全链哨兵<small>安全测试工作台</small></span><button class="iconbtn collapse" title="收起侧栏" aria-label="收起侧栏" aria-expanded="true"><svg><use href="#panel"/></svg></button></div>
+    <button class="iconbtn expand-rail" aria-label="展开侧栏" title="展开侧栏"><svg><use href="#panel"/></svg></button>
+    <button class="workspace" data-toast="当前为 tsec 项目的交互预览"><span class="projectmark">TS</span><span class="workspace-copy"><strong>tsec</strong><small>授权渗透测试项目</small></span><svg><use href="#chevron"/></svg></button>
+    <div class="nav-caption"><span>功能导航</span><span>5 个分组</span></div>
+    <nav class="navigation" aria-label="功能菜单" id="navigation"></nav>
+    <div class="side-footer"><span class="dot"></span><span>服务已连接</span><span class="version">本地工作区</span></div>
+  </aside>
+  <div class="main">
+    <header class="topbar">
+      <button class="iconbtn mobile-menu" aria-label="打开导航" aria-expanded="false"><svg><use href="#menu"/></svg></button>
+      <div class="breadcrumb"><svg><use href="#grid"/></svg><span class="breadcrumb-category">工作台</span><span class="breadcrumb-slash">/</span><strong id="breadcrumb-page">项目概览</strong></div>
+      <div class="topbar-spacer"></div><span class="preview-tag">交互预览 · 示例数据</span><span class="topbar-separator"></span>
+      <button class="iconbtn" title="刷新预览" aria-label="刷新预览" data-toast="预览数据已刷新"><svg><use href="#refresh"/></svg></button>
+      <button class="iconbtn" title="通知" aria-label="查看通知" data-toast="有 2 条命令等待审批"><svg><use href="#bell"/></svg></button>
+      <div class="account"><span class="avatar">A</span><span class="account-name">admin</span></div>
+    </header>
+    <main class="content" id="main-content" tabindex="-1">
+      <div class="page-heading"><div><h1 id="page-title">tsec 授权渗透测试</h1><p id="page-description">测试正在进行，关注任务进展与新发现。</p><div class="project-meta"><span class="running"><i class="dot"></i>容器运行中</span><code>/work/projects/tsec</code><span>审批模式</span></div></div><div class="actions"><button class="btn" data-page="engine"><svg><use href="#layers"/></svg>查看工程</button><button class="btn primary" data-page="chat"><svg><use href="#plus"/></svg>进入对话</button></div></div>
+      <div id="dashboard-view">
+        <section class="metrics" aria-label="项目指标">
+          <button class="metric" data-page="engine"><span class="metric-label"><svg><use href="#bolt"/></svg>运行中任务<svg class="metric-arrow"><use href="#right"/></svg></span><span class="metric-value"><strong>4</strong><small>运行正常</small></span><span class="metric-note">对话与工程任务</span></button>
+          <button class="metric attention" data-page="gates"><span class="metric-label"><svg><use href="#shield"/></svg>待审批<svg class="metric-arrow"><use href="#right"/></svg></span><span class="metric-value"><strong>2</strong></span><span class="metric-note">等待人工确认后执行</span></button>
+          <button class="metric" data-page="vulns"><span class="metric-label"><svg><use href="#bug"/></svg>漏洞发现<svg class="metric-arrow"><use href="#right"/></svg></span><span class="metric-value"><strong>84</strong></span><span class="metric-note">3 项待确认</span></button>
+          <button class="metric" data-page="chat"><span class="metric-label"><svg><use href="#chat"/></svg>项目会话<svg class="metric-arrow"><use href="#right"/></svg></span><span class="metric-value"><strong>18</strong></span><span class="metric-note">最近活跃于 4 分钟前</span></button>
+        </section>
+        <div class="dashboard-grid"><div>
+          <section class="panel"><div class="panel-heading"><h2>最近会话<span class="heading-count">18</span></h2><button class="textbtn" data-page="chat">查看全部<svg><use href="#right"/></svg></button></div><div class="sessions">
+            <button class="session" data-page="chat"><span class="session-icon is-running"><svg><use href="#chat"/></svg></span><span class="session-copy"><span class="session-name">生产门户登录面复核</span><span class="session-meta"><i class="dot"></i>运行中<span>26 条消息</span></span></span><time class="session-time">4 分钟前</time><svg><use href="#right"/></svg></button>
+            <button class="session" data-page="chat"><span class="session-icon"><svg><use href="#chat"/></svg></span><span class="session-copy"><span class="session-name">API 权限边界 · 第二轮</span><span class="session-meta">对话<span>18 条消息</span></span></span><time class="session-time">12 分钟前</time><svg><use href="#right"/></svg></button>
+            <button class="session" data-page="chat"><span class="session-icon"><svg><use href="#terminal"/></svg></span><span class="session-copy"><span class="session-name">未授权资源访问检查</span><span class="session-meta">工程任务<span>42 条消息</span></span></span><time class="session-time">35 分钟前</time><svg><use href="#right"/></svg></button>
+            <button class="session" data-page="chat"><span class="session-icon"><svg><use href="#chat"/></svg></span><span class="session-copy"><span class="session-name">认证流程与会话管理</span><span class="session-meta">对话<span>31 条消息</span></span></span><time class="session-time">昨天</time><svg><use href="#right"/></svg></button>
+          </div><div class="panel-footer"><span>会话与证据保存在当前项目</span><span>tsec</span></div></section>
+          <section class="panel activity"><div class="panel-heading"><h2>项目动态</h2><span class="heading-count">最近更新</span></div><div class="activity-row"><time>14:32</time><i class="dot"></i><span>登录面复核任务正在收集测试证据</span><small>工程</small></div><div class="activity-row"><time>14:28</time><i class="dot"></i><span>新增 3 条漏洞发现，等待确认</span><small>漏洞</small></div><div class="activity-row"><time>14:20</time><i class="dot"></i><span>项目容器已启动，测试环境就绪</span><small>项目</small></div></section>
+        </div><div class="side-stack">
+          <section class="panel"><div class="panel-heading"><h2>运行状态</h2><span class="status-tag"><i class="dot"></i>正常</span></div><div class="runtime"><div class="runtime-row"><span>项目容器</span><strong>tsec-container</strong></div><div class="runtime-row"><span>关联工程</span><strong>6 个</strong></div><div class="runtime-row"><span>当前运行</span><strong>4 个任务</strong></div></div><div class="panel-footer"><span>测试范围已配置</span><button class="textbtn" data-page="projects">管理项目<svg><use href="#right"/></svg></button></div></section>
+          <section class="panel"><div class="panel-heading"><h2>漏洞分布</h2><button class="textbtn" data-page="vulns">查看详情<svg><use href="#right"/></svg></button></div><div class="severity"><div class="severity-row"><span>严重</span><div class="track" style="--bar:#c75c6a"><span style="width:13%"></span></div><strong>4</strong></div><div class="severity-row"><span>高危</span><div class="track" style="--bar:#df9872"><span style="width:61%"></span></div><strong>19</strong></div><div class="severity-row"><span>中危</span><div class="track" style="--bar:#d3b56e"><span style="width:100%"></span></div><strong>31</strong></div><div class="severity-row"><span>低危</span><div class="track" style="--bar:#829ccb"><span style="width:97%"></span></div><strong>30</strong></div></div><div class="panel-footer"><span>按风险等级汇总</span><span>共 84 条</span></div></section>
+        </div></div>
+      </div>
+      <section id="detail-view" class="panel detail-panel" hidden><div class="detail-toolbar"><h2 id="detail-title">项目列表</h2><label class="search"><svg><use href="#search"/></svg><input type="search" id="table-search" placeholder="搜索当前列表" aria-label="搜索当前列表"></label></div><div class="table-scroll"><table><thead><tr><th id="table-name">名称</th><th>所属项目</th><th>状态</th><th>更新时间</th></tr></thead><tbody id="table-body"></tbody></table></div><p class="table-empty" id="table-empty" hidden>没有匹配的记录</p><div class="panel-footer"><span>预览示例，不连接项目服务</span><button class="textbtn" data-page="dashboard">返回项目概览<svg><use href="#right"/></svg></button></div></section>
+      <footer class="bottom-note"><span>全链哨兵 / 授权渗透测试工作台</span><span>点击分组折叠菜单，点击菜单查看选中效果</span></footer>
+    </main>
+  </div>
+  <div class="toast" role="status" aria-live="polite"></div>
+  <script>
+    const groups = [
+      { name:'工作台', icon:'grid', items:[['dashboard','项目概览','grid'],['chat','对话','chat'],['projects','项目','folder']] },
+      { name:'资产与工具', icon:'database', items:[['vulns','漏洞','bug',3],['reports','报告中心','file'],['assets','资产库','database'],['credentials','凭据中心','key'],['mitm','MITM 中心','globe'],['webfuzz','WebFuzz','bolt'],['apimodels','业务建模','layers'],['pocs','POC 库','file'],['droid','安卓设备','terminal'],['ios','iOS 设备','terminal']] },
+      { name:'情报', icon:'radar', items:[['codeintel','开源情报','radar'],['threatintel','威胁反制','shield']] },
+      { name:'执行与审计', icon:'layers', items:[['engine','工程','layers'],['gates','审批','shield',2],['supervisor','监督','radar'],['work-process','工作链路','layers']] },
+      { name:'系统', icon:'settings', items:[['proxies','代理','globe'],['settings','设置','settings'],['about','关于','file']] }
+    ];
+    const records = {
+      chat:['生产门户登录面复核','API 权限边界 · 第二轮','未授权资源访问检查','认证流程与会话管理'],
+      projects:['tsec 授权渗透测试','API 安全验证环境','移动端测试环境'],
+      vulns:['登录接口缺少请求频率限制','用户资料接口存在越权访问','测试环境泄露服务版本信息'],
+      reports:['tsec 阶段性测试报告','API 权限边界评估报告','认证流程复核记录'],
+      assets:['portal.tsec.example','api.tsec.example','admin.tsec.example'],
+      credentials:['测试管理员账号','API 测试凭据','只读审计账号'],
+      mitm:['门户流量捕获','API 请求记录','移动端代理会话'],
+      webfuzz:['登录参数测试任务','API 输入边界测试','请求头验证任务'],
+      apimodels:['用户认证流程','订单访问权限','文件上传流程'],
+      pocs:['认证与授权检查','信息泄露检查','输入校验检查'],
+      droid:['Android 测试设备','Android 模拟器'], ios:['iPhone 测试设备','iOS 测试会话'],
+      codeintel:['门户依赖组件分析','开源仓库变更跟踪','组件风险复核'],
+      threatintel:['外部暴露面复核','可疑请求记录','威胁线索分析'],
+      engine:['生产门户安全评估','API 权限边界验证','认证与会话专项检查'],
+      gates:['登录面复核命令','API 权限验证命令'],
+      supervisor:['当前项目监督记录','执行范围审计','命令审批记录'],
+      'work-process':['登录面复核链路','API 权限测试链路','证据汇总链路'],
+      proxies:['项目默认代理','测试流量代理'],
+      settings:['模型','监督','通知','权限','预设 Agent','POC 订阅','资产测绘','Web 搜索','MCP','插件','安全','环境'],
+      about:['全链哨兵','项目文档','开源许可']
+    };
+    const descriptions = { chat:'继续项目会话，查看执行过程与测试证据。', vulns:'集中查看测试发现，跟进风险确认与修复。', assets:'管理当前项目的目标资产与关联信息。', engine:'查看测试工程与任务执行进展。', gates:'检查待执行命令，确认测试范围与执行权限。', settings:'管理模型、权限、插件与测试环境。' };
+    const icon = name => `<svg aria-hidden="true"><use href="#${name}"/></svg>`;
+    const navigation = document.querySelector('#navigation');
+    navigation.innerHTML = groups.map((group,index) => `<section class="nav-group${index === 0 ? ' open has-active' : ''}" data-group="${index}"><button class="group-toggle" aria-expanded="${index === 0}" aria-controls="group-${index}" title="${group.name}">${icon(group.icon)}<span class="group-label">${group.name}</span><span class="group-count">${group.items.length}</span><svg class="chevron" aria-hidden="true"><use href="#chevron"/></svg></button><div class="accordion" id="group-${index}"${index === 0 ? '' : ' inert'}><div class="accordion-inner"><div class="nav-items">${group.items.map(([id,label,glyph,count]) => `<button class="nav-item${id === 'dashboard' ? ' active' : ''}" data-page="${id}"${id === 'dashboard' ? ' aria-current="page"' : ''}>${icon(glyph)}<span>${label}</span>${count ? `<span class="badge">${count}</span>` : ''}</button>`).join('')}</div></div></div></section>`).join('');
+    const navGroups = [...document.querySelectorAll('.nav-group')];
+    let currentPage = 'dashboard';
+    let toastTimeout;
+    function openGroup(index, force = false) {
+      const wasOpen = navGroups[index].classList.contains('open');
+      navGroups.forEach((group,i) => {
+        const expanded = i === index && (force || !wasOpen);
+        group.classList.toggle('open',expanded);
+        group.querySelector('.group-toggle').setAttribute('aria-expanded',String(expanded));
+        group.querySelector('.accordion').inert = !expanded;
+      });
+    }
+    function renderRows() {
+      const search = document.querySelector('#table-search').value.trim().toLowerCase();
+      const rows = (records[currentPage] || []).filter(name => name.toLowerCase().includes(search));
+      const status = currentPage === 'gates' ? '待审批' : currentPage === 'vulns' ? '待确认' : currentPage === 'engine' || currentPage === 'chat' ? '运行中' : '已就绪';
+      const tbody = document.querySelector('#table-body');
+      tbody.replaceChildren(...rows.map((name,index) => {
+        const tr = document.createElement('tr');
+        [name,'tsec',status,index === 0 ? '4 分钟前' : '今天 14:20'].forEach((value,col) => {
+          const td = document.createElement('td');
+          if (col === 2) { const span = document.createElement('span'); span.className = 'table-status'; span.textContent = value; td.append(span); }
+          else td.textContent = value;
+          tr.append(td);
+        });
+        return tr;
+      }));
+      document.querySelector('#table-empty').hidden = rows.length > 0;
+    }
+    function navigate(page) {
+      const index = groups.findIndex(group => group.items.some(item => item[0] === page));
+      if (index < 0) return;
+      const entry = groups[index].items.find(item => item[0] === page);
+      currentPage = page;
+      document.querySelectorAll('.nav-item').forEach(button => {
+        const active = button.dataset.page === page;
+        button.classList.toggle('active',active);
+        if (active) button.setAttribute('aria-current','page'); else button.removeAttribute('aria-current');
+      });
+      navGroups.forEach((group,i) => group.classList.toggle('has-active',i === index));
+      openGroup(index,true);
+      document.querySelector('.breadcrumb-category').textContent = groups[index].name;
+      document.querySelector('#breadcrumb-page').textContent = entry[1];
+      document.querySelector('#page-title').textContent = page === 'dashboard' ? 'tsec 授权渗透测试' : entry[1];
+      document.querySelector('#page-description').textContent = page === 'dashboard' ? '测试正在进行，关注任务进展与新发现。' : descriptions[page] || `查看和管理当前项目的${entry[1]}。`;
+      document.querySelector('#dashboard-view').hidden = page !== 'dashboard';
+      document.querySelector('#detail-view').hidden = page === 'dashboard';
+      document.querySelector('#detail-title').textContent = `${entry[1]}列表`;
+      document.querySelector('#table-search').value = '';
+      document.querySelector('.actions').hidden = page !== 'dashboard';
+      renderRows();
+      setMobileOpen(false);
+      window.scrollTo({top:0,behavior:'instant'});
+      requestAnimationFrame(() => {
+        if (!document.body.classList.contains('collapsed')) document.querySelector('.nav-item.active').scrollIntoView({block:'nearest',behavior:'instant'});
+      });
+    }
+    function setMobileOpen(open) {
+      document.body.classList.toggle('mobile-open',open);
+      document.querySelector('.mobile-menu').setAttribute('aria-expanded',String(open));
+      if (window.matchMedia('(max-width:760px)').matches) {
+        document.querySelector('.sidebar').inert = !open;
+        document.querySelector('.main').inert = open;
+      }
+      document.body.style.overflow = open ? 'hidden' : '';
+    }
+    document.addEventListener('click',event => {
+      const button = event.target.closest('button');
+      if (!button) return;
+      if (button.dataset.page) navigate(button.dataset.page);
+      if (button.matches('.group-toggle')) {
+        const index = Number(button.closest('.nav-group').dataset.group);
+        const wasCollapsed = document.body.classList.contains('collapsed');
+        document.body.classList.remove('collapsed');
+        document.querySelector('.collapse').setAttribute('aria-expanded','true');
+        openGroup(index,wasCollapsed);
+      }
+      if (button.matches('.collapse')) {
+        if (window.matchMedia('(max-width:760px)').matches) setMobileOpen(false);
+        else { document.body.classList.add('collapsed'); button.setAttribute('aria-expanded','false'); document.querySelector('.expand-rail').focus(); }
+      }
+      if (button.matches('.expand-rail')) { document.body.classList.remove('collapsed'); document.querySelector('.collapse').setAttribute('aria-expanded','true'); document.querySelector('.collapse').focus(); }
+      if (button.matches('.mobile-menu')) { document.body.classList.remove('collapsed'); setMobileOpen(true); document.querySelector('.collapse').focus(); }
+      if (button.matches('.scrim')) { setMobileOpen(false); document.querySelector('.mobile-menu').focus(); }
+      if (button.dataset.toast) {
+        const toast = document.querySelector('.toast');
+        toast.textContent = button.dataset.toast;
+        toast.classList.add('visible');
+        clearTimeout(toastTimeout);
+        toastTimeout = setTimeout(() => toast.classList.remove('visible'),2600);
+      }
+    });
+    document.querySelector('#table-search').addEventListener('input',renderRows);
+    document.addEventListener('keydown',event => { if (event.key === 'Escape' && document.body.classList.contains('mobile-open')) { setMobileOpen(false); document.querySelector('.mobile-menu').focus(); } });
+    window.matchMedia('(max-width:760px)').addEventListener('change',event => {
+      document.body.classList.remove('collapsed');
+      document.querySelector('.collapse').setAttribute('aria-expanded','true');
+      setMobileOpen(false);
+      document.querySelector('.main').inert = false;
+      document.querySelector('.sidebar').inert = event.matches;
+    });
+    document.querySelector('.sidebar').inert = window.matchMedia('(max-width:760px)').matches;
+  </script>
+</body>
+</html>

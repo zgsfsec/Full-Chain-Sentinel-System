@@ -59,17 +59,20 @@ export interface PluginNavEntry {
 }
 
 /** Group entries by the operator's workflow, with configuration last. */
-export const NAV_GROUPS: { group: string; items: MenuEntry[] }[] = [
+export const NAV_GROUPS: { group: string; icon: MenuIcon; items: MenuEntry[] }[] = [
 	{
 		group: "工作台",
+		icon: DashboardOutlined,
 		items: [
 			{ page: "dashboard", label: t("项目概览"), icon: DashboardOutlined },
 			{ page: "chat", label: t("对话"), icon: MessageOutlined },
+			{ page: "engine", label: t("工程"), icon: BuildOutlined },
 			{ page: "projects", label: t("项目"), icon: AppstoreOutlined },
 		],
 	},
 	{
 		group: "资产与工具",
+		icon: DatabaseOutlined,
 		items: [
 			{ page: "vulns", label: t("漏洞"), icon: BugOutlined },
 			{ page: "reports", label: getLanguage() === "en" ? "Reports" : "报告中心", icon: FileTextOutlined },
@@ -85,6 +88,7 @@ export const NAV_GROUPS: { group: string; items: MenuEntry[] }[] = [
 	},
 	{
 		group: "情报",
+		icon: RadarChartOutlined,
 		items: [
 			{ page: "codeintel", label: t("开源情报"), icon: RadarChartOutlined },
 			{ page: "threatintel", label: getLanguage() === "en" ? "Threat Intelligence" : "威胁反制", icon: SafetyCertificateOutlined },
@@ -92,8 +96,8 @@ export const NAV_GROUPS: { group: string; items: MenuEntry[] }[] = [
 	},
 	{
 		group: "执行与审计",
+		icon: AuditOutlined,
 		items: [
-			{ page: "engine", label: t("工程"), icon: BuildOutlined },
 			{ page: "gates", label: t("审批"), icon: AuditOutlined },
 			{ page: "supervisor", label: t("监督"), icon: EyeOutlined },
 			{ page: "work-process", label: getLanguage() === "en" ? "Work links" : "工作链路", icon: ApartmentOutlined },
@@ -101,6 +105,7 @@ export const NAV_GROUPS: { group: string; items: MenuEntry[] }[] = [
 	},
 	{
 		group: "系统",
+		icon: SettingOutlined,
 		items: [
 			{ page: "proxies", label: t("代理"), icon: GlobalOutlined },
 			{ page: "settings.model", label: t("设置"), icon: SettingOutlined },
@@ -124,6 +129,22 @@ export const SETTINGS_CHILDREN: MenuEntry[] = [
 	{ page: "settings.security", label: t("安全"), icon: LockOutlined },
 	{ page: "settings.environment", label: t("环境"), icon: ContainerOutlined },
 ];
+
+/** Reveal the selected page, including settings and pinned plugin pages. */
+export function navigationOpenKeys(page: SentinelPageId): string[] {
+	if (page.startsWith("settings.")) return ["系统", "settings"];
+	if (page.startsWith("plugin:")) return ["资产与工具"];
+	const group = NAV_GROUPS.find((group) => group.items.some((entry) => entry.page === page));
+	return group ? [group.group] : [];
+}
+
+/** Only one root group stays open; settings can expand inside the system group. */
+export function accordionOpenKeys(keys: string[], previousKeys: string[]): string[] {
+	const rootKeys = keys.filter((key) => NAV_GROUPS.some((group) => group.group === key));
+	const root = rootKeys.find((key) => !previousKeys.includes(key)) ?? rootKeys[0];
+	if (!root) return [];
+	return root === "系统" && keys.includes("settings") ? [root, "settings"] : [root];
+}
 
 /** Category labels for the settings pages, used by the page header. */
 export const PAGE_TITLES: Record<string, string> = (() => {

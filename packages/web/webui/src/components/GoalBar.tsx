@@ -1,20 +1,15 @@
 /**
- * The persistent goal bar of the chat page.
- *
- * A goal runs unattended for hours, so the default state is a single strip that
- * answers four questions at a glance: is it running, how much of the round
- * budget is left, what has it cost, and what did the last round report. Everything
- * long (criteria, the round-by-round audit trail, the completion evidence or the
- * blocker that stopped it) lives in a right-hand drawer with its own scroll:
- * an unbounded inline block used to squeeze the transcript to nothing and clip
- * its own tail, which no amount of scrolling could reach.
+ * A compact goal entry in the conversation heading. The transcript keeps its
+ * full height; objective, metrics and controls live in an on-demand drawer.
  */
 
+import { AimOutlined, DownOutlined } from "@ant-design/icons";
 import { Alert, Button, Card, Descriptions, Drawer, Space, Tag, Typography } from "antd";
 import { useEffect, useState } from "react";
 import { t } from "../i18n.ts";
 import { formatTokens } from "../transcript.ts";
 import type { SentinelGoalRound, SentinelGoalView } from "../types.ts";
+import "./goal-bar.css";
 
 const { Text } = Typography;
 
@@ -122,6 +117,7 @@ function GoalDetail({
 	goal,
 	elapsed,
 	active,
+	busy,
 	onPause,
 	onResume,
 	onClear,
@@ -130,6 +126,7 @@ function GoalDetail({
 	goal: SentinelGoalView;
 	elapsed: number;
 	active: boolean;
+	busy: boolean;
 	onPause: () => void;
 	onResume: () => void;
 	onClear: () => void;
@@ -139,10 +136,10 @@ function GoalDetail({
 	return (
 		<Drawer
 			open
-			width={560}
+			size={440}
 			onClose={onClose}
 			destroyOnHidden
-			title={t("目标详情")}
+			title={<span className="goalhub-drawer__title"><AimOutlined />{t("持续目标")}</span>}
 			className="goalhub-drawer"
 			extra={
 				<Tag color={STATUS_COLORS[goal.status]} variant="filled">
@@ -156,7 +153,7 @@ function GoalDetail({
 							{t("暂停")}
 						</Button>
 					) : goal.status === "completed" ? null : (
-						<Button type="primary" onClick={onResume} title={t("再给 3 轮自动续跑并立即开始")}>
+						<Button type="primary" disabled={busy} onClick={onResume} title={t("再给 3 轮自动续跑并立即开始")}>
 							{t("继续 +3 轮")}
 						</Button>
 					)}
@@ -167,6 +164,9 @@ function GoalDetail({
 			}
 		>
 			<Text className="goalhub-objective">{goal.objective}</Text>
+			{goal.running && !active ? (
+				<Alert type="info" showIcon title={t("后台仍在运行")} className="goalhub-alert" />
+			) : null}
 
 			<Descriptions
 				size="small"
@@ -272,12 +272,14 @@ function GoalDetail({
 export function GoalBar({
 	goal,
 	streaming,
+	compacting = false,
 	onPause,
 	onResume,
 	onClear,
 }: {
 	goal: SentinelGoalView;
 	streaming: boolean;
+	compacting?: boolean;
 	onPause: () => void;
 	onResume: () => void;
 	onClear: () => void;
@@ -285,88 +287,47 @@ export function GoalBar({
 	const [now, setNow] = useState(() => Date.now());
 	const [detailOpen, setDetailOpen] = useState(false);
 
-	// Only a goal that is still moving needs a clock; a finished one shows its
-	// final duration and stops re-rendering.
+	// Only an open drawer needs a live elapsed clock.
 	useEffect(() => {
-		if (goal.status !== "active") return;
+		if (!detailOpen || goal.status !== "active") return;
 		const timer = window.setInterval(() => setNow(Date.now()), 1000);
 		return () => window.clearInterval(timer);
-	}, [goal.status]);
+	}, [detailOpen, goal.status]);
 
 	const elapsed = (goal.endedAt ?? now) - goal.startedAt;
 	const active = goal.status === "active";
-	const lastRound = goal.rounds[goal.rounds.length - 1];
+	const label = statusLabel(goal);
 
 	return (
 		<>
-			<div className={`goalhub-strip is-${goal.status}`}>
-				<Tag color={STATUS_COLORS[goal.status]} variant="filled">
-					{statusLabel(goal)}
-				</Tag>
-				<Text className="goalhub-strip__objective" ellipsis title={goal.objective}>
-					{goal.objective}
-				</Text>
-				<Space size={14} wrap className="goalhub-strip__stats">
-					<Text type="secondary" title={t("自动续跑已用轮数 / 上限；初始运行不计入")}>
-						{t("轮次")}{" "}
-						<Text strong>
-							{goal.roundsUsed}/{goal.roundLimit}
-						</Text>
-					</Text>
-					<Text type="secondary">
-						{t("耗时")} <Text strong>{formatElapsed(elapsed)}</Text>
-					</Text>
-					<Text type="secondary" title={t("本目标开始以来的主代理用量")}>
-						Token <Text strong>{formatTokens(goal.usage.total)}</Text>
-					</Text>
-					<Text type="secondary" title={t("本目标期间提交到漏洞中枢的记录数")}>
-						{t("中枢")} <Text strong>{goal.submitted}</Text> {t("条")}
-					</Text>
-					{goal.subagent.runs > 0 ? (
-						<Text type="secondary" title={t("子代理用量只作展示，不消耗续跑轮数")}>
-							{t("子代理")} <Text strong>{goal.subagent.runs}</Text> {t("次")}
-						</Text>
-					) : null}
-					{streaming && !active ? (
-						<Tag color="orange" variant="filled">
-							{t("后台仍在运行")}
-						</Tag>
-					) : null}
-				</Space>
-				<Space size={6} className="goalhub-strip__ops">
-					<Button
-						size="small"
-						type="link"
-						onClick={() => setDetailOpen(true)}
-						title={
-							lastRound?.summary
-								? t("详情：验收标准、进度与执行记录；最近一轮：{summary}", {
-										summary: lastRound.summary.split("\n")[0],
-									})
-								: t("详情：验收标准、进度与执行记录")
-						}
-					>
-						{t("详情")}
-					</Button>
-					{active ? (
-						<Button size="small" onClick={onPause} title={t("停止当前运行并暂停目标")}>
-							{t("暂停")}
-						</Button>
-					) : goal.status === "completed" ? null : (
-						<Button size="small" onClick={onResume} title={t("再给 3 轮自动续跑并立即开始")}>
-							{t("继续 +3 轮")}
-						</Button>
-					)}
-					<Button size="small" danger onClick={onClear} title={t("清除目标（正在运行时会先中止）")}>
-						{t("清除")}
-					</Button>
-				</Space>
-			</div>
+			<button
+				type="button"
+				className={`goalhub-trigger is-${goal.status}`}
+				aria-label={`${t("持续目标")}：${label}`}
+				aria-haspopup="dialog"
+				aria-expanded={detailOpen}
+				title={`${goal.objective}\n${label}`}
+				onClick={() => {
+					setNow(Date.now());
+					setDetailOpen(true);
+				}}
+			>
+				<AimOutlined className="goalhub-trigger__icon" />
+				<span>{t("持续目标")}</span>
+				<span className="goalhub-trigger__divider" aria-hidden="true" />
+				<span className="goalhub-trigger__status">
+					<span className="goalhub-trigger__dot" aria-hidden="true" />
+					{goal.status === "paused" ? t("已暂停") : label}
+				</span>
+				{goal.submitted > 0 ? <span className="goalhub-trigger__findings">{t("中枢")} {goal.submitted} {t("条")}</span> : null}
+				<DownOutlined className="goalhub-trigger__chevron" />
+			</button>
 			{detailOpen ? (
 				<GoalDetail
 					goal={goal}
 					elapsed={elapsed}
 					active={active}
+					busy={streaming || compacting}
 					onPause={onPause}
 					onResume={onResume}
 					onClear={onClear}

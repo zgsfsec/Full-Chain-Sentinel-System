@@ -252,7 +252,10 @@
 				"description": "暂停持续目标，保留进度。",
 				"fields": "无",
 				"replies": [],
-				"broadcasts": [],
+				"broadcasts": [
+					"snapshot",
+					"session_event"
+				],
 				"failures": "无",
 				"schema": {
 					"$ref": "#/$defs/Ws.client.pause_goal"

@@ -72,6 +72,23 @@ export function emptyUsage(): SentinelGoalUsage {
 	return { input: 0, output: 0, total: 0, cost: null };
 }
 
+/** Combine goal rounds without charging conversation turns between them. */
+export function addUsage(left: SentinelGoalUsage, right: SentinelGoalUsage): SentinelGoalUsage {
+	return {
+		input: left.input + right.input,
+		output: left.output + right.output,
+		total: left.total + right.total,
+		cost:
+			left.total === 0
+				? right.cost
+				: right.total === 0
+					? left.cost
+					: left.cost !== null && right.cost !== null
+						? left.cost + right.cost
+						: null,
+	};
+}
+
 /** Usage since the goal started. A branch switch can lower the counters; never go negative. */
 export function diffUsage(current: SentinelGoalUsage | undefined, baseline: SentinelGoalUsage): SentinelGoalUsage {
 	if (!current) return emptyUsage();
@@ -135,7 +152,10 @@ export function normalizeGoal(raw: unknown): SentinelGoal | null {
 		id: value.id,
 		objective: value.objective,
 		criteria: Array.isArray(value.criteria) ? value.criteria.filter((item) => typeof item === "string") : [],
-		roundLimit: clampRoundLimit(typeof value.roundLimit === "number" ? value.roundLimit : DEFAULT_ROUND_LIMIT),
+		roundLimit:
+			typeof value.roundLimit === "number" && Number.isFinite(value.roundLimit)
+				? Math.max(MIN_ROUND_LIMIT, Math.round(value.roundLimit))
+				: DEFAULT_ROUND_LIMIT,
 		roundsUsed: typeof value.roundsUsed === "number" ? value.roundsUsed : 0,
 		noProgressStreak: typeof value.noProgressStreak === "number" ? value.noProgressStreak : 0,
 		blockerStreak: typeof value.blockerStreak === "number" ? value.blockerStreak : 0,
@@ -162,7 +182,12 @@ export function normalizeGoal(raw: unknown): SentinelGoal | null {
 
 /** Open a round. Continuations consume the operator's budget; the initial run does not. */
 export function startRound(goal: SentinelGoal, kind: "initial" | "continue", at: number): SentinelGoal {
-	const round: SentinelGoalRound = { index: goal.rounds.length, kind, startedAt: at, toolCalls: 0 };
+	const round: SentinelGoalRound = {
+		index: (goal.rounds.at(-1)?.index ?? -1) + 1,
+		kind,
+		startedAt: at,
+		toolCalls: 0,
+	};
 	return {
 		...goal,
 		rounds: [...goal.rounds, round].slice(-MAX_ROUNDS_KEPT),
@@ -355,7 +380,7 @@ export function resumeGoal(goal: SentinelGoal, extraRounds: number, at: number):
 	return {
 		...rest,
 		status: "active",
-		roundLimit: clampRoundLimit(goal.roundLimit + Math.max(1, Math.round(extraRounds))),
+		roundLimit: goal.roundLimit + clampRoundLimit(extraRounds),
 		noProgressStreak: 0,
 		blockerStreak: 0,
 		pauseReason: undefined,

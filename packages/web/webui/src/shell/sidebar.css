@@ -21,21 +21,34 @@
 }
 
 .console-sidebar .console-menu {
-	font-size: 14px;
+	font-size: 13px;
+	padding-inline: 10px;
 }
 
-.console-sidebar .console-menu .ant-menu-item-group-title {
-	padding: 16px 24px 6px;
-	line-height: 16px;
+.console-sidebar__caption {
+	padding: 18px 24px 12px;
+	font-size: 11px;
+	color: var(--ant-color-text-tertiary);
 }
 
-.console-sidebar .console-menu > .ant-menu-item-group:first-child > .ant-menu-item-group-title {
-	padding-top: 8px;
+.console-sidebar .console-menu > .ant-menu-submenu {
+	margin-bottom: 5px;
+}
+
+.console-sidebar .console-menu > .ant-menu-submenu > .ant-menu-submenu-title {
+	height: 43px;
+	line-height: 43px;
+	margin: 0;
+	width: 100%;
+}
+
+.console-sidebar .console-menu > .ant-menu-submenu-selected > .ant-menu-submenu-title {
+	color: var(--ant-color-primary);
 }
 
 .console-sidebar .console-nav-group {
-	font-size: 11px;
-	font-weight: 500;
+	font-size: 13px;
+	font-weight: 550;
 	letter-spacing: 0;
 	text-transform: none;
 }
@@ -44,13 +57,22 @@
 	scrollbar-color: var(--ant-color-border) transparent;
 }
 
-.console-sidebar .ant-menu-inline-collapsed > .ant-menu-item-group > .ant-menu-item-group-title {
-	height: 12px;
-	padding: 0;
-	line-height: 0;
+.console-sidebar .console-menu.ant-menu-inline-collapsed {
+	width: 100%;
+	padding-top: 16px;
 }
 
-.console-sidebar .ant-menu-inline-collapsed .console-nav-group {
+.console-sidebar .console-menu.ant-menu-inline-collapsed > .ant-menu-submenu > .ant-menu-submenu-title {
+	padding-inline: 0;
+	text-align: center;
+	justify-content: center;
+}
+
+.console-sidebar .console-menu.ant-menu-inline-collapsed > .ant-menu-submenu-selected > .ant-menu-submenu-title {
+	background: var(--ant-color-primary-bg);
+}
+
+.console-sidebar .console-menu.ant-menu-inline-collapsed .ant-menu-title-content {
 	display: none;
 }
 
@@ -68,6 +90,33 @@
 
 .console-sidebar .console-menu .ant-menu-item-selected {
 	font-weight: 600;
+	color: var(--ant-color-primary);
+	background: var(--ant-color-primary-bg);
+}
+
+.console-sidebar .console-menu .ant-menu-item-selected::before,
+.console-navigation-popup .ant-menu-item-selected::before {
+	content: "";
+	position: absolute;
+	inset-block: 11px;
+	inset-inline-start: 0;
+	width: 3px;
+	border-radius: 3px;
+	background: var(--ant-color-primary);
+}
+
+.console-navigation-popup .ant-menu {
+	border: 1px solid var(--ant-color-border-secondary);
+	border-radius: 12px;
+	box-shadow: 0 8px 32px rgb(34 52 92 / 10%);
+}
+
+.console-navigation-popup .ant-menu-item-selected {
+	font-weight: 600;
+}
+
+.console-sidebar .console-menu .ant-menu-inline .ant-menu-item-icon {
+	font-size: 16px;
 }
 
 .console-sidebar .ant-menu-item:focus-visible,
@@ -290,7 +339,7 @@
 }
 
 .console-sidebar .session-row.is-active .session-row__name {
-	color: var(--ant-color-text);
+	color: var(--ant-color-primary);
 }
 
 .console-sidebar .session-row__more {

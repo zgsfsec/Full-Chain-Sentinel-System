@@ -58,17 +58,18 @@ function luminance(hex: string): number {
 	return components[0] * 0.2126 + components[1] * 0.7152 + components[2] * 0.0722;
 }
 
-test("dark text, secondary labels and solid button text meet normal-text contrast", () => {
-	const tokens = theme.getDesignToken(consoleThemes.dark.main);
+test.each(["light", "dark"] as const)("%s text, secondary labels and solid button text meet normal-text contrast", (mode) => {
+	const tokens = theme.getDesignToken(consoleThemes[mode].main);
 	for (const [foreground, background] of [
 		[tokens.colorText, tokens.colorBgContainer],
 		[tokens.colorTextSecondary, tokens.colorBgContainer],
 		[tokens.colorTextLightSolid, tokens.colorPrimary],
+		[tokens.colorPrimary, tokens.colorPrimaryBg],
 	]) {
 		const values = [luminance(foreground), luminance(background)].sort((a, b) => a - b);
 		expect((values[1] + 0.05) / (values[0] + 0.05)).toBeGreaterThanOrEqual(4.5);
 	}
 	for (const variant of ["main", "sidebar", "auth"] as const) {
-		expect(theme.getDesignToken(consoleThemes.dark[variant]).colorBgContainer).toBe(tokens.colorBgContainer);
+		expect(theme.getDesignToken(consoleThemes[mode][variant]).colorBgContainer).toBe(tokens.colorBgContainer);
 	}
 });

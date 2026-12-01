@@ -35,7 +35,7 @@ import {
 	Typography,
 } from "antd";
 import type { MenuProps } from "antd";
-import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { CONSOLE_VERSION, PROJECT_RELEASES_URL, PROJECT_REPOSITORY } from "../branding.ts";
 import { SessionPanel, type SessionPanelProps } from "../chat/SessionPanel.tsx";
 import { SentinelMark } from "../components/icons.tsx";
@@ -57,7 +57,9 @@ import {
 	NAV_GROUPS,
 	PAGE_TITLES,
 	SETTINGS_CHILDREN,
+	accordionOpenKeys,
 	navLabel,
+	navigationOpenKeys,
 	type MenuEntry,
 	type PluginNavEntry,
 } from "./navigation.tsx";
@@ -152,6 +154,25 @@ export function ConsoleShell({
 	const hasConversations = page === "chat" && sessionPanel !== undefined;
 	const showConversations = hasConversations && !globalNavigation;
 	const railCollapsed = !compact && collapsed;
+	const [menuOpenKeys, setMenuOpenKeys] = useState(() => navigationOpenKeys(page));
+	const [popupOpenKeys, setPopupOpenKeys] = useState<string[]>([]);
+	const navigationRef = useRef<HTMLDivElement>(null);
+
+	useEffect(() => {
+		setMenuOpenKeys(navigationOpenKeys(page));
+		setPopupOpenKeys([]);
+	}, [page, railCollapsed]);
+
+	useEffect(() => {
+		if (railCollapsed || showConversations || (compact && !drawerOpen)) return;
+		if (!navigationOpenKeys(page).every((key) => menuOpenKeys.includes(key))) return;
+		const selected = navigationRef.current?.querySelector<HTMLElement>(".ant-menu-item-selected");
+		if (!selected?.parentElement) return;
+		// Follow the submenu's changing height until the selected row is visible.
+		const observer = new ResizeObserver(() => selected.scrollIntoView({ block: "nearest" }));
+		observer.observe(selected.parentElement);
+		return () => observer.disconnect();
+	}, [page, railCollapsed, compact, drawerOpen, showConversations, menuOpenKeys]);
 
 	useEffect(() => {
 		setGlobalNavigation(false);
@@ -175,38 +196,43 @@ export function ConsoleShell({
 		return count > 0 ? <Badge count={count} overflowCount={count} size="small" /> : null;
 	};
 
-	const menuItems: MenuProps["items"] = NAV_GROUPS.map((group) => ({
-		type: "group",
-		key: group.group,
-		label: <span className="console-nav-group">{t(group.group)}</span>,
-		children: [
-			...group.items.map((entry) =>
-				entry.page === "settings.model"
-					? {
-							key: "settings",
-							icon: <SettingOutlined />,
-							title: t("设置"),
-							label: t("设置"),
-							popupClassName: "console-settings-popup",
-							children: SETTINGS_CHILDREN.map((child) => entryToItem(child, null)),
-						}
-					: entryToItem(entry, badgeFor(entry)),
-			),
-			...(group.group === "资产与工具"
-				? pluginPages.map((plugin): NonNullable<MenuProps["items"]>[number] => ({
-						key: plugin.page,
-						title: plugin.title,
-						disabled: plugin.disabled,
-						icon: plugin.iconUrl ? (
-							<img className="console-nav-plugin-icon" src={plugin.iconUrl} alt="" />
-						) : (
-							<SettingOutlined />
-						),
-						label: navLabel(plugin.label, null),
-					}))
-				: []),
-		],
-	}));
+	const menuItems: MenuProps["items"] = NAV_GROUPS.map((group) => {
+		const Icon = group.icon;
+		return {
+			key: group.group,
+			icon: <Icon />,
+			label: <span className="console-nav-group">{t(group.group)}</span>,
+			title: t(group.group),
+			popupClassName: "console-navigation-popup",
+			children: [
+				...group.items.map((entry) =>
+					entry.page === "settings.model"
+						? {
+								key: "settings",
+								icon: <SettingOutlined />,
+								title: t("设置"),
+								label: navLabel(t("设置"), badgeFor(entry)),
+								popupClassName: "console-navigation-popup",
+								children: SETTINGS_CHILDREN.map((child) => entryToItem(child, null)),
+							}
+						: entryToItem(entry, badgeFor(entry)),
+				),
+				...(group.group === "资产与工具"
+					? pluginPages.map((plugin): NonNullable<MenuProps["items"]>[number] => ({
+							key: plugin.page,
+							title: plugin.title,
+							disabled: plugin.disabled,
+							icon: plugin.iconUrl ? (
+								<img className="console-nav-plugin-icon" src={plugin.iconUrl} alt="" />
+							) : (
+								<SettingOutlined />
+							),
+							label: navLabel(plugin.label, null),
+						}))
+					: []),
+			],
+		};
+	});
 
 	const onMenuClick: MenuProps["onClick"] = ({ key }) => {
 		if (key === "work-process") setWorkTarget(null);
@@ -230,6 +256,7 @@ export function ConsoleShell({
 						icon={<MenuFoldOutlined />}
 						onClick={onToggleCollapse}
 						aria-label={t("收起侧边栏")}
+						aria-expanded={!railCollapsed}
 					/>
 				</>
 			) : null}
@@ -242,8 +269,14 @@ export function ConsoleShell({
 			mode="inline"
 			theme="light"
 			items={menuItems}
+			inlineIndent={16}
+			aria-label={getLanguage() === "en" ? "Feature navigation" : "功能导航"}
 			selectedKeys={[page]}
-			defaultOpenKeys={page.startsWith("settings.") ? ["settings"] : []}
+			openKeys={railCollapsed ? popupOpenKeys : menuOpenKeys}
+			onOpenChange={(keys) => {
+				if (railCollapsed) setPopupOpenKeys((previous) => accordionOpenKeys(keys, previous));
+				else setMenuOpenKeys((previous) => accordionOpenKeys(keys, previous));
+			}}
 			onClick={onMenuClick}
 		/>
 	);
@@ -315,7 +348,10 @@ export function ConsoleShell({
 						</Tooltip>
 					</div>
 				) : null}
-				<div className="console-sidebar__navigation console-sider__scroll" hidden={showConversations}>
+				<div ref={navigationRef} className="console-sidebar__navigation console-sider__scroll" hidden={showConversations}>
+					{!railCollapsed ? (
+						<div className="console-sidebar__caption">{getLanguage() === "en" ? "Feature navigation" : "功能导航"}</div>
+					) : null}
 					{menu}
 				</div>
 				{sessionPanel ? (
@@ -367,6 +403,7 @@ export function ConsoleShell({
 						icon={<MenuUnfoldOutlined />}
 						onClick={() => (compact ? setDrawerOpen(true) : onToggleCollapse())}
 						aria-label={t(compact ? "打开导航" : "展开侧边栏")}
+						aria-expanded={compact ? drawerOpen : !collapsed}
 					/>
 				) : null}
 				<ProjectSwitcher
@@ -450,6 +487,12 @@ export function ConsoleShell({
 								<SentinelMark size={18} />
 							</span>
 							<span className="console-brand__title">{t("全链哨兵")}</span>
+							<Button
+								type="text"
+								icon={<MenuFoldOutlined />}
+								onClick={() => setDrawerOpen(false)}
+								aria-label={getLanguage() === "en" ? "Close navigation" : "关闭导航"}
+							/>
 						</div>
 						{sidebarContent}
 						{siderFooter(true)}
@@ -459,7 +502,7 @@ export function ConsoleShell({
 				<Sider
 					className="console-sider"
 					width={248}
-					collapsedWidth={64}
+					collapsedWidth={76}
 					collapsed={collapsed}
 					trigger={null}
 					collapsible

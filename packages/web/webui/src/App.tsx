@@ -3109,6 +3109,17 @@ export function App() {
 								<span className="chat-head__sub" title={activeSession?.firstMessage}>
 									{sessionLabel}
 								</span>
+								{goal ? (
+									<GoalBar
+										key={`${snapshot?.activeSessionId}:${goal.id}`}
+										goal={goal}
+										streaming={streaming}
+										compacting={snapshot?.compacting ?? false}
+										onPause={() => send({ type: "pause_goal" })}
+										onResume={() => send({ type: "resume_goal" })}
+										onClear={() => send({ type: "clear_goal" })}
+									/>
+								) : null}
 							</div>
 							<ChatToolbar
 								mode={mode}
@@ -3153,15 +3164,6 @@ export function App() {
 								onAllowPrefix={(prefix) => send({ type: "allow_prefix", prefix })}
 								onRemoveAllowedPrefix={(prefix) => send({ type: "remove_allowed_prefix", prefix })}
 							/>
-							{goal ? (
-								<GoalBar
-									goal={goal}
-									streaming={streaming}
-									onPause={() => send({ type: "pause_goal" })}
-									onResume={() => send({ type: "resume_goal" })}
-									onClear={() => send({ type: "clear_goal" })}
-								/>
-							) : null}
 							<div className="ws-panel__body">
 								<div
 									className="transcript"

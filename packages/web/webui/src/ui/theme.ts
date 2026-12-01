@@ -1,8 +1,8 @@
 /**
  * The console's Ant Design theme.
  *
- * Light and dark neutral surfaces keep color reserved for meaningful status
- * and severity signals. Both modes share typography, spacing and geometry.
+ * Light and dark surfaces use blue for navigation and primary actions, with
+ * separate status and severity colors. Both modes share typography and geometry.
  * Page code reuses these tokens rather than hard-coding its own palette.
  *
  * `cssVar` is on so custom CSS (chat transcript, terminal, plugin frames) can
@@ -15,20 +15,20 @@ import type { ThemeMode } from "./theme-mode.ts";
 /** Seed colors shared by the theme and the few hand-written surfaces. */
 export const CONSOLE_COLORS = {
 	sider: "#ffffff",
-	siderDeep: "#fafafa",
-	primary: "#18181b",
-	primaryHover: "#3f3f46",
-	primaryActive: "#09090b",
+	siderDeep: "#f3f5fa",
+	primary: "#315cef",
+	primaryHover: "#466df3",
+	primaryActive: "#254cdb",
 	success: "#217b64",
 	warning: "#946200",
 	danger: "#c03f48",
-	contentBg: "#fafafa",
+	contentBg: "#f3f5fa",
 	card: "#ffffff",
-	border: "#d4d4d8",
-	borderSoft: "#e4e4e7",
-	text: "#18181b",
-	textSecondary: "#52525b",
-	textTertiary: "#71717a",
+	border: "#dce2ed",
+	borderSoft: "#e6eaf1",
+	text: "#1d293d",
+	textSecondary: "#59677e",
+	textTertiary: "#68758a",
 } as const;
 
 const FONT_FAMILY = '"Avenir Next", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", sans-serif';
@@ -36,9 +36,9 @@ const FONT_FAMILY = '"Avenir Next", "PingFang SC", "Hiragino Sans GB", "Microsof
 const DARK_COLORS = {
 	sider: "#1b2029",
 	siderDeep: "#171b22",
-	primary: "#d7e0ec",
-	primaryHover: "#edf2f8",
-	primaryActive: "#b5c5da",
+	primary: "#91acff",
+	primaryHover: "#afc2ff",
+	primaryActive: "#7697f5",
 	success: "#70c7a4",
 	warning: "#d9b56f",
 	danger: "#ea8591",
@@ -63,19 +63,19 @@ function createConsoleTheme(mode: ThemeMode): ThemeConfig {
 			colorTextLightSolid: dark ? "#171b22" : "#ffffff",
 			colorPrimaryHover: colors.primaryHover,
 			colorPrimaryActive: colors.primaryActive,
-			colorPrimaryBg: dark ? "#262d38" : "#f4f4f5",
-			colorPrimaryBgHover: dark ? "#343e4d" : "#e4e4e7",
-			colorPrimaryBorder: dark ? "#7e8b9d" : "#a1a1aa",
+			colorPrimaryBg: dark ? "#252f4c" : "#edf2ff",
+			colorPrimaryBgHover: dark ? "#303f65" : "#e2eaff",
+			colorPrimaryBorder: dark ? "#536da7" : "#b8c9ff",
 			colorPrimaryText: colors.primary,
 			colorInfo: colors.primary,
-			colorInfoBg: dark ? "#262d38" : "#f4f4f5",
-			colorInfoBorder: dark ? "#394452" : "#d4d4d8",
+			colorInfoBg: dark ? "#252f4c" : "#edf2ff",
+			colorInfoBorder: dark ? "#536da7" : "#b8c9ff",
 			colorInfoText: colors.primary,
 			colorLink: colors.primary,
 			colorLinkHover: colors.primaryHover,
 			colorLinkActive: colors.primaryActive,
-			controlItemBgActive: dark ? "#2a3340" : "#f0f0f2",
-			controlItemBgActiveHover: dark ? "#343e4d" : "#e4e4e7",
+			controlItemBgActive: dark ? "#252f4c" : "#edf2ff",
+			controlItemBgActiveHover: dark ? "#303f65" : "#e2eaff",
 			colorSuccess: colors.success,
 			colorSuccessBg: dark ? "#192e29" : "#edf8f3",
 			colorSuccessBorder: dark ? "#315c4e" : "#c1dfd2",
@@ -101,8 +101,8 @@ function createConsoleTheme(mode: ThemeMode): ThemeConfig {
 			colorTextQuaternary: dark ? "#7e8b9d" : "#a1a1aa",
 			colorFillTertiary: dark ? "#2a3340" : "#f0f0f2",
 			colorFillQuaternary: dark ? "#202630" : "#fafafa",
-			borderRadius: 6,
-			borderRadiusLG: 10,
+			borderRadius: 8,
+			borderRadiusLG: 12,
 			borderRadiusSM: 6,
 			borderRadiusXS: 4,
 			controlHeight: 32,
@@ -150,8 +150,8 @@ function createConsoleTheme(mode: ThemeMode): ThemeConfig {
 				itemColor: colors.textSecondary,
 				itemHoverBg: dark ? "#262d38" : "#f4f4f5",
 				itemHoverColor: colors.text,
-				itemSelectedBg: dark ? "#2a3340" : "#f0f0f2",
-				itemSelectedColor: colors.text,
+				itemSelectedBg: dark ? "#252f4c" : "#edf2ff",
+				itemSelectedColor: colors.primary,
 				itemDisabledColor: dark ? "#7e8b9d" : "#a1a1aa",
 				popupBg: colors.card,
 			},
@@ -232,7 +232,7 @@ function createConsoleTheme(mode: ThemeMode): ThemeConfig {
 				paddingLG: 16,
 			},
 			Tooltip: {
-				colorBgSpotlight: dark ? "#303946" : colors.primary,
+				colorBgSpotlight: dark ? "#303946" : colors.text,
 				colorTextLightSolid: "#ffffff",
 			},
 			Badge: {

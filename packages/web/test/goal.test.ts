@@ -327,3 +327,26 @@ test("a refunded round no longer counts against the limit", () => {
 	expect(decision.action).toBe("continue");
 	expect(decision.goal.status).toBe("active");
 });
+
+test("an explicit continuation adds its full budget beyond 99 and survives restoration", () => {
+	const paused = pauseGoal({ ...newGoal(99), roundsUsed: 99 }, "limit", "limit", 2000);
+	let goal = normalizeGoal(resumeGoal(paused, 3, 3000));
+	if (!goal) throw new Error("goal did not restore");
+	expect(goal.roundLimit).toBe(102);
+	for (let index = 0; index < 3; index += 1) {
+		expect(advanceGoal(goal, 4000 + index).action).toBe("continue");
+		goal = closeRound(startRound(goal, "continue", 4000 + index), 5000 + index);
+	}
+	expect(goal.roundsUsed).toBe(102);
+	expect(advanceGoal(goal, 6000).action).toBe("stop");
+});
+
+test("round identities keep increasing when the retained timeline fills up", () => {
+	let goal = newGoal(99);
+	for (let index = 0; index < 75; index += 1) {
+		goal = closeRound(startRound(goal, index === 0 ? "initial" : "continue", 1000 + index), 2000 + index);
+	}
+	expect(goal.rounds).toHaveLength(60);
+	expect(new Set(goal.rounds.map((round) => round.index)).size).toBe(60);
+	expect(goal.rounds.at(-1)?.index).toBe(74);
+});

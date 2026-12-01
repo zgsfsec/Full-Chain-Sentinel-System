@@ -1,0 +1,135 @@
+.goalhub-trigger {
+	--goal-status-color: var(--ant-color-success-text);
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 8px;
+	flex: none;
+	min-height: 32px;
+	margin-inline-start: auto;
+	padding: 4px 10px;
+	border: 1px solid var(--ant-color-border-secondary);
+	border-radius: 8px;
+	background: var(--ant-color-bg-container);
+	color: var(--ant-color-text-secondary);
+	font: inherit;
+	font-size: 12px;
+	line-height: 22px;
+	white-space: nowrap;
+	cursor: pointer;
+	transition: border-color 0.16s, background-color 0.16s;
+}
+
+.goalhub-trigger.is-active {
+	--goal-status-color: var(--ant-color-primary-text);
+}
+
+.goalhub-trigger.is-paused {
+	--goal-status-color: var(--ant-color-warning-text);
+}
+
+.goalhub-trigger.is-blocked {
+	--goal-status-color: var(--ant-color-error-text);
+}
+
+.goalhub-trigger:hover,
+.goalhub-trigger[aria-expanded="true"] {
+	border-color: var(--ant-color-primary-border);
+	background: var(--ant-color-primary-bg);
+}
+
+.goalhub-trigger:focus-visible {
+	outline: 2px solid var(--ant-color-primary);
+	outline-offset: 3px;
+}
+
+.goalhub-trigger__icon {
+	color: var(--ant-color-text-tertiary);
+	font-size: 14px;
+}
+
+.goalhub-trigger__divider {
+	width: 1px;
+	height: 12px;
+	background: var(--ant-color-border-secondary);
+}
+
+.goalhub-trigger__status {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	color: var(--goal-status-color);
+}
+
+.goalhub-trigger__dot {
+	width: 5px;
+	height: 5px;
+	flex: none;
+	border-radius: 50%;
+	background: currentColor;
+}
+
+.goalhub-trigger__findings {
+	color: var(--ant-color-text-tertiary);
+	font-size: 11px;
+	font-variant-numeric: tabular-nums;
+}
+
+.goalhub-trigger__chevron {
+	color: var(--ant-color-text-tertiary);
+	font-size: 10px;
+}
+
+.chat-head:has(.goalhub-trigger) .chat-head__sub {
+	flex: 1;
+}
+
+.goalhub-drawer__title {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+}
+
+.goalhub-drawer__title > .anticon {
+	color: var(--ant-color-primary);
+}
+
+.goalhub-drawer .goalhub-objective {
+	margin-bottom: 20px;
+	line-height: 1.8;
+	overflow-wrap: anywhere;
+}
+
+.goalhub-drawer .goalhub-group {
+	margin-block: 20px;
+}
+
+.goalhub-drawer .goalhub-list {
+	line-height: 1.8;
+}
+
+@media (max-width: 767px) {
+	.goalhub-trigger {
+		gap: 6px;
+		min-height: 30px;
+		padding-inline: 8px;
+		font-size: 11px;
+	}
+
+	.goalhub-trigger__findings {
+		display: none;
+	}
+}
+
+@media (max-width: 420px) {
+	.goalhub-trigger__icon,
+	.goalhub-trigger__chevron {
+		display: none;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.goalhub-trigger {
+		transition: none;
+	}
+}

@@ -2,14 +2,26 @@
 .console-shell {
 	font-family: var(--ant-font-family);
 	color: var(--ant-color-text);
-}
-
-.console-shell .console-main {
+	padding: 10px;
+	gap: 10px;
 	background: var(--ant-color-bg-layout);
 }
 
+.console-shell .console-main {
+	min-height: 0;
+	background: transparent;
+}
+
 .console-shell .console-sider {
-	box-shadow: inset -1px 0 0 var(--ant-color-border-secondary);
+	border: 1px solid var(--ant-color-border-secondary);
+	border-radius: 12px;
+	overflow: hidden;
+	box-shadow: none;
+	transition: all 0.28s cubic-bezier(0.22, 0.68, 0, 1.01);
+}
+
+.console-shell .console-sider__inner {
+	background: transparent;
 }
 
 :is(.console-shell, .console-drawer) .console-brand__title {
@@ -39,11 +51,18 @@
 }
 
 .console-shell .console-content {
-	padding: 20px 24px 24px;
+	padding: 10px 0 0;
 }
 
 .console-shell .console-header {
-	padding-inline: 24px !important;
+	flex: none;
+	height: 54px !important;
+	line-height: normal !important;
+	padding-inline: 16px !important;
+	border: 1px solid var(--ant-color-border-secondary);
+	border-radius: 10px;
+	background: var(--ant-color-bg-container);
+	box-shadow: none;
 }
 
 .console-shell .console-header__page,
@@ -59,7 +78,7 @@
 .console-shell .console-account__avatar {
 	background: var(--ant-color-primary-bg);
 	color: var(--ant-color-primary);
-	border-radius: 6px;
+	border-radius: 50%;
 }
 
 .console-shell .project-switcher {
@@ -85,29 +104,32 @@
 
 .console-shell .console-brand,
 .console-drawer .console-drawer__brand {
-	gap: 12px;
-	height: 72px;
-	padding-inline: 20px;
+	gap: 11px;
+	height: 80px;
+	margin-inline: 18px;
+	padding-inline: 0;
+	border-bottom: 1px solid var(--ant-color-border-secondary);
 }
 
 .console-shell .console-brand__mark,
 .console-drawer .console-brand__mark {
-	width: 30px;
-	height: 34px;
-	background: transparent;
-	border-radius: 0;
+	width: 35px;
+	height: 35px;
+	background: var(--ant-color-primary);
+	border-radius: 11px;
 	box-shadow: none;
-	color: var(--ant-color-text);
+	color: var(--ant-color-text-light-solid);
 }
 
 .console-shell .console-brand__mark > svg,
 .console-drawer .console-brand__mark > svg {
-	width: 28px;
-	height: 28px;
+	width: 23px;
+	height: 23px;
 }
 
 .console-shell .ant-layout-sider-collapsed .console-brand {
 	justify-content: center;
+	margin-inline: 12px;
 	padding-inline: 0;
 }
 
@@ -117,13 +139,13 @@
 	font-size: 16px;
 	line-height: 1.35;
 	letter-spacing: 0.02em;
-	white-space: normal;
+	white-space: nowrap;
 }
 
 .console-shell .console-page > .ui-page:not(.dashboard) {
 	padding: 20px;
 	border: 1px solid var(--ant-color-border-secondary);
-	border-radius: 10px;
+	border-radius: 12px;
 }
 
 .console-shell .ui-page__head {
@@ -147,8 +169,8 @@
 }
 
 .console-shell .chat-main > .page-card {
-	padding: 18px 20px 14px;
-	border: 1px solid var(--ant-color-border-secondary);
+	padding: 14px 16px 10px;
+	border: 0;
 	border-radius: 10px;
 }
 
@@ -159,8 +181,8 @@
 .console-shell .chat-head__name {
 	color: var(--ant-color-text);
 	font-size: 18px;
-	white-space: normal;
-	overflow-wrap: anywhere;
+	flex: none;
+	white-space: nowrap;
 }
 
 .console-shell .chat-toolbar {
@@ -227,20 +249,54 @@
 	outline-offset: 3px;
 }
 
+.console-drawer .ant-drawer-content-wrapper {
+	inset-block: 12px;
+	inset-inline-start: 12px;
+	max-width: calc(100vw - 24px);
+	height: calc(100% - 24px);
+}
+
+.console-drawer .ant-drawer-section {
+	border: 1px solid var(--ant-color-border-secondary);
+	border-radius: 18px;
+	overflow: hidden;
+}
+
 @media (max-width: 1100px) {
+	.console-shell {
+		padding: 8px;
+		gap: 8px;
+	}
+
 	.console-shell .console-content {
-		padding: 16px;
+		padding: 8px 0 0;
+	}
+
+	.console-shell .console-header {
+		height: auto !important;
+		min-height: 54px;
+		padding-inline: 14px !important;
+	}
+
+	.console-shell .console-account__name {
+		display: none;
 	}
 }
 
 @media (max-width: 767px) {
+	.console-shell {
+		padding: 6px;
+		gap: 0;
+	}
+
 	.console-shell .console-content {
-		padding: 12px;
+		padding: 6px 0 0;
 	}
 
 	.console-shell .console-header {
 		padding-inline: 10px !important;
 		gap: 4px;
+		min-height: 56px;
 	}
 
 	.console-shell .console-header__left {
@@ -248,12 +304,12 @@
 	}
 
 	.console-shell .project-switcher__name {
-		max-width: 28vw;
+		max-width: 24vw;
 	}
 
 	.console-shell .console-page > .ui-page:not(.dashboard),
 	.console-shell .chat-main > .page-card {
-		padding: 14px;
+		padding: 12px;
 	}
 
 	.console-shell .chat-toolbar__right {
@@ -284,7 +340,8 @@
 	.console-shell *,
 	.console-shell *::before,
 	.console-shell *::after,
-	.console-drawer * {
+	.console-drawer *,
+	.console-navigation-popup * {
 		animation-duration: 0.01ms !important;
 		animation-iteration-count: 1 !important;
 		transition-duration: 0.01ms !important;
