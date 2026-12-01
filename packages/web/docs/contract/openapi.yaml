@@ -3299,7 +3299,7 @@ components:
       required: true
       schema: { type: string, enum: [session, engine] }
       example: session
-      description: 工作链路属于一次对话还是一个工程。
+      description: "工作链路属于一次对话还是一个工程。工程任务自己的对话归入所属工程链路：session 列表不单独返回这些会话；用任务会话 ID 请求详情、控制、修订或证据时，会解析到所属工程链路。"
     workId:
       name: id
       in: query

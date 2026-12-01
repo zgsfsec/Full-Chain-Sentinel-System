@@ -51,7 +51,7 @@ export async function handleWorkProcessApi(
 			response.statusCode = 400;
 			throw new Error("工作链路对象 id 无效");
 		}
-		const ref: WorkProcessRef = { projectId, kind, id };
+		const ref: WorkProcessRef = processes.resolve({ projectId, kind, id });
 		if (path === "/api/work-processes/evidence") {
 			const result = await processes.original(ref, url.searchParams.get("evidenceId") ?? "");
 			if (!authorized()) {

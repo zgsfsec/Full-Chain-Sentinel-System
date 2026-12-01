@@ -20,6 +20,8 @@ export interface WorkProject {
 }
 export interface WorkProcessSources {
 	list(projectId: string, kind: WorkProcessRef["kind"]): Promise<WorkProcessSource[]>;
+	/** Task conversations are represented inside their owning engineering graph. */
+	resolve?(ref: WorkProcessRef): WorkProcessRef;
 	load(ref: WorkProcessRef): Promise<WorkSourceSnapshot>;
 	original(ref: WorkProcessRef, entry: WorkEvidence): Promise<{ text: string; truncated: boolean }>;
 }
@@ -301,6 +303,14 @@ export class RecordedWorkProcessSources implements WorkProcessSources {
 		this.options = options;
 	}
 
+	resolve(ref: WorkProcessRef): WorkProcessRef {
+		if (ref.kind !== "session") return ref;
+		const engine = this.options
+			.engines()
+			.find((entry) => entry.projectId === ref.projectId && entry.tasks.some((task) => task.sessionId === ref.id));
+		return engine ? { projectId: ref.projectId, kind: "engine", id: engine.id } : ref;
+	}
+
 	async list(projectId: string, kind: WorkProcessRef["kind"]): Promise<WorkProcessSource[]> {
 		const project = this.options.projects().find((entry) => entry.id === projectId);
 		if (!project) throw new Error("项目不存在");
@@ -319,16 +329,29 @@ export class RecordedWorkProcessSources implements WorkProcessSources {
 				}));
 		const active = this.options.active();
 		const sessions = await SessionManager.list(project.cwd, getSessionDirPath(project.cwd, this.options.agentDir));
-		const result: WorkProcessSource[] = sessions.map((session) => ({
-			id: session.id,
-			kind,
-			projectId,
-			projectName: project.name,
-			title: session.name || session.firstMessage.slice(0, 100) || "未命名对话",
-			updatedAt: session.modified.getTime(),
-			active: active.running.includes(session.id),
-		}));
-		if (active.projectId === projectId && active.id && !result.some((source) => source.id === active.id)) {
+		const taskSessions = new Set(
+			this.options
+				.engines()
+				.filter((engine) => engine.projectId === projectId)
+				.flatMap((engine) => engine.tasks.flatMap((task) => (task.sessionId ? [task.sessionId] : []))),
+		);
+		const result: WorkProcessSource[] = sessions
+			.filter((session) => !taskSessions.has(session.id))
+			.map((session) => ({
+				id: session.id,
+				kind,
+				projectId,
+				projectName: project.name,
+				title: session.name || session.firstMessage.slice(0, 100) || "未命名对话",
+				updatedAt: session.modified.getTime(),
+				active: active.running.includes(session.id),
+			}));
+		if (
+			active.projectId === projectId &&
+			active.id &&
+			!taskSessions.has(active.id) &&
+			!result.some((source) => source.id === active.id)
+		) {
 			result.unshift({
 				id: active.id,
 				kind,

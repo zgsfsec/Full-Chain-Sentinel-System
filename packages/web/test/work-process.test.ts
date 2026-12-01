@@ -389,6 +389,39 @@ describe("work process analysis validation", () => {
 });
 
 describe("independent work process queue", () => {
+	test("pauses legacy task-session links on restart after resolving them to their engineering run", () => {
+		const store = new WorkProcessStore(join(dir, "legacy-process.db"));
+		const legacy = workGraph();
+		legacy.id = "task-session";
+		legacy.enabled = true;
+		legacy.running = true;
+		legacy.retry = { attempt: 2, at: Date.now() + 60_000, once: false };
+		store.save(legacy);
+		const sources: WorkProcessSources = {
+			list: async () => [],
+			resolve: (ref) =>
+				ref.kind === "session" && ref.id === "task-session"
+					? { projectId: ref.projectId, kind: "engine", id: "engine-1" }
+					: ref,
+			load: async () => {
+				throw new Error("unexpected source load");
+			},
+			original: async (_ref, entry) => ({ text: entry.text, truncated: entry.truncated }),
+		};
+		const complete = vi.fn(async (input: string) => workReply(input));
+		const manager = new WorkProcesses(store, sources, complete);
+		resources.push(manager);
+
+		expect(store.get({ projectId: "p1", kind: "session", id: "task-session" })).toMatchObject({
+			enabled: false,
+			running: false,
+			error: null,
+			retry: null,
+		});
+		expect(store.watchers()).toEqual([]);
+		expect(complete).not.toHaveBeenCalled();
+	});
+
 	test("retains verified intent wording after restart and updates from tool results without echoing history", async () => {
 		const first = harness(async (input) => {
 			const reply = workReply(input);

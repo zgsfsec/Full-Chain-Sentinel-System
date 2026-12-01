@@ -52,7 +52,7 @@ export function WorkLinkControl({ projectId, sessionId }: { projectId: string | 
 			disabled={!projectId || !sessionId} aria-expanded={open} aria-label={tx("工作链路", "Work links")}
 			title={process?.enabled ? tx("查看当前对话的工作链路；关闭视图后继续记录", "View this conversation's work links. Recording continues when the view closes.") : tx("开启当前对话的工作链路：补齐已有记录，并持续分析后续记录", "Enable work links for this conversation, including existing and future records.")}
 			onClick={() => void start()}>{tx("工作链路", "Work links")}</Button>
-		<Drawer title={<Space>{tx("工作链路", "Work links")}<Tag>{tx("当前对话", "This conversation")}</Tag></Space>}
+		<Drawer title={<Space>{tx("工作链路", "Work links")}<Tag>{process?.kind === "engine" ? tx("所属工程汇总", "Owning engineering run") : tx("当前对话", "This conversation")}</Tag></Space>}
 			open={open} onClose={() => setOpen(false)} size="min(1440px, 100vw)" destroyOnHidden
 			styles={{ body: { display: "flex", minHeight: 0, padding: 16 } }}>
 			{pending ? <Space className="work-process__loading"><Spin />{tx("正在开启工作链路", "Enabling work links")}</Space> : error ?

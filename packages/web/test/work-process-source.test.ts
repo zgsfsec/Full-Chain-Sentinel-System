@@ -241,6 +241,17 @@ describe("recorded work process sources", () => {
 				active: () => ({ id: null, projectId: null, running: [] }),
 			});
 			const ref = { projectId: "p1", kind: "engine" as const, id: input.id };
+			expect(sources.resolve({ projectId: "p1", kind: "session", id: "session-t1" })).toEqual(ref);
+			expect(sources.resolve({ projectId: "p1", kind: "session", id: "ordinary-session" })).toEqual({
+				projectId: "p1",
+				kind: "session",
+				id: "ordinary-session",
+			});
+			expect(sources.resolve({ projectId: "p2", kind: "session", id: "session-t1" })).toEqual({
+				projectId: "p2",
+				kind: "session",
+				id: "session-t1",
+			});
 			const snapshot = await sources.load(ref);
 			expect(snapshot.nodes.find((node) => node.id === "subagent:child-1")).toMatchObject({
 				parentId: "task:t1",
@@ -301,6 +312,8 @@ describe("recorded work process sources", () => {
 		const ref = { projectId: "p1", kind: "session" as const, id };
 		const listed = await sources.list("p1", "session");
 		expect(listed.some((entry) => entry.id === id)).toBe(true);
+		expect(listed.every((entry) => entry.kind === "session")).toBe(true);
+		expect(sources.resolve(ref)).toEqual(ref);
 		const snapshot = await sources.load(ref);
 		expect(snapshot.lanes[0].evidence).toHaveLength(2);
 		const result = snapshot.lanes[0].evidence[1];
@@ -309,6 +322,47 @@ describe("recorded work process sources", () => {
 		expect(readFileSync(path, "utf8")).toBe(content);
 		await expect(sources.load({ ...ref, projectId: "p2" })).rejects.toThrow("不存在");
 		await expect(sources.load({ ...ref, kind: "engine" })).rejects.toThrow("不存在");
+	});
+
+	test("hides persisted task sessions from conversation links, including the active-session fallback", async () => {
+		const cwd = join(dir, "task-project");
+		mkdirSync(cwd);
+		const sessionDir = getSessionDirPath(cwd, dir);
+		mkdirSync(sessionDir, { recursive: true });
+		const taskSessionId = "task-session";
+		const ordinarySessionId = "ordinary-session";
+		for (const id of [taskSessionId, ordinarySessionId]) {
+			writeFileSync(
+				join(sessionDir, `2026-01-01_${id}.jsonl`),
+				[
+					JSON.stringify({
+						type: "session",
+						version: CURRENT_SESSION_VERSION,
+						id,
+						cwd,
+						timestamp: "2026-01-01T00:00:00Z",
+					}),
+					sessionRecord(`message-${id}`, { role: "user", content: id }),
+				].join("\n"),
+			);
+		}
+		const owner = engine();
+		owner.tasks[0].sessionId = taskSessionId;
+		const sources = new RecordedWorkProcessSources({
+			agentDir: dir,
+			projects: () => [{ id: "p1", name: "项目", cwd }],
+			engines: () => [owner],
+			commanderEvents: () => [],
+			taskEvents: () => [],
+			active: () => ({ id: taskSessionId, projectId: "p1", running: [] }),
+		});
+
+		expect((await sources.list("p1", "session")).map((source) => source.id)).toEqual([ordinarySessionId]);
+		expect(sources.resolve({ projectId: "p1", kind: "session", id: taskSessionId })).toEqual({
+			projectId: "p1",
+			kind: "engine",
+			id: owner.id,
+		});
 	});
 });
 

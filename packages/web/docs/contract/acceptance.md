@@ -143,6 +143,7 @@ node scripts/contract-proxy.mjs --target "https://10.0.0.5:7770/AbCdEfGhIjKl" \
 | 凭证、报告开关、MCP | 启用并验证凭证；开关报告；增删改 MCP 服务器并测试连接 | 验证结果逐条显示 | [credentials-mcp.md](websocket/credentials-mcp.md) |
 | 代码情报 | 新建监控、立即检查、查看判定与日志 | 列表和判定结果实时更新 | [code-intel.md](websocket/code-intel.md) |
 | 工程模式（需要模型和 Docker） | 新建工程，暂停、继续、中止；打开任务会话；取总报告 | 看板、任务事件和报告正常 | [engine.md](websocket/engine.md) |
+| 工作链路归属（需要工程任务会话） | 从工程任务会话打开工作链路；再查看普通独立对话 | 工程任务会话显示所属工程汇总，不另建对话链路；独立对话仍显示自己的链路 | HTTP API 工作链路 |
 | 插件 | 添加插件主机，安装、启停、配置插件，打开插件界面 | 插件列表、日志和界面正常 | [plugins.md](websocket/plugins.md) |
 | 监督（需要模型和 Docker） | 开启监督，观察悬浮窗，停止 | 状态、片段和建议实时出现 | [supervisor.md](websocket/supervisor.md) |
 

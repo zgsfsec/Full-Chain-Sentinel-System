@@ -93,11 +93,21 @@ export class WorkProcesses {
 		this.complete = complete;
 		// A crash cannot leave a persisted request claiming to still be in flight.
 		for (const process of store.list()) {
+			const resolved = this.resolve(process);
+			if (workProcessKey(resolved) !== workProcessKey(process)) {
+				// Keep an old task-session graph on disk, but stop scheduling it as an independent link.
+				store.save({ ...process, enabled: false, running: false, error: null, retry: null });
+				continue;
+			}
 			if (!process.retry && process.enabled && process.error)
 				process.retry = { attempt: 1, at: Date.now() + 3000, once: false };
 			if (process.running || process.retry) store.save({ ...process, running: false });
 			if (process.retry) this.scheduleRetry(process, process.retry);
 		}
+	}
+
+	resolve(ref: WorkProcessRef): WorkProcessRef {
+		return this.sources.resolve?.(ref) ?? ref;
 	}
 
 	private scheduleRetry(ref: WorkProcessRef, retry: NonNullable<WorkProcess["retry"]>): void {
@@ -139,12 +149,14 @@ export class WorkProcesses {
 	}
 
 	async detail(ref: WorkProcessRef): Promise<WorkProcess> {
+		ref = this.resolve(ref);
 		const snapshot = await this.sources.load(ref);
 		const saved = this.store.get(ref);
 		return synchronize(saved ?? initial(snapshot), snapshot);
 	}
 
 	async control(ref: WorkProcessRef, action: "enable" | "pause" | "analyze" | "retry"): Promise<WorkProcess> {
+		ref = this.resolve(ref);
 		const paused = action === "pause" ? this.store.get(ref) : null;
 		const snapshot = paused ? null : await this.sources.load(ref);
 		if (this.closed) throw new Error("工作链路服务已关闭");
@@ -311,10 +323,12 @@ export class WorkProcesses {
 	}
 
 	revisions(ref: WorkProcessRef, nodeId: string) {
+		ref = this.resolve(ref);
 		return this.store.revisions(ref, nodeId);
 	}
 
 	async original(ref: WorkProcessRef, evidenceId: string): Promise<{ text: string; truncated: boolean }> {
+		ref = this.resolve(ref);
 		const process = await this.detail(ref);
 		const entry = process.evidence.find((entry) => entry.id === evidenceId);
 		if (!entry) throw new Error("证据记录不存在");
