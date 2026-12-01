@@ -2766,32 +2766,6 @@
 				}
 			}
 		},
-		"Http.MitmConfigInput": {
-			"allOf": [
-				{
-					"type": "object",
-					"properties": {
-						"projectId": {
-							"type": "string"
-						}
-					},
-					"required": [
-						"projectId"
-					]
-				},
-				{
-					"$ref": "#/$defs/Partial__MitmConfig"
-				},
-				{
-					"type": "object",
-					"properties": {
-						"password": {
-							"type": "string"
-						}
-					}
-				}
-			]
-		},
 		"Http.MitmFlowsQuery": {
 			"type": "object",
 			"properties": {
@@ -3840,6 +3814,30 @@
 						"0.0.0.0"
 					]
 				},
+				"downstream": {
+					"type": "object",
+					"properties": {
+						"enabled": {
+							"type": "boolean"
+						},
+						"hasPassword": {
+							"type": "boolean"
+						},
+						"url": {
+							"type": "string",
+							"description": "HTTP, HTTPS or SOCKS5 URL without credentials."
+						},
+						"username": {
+							"type": "string"
+						}
+					},
+					"required": [
+						"enabled",
+						"url",
+						"username",
+						"hasPassword"
+					]
+				},
 				"hasPassword": {
 					"type": "boolean",
 					"description": "Passwords and their hashes are never returned to the browser."
@@ -3867,7 +3865,51 @@
 				"maxConnections",
 				"authEnabled",
 				"authUsername",
-				"hasPassword"
+				"hasPassword",
+				"downstream"
+			]
+		},
+		"MitmConfigInput": {
+			"description": "Project-scoped settings; omitted fields keep their saved values.",
+			"allOf": [
+				{
+					"type": "object",
+					"properties": {
+						"projectId": {
+							"type": "string"
+						}
+					},
+					"required": [
+						"projectId"
+					]
+				},
+				{
+					"$ref": "#/$defs/Omit__Partial__MitmConfig__hasPassword_downstream"
+				},
+				{
+					"type": "object",
+					"properties": {
+						"downstream": {
+							"allOf": [
+								{
+									"$ref": "#/$defs/Partial__Omit__enabled_url_username_hasPassword__hasPassword"
+								},
+								{
+									"type": "object",
+									"properties": {
+										"password": {
+											"type": "string",
+											"description": "Omit or leave blank to retain; clear username to remove authentication."
+										}
+									}
+								}
+							]
+						},
+						"password": {
+							"type": "string"
+						}
+					}
+				}
 			]
 		},
 		"MitmFlow": {
@@ -4530,6 +4572,37 @@
 				},
 				"username": {
 					"type": "string"
+				}
+			}
+		},
+		"Omit__Partial__MitmConfig__hasPassword_downstream": {
+			"type": "object",
+			"properties": {
+				"authEnabled": {
+					"type": "boolean"
+				},
+				"authUsername": {
+					"type": "string"
+				},
+				"bind": {
+					"enum": [
+						"127.0.0.1",
+						"0.0.0.0"
+					]
+				},
+				"maxCaptureMb": {
+					"type": "number",
+					"description": "Maximum stored bytes per request or response, in MiB."
+				},
+				"maxConnections": {
+					"type": "number"
+				},
+				"port": {
+					"type": "number",
+					"description": "Zero requests an unused port from Docker."
+				},
+				"skipStatic": {
+					"type": "boolean"
 				}
 			}
 		},
@@ -5217,38 +5290,18 @@
 				}
 			}
 		},
-		"Partial__MitmConfig": {
+		"Partial__Omit__enabled_url_username_hasPassword__hasPassword": {
 			"type": "object",
 			"properties": {
-				"authEnabled": {
+				"enabled": {
 					"type": "boolean"
 				},
-				"authUsername": {
+				"url": {
+					"type": "string",
+					"description": "HTTP, HTTPS or SOCKS5 URL without credentials."
+				},
+				"username": {
 					"type": "string"
-				},
-				"bind": {
-					"enum": [
-						"127.0.0.1",
-						"0.0.0.0"
-					]
-				},
-				"hasPassword": {
-					"type": "boolean",
-					"description": "Passwords and their hashes are never returned to the browser."
-				},
-				"maxCaptureMb": {
-					"type": "number",
-					"description": "Maximum stored bytes per request or response, in MiB."
-				},
-				"maxConnections": {
-					"type": "number"
-				},
-				"port": {
-					"type": "number",
-					"description": "Zero requests an unused port from Docker."
-				},
-				"skipStatic": {
-					"type": "boolean"
 				}
 			}
 		},
@@ -23560,7 +23613,7 @@
 			"$ref": "#/$defs/Http.IntelligenceSourceUpdate"
 		},
 		"Http.MitmConfigInput": {
-			"$ref": "#/$defs/Http.MitmConfigInput"
+			"$ref": "#/$defs/MitmConfigInput"
 		},
 		"Http.MitmFlow": {
 			"$ref": "#/$defs/MitmFlowDetail"
@@ -24710,7 +24763,7 @@
 		}
 	},
 	"typesSource": {
-		"hash": "10faa93de502ae3f78355153a03f0088cb1b5a8dad10460aa20b1cbd9a34df68",
+		"hash": "ce145cc66fe261256dce72b4d96f7c635dd4f8814113afd179b73af407b3e94d",
 		"files": [
 			"packages/agent/src/agent-loop.ts",
 			"packages/agent/src/agent.ts",

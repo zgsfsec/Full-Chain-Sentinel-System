@@ -12207,7 +12207,7 @@
 								}
 							],
 							"cookie": [],
-							"body": "{\n  \"ca\": {\n    \"expires\": \"2026-11-24T09:30:00.000Z\",\n    \"fingerprint\": \"9f2c1d7e4b6a8c3d5e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d\",\n    \"subject\": \"CN=Sentinel MITM CA\"\n  },\n  \"config\": {\n    \"authEnabled\": false,\n    \"authUsername\": \"operator\",\n    \"bind\": \"127.0.0.1\",\n    \"hasPassword\": true,\n    \"maxCaptureMb\": 256,\n    \"maxConnections\": 64,\n    \"port\": 443,\n    \"skipStatic\": true\n  },\n  \"lanIps\": [\n    \"203.0.113.7\",\n    \"203.0.113.8\"\n  ],\n  \"port\": 443,\n  \"project\": {\n    \"id\": \"item-1\",\n    \"name\": \"示例名称\"\n  },\n  \"state\": \"running\"\n}"
+							"body": "{\n  \"ca\": {\n    \"expires\": \"2026-11-24T09:30:00.000Z\",\n    \"fingerprint\": \"9f2c1d7e4b6a8c3d5e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d\",\n    \"subject\": \"CN=Sentinel MITM CA\"\n  },\n  \"config\": {\n    \"authEnabled\": false,\n    \"authUsername\": \"operator\",\n    \"bind\": \"127.0.0.1\",\n    \"downstream\": {\n      \"enabled\": true,\n      \"hasPassword\": true,\n      \"url\": \"https://example.com/\",\n      \"username\": \"operator\"\n    },\n    \"hasPassword\": true,\n    \"maxCaptureMb\": 256,\n    \"maxConnections\": 64,\n    \"port\": 443,\n    \"skipStatic\": true\n  },\n  \"lanIps\": [\n    \"203.0.113.7\",\n    \"203.0.113.8\"\n  ],\n  \"port\": 443,\n  \"project\": {\n    \"id\": \"item-1\",\n    \"name\": \"示例名称\"\n  },\n  \"state\": \"running\"\n}"
 						},
 						{
 							"name": "401 没有会话 Cookie，或会话已失效。",
@@ -12387,7 +12387,7 @@
 						],
 						"body": {
 							"mode": "raw",
-							"raw": "{\n  \"projectId\": \"project-1\",\n  \"bind\": \"127.0.0.1\",\n  \"port\": 8080,\n  \"skipStatic\": true,\n  \"maxCaptureMb\": 16,\n  \"maxConnections\": 64,\n  \"authEnabled\": false,\n  \"password\": \"proxy-secret\"\n}",
+							"raw": "{\n  \"projectId\": \"project-1\",\n  \"bind\": \"127.0.0.1\",\n  \"port\": 8080,\n  \"skipStatic\": true,\n  \"maxCaptureMb\": 16,\n  \"maxConnections\": 64,\n  \"authEnabled\": false,\n  \"password\": \"proxy-secret\",\n  \"downstream\": {\n    \"enabled\": true,\n    \"url\": \"socks5://host.docker.internal:1080\",\n    \"username\": \"operator\",\n    \"password\": \"downstream-secret\"\n  }\n}",
 							"options": {
 								"raw": {
 									"language": "json"
@@ -12405,7 +12405,7 @@
 								"config"
 							]
 						},
-						"description": "配置字段和 `projectId` 平铺在请求体的同一层，都可以省略，省略的沿用当前值：`bind`（`127.0.0.1` 或 `0.0.0.0`）、`port`（0–65535，`0` 表示自动分配）、\n`skipStatic`（是否不保存静态资源的报文）、`maxCaptureMb`（单个请求或响应保存的上限，1–32 MB）、`maxConnections`（同时连接的上限，1–1024）、\n`authEnabled` 和 `authUsername`（代理的访问控制，启用时账号必填），以及 `password`（只在设置或修改代理密码时发送，8–128 位可见 ASCII 字符）。\n\n代理在运行时保存会重启代理。\n鉴权：需要入口 Cookie（先打开过入口地址）、登录后的会话 Cookie、账号已接受授权承诺。"
+						"description": "配置字段和 `projectId` 平铺在请求体的同一层，都可以省略，省略的沿用当前值：`bind`（`127.0.0.1` 或 `0.0.0.0`）、`port`（0–65535，`0` 表示自动分配）、\n`skipStatic`（是否不保存静态资源的报文）、`maxCaptureMb`（单个请求或响应保存的上限，1–32 MB）、`maxConnections`（同时连接的上限，1–1024）、\n`authEnabled` 和 `authUsername`（代理的访问控制，启用时账号必填），以及 `password`（只在设置或修改代理密码时发送，8–128 位可见 ASCII 字符）。\n\n`downstream` 是按项目保存的下游代理配置，各子字段也可省略并沿用：`enabled`（默认 false）、`url`（http://、https:// 或 socks5://主机:端口，不能内嵌账号密码或包含路径、查询、片段）、`username`、`password`。默认端口分别为 80、443、1080。账号和密码各不超过 255 UTF-8 字节，无控制字符；账号不能包含冒号。密码留空或省略保留原值；把账号设为空清除认证。禁用下游保留地址与凭据。状态仅返回 `hasPassword`，不返回密码。\n\n开启后的链路为客户端 → MITM → 下游代理 → 目标；HTTP、HTTPS、WebSocket/Upgrade 及不解密 CONNECT 隧道均遵循此设置，SOCKS5 使用代理端 DNS。不跟随项目上游出口。连接、认证或证书校验失败不回退直连。HTTPS 代理使用 TLS 并校验证书。\n\n代理在运行时保存变更会重启代理；配置未变不重启。应用失败恢复原配置并尝试重启，失败以 502 返回。配置保留历史和 CA。\n鉴权：需要入口 Cookie（先打开过入口地址）、登录后的会话 Cookie、账号已接受授权承诺。"
 					},
 					"response": [
 						{
@@ -12424,7 +12424,7 @@
 								],
 								"body": {
 									"mode": "raw",
-									"raw": "{\n  \"projectId\": \"project-1\",\n  \"bind\": \"127.0.0.1\",\n  \"port\": 8080,\n  \"skipStatic\": true,\n  \"maxCaptureMb\": 16,\n  \"maxConnections\": 64,\n  \"authEnabled\": false,\n  \"password\": \"proxy-secret\"\n}",
+									"raw": "{\n  \"projectId\": \"project-1\",\n  \"bind\": \"127.0.0.1\",\n  \"port\": 8080,\n  \"skipStatic\": true,\n  \"maxCaptureMb\": 16,\n  \"maxConnections\": 64,\n  \"authEnabled\": false,\n  \"password\": \"proxy-secret\",\n  \"downstream\": {\n    \"enabled\": true,\n    \"url\": \"socks5://host.docker.internal:1080\",\n    \"username\": \"operator\",\n    \"password\": \"downstream-secret\"\n  }\n}",
 									"options": {
 										"raw": {
 											"language": "json"
@@ -12453,7 +12453,7 @@
 								}
 							],
 							"cookie": [],
-							"body": "{\n  \"ca\": {\n    \"expires\": \"2026-11-24T09:30:00.000Z\",\n    \"fingerprint\": \"9f2c1d7e4b6a8c3d5e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d\",\n    \"subject\": \"CN=Sentinel MITM CA\"\n  },\n  \"config\": {\n    \"authEnabled\": false,\n    \"authUsername\": \"operator\",\n    \"bind\": \"127.0.0.1\",\n    \"hasPassword\": true,\n    \"maxCaptureMb\": 256,\n    \"maxConnections\": 64,\n    \"port\": 443,\n    \"skipStatic\": true\n  },\n  \"lanIps\": [\n    \"203.0.113.7\",\n    \"203.0.113.8\"\n  ],\n  \"port\": 443,\n  \"project\": {\n    \"id\": \"item-1\",\n    \"name\": \"示例名称\"\n  },\n  \"state\": \"running\"\n}"
+							"body": "{\n  \"ca\": {\n    \"expires\": \"2026-11-24T09:30:00.000Z\",\n    \"fingerprint\": \"9f2c1d7e4b6a8c3d5e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d\",\n    \"subject\": \"CN=Sentinel MITM CA\"\n  },\n  \"config\": {\n    \"authEnabled\": false,\n    \"authUsername\": \"operator\",\n    \"bind\": \"127.0.0.1\",\n    \"downstream\": {\n      \"enabled\": true,\n      \"hasPassword\": true,\n      \"url\": \"https://example.com/\",\n      \"username\": \"operator\"\n    },\n    \"hasPassword\": true,\n    \"maxCaptureMb\": 256,\n    \"maxConnections\": 64,\n    \"port\": 443,\n    \"skipStatic\": true\n  },\n  \"lanIps\": [\n    \"203.0.113.7\",\n    \"203.0.113.8\"\n  ],\n  \"port\": 443,\n  \"project\": {\n    \"id\": \"item-1\",\n    \"name\": \"示例名称\"\n  },\n  \"state\": \"running\"\n}"
 						},
 						{
 							"name": "400 请求不合格。",
@@ -12471,7 +12471,7 @@
 								],
 								"body": {
 									"mode": "raw",
-									"raw": "{\n  \"projectId\": \"project-1\",\n  \"bind\": \"127.0.0.1\",\n  \"port\": 8080,\n  \"skipStatic\": true,\n  \"maxCaptureMb\": 16,\n  \"maxConnections\": 64,\n  \"authEnabled\": false,\n  \"password\": \"proxy-secret\"\n}",
+									"raw": "{\n  \"projectId\": \"project-1\",\n  \"bind\": \"127.0.0.1\",\n  \"port\": 8080,\n  \"skipStatic\": true,\n  \"maxCaptureMb\": 16,\n  \"maxConnections\": 64,\n  \"authEnabled\": false,\n  \"password\": \"proxy-secret\",\n  \"downstream\": {\n    \"enabled\": true,\n    \"url\": \"socks5://host.docker.internal:1080\",\n    \"username\": \"operator\",\n    \"password\": \"downstream-secret\"\n  }\n}",
 									"options": {
 										"raw": {
 											"language": "json"
@@ -12518,7 +12518,7 @@
 								],
 								"body": {
 									"mode": "raw",
-									"raw": "{\n  \"projectId\": \"project-1\",\n  \"bind\": \"127.0.0.1\",\n  \"port\": 8080,\n  \"skipStatic\": true,\n  \"maxCaptureMb\": 16,\n  \"maxConnections\": 64,\n  \"authEnabled\": false,\n  \"password\": \"proxy-secret\"\n}",
+									"raw": "{\n  \"projectId\": \"project-1\",\n  \"bind\": \"127.0.0.1\",\n  \"port\": 8080,\n  \"skipStatic\": true,\n  \"maxCaptureMb\": 16,\n  \"maxConnections\": 64,\n  \"authEnabled\": false,\n  \"password\": \"proxy-secret\",\n  \"downstream\": {\n    \"enabled\": true,\n    \"url\": \"socks5://host.docker.internal:1080\",\n    \"username\": \"operator\",\n    \"password\": \"downstream-secret\"\n  }\n}",
 									"options": {
 										"raw": {
 											"language": "json"
@@ -12565,7 +12565,7 @@
 								],
 								"body": {
 									"mode": "raw",
-									"raw": "{\n  \"projectId\": \"project-1\",\n  \"bind\": \"127.0.0.1\",\n  \"port\": 8080,\n  \"skipStatic\": true,\n  \"maxCaptureMb\": 16,\n  \"maxConnections\": 64,\n  \"authEnabled\": false,\n  \"password\": \"proxy-secret\"\n}",
+									"raw": "{\n  \"projectId\": \"project-1\",\n  \"bind\": \"127.0.0.1\",\n  \"port\": 8080,\n  \"skipStatic\": true,\n  \"maxCaptureMb\": 16,\n  \"maxConnections\": 64,\n  \"authEnabled\": false,\n  \"password\": \"proxy-secret\",\n  \"downstream\": {\n    \"enabled\": true,\n    \"url\": \"socks5://host.docker.internal:1080\",\n    \"username\": \"operator\",\n    \"password\": \"downstream-secret\"\n  }\n}",
 									"options": {
 										"raw": {
 											"language": "json"
@@ -12612,7 +12612,7 @@
 								],
 								"body": {
 									"mode": "raw",
-									"raw": "{\n  \"projectId\": \"project-1\",\n  \"bind\": \"127.0.0.1\",\n  \"port\": 8080,\n  \"skipStatic\": true,\n  \"maxCaptureMb\": 16,\n  \"maxConnections\": 64,\n  \"authEnabled\": false,\n  \"password\": \"proxy-secret\"\n}",
+									"raw": "{\n  \"projectId\": \"project-1\",\n  \"bind\": \"127.0.0.1\",\n  \"port\": 8080,\n  \"skipStatic\": true,\n  \"maxCaptureMb\": 16,\n  \"maxConnections\": 64,\n  \"authEnabled\": false,\n  \"password\": \"proxy-secret\",\n  \"downstream\": {\n    \"enabled\": true,\n    \"url\": \"socks5://host.docker.internal:1080\",\n    \"username\": \"operator\",\n    \"password\": \"downstream-secret\"\n  }\n}",
 									"options": {
 										"raw": {
 											"language": "json"
@@ -12659,7 +12659,7 @@
 								],
 								"body": {
 									"mode": "raw",
-									"raw": "{\n  \"projectId\": \"project-1\",\n  \"bind\": \"127.0.0.1\",\n  \"port\": 8080,\n  \"skipStatic\": true,\n  \"maxCaptureMb\": 16,\n  \"maxConnections\": 64,\n  \"authEnabled\": false,\n  \"password\": \"proxy-secret\"\n}",
+									"raw": "{\n  \"projectId\": \"project-1\",\n  \"bind\": \"127.0.0.1\",\n  \"port\": 8080,\n  \"skipStatic\": true,\n  \"maxCaptureMb\": 16,\n  \"maxConnections\": 64,\n  \"authEnabled\": false,\n  \"password\": \"proxy-secret\",\n  \"downstream\": {\n    \"enabled\": true,\n    \"url\": \"socks5://host.docker.internal:1080\",\n    \"username\": \"operator\",\n    \"password\": \"downstream-secret\"\n  }\n}",
 									"options": {
 										"raw": {
 											"language": "json"
@@ -12706,7 +12706,7 @@
 								],
 								"body": {
 									"mode": "raw",
-									"raw": "{\n  \"projectId\": \"project-1\",\n  \"bind\": \"127.0.0.1\",\n  \"port\": 8080,\n  \"skipStatic\": true,\n  \"maxCaptureMb\": 16,\n  \"maxConnections\": 64,\n  \"authEnabled\": false,\n  \"password\": \"proxy-secret\"\n}",
+									"raw": "{\n  \"projectId\": \"project-1\",\n  \"bind\": \"127.0.0.1\",\n  \"port\": 8080,\n  \"skipStatic\": true,\n  \"maxCaptureMb\": 16,\n  \"maxConnections\": 64,\n  \"authEnabled\": false,\n  \"password\": \"proxy-secret\",\n  \"downstream\": {\n    \"enabled\": true,\n    \"url\": \"socks5://host.docker.internal:1080\",\n    \"username\": \"operator\",\n    \"password\": \"downstream-secret\"\n  }\n}",
 									"options": {
 										"raw": {
 											"language": "json"
@@ -12753,7 +12753,7 @@
 								],
 								"body": {
 									"mode": "raw",
-									"raw": "{\n  \"projectId\": \"project-1\",\n  \"bind\": \"127.0.0.1\",\n  \"port\": 8080,\n  \"skipStatic\": true,\n  \"maxCaptureMb\": 16,\n  \"maxConnections\": 64,\n  \"authEnabled\": false,\n  \"password\": \"proxy-secret\"\n}",
+									"raw": "{\n  \"projectId\": \"project-1\",\n  \"bind\": \"127.0.0.1\",\n  \"port\": 8080,\n  \"skipStatic\": true,\n  \"maxCaptureMb\": 16,\n  \"maxConnections\": 64,\n  \"authEnabled\": false,\n  \"password\": \"proxy-secret\",\n  \"downstream\": {\n    \"enabled\": true,\n    \"url\": \"socks5://host.docker.internal:1080\",\n    \"username\": \"operator\",\n    \"password\": \"downstream-secret\"\n  }\n}",
 									"options": {
 										"raw": {
 											"language": "json"
@@ -12868,7 +12868,7 @@
 								}
 							],
 							"cookie": [],
-							"body": "{\n  \"ca\": {\n    \"expires\": \"2026-11-24T09:30:00.000Z\",\n    \"fingerprint\": \"9f2c1d7e4b6a8c3d5e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d\",\n    \"subject\": \"CN=Sentinel MITM CA\"\n  },\n  \"config\": {\n    \"authEnabled\": false,\n    \"authUsername\": \"operator\",\n    \"bind\": \"127.0.0.1\",\n    \"hasPassword\": true,\n    \"maxCaptureMb\": 256,\n    \"maxConnections\": 64,\n    \"port\": 443,\n    \"skipStatic\": true\n  },\n  \"lanIps\": [\n    \"203.0.113.7\",\n    \"203.0.113.8\"\n  ],\n  \"port\": 443,\n  \"project\": {\n    \"id\": \"item-1\",\n    \"name\": \"示例名称\"\n  },\n  \"state\": \"running\"\n}"
+							"body": "{\n  \"ca\": {\n    \"expires\": \"2026-11-24T09:30:00.000Z\",\n    \"fingerprint\": \"9f2c1d7e4b6a8c3d5e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d\",\n    \"subject\": \"CN=Sentinel MITM CA\"\n  },\n  \"config\": {\n    \"authEnabled\": false,\n    \"authUsername\": \"operator\",\n    \"bind\": \"127.0.0.1\",\n    \"downstream\": {\n      \"enabled\": true,\n      \"hasPassword\": true,\n      \"url\": \"https://example.com/\",\n      \"username\": \"operator\"\n    },\n    \"hasPassword\": true,\n    \"maxCaptureMb\": 256,\n    \"maxConnections\": 64,\n    \"port\": 443,\n    \"skipStatic\": true\n  },\n  \"lanIps\": [\n    \"203.0.113.7\",\n    \"203.0.113.8\"\n  ],\n  \"port\": 443,\n  \"project\": {\n    \"id\": \"item-1\",\n    \"name\": \"示例名称\"\n  },\n  \"state\": \"running\"\n}"
 						},
 						{
 							"name": "400 请求体不是 JSON 对象，或者内容无效",
@@ -13330,7 +13330,7 @@
 								}
 							],
 							"cookie": [],
-							"body": "{\n  \"ca\": {\n    \"expires\": \"2026-11-24T09:30:00.000Z\",\n    \"fingerprint\": \"9f2c1d7e4b6a8c3d5e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d\",\n    \"subject\": \"CN=Sentinel MITM CA\"\n  },\n  \"config\": {\n    \"authEnabled\": false,\n    \"authUsername\": \"operator\",\n    \"bind\": \"127.0.0.1\",\n    \"hasPassword\": true,\n    \"maxCaptureMb\": 256,\n    \"maxConnections\": 64,\n    \"port\": 443,\n    \"skipStatic\": true\n  },\n  \"lanIps\": [\n    \"203.0.113.7\",\n    \"203.0.113.8\"\n  ],\n  \"port\": 443,\n  \"project\": {\n    \"id\": \"item-1\",\n    \"name\": \"示例名称\"\n  },\n  \"state\": \"running\"\n}"
+							"body": "{\n  \"ca\": {\n    \"expires\": \"2026-11-24T09:30:00.000Z\",\n    \"fingerprint\": \"9f2c1d7e4b6a8c3d5e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d\",\n    \"subject\": \"CN=Sentinel MITM CA\"\n  },\n  \"config\": {\n    \"authEnabled\": false,\n    \"authUsername\": \"operator\",\n    \"bind\": \"127.0.0.1\",\n    \"downstream\": {\n      \"enabled\": true,\n      \"hasPassword\": true,\n      \"url\": \"https://example.com/\",\n      \"username\": \"operator\"\n    },\n    \"hasPassword\": true,\n    \"maxCaptureMb\": 256,\n    \"maxConnections\": 64,\n    \"port\": 443,\n    \"skipStatic\": true\n  },\n  \"lanIps\": [\n    \"203.0.113.7\",\n    \"203.0.113.8\"\n  ],\n  \"port\": 443,\n  \"project\": {\n    \"id\": \"item-1\",\n    \"name\": \"示例名称\"\n  },\n  \"state\": \"running\"\n}"
 						},
 						{
 							"name": "400 请求体不是 JSON 对象，或者内容无效",

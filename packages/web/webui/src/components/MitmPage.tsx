@@ -164,8 +164,11 @@ export function MitmPage({ project, onSendToWebFuzz }: { project: { id: string; 
 		authEnabled: false,
 		authUsername: "",
 		hasPassword: false,
+		downstream: { enabled: false, url: "", username: "", hasPassword: false },
 	});
 	const [password, setPassword] = useState("");
+	const [downstreamPassword, setDownstreamPassword] = useState("");
+	const [downstreamAuth, setDownstreamAuth] = useState(false);
 	/** Hosts the server keeps out of the list, as it stores them. */
 	const [hiddenHosts, setHiddenHosts] = useState<string[]>([]);
 	/** The list as it is being edited; `null` when the editor is closed. */
@@ -307,6 +310,7 @@ export function MitmPage({ project, onSendToWebFuzz }: { project: { id: string; 
 			if (name === "config") {
 				setDrawer(null);
 				setPassword("");
+				setDownstreamPassword("");
 			}
 			if (name === "clear") {
 				setSelected(null);
@@ -369,6 +373,8 @@ export function MitmPage({ project, onSendToWebFuzz }: { project: { id: string; 
 						onClick={() => {
 							if (status) setConfig(status.config);
 							setPassword("");
+							setDownstreamPassword("");
+							setDownstreamAuth(Boolean(status?.config.downstream.username));
 							setError("");
 							setDrawer("settings");
 						}}
@@ -413,6 +419,7 @@ export function MitmPage({ project, onSendToWebFuzz }: { project: { id: string; 
 								(port ? tx("未检测到主机 IP", "Host IP unavailable") : tx("启动后分配端口", "Port assigned on start"))}
 						</Typography.Text>
 						{status?.config.authEnabled ? <Tag>{tx("账号认证", "Authentication")}</Tag> : null}
+						{status?.config.downstream.enabled ? <Tag title={status.config.downstream.url}>{tx("下游代理", "Downstream proxy")}: {status.config.downstream.url}</Tag> : null}
 					</Space>
 					<Typography.Text type="secondary">
 						{tx("HTTP 显式代理 · HTTPS 解密", "HTTP proxy · HTTPS decryption")}
@@ -576,7 +583,7 @@ export function MitmPage({ project, onSendToWebFuzz }: { project: { id: string; 
 				onClose={() => setDrawer(null)}
 				size={400}
 				extra={
-					<Button type="primary" loading={busy} onClick={() => void action("config", { ...config, password })}>
+					<Button type="primary" loading={busy} disabled={config.downstream.enabled && downstreamAuth && !config.downstream.username} onClick={() => void action("config", { ...config, password, downstream: { ...config.downstream, password: downstreamAuth ? downstreamPassword : "", username: downstreamAuth ? config.downstream.username : "" } })}>
 						{tx("保存", "Save")}
 					</Button>
 				}
@@ -587,6 +594,38 @@ export function MitmPage({ project, onSendToWebFuzz }: { project: { id: string; 
 					</Typography.Paragraph>
 				) : null}
 				<Form layout="vertical" disabled={busy}>
+					<Form.Item label={tx("下游代理", "Downstream proxy")} extra={tx("浏览器 → MITM → 下游代理 → 目标。连接失败直接报错，不会自动直连。", "Browser → MITM → downstream proxy → target. Failures return an error; no direct fallback.")}>
+						<Switch aria-label={tx("启用下游代理", "Enable downstream proxy")} checked={config.downstream.enabled}
+							onChange={(enabled) => setConfig((prev) => ({ ...prev, downstream: { ...prev.downstream, enabled } }))} />
+					</Form.Item>
+					{config.downstream.enabled ? <>
+						<Form.Item label={tx("下游代理地址", "Downstream proxy address")} required
+							extra={tx("填写主机和端口。访问 Docker 主机上的代理请使用 host.docker.internal；HTTPS 代理证书需受容器信任。", "Enter host and port. Use host.docker.internal for a proxy on the Docker host. HTTPS proxy certificates must be trusted by the container.")}>
+							<Space.Compact block>
+								<Select aria-label={tx("下游代理协议", "Downstream proxy protocol")} style={{ width: 115 }}
+									value={config.downstream.url.split("://")[0] || "http"}
+									onChange={(protocol) => setConfig((prev) => ({ ...prev, downstream: { ...prev.downstream, url: `${protocol}://${prev.downstream.url.replace(/^[^:]+:\/\//, "")}` } }))}
+									options={[{ value: "http", label: "HTTP" }, { value: "https", label: "HTTPS" }, { value: "socks5", label: "SOCKS5" }]} />
+								<Input aria-label={tx("下游代理主机和端口", "Downstream proxy host and port")} autoComplete="off" placeholder="host.docker.internal:7890"
+									value={config.downstream.url.replace(/^[^:]+:\/\//, "")}
+									onChange={(event) => { const address = event.target.value; setConfig((prev) => ({ ...prev, downstream: { ...prev.downstream, url: `${prev.downstream.url.split("://")[0] || "http"}://${address}` } })); }} />
+							</Space.Compact>
+						</Form.Item>
+						<Form.Item label={tx("下游代理认证", "Downstream proxy authentication")}>
+							<Switch aria-label={tx("启用下游代理认证", "Enable downstream proxy authentication")} checked={downstreamAuth} onChange={setDownstreamAuth} />
+						</Form.Item>
+						{downstreamAuth ? <>
+							<Form.Item label={tx("下游代理账号", "Downstream proxy username")} required>
+								<Input aria-label={tx("下游代理账号", "Downstream proxy username")} autoComplete="off" maxLength={255} value={config.downstream.username}
+									onChange={(event) => setConfig((prev) => ({ ...prev, downstream: { ...prev.downstream, username: event.target.value } }))} />
+							</Form.Item>
+							<Form.Item label={tx("下游代理密码", "Downstream proxy password")} extra={tx("保存后不回显，留空保留原密码；关闭认证并保存可清除。", "Never returned after saving. Leave blank to keep; disable authentication and save to clear.")}>
+								<Input.Password aria-label={tx("下游代理密码", "Downstream proxy password")} autoComplete="new-password" maxLength={255} value={downstreamPassword}
+									placeholder={config.downstream.hasPassword ? tx("已设置，留空保留原密码", "Configured; leave blank to keep") : undefined}
+									onChange={(event) => setDownstreamPassword(event.target.value)} />
+							</Form.Item>
+						</> : null}
+					</> : null}
 					<Form.Item label={tx("同时连接上限", "Concurrent connection limit")}
 						extra={tx("默认 128，含空闲长连接。达到上限会关闭新连接，限制高并发内存占用。", "Defaults to 128, including idle connections. New connections are closed at the limit to bound memory use.")}>
 						<InputNumber min={1} max={1024} precision={0} value={config.maxConnections}
@@ -754,8 +793,8 @@ export function MitmPage({ project, onSendToWebFuzz }: { project: { id: string; 
 				)}
 				<Typography.Paragraph type="secondary">
 					{tx(
-						"默认从 Docker 网络直连目标，不跟随项目的上游代理。支持 HTTP/1.1；证书锁定应用可能拒绝连接，WebSocket 仅记录隧道信息。控制台重启不会停止正在运行的代理；请在此页手动停止。",
-						"Traffic uses the Docker network directly, independently of the project's upstream proxy. Supports HTTP/1.1; certificate-pinned apps may reject connections. WebSocket captures tunnel metadata only. Proxies keep running across console restarts; stop them here.",
+						"默认从 Docker 网络直连目标；可在代理设置中启用独立的下游代理，失败时不会直连。支持 HTTP/1.1；证书锁定应用可能拒绝连接，WebSocket 仅记录隧道信息。控制台重启不会停止正在运行的代理；请在此页手动停止。",
+						"Direct access by default; configure a separate downstream proxy in settings, with no direct fallback on failure. Supports HTTP/1.1; certificate-pinned apps may reject connections. WebSocket captures tunnel metadata only. Proxies keep running across console restarts; stop them here.",
 					)}
 				</Typography.Paragraph>
 			</Drawer>

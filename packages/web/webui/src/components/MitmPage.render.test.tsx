@@ -10,6 +10,7 @@ test("proxy address uses the console IP or host LAN IP and respects loopback bin
 		config: {
 			bind: "0.0.0.0", port: 32774, skipStatic: true, maxCaptureMb: 2, maxConnections: 128,
 			authEnabled: false, authUsername: "", hasPassword: false,
+			downstream: { enabled: false, url: "", username: "", hasPassword: false },
 		},
 		state: "running",
 		port: 32774,

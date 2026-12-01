@@ -4430,7 +4430,7 @@
 				],
 				"responses": {
 					"200": {
-						"description": "状态。`state` 是 `unavailable`、`running`、`missing` 或 `stopped`；`project` 是 `{ id, name }`；`config` 是当前配置（`bind`、`port`、`skipStatic`、`maxCaptureMb`、`maxConnections`、`authEnabled`、`authUsername`、`hasPassword`，密码本身不返回）；`port` 是代理实际监听的端口，没在运行时是 `null`；`lanIps` 是可以填进代理设置的局域网地址；`ca` 是 HTTPS 解密证书的 `fingerprint`、`subject` 和 `expires`，没有时是 `null`；`error` 在启动失败时给出原因。",
+						"description": "状态。`state` 是 `unavailable`、`running`、`missing` 或 `stopped`；`project` 是 `{ id, name }`；`config` 是当前配置（`bind`、`port`、`skipStatic`、`maxCaptureMb`、`maxConnections`、`authEnabled`、`authUsername`、`hasPassword`、`downstream`）；`downstream` 含 `enabled`、不带凭据的 `url`、`username`、`hasPassword`，所有密码本身均不返回；`port` 是代理实际监听的端口，没在运行时是 `null`；`lanIps` 是可以填进代理设置的局域网地址；`ca` 是 HTTPS 解密证书的 `fingerprint`、`subject` 和 `expires`，没有时是 `null`；`error` 在启动失败时给出原因。",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -4446,6 +4446,12 @@
 										"authEnabled": false,
 										"authUsername": "operator",
 										"bind": "127.0.0.1",
+										"downstream": {
+											"enabled": true,
+											"hasPassword": true,
+											"url": "https://example.com/",
+											"username": "operator"
+										},
 										"hasPassword": true,
 										"maxCaptureMb": 256,
 										"maxConnections": 64,
@@ -4487,13 +4493,13 @@
 					"MITM 与 WebFuzz"
 				],
 				"summary": "保存 MITM 代理配置",
-				"description": "配置字段和 `projectId` 平铺在请求体的同一层，都可以省略，省略的沿用当前值：`bind`（`127.0.0.1` 或 `0.0.0.0`）、`port`（0–65535，`0` 表示自动分配）、\n`skipStatic`（是否不保存静态资源的报文）、`maxCaptureMb`（单个请求或响应保存的上限，1–32 MB）、`maxConnections`（同时连接的上限，1–1024）、\n`authEnabled` 和 `authUsername`（代理的访问控制，启用时账号必填），以及 `password`（只在设置或修改代理密码时发送，8–128 位可见 ASCII 字符）。\n\n代理在运行时保存会重启代理。",
+				"description": "配置字段和 `projectId` 平铺在请求体的同一层，都可以省略，省略的沿用当前值：`bind`（`127.0.0.1` 或 `0.0.0.0`）、`port`（0–65535，`0` 表示自动分配）、\n`skipStatic`（是否不保存静态资源的报文）、`maxCaptureMb`（单个请求或响应保存的上限，1–32 MB）、`maxConnections`（同时连接的上限，1–1024）、\n`authEnabled` 和 `authUsername`（代理的访问控制，启用时账号必填），以及 `password`（只在设置或修改代理密码时发送，8–128 位可见 ASCII 字符）。\n\n`downstream` 是按项目保存的下游代理配置，各子字段也可省略并沿用：`enabled`（默认 false）、`url`（http://、https:// 或 socks5://主机:端口，不能内嵌账号密码或包含路径、查询、片段）、`username`、`password`。默认端口分别为 80、443、1080。账号和密码各不超过 255 UTF-8 字节，无控制字符；账号不能包含冒号。密码留空或省略保留原值；把账号设为空清除认证。禁用下游保留地址与凭据。状态仅返回 `hasPassword`，不返回密码。\n\n开启后的链路为客户端 → MITM → 下游代理 → 目标；HTTP、HTTPS、WebSocket/Upgrade 及不解密 CONNECT 隧道均遵循此设置，SOCKS5 使用代理端 DNS。不跟随项目上游出口。连接、认证或证书校验失败不回退直连。HTTPS 代理使用 TLS 并校验证书。\n\n代理在运行时保存变更会重启代理；配置未变不重启。应用失败恢复原配置并尝试重启，失败以 502 返回。配置保留历史和 CA。",
 				"requestBody": {
 					"required": true,
 					"content": {
 						"application/json": {
 							"schema": {
-								"$ref": "#/components/schemas/Http.MitmConfigInput"
+								"$ref": "#/components/schemas/MitmConfigInput"
 							},
 							"example": {
 								"projectId": "project-1",
@@ -4503,7 +4509,13 @@
 								"maxCaptureMb": 16,
 								"maxConnections": 64,
 								"authEnabled": false,
-								"password": "proxy-secret"
+								"password": "proxy-secret",
+								"downstream": {
+									"enabled": true,
+									"url": "socks5://host.docker.internal:1080",
+									"username": "operator",
+									"password": "downstream-secret"
+								}
 							}
 						}
 					}
@@ -4526,6 +4538,12 @@
 										"authEnabled": false,
 										"authUsername": "operator",
 										"bind": "127.0.0.1",
+										"downstream": {
+											"enabled": true,
+											"hasPassword": true,
+											"url": "https://example.com/",
+											"username": "operator"
+										},
 										"hasPassword": true,
 										"maxCaptureMb": 256,
 										"maxConnections": 64,
@@ -4607,6 +4625,12 @@
 										"authEnabled": false,
 										"authUsername": "operator",
 										"bind": "127.0.0.1",
+										"downstream": {
+											"enabled": true,
+											"hasPassword": true,
+											"url": "https://example.com/",
+											"username": "operator"
+										},
 										"hasPassword": true,
 										"maxCaptureMb": 256,
 										"maxConnections": 64,
@@ -4691,6 +4715,12 @@
 										"authEnabled": false,
 										"authUsername": "operator",
 										"bind": "127.0.0.1",
+										"downstream": {
+											"enabled": true,
+											"hasPassword": true,
+											"url": "https://example.com/",
+											"username": "operator"
+										},
 										"hasPassword": true,
 										"maxCaptureMb": 256,
 										"maxConnections": 64,
@@ -10570,6 +10600,30 @@
 							"0.0.0.0"
 						]
 					},
+					"downstream": {
+						"type": "object",
+						"properties": {
+							"enabled": {
+								"type": "boolean"
+							},
+							"hasPassword": {
+								"type": "boolean"
+							},
+							"url": {
+								"description": "HTTP, HTTPS or SOCKS5 URL without credentials.",
+								"type": "string"
+							},
+							"username": {
+								"type": "string"
+							}
+						},
+						"required": [
+							"enabled",
+							"url",
+							"username",
+							"hasPassword"
+						]
+					},
 					"hasPassword": {
 						"description": "Passwords and their hashes are never returned to the browser.",
 						"type": "boolean"
@@ -10597,10 +10651,12 @@
 					"maxConnections",
 					"authEnabled",
 					"authUsername",
-					"hasPassword"
+					"hasPassword",
+					"downstream"
 				]
 			},
-			"Http.MitmConfigInput": {
+			"MitmConfigInput": {
+				"description": "Project-scoped settings; omitted fields keep their saved values.",
 				"allOf": [
 					{
 						"type": "object",
@@ -10614,11 +10670,27 @@
 						]
 					},
 					{
-						"$ref": "#/components/schemas/Partial__MitmConfig"
+						"$ref": "#/components/schemas/Omit__Partial__MitmConfig__hasPassword_downstream"
 					},
 					{
 						"type": "object",
 						"properties": {
+							"downstream": {
+								"allOf": [
+									{
+										"$ref": "#/components/schemas/Partial__Omit__enabled_url_username_hasPassword__hasPassword"
+									},
+									{
+										"type": "object",
+										"properties": {
+											"password": {
+												"description": "Omit or leave blank to retain; clear username to remove authentication.",
+												"type": "string"
+											}
+										}
+									}
+								]
+							},
 							"password": {
 								"type": "string"
 							}
@@ -10626,7 +10698,7 @@
 					}
 				]
 			},
-			"Partial__MitmConfig": {
+			"Omit__Partial__MitmConfig__hasPassword_downstream": {
 				"type": "object",
 				"properties": {
 					"authEnabled": {
@@ -10641,10 +10713,6 @@
 							"0.0.0.0"
 						]
 					},
-					"hasPassword": {
-						"description": "Passwords and their hashes are never returned to the browser.",
-						"type": "boolean"
-					},
 					"maxCaptureMb": {
 						"description": "Maximum stored bytes per request or response, in MiB.",
 						"type": "number"
@@ -10658,6 +10726,21 @@
 					},
 					"skipStatic": {
 						"type": "boolean"
+					}
+				}
+			},
+			"Partial__Omit__enabled_url_username_hasPassword__hasPassword": {
+				"type": "object",
+				"properties": {
+					"enabled": {
+						"type": "boolean"
+					},
+					"url": {
+						"description": "HTTP, HTTPS or SOCKS5 URL without credentials.",
+						"type": "string"
+					},
+					"username": {
+						"type": "string"
 					}
 				}
 			},

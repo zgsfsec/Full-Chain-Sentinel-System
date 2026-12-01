@@ -36,14 +36,20 @@ interface MitmProject {
 	name: string;
 	container?: string;
 }
-interface StoredMitmConfig extends Omit<MitmConfig, "hasPassword"> {
+interface StoredMitmConfig extends Omit<MitmConfig, "hasPassword" | "downstream"> {
 	authSalt: string;
 	authPasswordHash: string;
+	downstream: Omit<MitmConfig["downstream"], "hasPassword"> & { password: string };
 }
 
 function publicConfig(config: StoredMitmConfig): MitmConfig {
-	const { authSalt, authPasswordHash, ...visible } = config;
-	return { ...visible, hasPassword: Boolean(authSalt && authPasswordHash) };
+	const { authSalt, authPasswordHash, downstream, ...visible } = config;
+	const { password, ...proxy } = downstream;
+	return {
+		...visible,
+		hasPassword: Boolean(authSalt && authPasswordHash),
+		downstream: { ...proxy, hasPassword: password !== "" },
+	};
 }
 interface DockerState {
 	State: { Running: boolean };
@@ -221,6 +227,47 @@ export class MitmCenter {
 			(authEnabled && (!/^[a-f0-9]{32}$/.test(authSalt) || !/^[a-f0-9]{64}$/.test(authPasswordHash)))
 		)
 			throw new MitmError("请设置代理账号和密码；账号应为 1–64 位可见 ASCII 字符，不含冒号或空格。");
+		const downstream = raw.downstream ?? { enabled: false, url: "", username: "", password: "" };
+		if (
+			!downstream ||
+			typeof downstream !== "object" ||
+			Array.isArray(downstream) ||
+			typeof downstream.enabled !== "boolean" ||
+			typeof downstream.url !== "string" ||
+			typeof downstream.username !== "string" ||
+			typeof downstream.password !== "string"
+		)
+			throw new MitmError("下游代理配置格式错误。");
+		let downstreamUrl = downstream.url.trim();
+		if (downstream.enabled || downstreamUrl) {
+			let proxy: URL;
+			try {
+				proxy = new URL(downstreamUrl);
+			} catch {
+				throw new MitmError("下游代理地址应为 http://、https:// 或 socks5://主机:端口。");
+			}
+			if (
+				!["http:", "https:", "socks5:"].includes(proxy.protocol) ||
+				!proxy.hostname ||
+				proxy.username ||
+				proxy.password ||
+				(proxy.pathname !== "" && proxy.pathname !== "/") ||
+				proxy.search ||
+				proxy.hash ||
+				(proxy.port && (Number(proxy.port) < 1 || Number(proxy.port) > 65535))
+			)
+				throw new MitmError("下游代理地址应为 http://、https:// 或 socks5://主机:端口，账号密码请单独填写。");
+			if (proxy.protocol === "socks5:" && !proxy.port) proxy.port = "1080";
+			downstreamUrl = proxy.origin === "null" ? `socks5://${proxy.host}` : proxy.origin;
+		}
+		if (
+			Buffer.byteLength(downstream.username) > 255 ||
+			Buffer.byteLength(downstream.password) > 255 ||
+			/[\x00-\x1f\x7f:]/.test(downstream.username) ||
+			/[\x00-\x1f\x7f]/.test(downstream.password) ||
+			(downstream.password !== "" && downstream.username === "")
+		)
+			throw new MitmError("下游代理账号和密码各不超过 255 字节，不含控制字符；账号不含冒号，使用密码时需填写账号。");
 		return {
 			bind: raw.bind as MitmConfig["bind"],
 			port: raw.port as number,
@@ -231,6 +278,12 @@ export class MitmCenter {
 			authUsername,
 			authSalt,
 			authPasswordHash,
+			downstream: {
+				enabled: downstream.enabled,
+				url: downstreamUrl,
+				username: downstream.username,
+				password: downstream.password,
+			},
 		};
 	}
 	private writeConfig(id: string, config: StoredMitmConfig): void {
@@ -424,8 +477,25 @@ export class MitmCenter {
 			this.project(id);
 			const running = (await this.inspect(id))?.State.Running;
 			if (!value || typeof value !== "object" || Array.isArray(value)) throw new MitmError("代理配置格式错误。");
-			const raw = value as Partial<MitmConfig> & { password?: unknown };
+			const raw = value as Omit<Partial<MitmConfig>, "downstream"> & {
+				password?: unknown;
+				downstream?: Partial<MitmConfig["downstream"]> & { password?: unknown };
+			};
 			const previous = this.config(id);
+			if (
+				raw.downstream !== undefined &&
+				(!raw.downstream || typeof raw.downstream !== "object" || Array.isArray(raw.downstream))
+			)
+				throw new MitmError("下游代理配置格式错误。");
+			const downstream = { ...previous.downstream, ...raw.downstream };
+			if (raw.downstream?.password !== undefined && typeof raw.downstream.password !== "string")
+				throw new MitmError("下游代理密码格式错误。");
+			downstream.password =
+				raw.downstream?.password === "" || raw.downstream?.password === undefined
+					? previous.downstream.password
+					: (raw.downstream.password as string);
+			if (downstream.username === "") downstream.password = "";
+			// Public markers and arbitrary client fields must never be persisted.
 			let authSalt = previous.authSalt;
 			let authPasswordHash = previous.authPasswordHash;
 			if (raw.password !== undefined && typeof raw.password !== "string") throw new MitmError("代理密码格式错误。");
@@ -439,15 +509,21 @@ export class MitmCenter {
 			}
 			const authEnabled = raw.authEnabled ?? previous.authEnabled;
 			const next = this.validate({
-				bind: raw.bind,
-				port: raw.port,
-				skipStatic: raw.skipStatic,
-				maxCaptureMb: raw.maxCaptureMb,
+				bind: raw.bind ?? previous.bind,
+				port: raw.port ?? previous.port,
+				skipStatic: raw.skipStatic ?? previous.skipStatic,
+				maxCaptureMb: raw.maxCaptureMb ?? previous.maxCaptureMb,
 				maxConnections: raw.maxConnections ?? previous.maxConnections,
 				authEnabled,
 				authUsername: raw.authUsername ?? previous.authUsername,
 				authSalt: authEnabled ? authSalt : "",
 				authPasswordHash: authEnabled ? authPasswordHash : "",
+				downstream: {
+					enabled: downstream.enabled,
+					url: downstream.url,
+					username: downstream.username,
+					password: downstream.password,
+				},
 			});
 			if (JSON.stringify(next) === JSON.stringify(previous)) return this.status(id);
 			if (!running) {
@@ -552,6 +628,8 @@ export class MitmCenter {
 				"-proxy-listen",
 				"0.0.0.0:8080",
 				"-proxy-auth-file",
+				"/opt/mitm/proxy-auth.json",
+				"-proxy-downstream-file",
 				"/opt/mitm/proxy-auth.json",
 				`-proxy-skip-static=${config.skipStatic}`,
 				"-proxy-max-capture-bytes",

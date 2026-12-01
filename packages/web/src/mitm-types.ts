@@ -11,7 +11,23 @@ export interface MitmConfig {
 	authUsername: string;
 	/** Passwords and their hashes are never returned to the browser. */
 	hasPassword: boolean;
+	downstream: {
+		enabled: boolean;
+		/** HTTP, HTTPS or SOCKS5 URL without credentials. */
+		url: string;
+		username: string;
+		hasPassword: boolean;
+	};
 }
+
+/** Project-scoped settings; omitted fields keep their saved values. */
+export type MitmConfigInput = { projectId: string } & Omit<Partial<MitmConfig>, "downstream" | "hasPassword"> & {
+		password?: string;
+		downstream?: Partial<Omit<MitmConfig["downstream"], "hasPassword">> & {
+			/** Omit or leave blank to retain; clear username to remove authentication. */
+			password?: string;
+		};
+	};
 
 /**
  * Hosts a project keeps out of its traffic list. `a.test.com` is that host

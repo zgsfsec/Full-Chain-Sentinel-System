@@ -136,7 +136,7 @@ const HTTP_ROOTS = [
 	// defines it and no named type does.
 	["Http.AssetImportResult", 'ReturnType<AssetLibraryStore["upsertMany"]> & { duplicates: number; invalid: number }'],
 	// The MITM routes take the project in the body, next to everything else.
-	["Http.MitmConfigInput", "{ projectId: string } & Partial<MitmConfig> & { password?: string }"],
+	["Http.MitmConfigInput", "MitmConfigInput"],
 	["Http.MitmHostFilterInput", "{ projectId: string } & MitmHostFilter"],
 	["Http.MitmFlowsQuery", '{ page?: number; pageSize?: number; q?: string; host?: string; path?: string; since?: number; until?: number; method?: string; status?: string; refreshCount?: "1"; cursor?: string }'],
 	["Http.WebFuzzSendInput", "{ projectId: string; request: WebFuzzRequest; password?: string }"],
@@ -174,7 +174,7 @@ function importsFor(fromDir) {
 		["IntelligenceCleanup, IntelligencePolicy, IntelligencePush, IntelligenceTemplate", src("intelligence-types.ts")],
 		["IntelligenceStore", src("intelligence-store.ts")],
 		["MitmCenter", src("mitm.ts")],
-		["MitmConfig, MitmHostFilter", src("mitm-types.ts")],
+		["MitmConfigInput, MitmHostFilter", src("mitm-types.ts")],
 		["PocImportJobView", src("poc-import.ts")],
 		["ProjectEgressIp", src("project-egress-types.ts")],
 		["SentinelEngineCreateInput, SentinelEngineLimits, SentinelGateFilter", src("protocol.ts")],
