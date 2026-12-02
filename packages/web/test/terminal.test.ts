@@ -10,8 +10,11 @@
  */
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
-import { expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
+import * as docker from "../src/docker.ts";
 import { createTerminal, type TerminalDeps } from "../src/terminal.ts";
+
+afterEach(() => vi.restoreAllMocks());
 
 interface FakeShell {
 	stdout: PassThrough;
@@ -47,7 +50,7 @@ function harness(overrides: Partial<TerminalDeps> = {}): {
 	const exits: Array<number | null> = [];
 	const starts: Array<{ container: string; cols: number; rows: number }> = [];
 	const deps: TerminalDeps = {
-		isRunning: async () => true,
+		containerState: async () => "running",
 		start: (container, cols, rows) => {
 			starts.push({ container, cols, rows });
 			const shell = fakeShell();
@@ -122,11 +125,36 @@ test("different projects can keep independent live shells", async () => {
 });
 
 test("a stopped container is reported in words, and no shell is started", async () => {
-	const { terminal, starts } = harness({ isRunning: async () => false });
+	const { terminal, starts } = harness({ containerState: async () => "stopped" });
 	const opened = await terminal.open({ ...project("c1"), container: "c1" });
 	expect(opened.outcome).toBe("failed");
 	expect(opened.outcome === "failed" ? opened.error : "").toContain("c1");
 	expect(starts).toHaveLength(0);
+});
+
+test("a paused container is rejected before docker exec and is never automatically unpaused", async () => {
+	const run = vi.spyOn(docker, "runDocker").mockResolvedValue({ code: 0, stdout: "true true\n", stderr: "" });
+	const terminal = createTerminal({ onOutput: vi.fn(), onExit: vi.fn() });
+	const result = await terminal.open({ ...project("c1"), container: "c1" });
+	expect(result.outcome).toBe("failed");
+	expect(result.outcome === "failed" ? result.error : "").toContain("工作容器已暂停");
+	expect(result.outcome === "failed" ? result.error : "").toContain("构建镜像不会替换已有容器");
+	expect(run.mock.calls.map(([args]) => args[0])).toEqual(["inspect"]);
+	expect(terminal.sessions()).toEqual([]);
+	terminal.dispose();
+});
+
+test("reopening checks paused state before reattaching a cached shell", async () => {
+	let state: "running" | "paused" = "running";
+	const { terminal, starts } = harness({ containerState: async () => state });
+	await terminal.open({ ...project("c1"), container: "c1" });
+	state = "paused";
+	expect((await terminal.open({ ...project("c1"), container: "c1" })).outcome).toBe("failed");
+	expect(starts).toHaveLength(1);
+	state = "running";
+	expect((await terminal.open({ ...project("c1"), container: "c1" })).outcome).toBe("opened");
+	expect(starts).toHaveLength(1);
+	terminal.dispose();
 });
 
 test("the scrollback is capped and keeps the newest output", async () => {

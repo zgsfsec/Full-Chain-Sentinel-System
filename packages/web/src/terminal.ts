@@ -17,7 +17,7 @@
 import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
 import { TextDecoder } from "node:util";
 import { runDocker } from "./docker.ts";
-import { t } from "./i18n.ts";
+import { getServerLanguage, t } from "./i18n.ts";
 
 /** Scrollback kept for a panel that was closed and reopened. */
 const BUFFER_LIMIT = 256 * 1024;
@@ -51,8 +51,8 @@ export interface TerminalHooks {
 }
 
 export interface TerminalDeps {
-	/** Whether the container is up, so a stopped one is reported in words. */
-	isRunning(container: string): Promise<boolean>;
+	/** Paused containers cannot accept docker exec, even when Running is true. */
+	containerState(container: string): Promise<"running" | "paused" | "stopped">;
 	/** Starts the shell; injectable so the bookkeeping is testable without Docker. */
 	start(container: string, cols: number, rows: number): ChildProcessWithoutNullStreams;
 	now(): number;
@@ -99,9 +99,13 @@ function spawnShell(container: string, cols: number, rows: number): ChildProcess
 }
 
 const defaultDeps: TerminalDeps = {
-	isRunning: async (container) => {
-		const state = await runDocker(["inspect", "-f", "{{.State.Running}}", container], { timeoutMs: 15000 });
-		return state.code === 0 && state.stdout.trim() === "true";
+	containerState: async (container) => {
+		const state = await runDocker(["inspect", "-f", "{{.State.Running}} {{.State.Paused}}", container], {
+			timeoutMs: 15000,
+		});
+		if (state.code !== 0) return "stopped";
+		if (state.stdout.trim() === "true true") return "paused";
+		return state.stdout.trim() === "true false" ? "running" : "stopped";
 	},
 	start: spawnShell,
 	now: () => Date.now(),
@@ -189,6 +193,19 @@ export function createTerminal(hooks: TerminalHooks, deps: TerminalDeps = defaul
 		async open(input) {
 			const cols = clamp(input.cols, 20, 500, DEFAULT_COLS);
 			const rows = clamp(input.rows, 5, 200, DEFAULT_ROWS);
+			const state = await deps.containerState(input.container);
+			if (state === "paused") {
+				return {
+					outcome: "failed",
+					error:
+						getServerLanguage() === "en"
+							? `Project work container is paused: ${input.container}. Check Settings → Security → Network isolation, then start or rebuild the work container on the Projects page; building an image does not replace existing containers.`
+							: `项目工作容器已暂停：${input.container}。请到「设置 → 安全 → 网络隔离」查看原因，再到「项目」页启动或重建工作容器；构建镜像不会替换已有容器。`,
+				};
+			}
+			if (state !== "running") {
+				return { outcome: "failed", error: t("项目容器未运行：{container}", { container: input.container }) };
+			}
 
 			const existing = live.get(input.projectId);
 			if (existing?.session.status === "running" && existing.session.container === input.container) {
@@ -198,9 +215,6 @@ export function createTerminal(hooks: TerminalHooks, deps: TerminalDeps = defaul
 				// An exited shell, or a replaced project container, has nothing to preserve.
 				stop(existing);
 				live.delete(input.projectId);
-			}
-			if (!(await deps.isRunning(input.container))) {
-				return { outcome: "failed", error: t("项目容器未运行：{container}", { container: input.container }) };
 			}
 			const entry = start({ ...input, cols, rows });
 			live.set(input.projectId, entry);

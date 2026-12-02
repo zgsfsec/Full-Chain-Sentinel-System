@@ -73,6 +73,7 @@ stop_client() {
     ip6tables -D OUTPUT ! -o lo -j REJECT 2>/dev/null || true
     ip6tables-restore < "$root/ip6tables" || return 1
   fi
+  if [ -f /etc/sentinel-gateway/security.py ]; then python3 /etc/sentinel-gateway/security.py apply || return 1; fi
 }
 
 start_client() {
@@ -155,6 +156,7 @@ case "$1" in
     fi
     step="blocking gateway output"
     block
+    if [ -f /etc/sentinel-gateway/security.py ]; then python3 /etc/sentinel-gateway/security.py apply; fi
     touch "$root/ready"
     trap - EXIT
     if [ "$1" = probe ]; then echo "gateway-ready: $families"; exit 0; fi

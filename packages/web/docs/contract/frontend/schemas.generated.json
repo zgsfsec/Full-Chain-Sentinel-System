@@ -24976,7 +24976,7 @@
 		}
 	},
 	"typesSource": {
-		"hash": "59e1c3006e217962343a63d814c95b4cb402def2716ef4468ef62be54a5c4152",
+		"hash": "0811ca070a1e53ca533b1b0a339987507c01f789c3af7a72cf117114c62bba93",
 		"files": [
 			"packages/agent/src/agent-loop.ts",
 			"packages/agent/src/agent.ts",
@@ -25601,6 +25601,9 @@
 			"packages/web/src/model-library.ts",
 			"packages/web/src/model-thinking.ts",
 			"packages/web/src/modeling.ts",
+			"packages/web/src/network-security-runtime.ts",
+			"packages/web/src/network-security-types.ts",
+			"packages/web/src/network-security.ts",
 			"packages/web/src/node-test.ts",
 			"packages/web/src/notify-config.ts",
 			"packages/web/src/notify-types.ts",

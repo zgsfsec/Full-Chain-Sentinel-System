@@ -48,6 +48,8 @@ Open the **complete entry URL** printed at startup. Create an account, accept th
 
 New projects have a work container and a persistent gateway. Switching proxies does not recreate the work container.
 
+Under Settings → Security, enable **Block private network connections** for the current project; it defaults off. This restricts container access to private networks, the host, other containers, and cloud metadata, with IP/CIDR, protocol, and port exceptions. Existing containers need an explicit rebuild to reduce privileges; `/work` survives, other installations do not. macOS, Linux, and Windows require Linux containers. See [security boundaries](docs/security.en.md).
+
 Start with the main model and let auxiliary roles follow it, then assign dedicated models as needed. **Test connection** makes a minimal streaming call through the pi SDK using the saved protocol, credentials, custom headers, and compatibility settings. Save edits before testing.
 
 ### 3. Start testing

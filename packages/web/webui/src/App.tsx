@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Alert, Button, Empty } from "antd";
+import { Alert, Button, Empty, Tabs } from "antd";
 import type { CodeVulnTag } from "../../src/code-vuln-tags.ts";
 import { AboutPage } from "./components/AboutPage.tsx";
 import { ReportCenterPage } from "./components/ReportCenterPage.tsx";
@@ -49,6 +49,7 @@ import { ProjectsPage } from "./components/ProjectsPage.tsx";
 import { ProxyPage } from "./components/ProxyPage.tsx";
 import { RunFold } from "./components/RunFold.tsx";
 import { SecurityPanel } from "./components/SecurityPanel.tsx";
+import { NetworkSecurityPanel } from "./components/NetworkSecurityPanel.tsx";
 import { SettingsPage } from "./components/SettingsPage.tsx";
 import { SettingsPanel } from "./components/SettingsPanel.tsx";
 import { SubagentPanel } from "./components/SubagentPanel.tsx";
@@ -3900,7 +3901,21 @@ export function App() {
 						</SettingsPage>
 					) : page === "settings.security" ? (
 						<SettingsPage page={page}>
-							<SecurityPanel username={authUser} />
+							<Tabs
+								defaultActiveKey="network"
+								items={[
+									{
+										key: "network",
+										label: getLanguage() === "en" ? "Network isolation" : "网络隔离",
+										children: <NetworkSecurityPanel key={activeProject?.id ?? "no-project"} project={activeProject} />,
+									},
+									{
+										key: "account",
+										label: getLanguage() === "en" ? "Account security" : "账户安全",
+										children: <SecurityPanel username={authUser} />,
+									},
+								]}
+							/>
 						</SettingsPage>
 					) : page === "settings.notify" ? (
 						<SettingsPage page={page}>

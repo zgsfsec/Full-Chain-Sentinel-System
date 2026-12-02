@@ -26,21 +26,23 @@
 
 ## 安全边界
 
-**控制台**：Docker 是硬依赖。新项目创建 Kali 工作容器（`sentinel:latest`）和常驻网关容器，Agent 的 bash 命令通过 `docker exec` 在工作容器内以 root 执行，项目目录 bind mount 进 `/work`。工作容器保留 `NET_RAW`，网关拥有 `NET_ADMIN` 与 `NET_RAW`；直连和代理均使用网关隔离网桥。Docker 检查有阻断项时控制台拒绝 `prompt`、`compact` 与持续目标。旧项目迁移与入站限制见 [项目网关](../packages/web/docs/project-gateway.md)。
+**控制台**：Docker 是硬依赖。新项目创建 Kali 工作容器（`sentinel:latest`）和常驻网关容器，Agent 的 bash 命令通过 `docker exec` 在工作容器内以 root 执行，项目目录 bind mount 进 `/work`。工作容器默认保留 `NET_RAW`；开启下述内网限制后仅保留文件读写和维护所需的 `DAC_OVERRIDE`、`CHOWN`、`FOWNER`。网关拥有 `NET_ADMIN` 与 `NET_RAW`；直连和代理均使用网关隔离网桥。Docker 检查有阻断项时控制台拒绝 `prompt`、`compact` 与持续目标。旧项目迁移与入站限制见 [项目网关](../packages/web/docs/project-gateway.md)。
+
+**禁止内网连接**：在「设置 → 安全」为当前项目开启，默认关闭。网关拦截 IPv4/IPv6 的私有、链路本地、云元数据、宿主机与 Docker 直连网段，容器自身 localhost 保留；内网代理、DNS、VPN 端点也需要 IP/CIDR、协议及端口白名单。规则更新先暂停工作，验证失败保持暂停或停止；守护发现规则缺失则阻断出口。旧容器需要显式重建以移除原始发包和提权能力，保存开关不会删除容器；`/work` 保留，其余安装和文件丢失。关闭限制后恢复原有权限也需重建。三平台均使用 Linux 容器内规则，不修改宿主机防火墙；宿主机进程和公网代理内部转发不属于此限制的保证范围。
 
 **但容器只约束命令，不是整体沙箱**：控制台与 Agent 进程本身以启动者的用户身份跑在宿主机上，只有命令进容器。
 
 - 审批链只覆盖 bash、安卓 shell（`droid_shell`）与 iOS shell（`ios_shell`），子代理的 bash 走同一条链；**read/edit/write、文件面板、MCP 工具、codemode，以及 frida、抓包、APK 分析等直接调用容器的工具都不过门**。工程任务的 bash 另有一套正则黑名单、20 秒超时与 40 条预算，同样不走审批门。
 - `read/edit/write` 直接读写宿主机文件系统，项目目录只是相对路径的基准，绝对路径不受限制；MCP 的 stdio 服务器是宿主机子进程。
 - AI 审批（守门模型）只判六类破坏性操作，判定失败、超时或无法解析一律放行（fail-open），**不是沙箱、也不做数据防泄漏**。
-- 容器以 root 运行，没有资源上限，也没有 cap-drop / seccomp / read-only；同一项目的所有会话与并发任务共用一个容器。
+- 容器以 root 运行，没有资源上限或只读根文件系统，使用 Docker 默认 seccomp。开启内网限制的工作容器仅保留上述三项文件能力，并禁止通过可执行文件提权；同一项目的所有会话与并发任务共用一个容器。
 - 控制台会加载项目目录下的 `settings.json`、`.pi/extensions`、`AGENTS.md`，且没有项目信任确认步骤——不要把来源不可信的工作目录设为项目。MCP 服务器不在此列：它们只来自「设置 → MCP」，项目目录里的 `.pi/mcp.json` 与配置目录里的 `mcp.json` 都不读。
 - **自定义 MCP 的 stdio 服务器在控制台宿主机上直接执行**：不在容器内，也不经过 bash 审批与守门模型，因此必须逐条勾选风险确认才能保存。需要 OAuth 登录的 HTTP 服务器请在终端执行 `sentinel mcp login`。
 - **Web 搜索会把搜索关键词与 API Key 发送给 Tavily**：请求在控制台进程里直接 HTTPS 发出，不过审批门、也不经过容器；搜索内容对 Tavily 可见。多 Key 明文存本机 `websearch.json`（权限 0600），前端不回显；流水与原始响应留在本机（`websearch.db` 与项目 `evidence/search/`）。
 - **文件夹打包会读取整个 /work 子树**：打包在项目容器内以 root 执行，隐藏文件与点目录都会进入压缩包；符号链接按链接本身打包、不跟随，避免把 `/work` 外的文件带进包。不设大小上限，超大目录会占用服务器临时磁盘与 CPU；临时 `.tar.gz` 写在配置目录的 `downloads/`（0600），下载完成或 10 分钟后删除，服务重启时清理残留。
 - **资产库只写本机**：Agent 上报的资产与测试记录写入控制台本机的 `asset-library.db`，工具不发起任何外部请求；资产数与记录数不设上限，列表分页，导出为全量。导出的 Markdown 可能包含内部域名与 URL query 中的令牌，按敏感材料处理；删项目时一并删除。
 - **资产测绘会把查询内容与 API Key 发送给第三方平台**（FOFA / 360 Quake / 奇安信 Hunter）：查询在控制台进程里直接 HTTPS 发出，不过审批门、也不经过容器，但目标域名、IP 等查询内容对这些平台可见。密钥明文存在本机配置目录的 `assets.json`（权限 0600），前端不回显；查询流水与原始响应留在本机（`assets.db` 与项目 `evidence/asset/`）。若配置了自定义 BaseURL，API Key 与查询内容会发送到该地址，只应填写可信的反向代理。
-- **网关与代理不构成整体沙箱**：代理运营方能接触经其出口发送的流量与目标地址，只使用可信档案。节点凭据仅挂载到网关；工作容器与网关共享网络命名空间，工作容器可连接网关的回环服务，Clash API 使用每项目独立的认证 secret。切换代理只替换网关中的客户端，不重启网关容器；不要单独重启网关，否则工作容器可能仍持有旧网络命名空间。新网关的监听端口不会自动对外发布，访问宿主机使用 `host.docker.internal`；旧项目迁移须显式重建并先备份 `/work` 外的文件。详见 [项目网关](../packages/web/docs/project-gateway.md)。
+- **网关与代理不构成整体沙箱**：代理运营方能接触经其出口发送的流量与目标地址，只使用可信档案。节点凭据仅挂载到网关；工作容器与网关共享网络命名空间，Clash API 使用每项目独立的认证 secret，开启内网限制时额外禁止工作容器连接该接口。切换代理只替换网关中的客户端，不重启网关容器；不要单独重启网关，否则工作容器可能仍持有旧网络命名空间。新网关的监听端口不会自动对外发布；未开启限制时可使用 `host.docker.internal` 访问宿主机，开启后须白名单放行。旧项目迁移须显式重建并先备份 `/work` 外的文件。详见 [项目网关](../packages/web/docs/project-gateway.md)。
 
 完整边界与配置见 [packages/web/README.md](../packages/web/README.md#安全提示)。
 

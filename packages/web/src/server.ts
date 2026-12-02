@@ -54,6 +54,7 @@ import { IosGateway } from "./ios-gateway.ts";
 import { MitmCenter } from "./mitm.ts";
 import { handleMitmApi } from "./mitm-api.ts";
 import { readProviderModelConfig } from "./model-config.ts";
+import { handleNetworkSecurityApi } from "./network-security-api.ts";
 import { DEFAULT_TEST_URL } from "./node-test.ts";
 import { buildCodeMonitorNotification, hasEnabledNotifyChannel, sendNotifications } from "./notify.ts";
 import { buildOpenVpnProfile } from "./openvpn.ts";
@@ -1776,6 +1777,16 @@ export async function startSentinelServer(
 				void handleMitmApi(request, response, mitm, {
 					project: () => runtime.currentProject,
 					authorized: () => !authEnabled || hasValidSession(currentAuth(), request),
+				});
+				return;
+			}
+			if (path === "/api/projects/network-security") {
+				void handleNetworkSecurityApi(request, response, agentDir, {
+					changed: broadcastProjects,
+					project: () => runtime.currentProject,
+					authorized: () =>
+						(!authEnabled || hasValidSession(currentAuth(), request)) &&
+						!consentFor(currentAuth()?.username ?? null).required,
 				});
 				return;
 			}

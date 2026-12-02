@@ -628,6 +628,85 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
 
+  /api/projects/network-security:
+    get:
+      tags: [项目]
+      summary: 读取当前项目的内网连接限制及实际状态
+      parameters:
+        - $ref: "#/components/parameters/projectId"
+      responses:
+        "200":
+          description: 项目配置及实际状态；开关默认关闭。
+          content:
+            application/json:
+              schema: &NetworkSecurityStatus
+                type: object
+                required: [projectId, config, state, detail]
+                properties:
+                  projectId: { type: string }
+                  config:
+                    type: object
+                    required: [enabled, allow]
+                    properties:
+                      enabled: { type: boolean }
+                      allow:
+                        type: array
+                        maxItems: 100
+                        items:
+                          type: object
+                          required: [cidr, protocol, ports]
+                          properties:
+                            cidr: { type: string }
+                            protocol: { type: string, enum: [tcp, udp, any] }
+                            ports: { type: string }
+                  state: { type: string, enum: [disabled, protected, stopped, blocked] }
+                  detail: { type: string }
+              example: { projectId: project-1, config: { enabled: false, allow: [] }, state: disabled, detail: 未开启内网连接限制 }
+        "400": { description: 项目不存在或配置损坏。 }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/ConsentRequired" }
+        "409": { description: 当前项目已变更。 }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+    post:
+      tags: [项目]
+      summary: 保存项目内网限制并立即应用，无法验证时暂停或停止工作容器
+      description: 默认关闭。白名单是 IP/CIDR、协议和端口；内网代理和 DNS 同样需要放行。旧容器需要显式重建时返回 blocked；不自动丢弃容器可写层。保存后广播 projects 更新容器状态。三平台使用 Linux containers。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [projectId, enabled, allow]
+              properties:
+                projectId: { type: string }
+                enabled: { type: boolean }
+                allow:
+                  type: array
+                  maxItems: 100
+                  items:
+                    type: object
+                    required: [cidr, protocol, ports]
+                    properties:
+                      cidr: { type: string }
+                      protocol: { type: string, enum: [tcp, udp, any] }
+                      ports: { type: string }
+            example: { projectId: project-1, enabled: true, allow: [{ cidr: 192.168.1.10/32, protocol: tcp, ports: "8080" }] }
+      responses:
+        "200":
+          description: 配置已保存；需要迁移或规则失败时 state 为 blocked，不能当作保护已生效。
+          content:
+            application/json:
+              schema: *NetworkSecurityStatus
+              example: { projectId: project-1, config: { enabled: true, allow: [] }, state: blocked, detail: 现有容器需在项目页重建 }
+        "400": { description: 项目不存在或配置、JSON 格式错误。 }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/ConsentRequired" }
+        "409": { description: 当前项目已变更。 }
+        "413": { description: 请求超过 16 KiB。 }
+        "415": { description: 需要 JSON 请求。 }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+
   /api/projects/rename:
     post:
       tags: [项目]

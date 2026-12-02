@@ -204,6 +204,7 @@ const STEPS: Step[] = [
 		prepare: (context) => ({ body: { id: context.projectId, name: "内网渗透" } }),
 	},
 	{ method: "GET", path: "/api/projects/egress-ip", status: 200 },
+	{ method: "GET", path: "/api/projects/network-security", status: 200 },
 	{ method: "GET", path: "/api/code-monitors/project", status: 200 },
 	{ method: "POST", path: "/api/code-monitors/project", status: 200, changes: true },
 
@@ -644,6 +645,7 @@ const STEPS: Step[] = [
 const NOT_SENT: Record<string, string> = {
 	"POST /api/models/remote": "向模型服务商发真实请求",
 	"POST /api/projects/egress-ip": "让项目容器访问外网",
+	"POST /api/projects/network-security": "暂停容器并安装真实防火墙规则，使用独立隔离测试验证",
 	"POST /api/mitm/start": "启动容器里的代理",
 	"POST /api/mitm/stop": "停止容器里的代理",
 	"POST /api/mitm/webfuzz/send": "真的访问目标",

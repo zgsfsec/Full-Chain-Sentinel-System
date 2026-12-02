@@ -251,7 +251,9 @@ export async function createContainer(
 	 * ("conflicting options: dns and the network mode").
 	 */
 	resolvConfPath?: string,
+	secured = false,
 ): Promise<{ ok: boolean; error?: string }> {
+	if (secured && !sidecar) return { ok: false, error: "禁止内网连接需要隔离网关" };
 	const mounts = ["-v", `${workDir}:/work`];
 	// The system prompt hands the model the host working directory (the session cwd),
 	// while every bash call runs in the container. Mount the same directory at that
@@ -270,7 +272,7 @@ export async function createContainer(
 		"-d",
 		"--name",
 		containerName,
-		...(sidecar ? sidecarNetworkFlags(sidecar) : containerNetworkFlags(network)),
+		...(sidecar ? sidecarNetworkFlags(sidecar, secured) : containerNetworkFlags(network)),
 		...(resolvConfPath ? ["-v", `${resolvConfPath}:/etc/resolv.conf:ro`] : []),
 		"-e",
 		"NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt",
@@ -348,13 +350,14 @@ export async function ensureContainer(
 	network: SentinelContainerNetwork,
 	sidecar?: string,
 	resolvConfPath?: string,
+	secured = false,
 ): Promise<{ ok: boolean; created: boolean; error?: string }> {
 	const state = await runDocker(["inspect", "-f", "{{.State.Running}}", containerName], { timeoutMs: 15000 });
 	if (state.code !== 0) {
 		if (!(await hasImage())) {
 			return { ok: false, created: false, error: t("工具镜像尚未构建，请先构建镜像后再启动容器") };
 		}
-		const created = await createContainer(containerName, workDir, network, sidecar, resolvConfPath);
+		const created = await createContainer(containerName, workDir, network, sidecar, resolvConfPath, secured);
 		return { ok: created.ok, created: true, error: created.error };
 	}
 	if (state.stdout.trim() === "true") return { ok: true, created: false };

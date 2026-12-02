@@ -20,6 +20,10 @@ import type { SentinelContainerNetwork } from "./protocol.ts";
 
 export const DEFAULT_CONTAINER_NETWORK: SentinelContainerNetwork = "host";
 
+// Linux bind mounts retain host ownership. Root still needs file capabilities
+// to write /work and maintain installed files without SETUID/SETGID/NET_RAW.
+export const SECURE_WORKER_FILE_CAPABILITIES = ["DAC_OVERRIDE", "CHOWN", "FOWNER"] as const;
+
 export function containerNetworkPath(agentDir: string): string {
 	return join(agentDir, "container-network.json");
 }
@@ -89,6 +93,18 @@ export function containerNetworkFlags(network: SentinelContainerNetwork): string
  * line to the container's `/etc/hosts` after every start instead, because Docker
  * rewrites that file each time the container starts.
  */
-export function sidecarNetworkFlags(sidecar: string): string[] {
+export function sidecarNetworkFlags(sidecar: string, secured = false): string[] {
+	if (secured)
+		return [
+			"--network",
+			`container:${sidecar}`,
+			"--cap-drop",
+			"ALL",
+			...SECURE_WORKER_FILE_CAPABILITIES.flatMap((capability) => ["--cap-add", capability]),
+			"--security-opt",
+			"no-new-privileges",
+			"--user",
+			"0:0",
+		];
 	return ["--network", `container:${sidecar}`, "--cap-add", "NET_RAW"];
 }
