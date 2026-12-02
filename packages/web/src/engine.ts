@@ -13,6 +13,7 @@
  * their session files, so no objective is lost.
  */
 
+import { rmSync } from "node:fs";
 import { resolve as resolvePath } from "node:path";
 import type { Model } from "@earendil-works/pi-ai";
 import {
@@ -160,6 +161,7 @@ export interface EngineHooks {
 		report: string,
 		reportTemplate: AnyReportTemplateSnapshot,
 		fields: unknown,
+		version: number,
 	): Promise<void>;
 	/** An engine's stored state changed; consoles refresh the board. */
 	onChange(engine: SentinelEngine): void;
@@ -189,17 +191,15 @@ interface EngineLive {
 	engine: SentinelEngine;
 	commander?: LiveSession;
 	commanderUnsubscribe: () => void;
-	/** Tool-free session for post-completion debrief chat. */
-	debrief?: LiveSession;
-	debriefUnsubscribe: () => void;
+	commanderStarting?: Promise<void>;
+	lifecycle: number;
+	deleting: boolean;
 	workers: Map<string, EngineWorker>;
 	commanderSeq: number;
 	taskSeq: Map<string, number>;
 	/** Operator/summ texts waiting for the commander to be free. */
 	pendingCommanderPrompts: string[];
 	commanderPromptInFlight: boolean;
-	pendingDebriefPrompts: string[];
-	debriefPromptInFlight: boolean;
 	nudges: number;
 	reportSettled: boolean;
 	/** How many bash commands this commander has spent of its budget. */
@@ -488,7 +488,11 @@ export class EngineManager {
 	async abortEngine(id: string): Promise<void> {
 		const entry = this.live.get(id);
 		if (!entry) throw new Error(t("工程不存在"));
-		if (["completed", "stopped"].includes(entry.engine.status)) return;
+		if (entry.engine.status === "completed") {
+			await this.stopCommander(entry);
+			return;
+		}
+		if (entry.engine.status === "stopped") return;
 		this.disableActiveSchedule(entry, "manual");
 		this.store.setEngineStatus(id, "stopped", t("操作员终止"), Date.now());
 		entry.engine = this.store.getEngine(id) ?? entry.engine;
@@ -868,6 +872,7 @@ export class EngineManager {
 	async deleteEngine(id: string): Promise<void> {
 		const entry = this.live.get(id);
 		if (!entry) throw new Error(t("工程不存在"));
+		entry.deleting = true;
 		if (entry.engine.status === "running" || entry.engine.status === "paused") {
 			await this.abortEngine(id);
 		}
@@ -876,8 +881,8 @@ export class EngineManager {
 		await this.stopCommander(entry);
 		entry.commanderUnsubscribe();
 		entry.commander?.dispose();
-		entry.debriefUnsubscribe();
-		entry.debrief?.dispose();
+		if (entry.commanderStarting) await Promise.allSettled([entry.commanderStarting]);
+		rmSync(resolvePath(this.agentDir, "engine-commanders", id), { recursive: true, force: true });
 		this.live.delete(id);
 		this.store.deleteEngine(id);
 		this.armScheduler();
@@ -986,27 +991,33 @@ export class EngineManager {
 
 	/**
 	 * Operator message to the commander. While the engine runs it is a steering
-	 * instruction; after completion it opens a tool-free debrief session, so the
-	 * operator can still ask what happened without re-arming the commander.
+	 * instruction; after completion it continues the same persisted session.
 	 */
 	async steerCommander(id: string, text: string): Promise<void> {
 		const entry = this.live.get(id);
 		if (!entry) throw new Error(t("工程不存在"));
 		const trimmed = text.trim();
 		if (!trimmed) throw new Error(t("消息不能为空"));
-		if (entry.engine.status === "running") {
-			// Record the operator's line in the commander feed before prompting, so the
-			// conversation reads as a chat rather than a one-way command log.
-			this.pushCommanderEvent(entry, { kind: "text", text: trimmed, from: "operator" });
-			await this.promptCommander(entry, `操作员指令：${trimmed}`);
-			return;
-		}
-		if (entry.engine.status !== "completed") {
+		if (entry.engine.status !== "running" && entry.engine.status !== "completed") {
 			throw new Error(t("只有运行中或已完成的工程可以和指挥官对话"));
 		}
-		await this.ensureDebrief(entry);
+		const lifecycle = entry.lifecycle;
+		await this.ensureCommander(entry, "resume");
+		if (
+			this.disposed ||
+			entry.deleting ||
+			this.live.get(id) !== entry ||
+			entry.lifecycle !== lifecycle ||
+			!["completed", "running"].includes(entry.engine.status)
+		)
+			return;
 		this.pushCommanderEvent(entry, { kind: "text", text: trimmed, from: "operator" });
-		await this.promptDebrief(entry, trimmed);
+		await this.promptCommander(
+			entry,
+			entry.engine.status === "completed"
+				? `工程当前已完成。操作员消息：${trimmed}\n仅提问时直接回答；明确要求追加工作时才派发或续跑任务。`
+				: `操作员指令：${trimmed}`,
+		);
 	}
 
 	/**
@@ -1122,9 +1133,15 @@ export class EngineManager {
 	}
 
 	/** Deterministic progress snapshot the operator can pull at any time. */
-	reportSnapshot(id: string): { filename: string; markdown: string } {
+	reportSnapshot(id: string, version?: number): { filename: string; markdown: string } {
 		const engine = this.store.getEngine(id);
 		if (!engine) throw new Error(t("工程不存在"));
+		if (version !== undefined) {
+			const report =
+				Number.isSafeInteger(version) && version > 0 ? this.store.reportVersion(id, version) : undefined;
+			if (!report) throw new Error(t("报告版本不存在"));
+			return { filename: `${engine.name}-总报告-v${version}.md`, markdown: report.markdown };
+		}
 		return buildSnapshotReport(engine);
 	}
 
@@ -1158,6 +1175,7 @@ export class EngineManager {
 	}
 
 	dispose(): void {
+		if (this.disposed) return;
 		if (this.scheduleTimer) {
 			clearTimeout(this.scheduleTimer);
 			this.scheduleTimer = undefined;
@@ -1166,8 +1184,6 @@ export class EngineManager {
 			for (const worker of entry.workers.values()) worker.dispose();
 			entry.commanderUnsubscribe();
 			entry.commander?.dispose();
-			entry.debriefUnsubscribe();
-			entry.debrief?.dispose();
 		}
 		this.live.clear();
 		this.disposed = true;
@@ -1177,10 +1193,10 @@ export class EngineManager {
 	// --- commander ---------------------------------------------------------
 
 	private commanderPort(entry: EngineLive): CommanderPort {
+		const lifecycle = entry.lifecycle;
 		return {
 			presetOptional: entry.engine.presetOptional,
-			dispatch: (input) => {
-				if (entry.engine.status !== "running") return { error: t("工程已暂停或结束，不能派发任务") };
+			dispatch: async (input) => {
 				// The preset is validated here rather than left to the session. A task
 				// dispatched with an unusable preset would otherwise run as the default
 				// agent while the board showed the name the commander asked for, and the
@@ -1189,10 +1205,23 @@ export class EngineManager {
 				// unknown task id is already handled.
 				const choice = resolveDispatchPreset(this.agentDir, entry.engine, input.presetId);
 				if (choice.error) return { error: choice.error };
-				const preset = choice.preset;
 				const target = input.target;
 				const priorForTarget = target ? entry.engine.tasks.filter((task) => task.target === target) : [];
-				const retry = retryDecision(priorForTarget, entry.engine.limits.maxRetries, target ?? "");
+				let retry = retryDecision(priorForTarget, entry.engine.limits.maxRetries, target ?? "");
+				if (target && !retry.allowed) return { error: retry.error };
+				const error = await this.ensureExecution(entry, lifecycle);
+				if (error) return { error };
+				if (this.disposed || entry.deleting || entry.lifecycle !== lifecycle || entry.engine.status !== "running")
+					return { error: "工程状态已变化，未派发任务" };
+				// Another tool call can dispatch while the environment check is pending.
+				const currentChoice = resolveDispatchPreset(this.agentDir, entry.engine, input.presetId);
+				if (currentChoice.error) return { error: currentChoice.error };
+				const preset = currentChoice.preset;
+				retry = retryDecision(
+					target ? entry.engine.tasks.filter((task) => task.target === target) : [],
+					entry.engine.limits.maxRetries,
+					target ?? "",
+				);
 				if (target && !retry.allowed) return { error: retry.error };
 				const roundLimit = input.roundLimit ?? entry.engine.limits.roundLimit;
 				const task = this.store.createTask({
@@ -1233,8 +1262,33 @@ export class EngineManager {
 					return { ok: false, error: errorText(error) };
 				}
 			},
-			continueTask: (taskId, input) => {
+			continueTask: async (taskId, input) => {
 				try {
+					const task = this.store.getTask(taskId);
+					if (!task || task.engineId !== entry.engine.id) return { error: t("任务不属于当前工程") };
+					if (!input.instruction.trim()) return { error: t("续跑指令不能为空") };
+					if (task.status === "queued" || task.status === "running" || !task.sessionId)
+						return { error: t("任务没有可续跑的已结束会话") };
+					const project = this.projectOf(entry.engine);
+					if (
+						!SessionManager.findById(
+							project.cwd,
+							task.sessionId,
+							getDefaultSessionDir(project.cwd, this.agentDir),
+						)
+					)
+						return { error: t("任务的会话文件不存在，无法续跑") };
+					if (entry.engine.limits.tokenLimit !== null && (task.usage?.total ?? 0) > entry.engine.limits.tokenLimit)
+						return { error: t("任务用量已超过单任务上限，请派发新任务") };
+					const error = await this.ensureExecution(entry, lifecycle);
+					if (error) return { error };
+					if (
+						this.disposed ||
+						entry.deleting ||
+						entry.lifecycle !== lifecycle ||
+						entry.engine.status !== "running"
+					)
+						return { error: "工程状态已变化，未续跑任务" };
 					return this.continueTask(taskId, input);
 				} catch (error) {
 					return { error: errorText(error) };
@@ -1242,6 +1296,8 @@ export class EngineManager {
 			},
 			board: () => this.store.getEngine(entry.engine.id)?.tasks ?? entry.engine.tasks,
 			finish: async (report, reproduction, fields) => {
+				if (this.disposed || entry.deleting || entry.lifecycle !== lifecycle)
+					return { ok: false, error: "工程状态已变化，不能提交报告" };
 				if (entry.engine.status !== "running") {
 					return { ok: false, error: t("工程未在运行中，不能结束；请先继续工程") };
 				}
@@ -1285,10 +1341,11 @@ export class EngineManager {
 					return { ok: false, error: "尚无完成的验证任务，请使用 inconclusive 或 failed 如实记录阻塞。" };
 				}
 				const completingEngine = entry.engine;
+				const version = (this.store.reportVersions(entry.engine.id).at(-1)?.version ?? 0) + 1;
 				try {
 					// Checked whether or not the host archives: a run is never completed without its report's template.
 					const reportTemplate = reportTemplateOf(completingEngine);
-					await this.hooks.archiveReport?.(completingEngine, report, reportTemplate, fields);
+					await this.hooks.archiveReport?.(completingEngine, report, reportTemplate, fields, version);
 				} catch (error) {
 					return { ok: false, error: `报告归档失败，请修正后重试：${errorText(error)}` };
 				}
@@ -1315,7 +1372,7 @@ export class EngineManager {
 				entry.reportSettled = true;
 				this.hooks.onChange(entry.engine);
 				this.notifyEngineDone(entry.engine);
-				if (completedSchedule?.repeatDaily) {
+				if (completedSchedule?.repeatDaily && completedSchedule.phase !== "finished") {
 					try {
 						await this.scheduleNextDailyRun(entry.engine, completedSchedule);
 					} catch (error) {
@@ -1341,6 +1398,8 @@ export class EngineManager {
 		const state = entry.bash;
 		return {
 			exec: (command, _cwd, options) => {
+				if (entry.deleting || entry.engine.status !== "running")
+					return Promise.reject(new Error("工程未运行，请先派发或续跑任务再执行命令。"));
 				if (COMMANDER_BASH_DENYLIST.some((pattern) => pattern.test(command))) {
 					return Promise.reject(
 						new Error("指挥官不能执行破坏性或修改类命令；这类操作属于任务，请用 dispatch_task 派发。"),
@@ -1378,28 +1437,87 @@ export class EngineManager {
 		};
 	}
 
-	/** Build (or rebuild) the commander session and give it its opening brief. */
+	/** Reopen execution only for an actual scheduling action, never for a question. */
+	private async ensureExecution(entry: EngineLive, lifecycle: number): Promise<string | undefined> {
+		if (this.disposed || entry.deleting || this.live.get(entry.engine.id) !== entry || entry.lifecycle !== lifecycle)
+			return "工程已暂停、终止或删除，不能追加工作";
+		if (entry.engine.status === "running") return;
+		if (entry.engine.status !== "completed") return "工程未在运行中，不能追加工作";
+		try {
+			reportTemplateOf(entry.engine);
+			const check = await this.hooks.beforeStart?.(entry.engine);
+			if (check && !check.ok) return check.error ?? "环境检查未通过";
+		} catch (error) {
+			return errorText(error);
+		}
+		if (this.disposed || entry.deleting || this.live.get(entry.engine.id) !== entry || entry.lifecycle !== lifecycle)
+			return "工程状态已变化，未恢复执行";
+		const status = this.store.getEngine(entry.engine.id)?.status;
+		if (status === "running") return;
+		if (status !== "completed") return "工程状态已变化，未恢复执行";
+		this.store.setEngineStatus(entry.engine.id, "running", null, null);
+		entry.engine = this.store.getEngine(entry.engine.id) ?? entry.engine;
+		entry.reportSettled = false;
+		entry.nudges = 0;
+		this.hooks.onChange(entry.engine);
+		this.pushCommanderEvent(entry, { kind: "status", status: "running", note: "操作员追加工作，工程恢复执行" });
+	}
+
 	private async startCommander(entry: EngineLive, kind: "initial" | "resume"): Promise<void> {
-		// Every start is guarded against this, so a commander is never briefed without a template.
-		reportTemplateOf(entry.engine);
-		if (entry.commander) {
-			entry.commanderUnsubscribe();
-			entry.commander.dispose();
-			entry.commander = undefined;
+		await this.ensureCommander(entry, kind);
+		if (entry.engine.status !== "running" || !entry.commander) return;
+		await this.promptCommander(
+			entry,
+			kind === "initial"
+				? `工程「${entry.engine.name}」已启动。目标清单与指挥思路见你的系统指令。请开始编排：先用 list_tasks 确认看板为空，然后按思路派发第一批任务。`
+				: `工程已恢复运行。被暂停中断的任务已重新排队，在原会话继续，无需重复派发。仍为已暂停的任务请用 continue_task 重试或 abort_task 放弃。当前看板：\n${formatTaskBoard(this.store.getEngine(entry.engine.id)?.tasks ?? [])}\n请决定继续派发或用 engine_done 提交新版总报告。`,
+		);
+	}
+
+	private async ensureCommander(entry: EngineLive, kind: "initial" | "resume"): Promise<void> {
+		if (entry.commanderStarting) return entry.commanderStarting;
+		if (entry.commander) return;
+		const starting = this.initializeCommander(entry, kind);
+		entry.commanderStarting = starting;
+		try {
+			await starting;
+		} finally {
+			if (entry.commanderStarting === starting) entry.commanderStarting = undefined;
 		}
-		if (entry.debrief) {
-			entry.debriefUnsubscribe();
-			entry.debrief.dispose();
-			entry.debrief = undefined;
-		}
+	}
+
+	/** The SDK transcript lives outside worker chats, one directory per engine. */
+	private async initializeCommander(entry: EngineLive, kind: "initial" | "resume"): Promise<void> {
+		const lifecycle = entry.lifecycle;
 		const project = this.projectOf(entry.engine);
 		const model = await this.resolveCommanderModel();
 		if (!model) throw new Error(t("指挥官模型未配置：请先在「设置 → 模型」配置端点，或在工程页配置指挥官专用端点"));
-		if (this.disposed || this.live.get(entry.engine.id) !== entry || entry.engine.status !== "running") return;
+		if (
+			this.disposed ||
+			this.live.get(entry.engine.id) !== entry ||
+			entry.deleting ||
+			entry.lifecycle !== lifecycle ||
+			!["running", "completed"].includes(entry.engine.status)
+		)
+			return;
 		const submission = this.store.submission(entry.engine.id);
 		if (submission) prepareSubmissionInput(project, entry.engine.id, submission);
 		const commanderPermissions = readPermissionsConfig(this.agentDir).commander;
 		const modeling = this.hooks.modelingReadPort?.(project.id) ?? NO_MODELING_RECORDS;
+		const sessionManager = SessionManager.continueRecent(
+			project.cwd,
+			resolvePath(this.agentDir, "engine-commanders", entry.engine.id),
+		);
+		const legacyContext =
+			sessionManager.getEntries().length === 0
+				? this.store
+						.listEvents(entry.engine.id)
+						.filter((event) => event.kind === "text")
+						.slice(-40)
+						.map((event) => `${event.from === "operator" ? "操作员" : "指挥官"}：${event.text ?? ""}`)
+						.join("\n")
+						.slice(-24000)
+				: "";
 		const brief = buildCommanderBrief(
 			entry.engine,
 			submission?.doctrines ?? this.doctrines(),
@@ -1414,6 +1532,7 @@ export class EngineManager {
 			// The commander gets no extensions: it must not reach the container.
 			appendSystemPrompt: [
 				brief,
+				...(legacyContext ? [`历史可见对话摘录（旧工程没有完整会话文件）：\n${legacyContext}`] : []),
 				...(submission ? [submissionBrief(project, entry.engine.id, submission, true)] : []),
 			],
 		});
@@ -1423,7 +1542,7 @@ export class EngineManager {
 			agentDir: this.agentDir,
 			modelRuntime: await this.ensureModelRuntime(),
 			model,
-			sessionManager: SessionManager.inMemory(project.cwd),
+			sessionManager,
 			resourceLoader,
 			settingsManager: SettingsManager.create(project.cwd, this.agentDir),
 			// The fenced bash and the project-scoped read exist only so the
@@ -1456,7 +1575,13 @@ export class EngineManager {
 					: []),
 			],
 		});
-		if (this.disposed || this.live.get(entry.engine.id) !== entry || entry.engine.status !== "running") {
+		if (
+			this.disposed ||
+			this.live.get(entry.engine.id) !== entry ||
+			entry.deleting ||
+			entry.lifecycle !== lifecycle ||
+			!["running", "completed"].includes(entry.engine.status)
+		) {
 			created.session.dispose();
 			return;
 		}
@@ -1465,15 +1590,9 @@ export class EngineManager {
 		await created.session.bindExtensions({});
 		this.pushCommanderEvent(entry, {
 			kind: "status",
-			status: "running",
+			status: entry.engine.status === "completed" ? "done" : "running",
 			note: kind === "initial" ? t("指挥官启动") : t("指挥官恢复"),
 		});
-		await this.promptCommander(
-			entry,
-			kind === "initial"
-				? `工程「${entry.engine.name}」已启动。目标清单与指挥思路见你的系统指令。请开始编排：先用 list_tasks 确认看板为空，然后按思路派发第一批任务。`
-				: `工程已恢复运行。被暂停中断的任务已经重新排队：看板里「排队中」「运行中」的就是，它们会在各自的原会话里从中断处接着跑，不用再派发。\n仍然「已暂停」的是无法自动续跑的任务（续跑失败的原因已记入决策日志）：用 continue_task 重试、dispatch_task 重新派发，或 abort_task 放弃。\n当前看板：\n${formatTaskBoard(this.store.getEngine(entry.engine.id)?.tasks ?? [])}\n\n请决定下一步：继续派发、处理未完成的任务，或（若全部结束）用 engine_done 收尾。`,
-		);
 	}
 
 	/**
@@ -1484,15 +1603,18 @@ export class EngineManager {
 	private async promptCommander(entry: EngineLive, text: string): Promise<void> {
 		entry.pendingCommanderPrompts.push(text);
 		if (entry.commanderPromptInFlight) return;
+		const lifecycle = entry.lifecycle;
 		entry.commanderPromptInFlight = true;
 		try {
 			while (entry.pendingCommanderPrompts.length > 0) {
 				const next = entry.pendingCommanderPrompts.join("\n\n");
 				entry.pendingCommanderPrompts = [];
-				if (!entry.commander || entry.reportSettled) break;
+				if (this.disposed || entry.deleting || entry.lifecycle !== lifecycle) break;
 				// A pause/abort between two prompts ends the run instead of delivering
 				// the rest of the queue: the operator stopped the engine as a whole.
-				if (entry.engine.status !== "running") break;
+				if (entry.engine.status !== "running" && entry.engine.status !== "completed") break;
+				if (!entry.commander) await this.ensureCommander(entry, "resume");
+				if (!entry.commander || this.disposed || entry.deleting || entry.lifecycle !== lifecycle) break;
 				await entry.commander.prompt(next, {});
 			}
 		} catch (error) {
@@ -1504,81 +1626,13 @@ export class EngineManager {
 		} finally {
 			entry.commanderPromptInFlight = false;
 		}
+		if (this.disposed || this.live.get(entry.engine.id) !== entry || entry.deleting || entry.lifecycle !== lifecycle)
+			return;
 		this.afterCommanderSettled(entry);
 		if (entry.engine.status !== "running") {
 			entry.commanderUnsubscribe();
 			entry.commander?.dispose();
 			entry.commander = undefined;
-		}
-	}
-
-	/**
-	 * A separate, tool-free session for talking to the commander after the engine
-	 * completed. The original commander keeps its scheduling tools; reusing it
-	 * would let a finished engine dispatch new work, so the debrief gets a clean
-	 * session with only the report and board as context.
-	 */
-	private async ensureDebrief(entry: EngineLive): Promise<LiveSession> {
-		if (entry.debrief) return entry.debrief;
-		const engine = this.store.getEngine(entry.engine.id) ?? entry.engine;
-		const project = this.projectOf(engine);
-		const model = await this.resolveCommanderModel();
-		if (!model) throw new Error(t("指挥官模型未配置：请先在「设置 → 模型」配置端点，或在工程页配置指挥官专用端点"));
-		const brief = [
-			`你是工程「${engine.name}」的指挥官。工程已经完成，现在只做复盘对话。`,
-			"不要派发任务、不要修改工程、不要调用任何工具；只根据下面的总报告和看板回答操作员的问题。",
-			"如果报告里没有的信息，直说不知道，不要编造。",
-			"",
-			"## 总报告",
-			engine.report?.trim() || "（指挥官没有提交总报告）",
-			"",
-			"## 任务看板",
-			formatTaskBoard(engine.tasks),
-		].join("\n");
-		const resourceLoader = new DefaultResourceLoader({
-			cwd: project.cwd,
-			agentDir: this.agentDir,
-			appendSystemPrompt: [brief],
-		});
-		await resourceLoader.reload();
-		const created = await createAgentSession({
-			cwd: project.cwd,
-			agentDir: this.agentDir,
-			modelRuntime: await this.ensureModelRuntime(),
-			model,
-			sessionManager: SessionManager.inMemory(project.cwd),
-			resourceLoader,
-			settingsManager: SettingsManager.create(project.cwd, this.agentDir),
-			baseToolsOverride: {},
-			customTools: [],
-		});
-		entry.debrief = created.session;
-		entry.debriefUnsubscribe = created.session.subscribe((event) => this.onCommanderEvent(entry, event));
-		await created.session.bindExtensions({});
-		this.pushCommanderEvent(entry, { kind: "status", note: t("工程已完成，进入复盘对话") });
-		return created.session;
-	}
-
-	/** Serialize debrief messages, same as the live commander queue. */
-	private async promptDebrief(entry: EngineLive, text: string): Promise<void> {
-		entry.pendingDebriefPrompts.push(text);
-		if (entry.debriefPromptInFlight) return;
-		entry.debriefPromptInFlight = true;
-		try {
-			while (entry.pendingDebriefPrompts.length > 0) {
-				const next = entry.pendingDebriefPrompts.join("\n\n");
-				entry.pendingDebriefPrompts = [];
-				if (!entry.debrief) break;
-				await entry.debrief.prompt(next, {});
-			}
-		} catch (error) {
-			this.pushCommanderEvent(entry, {
-				kind: "status",
-				status: "error",
-				note: t("指挥官复盘失败：{error}", { error: errorText(error) }),
-			});
-		} finally {
-			entry.debriefPromptInFlight = false;
 		}
 	}
 
@@ -1846,6 +1900,7 @@ export class EngineManager {
 	 * queued when the operator stopped it.
 	 */
 	private async stopCommander(entry: EngineLive): Promise<void> {
+		entry.lifecycle += 1;
 		entry.pendingCommanderPrompts = [];
 		const commander = entry.commander;
 		if (!commander) return;
@@ -1876,9 +1931,8 @@ export class EngineManager {
 			taskSeq: new Map(),
 			pendingCommanderPrompts: [],
 			commanderPromptInFlight: false,
-			pendingDebriefPrompts: [],
-			debriefPromptInFlight: false,
-			debriefUnsubscribe: () => {},
+			lifecycle: 0,
+			deleting: false,
 			nudges: 0,
 			reportSettled: engine.status === "completed",
 			bash: { used: 0 },
@@ -1886,6 +1940,7 @@ export class EngineManager {
 	}
 
 	private pushCommanderEvent(entry: EngineLive, step: Omit<SentinelEngineEvent, "seq" | "at">): void {
+		if (this.disposed || entry.deleting || this.live.get(entry.engine.id) !== entry) return;
 		entry.commanderSeq += 1;
 		const event = { ...step, seq: entry.commanderSeq, at: Date.now() };
 		this.store.appendEvent(entry.engine.id, event);
@@ -2239,6 +2294,16 @@ export function buildCommanderBrief(
 		`- 同一目标重试上限：${engine.limits.maxRetries} 次（首次派发不计入重试）`,
 		"",
 		"工作方式：",
+		"- 工程完成后仍可对话。操作员仅提问或讨论报告时，直接回答，不要派发任务或再次调用 engine_done。只有操作员明确要求追加测试、修复验证或其它执行工作，才调用 dispatch_task 或 continue_task；系统会检查环境并自动恢复同一工程，完成后用 engine_done 提交新版总报告，保留旧版。",
+		...(kind === "resume"
+			? [
+					`当前工程状态：${engine.status}`,
+					"当前任务看板：",
+					formatTaskBoard(engine.tasks),
+					"最新总报告：",
+					engine.report ?? "（尚无）",
+				]
+			: []),
 		"- 用 dispatch_task 派发任务。每个任务的目标必须自包含：执行 Agent 看不到你的对话，也不能提问。写清目标、范围、方法提示、产出要求与验收标准。",
 		engine.presetOptional
 			? "- 派发前先看「可用预设 Agent」：任务与某个预设的描述、标签吻合，就用 preset 指定它执行；没有合适的就省略 preset，用默认 Agent。不要为了用预设而硬套，也不要每次都用同一个。"
@@ -2247,7 +2312,7 @@ export function buildCommanderBrief(
 		"- 可以把已验证的情报（凭据、指纹、有效打法）通过 steer_task 注入运行中的任务；只传已验证的事实，不传猜测。",
 		"- 任务因 429、超时、轮数用完或会话结束而停下时，用 continue_task 在它原来的会话上继续：它会带着已有结论和上下文，不需要重新派发。已完成的任务也可以用它，在已有成果上开新阶段。",
 		"- 需要换思路或干净上下文时才用 dispatch_task 重派（带 target 会累计尝试次数）；无价值的任务用 abort_task 中止，不要浪费轮次。",
-		"- 全部目标处理完后，用 engine_done 提交 markdown 总报告：逐目标结论、发现汇总（漏洞中枢编号）、失败清单与原因、建议操作员复核的事项。子任务不单独提交报告，这是工程唯一的报告，每个任务的结论、证据位置和未完成项都要写进来。",
+		"- 全部目标处理完后，用 engine_done 提交 markdown 总报告：逐目标结论、发现汇总（漏洞中枢编号）、失败清单与原因、建议操作员复核的事项。子任务不单独提交报告，每次完成保存一个新版本，每个任务的结论、证据位置和未完成项都要写进来。",
 		"- 写总报告前，先用 vuln_list 列出本工程任务提交的漏洞，再用 vuln_get 读取要写进报告的详情（证据、状态、评分），按编号逐个写准，不要凭任务摘要猜漏洞细节。这两个工具只能读，不能改漏洞中枢。",
 		"- 侦察能下放就下放：你的价值在编排与决策，不在等待。",
 		"",

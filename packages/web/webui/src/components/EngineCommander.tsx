@@ -27,19 +27,21 @@ export function CommanderFeed({
 	project,
 	events,
 	onSend,
+	active = true,
 }: {
 	engineId: string;
 	status: SentinelEngine["status"];
 	project: SentinelProjectInfo | null;
 	events: SentinelSubagentEvent[];
 	onSend: (message: unknown) => void;
+	active?: boolean;
 }) {
 	const feed = useRef<HTMLDivElement>(null);
 	const follow = useRef(true);
 	const entries = useMemo(() => commanderEntries(events), [events]);
 	useEffect(() => {
-		if (feed.current && follow.current) feed.current.scrollTop = feed.current.scrollHeight;
-	}, [entries]);
+		if (active && feed.current && follow.current) feed.current.scrollTop = feed.current.scrollHeight;
+	}, [entries, active]);
 	return (
 		<section className="engine-commander" aria-label={t("指挥官")}>
 			<div className="engine-workspace__panel-head">
@@ -54,6 +56,7 @@ export function CommanderFeed({
 				className="engine-commander__stream"
 				aria-live="polite"
 				onScroll={() => {
+					if (!active) return;
 					const element = feed.current;
 					if (element) follow.current = element.scrollHeight - element.scrollTop - element.clientHeight < 48;
 				}}

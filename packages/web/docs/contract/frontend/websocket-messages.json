@@ -4073,7 +4073,7 @@
 			},
 			"engine_abort": {
 				"domain": "engine",
-				"description": "中止一个工程。",
+				"description": "中止一个工程。若工程已完成，仅取消仍在进行的指挥官对话或追加工作的环境检查，保留完成态及历史报告；后续仍可发送新消息。",
 				"fields": "`id`：string",
 				"replies": [],
 				"broadcasts": [],
@@ -4167,7 +4167,7 @@
 			},
 			"engine_steer_commander": {
 				"domain": "engine",
-				"description": "给工程的指挥官追加指令。",
+				"description": "给工程的指挥官追加指令或提问。运行中和已完成的工程使用同一份持久化指挥官会话，重启后继续保留上下文。只有历史记录而没有会话文件的旧工程，以总报告、任务看板和可见对话记录补充上下文。",
 				"fields": "`id`：string；`text`：string",
 				"replies": [
 					"error"
@@ -4257,19 +4257,20 @@
 			},
 			"engine_report_snapshot": {
 				"domain": "engine",
-				"description": "取工程的报告快照。",
-				"fields": "`id`：string",
+				"description": "不传 `version` 时取当前进度快照；传正整数 `version` 时取已归档的该版本总报告。版本列表来自 `engine.reportVersions`，按版本升序，不包含历史正文。最新总报告仍由 `engine.report` 提供，恢复执行期间保留上一次完成的报告。",
+				"fields": "`id`：string；`version?`：number（正整数）",
 				"replies": [
 					"engine_report"
 				],
 				"broadcasts": [],
-				"failures": "`工程不存在`",
+				"failures": "`工程不存在`、`报告版本不存在`",
 				"schema": {
 					"$ref": "#/$defs/Ws.client.engine_report_snapshot"
 				},
 				"example": {
 					"type": "engine_report_snapshot",
-					"id": "id-1"
+					"id": "id-1",
+					"version": 1
 				}
 			},
 			"get_plugins": {
@@ -9634,6 +9635,12 @@
 								"vulns": 2,
 								"autoResume": true
 							}
+						],
+						"reportVersions": [
+							{
+								"version": 1,
+								"createdAt": 1763973000000
+							}
 						]
 					}
 				}
@@ -9798,6 +9805,12 @@
 									},
 									"vulns": 2,
 									"autoResume": true
+								}
+							],
+							"reportVersions": [
+								{
+									"version": 1,
+									"createdAt": 1763973000000
 								}
 							]
 						}
@@ -27837,6 +27850,9 @@
 				},
 				"id": {
 					"type": "string"
+				},
+				"version": {
+					"type": "number"
 				}
 			},
 			"required": [
@@ -27939,6 +27955,25 @@
 						}
 					]
 				},
+				"reportVersions": {
+					"type": "array",
+					"description": "Completed report versions, oldest first; bodies are fetched with engine_report_snapshot.version.",
+					"items": {
+						"type": "object",
+						"properties": {
+							"createdAt": {
+								"type": "number"
+							},
+							"version": {
+								"type": "number"
+							}
+						},
+						"required": [
+							"version",
+							"createdAt"
+						]
+					}
+				},
 				"reproduction": {
 					"description": "Explicit reproduction conclusion, when this run reproduces a security fix.",
 					"anyOf": [
@@ -28005,6 +28040,7 @@
 				"endedAt",
 				"schedule",
 				"report",
+				"reportVersions",
 				"tasks"
 			]
 		},

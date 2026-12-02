@@ -16,7 +16,7 @@ export function CommanderComposer({ status, project, onSubmit }: {
 	const [draft, setDraft] = useState("");
 	const [files, setFiles] = useState<UploadFile<UploadedFile>[]>([]);
 	const canChat = status === "running" || status === "completed";
-	const canAttach = status === "running" && project !== null;
+	const canAttach = canChat && project !== null;
 	const attachments = files.flatMap((file) => file.status === "done" && file.response ? [file.response] : []);
 	const blocked = files.some((file) => file.status !== "done" || !file.response)
 		|| staleUploads(attachments, project?.id ?? null).length > 0
@@ -34,9 +34,7 @@ export function CommanderComposer({ status, project, onSubmit }: {
 		setDraft("");
 		setFiles([]);
 	};
-	const attachHint = status === "completed"
-		? (getLanguage() === "en" ? "Completed engagements support text debrief only." : "工程已完成，复盘对话仅支持文字。")
-		: status !== "running" ? (getLanguage() === "en" ? "Attachments are available while the engagement is running." : "工程运行中才可上传附件。")
+	const attachHint = !canChat ? (getLanguage() === "en" ? "Resume the engagement before attaching files." : "请继续工程后上传附件。")
 			: !project ? t("请先选择项目")
 			: (getLanguage() === "en" ? `Attach files for the commander to analyze; up to ${MAX_UPLOAD_BYTES / 1024 / 1024} MB each.` : `上传附件交给指挥官分析，单文件不超过 ${MAX_UPLOAD_BYTES / 1024 / 1024} MB。`);
 
@@ -51,7 +49,7 @@ export function CommanderComposer({ status, project, onSubmit }: {
 		</ul> : null}
 		<Input.TextArea autoSize={{ minRows: 2, maxRows: 5 }} variant="borderless" aria-label={t("给指挥官的指令")}
 			value={draft} disabled={!canChat}
-			placeholder={status === "running" ? t("向指挥官补充目标或调整方向…") : status === "completed" ? t("工程已完成，向指挥官追问报告细节…") : t("工程未运行，暂时不能对话")}
+			placeholder={status === "running" ? t("向指挥官补充目标或调整方向…") : status === "completed" ? (getLanguage() === "en" ? "Ask about the report or request more work…" : "追问报告细节，或告诉指挥官继续做什么…") : t("工程未运行，暂时不能对话")}
 			onChange={(event) => setDraft(event.target.value)}
 			onKeyDown={(event) => {
 				if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode !== 229) {
@@ -66,6 +64,6 @@ export function CommanderComposer({ status, project, onSubmit }: {
 			<Button size="small" type="primary" disabled={!canSend} onClick={sendDraft}>{t("发送")}</Button>
 		</div>
 		{files.some((file) => file.status === "error") ? <div className="engine-commander__upload-hint" role="alert">{getLanguage() === "en" ? "Remove failed files and upload them again before sending." : "请移除上传失败的附件并重新上传后再发送。"}</div> : null}
-		{files.length > 0 && !canAttach ? <div className="engine-commander__upload-hint" role="status">{getLanguage() === "en" ? "The engagement is no longer running. Remove attachments to continue a text debrief." : "工程当前未运行，请移除附件后进行文字复盘，或恢复工程后发送。"}</div> : null}
+		{files.length > 0 && !canAttach ? <div className="engine-commander__upload-hint" role="status">{getLanguage() === "en" ? "Resume the engagement and select its project to send attachments." : "请继续工程并选择所属项目后发送附件。"}</div> : null}
 	</div>;
 }

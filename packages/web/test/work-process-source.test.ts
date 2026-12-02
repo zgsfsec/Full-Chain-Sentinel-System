@@ -76,6 +76,7 @@ function engine(): SentinelEngine {
 		endedAt: null,
 		schedule: null,
 		report: null,
+		reportVersions: [],
 		tasks: [task("t1"), task("t2")],
 	};
 }

@@ -50,14 +50,24 @@
 	overflow-wrap: anywhere;
 }
 
-.engine-workspace__columns {
-	display: grid;
-	grid-template-columns: minmax(0, 0.95fr) minmax(0, 1.05fr);
-	grid-template-rows: minmax(0, 1fr);
-	gap: 14px;
+.engine-workspace__pages,
+.engine-workspace__pages > .ant-tabs-body-holder,
+.engine-workspace__pages .ant-tabs-body,
+.engine-workspace__pages .ant-tabs-content-active {
+	display: flex;
+	flex-direction: column;
 	flex: 1;
 	min-width: 0;
 	min-height: 0;
+}
+
+.engine-workspace__pages > .ant-tabs-nav {
+	flex: none;
+	margin-bottom: 10px;
+}
+
+.engine-workspace__pages .ant-tabs-content-active > section {
+	flex: 1;
 }
 
 .engine-workspace-tasks,
@@ -444,26 +454,6 @@
 	max-width: 100%;
 	overflow-x: auto;
 	color: inherit;
-}
-
-@container engine-workspace (max-width: 720px) {
-	.engine-workspace__body {
-		overflow-y: auto;
-	}
-
-	.engine-workspace__columns {
-		flex: none;
-		grid-template-columns: minmax(0, 1fr);
-		grid-template-rows: auto auto;
-	}
-
-	.engine-workspace-tasks {
-		max-height: 360px;
-	}
-
-	.engine-commander {
-		height: 560px;
-	}
 }
 
 @container engine-workspace (max-width: 400px) {

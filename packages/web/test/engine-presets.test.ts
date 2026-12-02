@@ -208,6 +208,7 @@ describe("buildCommanderBrief", () => {
 		endedAt: null,
 		schedule: null,
 		report: null,
+		reportVersions: [],
 		tasks: [],
 	});
 	const brief = (presetOptional: boolean, presets: Parameters<typeof buildCommanderBrief>[2]) =>

@@ -601,7 +601,7 @@ export async function startSentinelServer(
 						if (!workProcesses) throw new Error("工作链路服务不可用");
 						await workProcesses.control({ projectId: engine.projectId, kind: "engine", id: engine.id }, "enable");
 					},
-					archiveReport: async (engine, markdown, reportTemplate, fields) => {
+					archiveReport: async (engine, markdown, reportTemplate, fields, version) => {
 						const project = listProjects(agentDir).projects.find((entry) => entry.id === engine.projectId);
 						if (!project) throw new Error("工程所属项目不存在，无法归档报告。");
 						await submitReport({
@@ -613,8 +613,8 @@ export async function startSentinelServer(
 								engineId: engine.id,
 								engineName: engine.name,
 							},
-							key: `engine:${engine.id}:${createHash("sha256").update(markdown).digest("hex")}`,
-							title: `${engine.name.slice(0, 110)} 总报告`,
+							key: `engine:${engine.id}:v${version}:${createHash("sha256").update(markdown).digest("hex")}`,
+							title: `${engine.name.slice(0, 100)} 总报告 v${version}`,
 							markdown,
 							workDir: project.workDir,
 							container: project.container,
@@ -4420,7 +4420,7 @@ export async function startSentinelServer(
 				}
 				case "engine_report_snapshot": {
 					if (!engines) return;
-					const reportView = engines.reportSnapshot(message.id);
+					const reportView = engines.reportSnapshot(message.id, message.version);
 					sendTo(socket, {
 						type: "engine_report",
 						id: message.id,

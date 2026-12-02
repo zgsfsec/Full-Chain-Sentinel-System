@@ -3,12 +3,11 @@
  *
  * Visual language follows the console: light page cards with ws-panel headers,
  * data-table rows for the engine list and the task board, tag badges for
- * statuses, and dark blocks only for terminal output. Layout per the approved
- * parallel workspace: compact tasks on the left, commander conversation on the
- * right, and secondary configuration in drawers. Task details open in a modal.
+ * statuses, and dark blocks only for terminal output. Commander and tasks use separate full-width tabs,
+ * with secondary configuration in drawers. Task details open in a modal.
  */
 
-import { FileTextOutlined, PlusOutlined, ReadOutlined, SettingOutlined } from "@ant-design/icons";
+import { DownOutlined, FileTextOutlined, PlusOutlined, ReadOutlined, SettingOutlined } from "@ant-design/icons";
 import { ProTable } from "@ant-design/pro-components";
 import type { ProColumns } from "@ant-design/pro-components";
 import {
@@ -21,6 +20,7 @@ import {
 	Collapse,
 	Descriptions,
 	Drawer,
+	Dropdown,
 	Empty,
 	Form,
 	Input,
@@ -34,6 +34,7 @@ import {
 	Space,
 	Steps,
 	Table,
+	Tabs,
 	Tag,
 	Typography,
 } from "antd";
@@ -323,6 +324,7 @@ export function EnginePage(props: EnginePageProps) {
 	const [securityCheck, setSecurityCheck] = useState(false);
 	const [boardId, setBoardId] = useState<string | null>(props.initialBoardId ?? null);
 	const [openTaskId, setOpenTaskId] = useState<string | null>(null);
+	const [workspaceTab, setWorkspaceTab] = useState("commander");
 	const [report, setReport] = useState<{ markdown: string; filename: string } | null>(null);
 	const [editingSchedule, setEditingSchedule] = useState(false);
 	const [page, setPage] = useState(1);
@@ -345,6 +347,7 @@ export function EnginePage(props: EnginePageProps) {
 
 	const openBoard = (id: string) => {
 		setBoardId(id);
+		setWorkspaceTab("commander");
 		setView("board");
 	};
 
@@ -432,19 +435,14 @@ export function EnginePage(props: EnginePageProps) {
 						<Button size="small" onClick={() => send({ type: "engine_report_snapshot", id: board.id })}>
 							{t("进度快照")}
 						</Button>
-						{board.report ? (
-							<Button
-								size="small"
-								onClick={() =>
-									setReport({
-										markdown: board.report ?? "",
-										filename: t("{name}-总报告.md", { name: board.name }),
-									})
-								}
-							>
-								{t("查看总报告")}
+						{board.report ? <Space.Compact size="small">
+							<Button onClick={() => setReport({ markdown: board.report ?? "", filename: `${board.name}-总报告-v${board.reportVersions.at(-1)?.version ?? 1}.md` })}>
+								{t("查看总报告")}{board.reportVersions.length > 0 ? ` · v${board.reportVersions.at(-1)?.version}` : ""}
 							</Button>
-						) : null}
+							<Dropdown menu={{ items: [...board.reportVersions].reverse().map((item) => ({ key: String(item.version), label: `${getLanguage() === "en" ? "Download" : "下载"} v${item.version} · ${new Date(item.createdAt).toLocaleString("zh-CN", { hour12: false })}` })), onClick: ({ key }) => send({ type: "engine_report_snapshot", id: board.id, version: Number(key) }) }}>
+								<Button icon={<DownOutlined />} aria-label={getLanguage() === "en" ? "Report versions" : "历史报告版本"} />
+							</Dropdown>
+						</Space.Compact> : null}
 						{scheduled ? (
 							<Button size="small" onClick={() => setEditingSchedule(true)}>
 								{t("修改计划")}
@@ -541,24 +539,16 @@ export function EnginePage(props: EnginePageProps) {
 						judgeAvailable={props.judgeAvailable}
 						onSend={send}
 					/>
-					<div className="engine-workspace__columns">
-						<TaskBoard
-							engine={board}
-							onOpenTask={(taskId) => {
-								setOpenTaskId(taskId);
-								props.onOpenTaskEvents(taskId);
-							}}
-							onAbortTask={(taskId) => send({ type: "engine_abort_task", taskId })}
-						/>
-						<CommanderFeed
-							key={board.id}
-							engineId={board.id}
-							status={board.status}
-							project={props.project?.id === board.projectId ? props.project : null}
-							events={props.commanderEvents[board.id] ?? []}
-							onSend={send}
-						/>
-					</div>
+					<Tabs className="engine-workspace__pages" activeKey={workspaceTab} onChange={setWorkspaceTab}
+						items={[
+							{ key: "commander", label: t("指挥官"), forceRender: true, children: <CommanderFeed
+								key={board.id} engineId={board.id} status={board.status} active={workspaceTab === "commander"}
+								project={props.project?.id === board.projectId ? props.project : null}
+								events={props.commanderEvents[board.id] ?? []} onSend={send} /> },
+							{ key: "tasks", label: `${t("任务")} (${board.tasks.length})`, forceRender: true, children: <TaskBoard
+								engine={board} onOpenTask={(taskId) => { setOpenTaskId(taskId); props.onOpenTaskEvents(taskId); }}
+								onAbortTask={(taskId) => send({ type: "engine_abort_task", taskId })} /> },
+						]} />
 				</div>
 				{openTaskId ? (
 					<TaskModal
@@ -582,25 +572,9 @@ export function EnginePage(props: EnginePageProps) {
 						}}
 					/>
 				) : null}
-				<Modal
-					open={report !== null}
-					title={report?.filename}
-					width={880}
-					onCancel={() => setReport(null)}
-					footer={
-						<Space size={8}>
-							<Button onClick={() => void navigator.clipboard.writeText(report?.markdown ?? "")}>
-								{t("复制")}
-							</Button>
-							<Button type="primary" onClick={() => setReport(null)}>
-								{t("关闭")}
-							</Button>
-						</Space>
-					}
-				>
-					<div className="engine-report-preview">
-						<MarkdownText text={report?.markdown ?? ""} />
-					</div>
+
+				<Modal open={report !== null} title={report?.filename} width={880} onCancel={() => setReport(null)} footer={<Space size={8}><Button onClick={() => void navigator.clipboard.writeText(report?.markdown ?? "")}>{t("复制")}</Button><Button type="primary" onClick={() => setReport(null)}>{t("关闭")}</Button></Space>}>
+					<div className="engine-report-preview"><MarkdownText text={report?.markdown ?? ""} /></div>
 				</Modal>
 			</Page>
 		);

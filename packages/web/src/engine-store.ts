@@ -91,6 +91,10 @@ CREATE TABLE IF NOT EXISTS engine_submissions (
  engine_id TEXT PRIMARY KEY, source TEXT NOT NULL, submission_key TEXT NOT NULL, input TEXT NOT NULL,
  UNIQUE(source, submission_key)
 );
+CREATE TABLE IF NOT EXISTS engine_reports (
+ engine_id TEXT NOT NULL, version INTEGER NOT NULL, created_at INTEGER NOT NULL,
+ markdown TEXT NOT NULL, reproduction TEXT, PRIMARY KEY(engine_id, version)
+);
 `;
 
 interface EngineRow {
@@ -164,6 +168,9 @@ export class EngineStore {
 		if (!columns.some((column) => column.name === "reproduction")) {
 			this.db.exec("ALTER TABLE engines ADD COLUMN reproduction TEXT");
 		}
+		this.db.exec(`INSERT INTO engine_reports (engine_id, version, created_at, markdown, reproduction)
+			SELECT id, 1, COALESCE(ended_at, created_at), report, reproduction FROM engines
+			WHERE report IS NOT NULL AND NOT EXISTS (SELECT 1 FROM engine_reports WHERE engine_id = engines.id)`);
 	}
 
 	/**
@@ -282,6 +289,7 @@ export class EngineStore {
 			endedAt: null,
 			schedule: input.schedule ?? null,
 			report: null,
+			reportVersions: [],
 			reproduction: null,
 			tasks: [],
 		};
@@ -334,7 +342,7 @@ export class EngineStore {
 		const tasks = this.db
 			.prepare("SELECT * FROM engine_tasks WHERE engine_id = ? ORDER BY seq ASC")
 			.all(id) as unknown as TaskRow[];
-		return engineFromRow(row, tasks.map(taskFromRow));
+		return { ...engineFromRow(row, tasks.map(taskFromRow)), reportVersions: this.reportVersions(id) };
 	}
 
 	submission(engineId: string): EngineSubmission | undefined {
@@ -364,7 +372,10 @@ export class EngineStore {
 					)
 					.all()) as unknown as EngineRow[];
 		const statement = this.db.prepare("SELECT * FROM engine_tasks WHERE engine_id = ? ORDER BY seq ASC");
-		return rows.map((row) => engineFromRow(row, (statement.all(row.id) as unknown as TaskRow[]).map(taskFromRow)));
+		return rows.map((row) => ({
+			...engineFromRow(row, (statement.all(row.id) as unknown as TaskRow[]).map(taskFromRow)),
+			reportVersions: this.reportVersions(row.id),
+		}));
 	}
 
 	setEngineStatus(id: string, status: SentinelEngineStatus, pauseNote: string | null, endedAt: number | null): void {
@@ -384,9 +395,33 @@ export class EngineStore {
 	}
 
 	setEngineReport(id: string, report: string, reproduction: CodeReproductionResult | null = null): void {
-		this.db
-			.prepare("UPDATE engines SET report = ?, reproduction = ? WHERE id = ?")
-			.run(report, reproduction ? JSON.stringify(reproduction) : null, id);
+		this.db.exec("BEGIN IMMEDIATE");
+		try {
+			const result = reproduction ? JSON.stringify(reproduction) : null;
+			this.db
+				.prepare(`INSERT INTO engine_reports (engine_id, version, created_at, markdown, reproduction)
+				SELECT id, (SELECT COALESCE(MAX(version), 0) + 1 FROM engine_reports WHERE engine_id = ?), ?, ?, ? FROM engines WHERE id = ?`)
+				.run(id, Date.now(), report, result, id);
+			this.db.prepare("UPDATE engines SET report = ?, reproduction = ? WHERE id = ?").run(report, result, id);
+			this.db.exec("COMMIT");
+		} catch (error) {
+			this.db.exec("ROLLBACK");
+			throw error;
+		}
+	}
+
+	reportVersions(id: string): SentinelEngine["reportVersions"] {
+		return this.db
+			.prepare(
+				"SELECT version, created_at AS createdAt FROM engine_reports WHERE engine_id = ? ORDER BY version ASC",
+			)
+			.all(id) as SentinelEngine["reportVersions"];
+	}
+
+	reportVersion(id: string, version: number): { markdown: string } | undefined {
+		return this.db
+			.prepare("SELECT markdown FROM engine_reports WHERE engine_id = ? AND version = ?")
+			.get(id, version) as { markdown: string } | undefined;
 	}
 
 	/** Change how this engine's workers are gated; the manager refuses while it runs. */
@@ -418,6 +453,7 @@ export class EngineStore {
 
 	/** Delete an engine with its tasks and event logs. The manager ensures it is not running. */
 	deleteEngine(id: string): void {
+		this.db.prepare("DELETE FROM engine_reports WHERE engine_id = ?").run(id);
 		this.db.prepare("DELETE FROM engine_events WHERE owner_id = ?").run(id);
 		const tasks = this.db.prepare("SELECT id FROM engine_tasks WHERE engine_id = ?").all(id) as unknown as {
 			id: string;
@@ -620,6 +656,7 @@ function engineFromRow(row: EngineRow, tasks: SentinelEngineTask[]): SentinelEng
 		endedAt: row.ended_at,
 		schedule: scheduleFromRow(row.schedule),
 		report: row.report,
+		reportVersions: [],
 		reproduction: row.reproduction ? parseCodeReproductionResult(parseJson(row.reproduction, null)) : null,
 		tasks,
 	};

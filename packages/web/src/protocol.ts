@@ -1790,6 +1790,8 @@ export interface SentinelEngine {
 	schedule: SentinelEngineSchedule | null;
 	/** Final report markdown, once the commander declared the engine done. */
 	report: string | null;
+	/** Completed report versions, oldest first; bodies are fetched with engine_report_snapshot.version. */
+	reportVersions: { version: number; createdAt: number }[];
 	/** Explicit reproduction conclusion, when this run reproduces a security fix. */
 	reproduction?: CodeReproductionResult | null;
 	tasks: SentinelEngineTask[];
@@ -2445,7 +2447,7 @@ export type SentinelClientMessage =
 	| { type: "engine_task_events"; taskId: string }
 	| { type: "engine_open_task_session"; taskId: string }
 	| { type: "engine_commander_events"; id: string }
-	| { type: "engine_report_snapshot"; id: string }
+	| { type: "engine_report_snapshot"; id: string; version?: number }
 	| { type: "list_doctrines" }
 	| { type: "save_doctrine"; input: { id?: string; name: string; text: string } }
 	| { type: "delete_doctrine"; id: string }

@@ -9170,6 +9170,25 @@
 						}
 					]
 				},
+				"reportVersions": {
+					"type": "array",
+					"description": "Completed report versions, oldest first; bodies are fetched with engine_report_snapshot.version.",
+					"items": {
+						"type": "object",
+						"properties": {
+							"createdAt": {
+								"type": "number"
+							},
+							"version": {
+								"type": "number"
+							}
+						},
+						"required": [
+							"version",
+							"createdAt"
+						]
+					}
+				},
 				"reproduction": {
 					"description": "Explicit reproduction conclusion, when this run reproduces a security fix.",
 					"anyOf": [
@@ -9236,6 +9255,7 @@
 				"endedAt",
 				"schedule",
 				"report",
+				"reportVersions",
 				"tasks"
 			]
 		},
@@ -17867,6 +17887,9 @@
 				},
 				"id": {
 					"type": "string"
+				},
+				"version": {
+					"type": "number"
 				}
 			},
 			"required": [
@@ -24953,7 +24976,7 @@
 		}
 	},
 	"typesSource": {
-		"hash": "cd21294f1971adbacbb6af21e3e4f338f64aa4de586fe2a571833c5a1966e53b",
+		"hash": "59e1c3006e217962343a63d814c95b4cb402def2716ef4468ef62be54a5c4152",
 		"files": [
 			"packages/agent/src/agent-loop.ts",
 			"packages/agent/src/agent.ts",

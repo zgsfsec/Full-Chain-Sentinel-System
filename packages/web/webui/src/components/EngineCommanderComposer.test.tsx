@@ -11,7 +11,7 @@ test.each(["running", "completed", "paused", "scheduled", "stopped"] as const)("
 	const textArea = html.match(/<textarea[^>]*>/)?.[0];
 	expect(fileInput).toBeDefined();
 	expect(textArea).toBeDefined();
-	expect(fileInput?.includes("disabled")).toBe(status !== "running");
+	expect(fileInput?.includes("disabled")).toBe(status !== "running" && status !== "completed");
 	expect(textArea?.includes("disabled")).toBe(status !== "running" && status !== "completed");
 });
 

@@ -152,6 +152,7 @@ test("only engines with work in flight block a container stop", () => {
 		endedAt: null,
 		schedule: null,
 		report: null,
+		reportVersions: [],
 	};
 	const task = (status: SentinelEngineTaskStatus): SentinelEngineTask => ({
 		id: "t1",

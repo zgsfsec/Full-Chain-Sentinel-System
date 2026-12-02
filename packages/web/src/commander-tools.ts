@@ -38,7 +38,7 @@ export interface CommanderPort {
 		roundLimit: number | null;
 		/** Preset agent id to run the task as; null uses the default agent. */
 		presetId: string | null;
-	}): { task?: SentinelEngineTask; position?: number; error?: string };
+	}): MaybePromise<{ task?: SentinelEngineTask; position?: number; error?: string }>;
 	/** Stop one task (queued, running, or paused) with a reason. */
 	abortTask(taskId: string, reason: string): MaybePromise<{ ok: boolean; error?: string }>;
 	/** Queue an instruction into a running task (intel injection, mid-course correction). */
@@ -200,7 +200,7 @@ export function createCommanderTools(port: CommanderPort): ToolDefinition[] {
 			),
 		}),
 		async execute(_toolCallId, params): Promise<AgentToolResult<DispatchDetails>> {
-			const result = port.dispatch({
+			const result = await port.dispatch({
 				title: params.title.trim(),
 				objective: params.objective.trim(),
 				target: params.target?.trim() || null,
@@ -350,7 +350,7 @@ export function createCommanderTools(port: CommanderPort): ToolDefinition[] {
 		name: "engine_done",
 		label: "Finish engine",
 		description:
-			"Archive the final Markdown report and its local images in the project report center, then finish the engineering run. Relative image paths use /work. Download remote images into the project first. If archiving fails, correct the report and retry. Refused while tasks are queued, running, or paused: settle those first. This is the run's only report, because workers write none: follow the report template and cover every task. Pass fields when the brief lists report fields.",
+			"Archive a new version of the final Markdown report and its local images in the project report center, then finish the engineering run. Relative image paths use /work. Download remote images into the project first. If archiving fails, correct the report and retry. Refused while tasks are queued, running, or paused: settle those first. Workers write no separate reports: follow the report template and cover every task. Each completion preserves a new version. Pass fields when the brief lists report fields.",
 		parameters: Type.Object({
 			report: Type.String({
 				description:

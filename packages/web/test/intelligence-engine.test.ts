@@ -168,7 +168,7 @@ test("a batch starts the ordinary commander and runtime, then completes through 
 	});
 	expect(commanderInput).not.toContain("DEVICE_ONLY");
 	expect(commanderInput).not.toContain("192.0.2.90");
-	const dispatched = port.dispatch({
+	const dispatched = await port.dispatch({
 		title: "IP analysis",
 		objective: "Analyze 1.1.1.1",
 		target: "1.1.1.1",
@@ -343,7 +343,7 @@ test("security-check engines pass persisted credential capability to workers and
 	const output = await list.execute("list", {}, undefined, undefined, {} as never);
 	expect(JSON.stringify(output)).toContain("192.0.2.10");
 	expect(JSON.stringify(output)).not.toContain("PRIVATE_PASSWORD");
-	port.dispatch({
+	await port.dispatch({
 		title: "Account check",
 		objective: "Check selected target",
 		target: "192.0.2.10",
@@ -388,6 +388,7 @@ test("security-check engines pass persisted credential capability to workers and
 		"# Security check report",
 		expect.objectContaining({ id: "builtin-threat-ip" }),
 		undefined,
+		1,
 	);
 	expect(env.manager.getEngine(engine.id)).toMatchObject({ submissionSource: "security-check", status: "completed" });
 	const next = env.manager.listEngines().find((e) => e.id !== engine.id)!;

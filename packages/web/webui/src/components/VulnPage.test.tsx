@@ -78,6 +78,7 @@ const engines: SentinelEngine[] = [
 		endedAt: null,
 		schedule: null,
 		report: null,
+		reportVersions: [],
 		tasks: [
 			{
 				id: "t1",
@@ -122,6 +123,7 @@ const engines: SentinelEngine[] = [
 		endedAt: null,
 		schedule: null,
 		report: null,
+		reportVersions: [],
 		tasks: [],
 	},
 ];

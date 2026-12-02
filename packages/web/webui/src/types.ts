@@ -2116,7 +2116,7 @@ export type SentinelClientMessage =
 	| { type: "engine_task_events"; taskId: string }
 	| { type: "engine_open_task_session"; taskId: string }
 	| { type: "engine_commander_events"; id: string }
-	| { type: "engine_report_snapshot"; id: string }
+	| { type: "engine_report_snapshot"; id: string; version?: number }
 	| { type: "list_doctrines" }
 	| { type: "save_doctrine"; input: { id?: string; name: string; text: string } }
 	| { type: "delete_doctrine"; id: string }
@@ -3253,6 +3253,8 @@ export interface SentinelEngine {
 	endedAt: number | null;
 	schedule: SentinelEngineSchedule | null;
 	report: string | null;
+	/** Completed report versions, oldest first. */
+	reportVersions: { version: number; createdAt: number }[];
 	reproduction?: CodeReproductionResult | null;
 	tasks: SentinelEngineTask[];
 }

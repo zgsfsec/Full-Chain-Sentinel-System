@@ -115,6 +115,7 @@ export const client = {
 	engine_report_snapshot: {
 		type: "engine_report_snapshot",
 		id: "id-1",
+		version: 1,
 	},
 } satisfies Partial<{ [K in SentinelClientMessage["type"]]: ClientExample<K> }>;
 
@@ -168,6 +169,7 @@ export const server = {
 				finishedAt: 1763973000000,
 			},
 			report: "text",
+			reportVersions: [{ version: 1, createdAt: 1763973000000 }],
 			reproduction: {
 				outcome: "confirmed",
 				summary: "示例文本",
@@ -299,6 +301,7 @@ export const server = {
 					finishedAt: 1763973000000,
 				},
 				report: "text",
+				reportVersions: [{ version: 1, createdAt: 1763973000000 }],
 				reproduction: {
 					outcome: "confirmed",
 					summary: "示例文本",

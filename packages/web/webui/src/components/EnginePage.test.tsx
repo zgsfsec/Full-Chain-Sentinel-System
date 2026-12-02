@@ -61,6 +61,7 @@ function fixtureEngine(statuses: SentinelEngineTaskStatus[], status: SentinelEng
 		endedAt: null,
 		schedule: null,
 		report: null,
+		reportVersions: [],
 		reportTemplate: TEMPLATE,
 		tasks: statuses.map((taskStatus, index) => task(`${index + 1}`, taskStatus)),
 	};
