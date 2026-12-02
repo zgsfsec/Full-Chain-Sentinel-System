@@ -212,7 +212,7 @@
 
 ### `test_model_entry`
 
-用一条已保存模型的端点配置发一次探测请求，不保存任何改动。
+用一条已保存模型的配置，通过 Pi SDK 的 `ModelRuntime` 发起一次最小流式调用；读取与实际调用相同的协议、鉴权、自定义请求头、兼容参数和默认思考等级，不保存任何改动。整个测试限时 10 秒，不自动重试，输出预算为 64 token（不超过模型上限，由 SDK 按协议及思考预算调整）。只有 SDK 成功解析模型输出（正文、思考内容或输出 token 用量）才返回成功；HTTP 成功但响应格式错误、流中断或没有模型输出均返回失败。
 
 | 项目 | 内容 |
 | --- | --- |
@@ -229,6 +229,8 @@
 ```
 
 这条模型没有可用的端点配置时，不回 `error`，而是回 `model_test_result`，其中 `result.ok` 为 `false`、`result.message` 为 `这个模型没有可用的端点配置`。
+
+每次测试生成独立的临时 `sessionId` 传给 SDK，并复用 `createAgentSession` 的会话路由请求头规则。OpenCode / OpenCode Go 的内置 provider，或 Base URL 主机名为 `opencode.ai` 的自定义 provider，都会发送 `x-opencode-session` 和 `x-opencode-client`；已保存的同名请求头（不区分大小写）优先生效。临时 ID 不创建对话记录，也不写入模型配置。
 
 ## 下行消息（服务端 → 浏览器）
 
@@ -446,7 +448,7 @@
 
 ### `model_test_result`
 
-一次端点探测的结果。`result.message` 是给人看的结论，`result.detail` 是技术细节，例如响应正文的片段或出错原因。
+一次 Pi SDK 流式调用测试的结果。`result.message` 是给人看的结论，`result.detail` 是技术细节，例如 SDK 返回的出错原因（最多 400 字符）或配置排查提示。超时、鉴权失败、路径或模型不存在会给出对应提示；诊断中的地址为已保存的 Base URL，实际请求路径由 SDK 生成。
 
 | 项目 | 内容 |
 | --- | --- |

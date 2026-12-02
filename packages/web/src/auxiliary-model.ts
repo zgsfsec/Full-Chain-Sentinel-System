@@ -1,7 +1,8 @@
 /** Single-turn model calls shared by the gatekeeper, reviewer, supervisor and monitor. */
+import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
-import type { Api, Model, SimpleStreamOptions } from "@earendil-works/pi-ai";
-import { ModelRuntime } from "@earendil-works/pi-coding-agent";
+import type { Api, Model, ModelsSimpleStreamOptions, SimpleStreamOptions } from "@earendil-works/pi-ai";
+import { getProviderSessionHeaders, ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { t } from "./i18n.ts";
 import { modelsJsonPath } from "./model-config.ts";
 import { resolveLibraryRole } from "./model-library.ts";
@@ -29,6 +30,7 @@ interface CompletionOptions {
 	/** Ignore the model library's default effort for latency-sensitive classifiers. */
 	disableReasoning?: boolean;
 	fetch?: typeof fetch;
+	onResponse?: SimpleStreamOptions["onResponse"];
 }
 
 // Each configuration generation owns its runtime. Updating a model must not
@@ -73,6 +75,8 @@ export async function completeAuxiliaryModel(
 ): Promise<AuxiliaryModelReply> {
 	const { signal } = options;
 	signal.throwIfAborted();
+	// A single-turn call owns an ephemeral session, including connection probes.
+	const sessionId = randomUUID();
 	// Race the entire operation, including runtime initialization, with the
 	// caller's deadline. The same signal also cancels the provider request.
 	let onAbort: () => void = () => {};
@@ -101,8 +105,18 @@ export async function completeAuxiliaryModel(
 				const model = runtime.getModel(config.providerId, config.modelId);
 				if (!model) throw new Error(t("模型不存在：{model}", { model: config.modelId }));
 				const thinking = options.disableReasoning ? undefined : config.capabilities?.defaultThinkingLevel;
-				const request: SimpleStreamOptions = {
+				const request: ModelsSimpleStreamOptions = {
 					signal,
+					sessionId,
+					// Apply the same routing headers as createAgentSession, after SDK
+					// authentication has resolved provider and model header overrides.
+					transformHeaders: (headers) => {
+						const configuredNames = new Set(Object.keys(headers).map((name) => name.toLowerCase()));
+						const defaults = Object.entries(getProviderSessionHeaders(model, sessionId) ?? {}).filter(
+							([name]) => !configuredNames.has(name.toLowerCase()),
+						);
+						return { ...Object.fromEntries(defaults), ...headers };
+					},
 					temperature: 0,
 					maxRetries: 0,
 					transport: "sse",
@@ -110,6 +124,7 @@ export async function completeAuxiliaryModel(
 					...(thinking && thinking !== "off" ? { reasoning: thinking } : {}),
 					...(options.json ? { onPayload: jsonPayload } : {}),
 					...(options.fetch ? { fetch: options.fetch } : {}),
+					...(options.onResponse ? { onResponse: options.onResponse } : {}),
 				};
 				const reply = await runtime.completeSimple(
 					model,

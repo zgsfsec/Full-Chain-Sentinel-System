@@ -2262,11 +2262,11 @@ export async function startSentinelServer(
 					return;
 				case "test_model_entry": {
 					const config = agentDir ? readProviderModelConfig(agentDir, message.id) : null;
-					const result = config
-						? await testModelConfig(config)
-						: { ok: false, message: t("这个模型没有可用的端点配置") };
-					sendTo(socket, { type: "model_test_result", result });
-					return;
+					const result =
+						config && agentDir
+							? await testModelConfig({ ...config, agentDir, providerId: message.id })
+							: { ok: false, message: t("这个模型没有可用的端点配置") };
+					return sendTo(socket, { type: "model_test_result", result });
 				}
 				case "get_permissions": {
 					const view = runtime.getPermissions();

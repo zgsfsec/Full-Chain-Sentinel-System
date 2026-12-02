@@ -24953,7 +24953,7 @@
 		}
 	},
 	"typesSource": {
-		"hash": "3978eae24520c434143eed0115f587eda5727bac9c13830ef1012c4a8a423c34",
+		"hash": "cd21294f1971adbacbb6af21e3e4f338f64aa4de586fe2a571833c5a1966e53b",
 		"files": [
 			"packages/agent/src/agent-loop.ts",
 			"packages/agent/src/agent.ts",

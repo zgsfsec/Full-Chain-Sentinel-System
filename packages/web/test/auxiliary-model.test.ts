@@ -258,7 +258,15 @@ describe("auxiliary SDK calls", () => {
 			const done = new Promise<void>((resolve) => {
 				settled = resolve;
 			});
-			const reviewer = new VulnReviewer(store, { onSettled: () => settled() }, dir);
+			const reviewer = new VulnReviewer(
+				store,
+				{
+					onSettled: (vuln) => {
+						if (vuln?.review.state !== "running") settled();
+					},
+				},
+				dir,
+			);
 			const vuln = store.create({
 				projectId: "p1",
 				projectName: "test",
@@ -383,6 +391,30 @@ describe("auxiliary SDK calls", () => {
 			body: { model: "dedicated-model" },
 		});
 		expect(requests[0].body.max_tokens ?? requests[0].body.max_completion_tokens).toBe(512);
+	});
+
+	test("auxiliary role calls also send OpenCode routing headers through the SDK", async () => {
+		const entry = addLibraryEntry(dir, {
+			name: "OpenCode Go",
+			baseUrl: "https://opencode.ai/zen/go/v1",
+			apiKey: "test-key",
+			modelId: "test-model",
+			capabilities: { api: "openai-completions" },
+		});
+		setLibraryRole(dir, "supervisor", entry.id);
+		let sentHeaders = new Headers();
+		const reply = await completeAuxiliaryModel(endpoint(), {
+			systemPrompt: "Return OK",
+			input: "ping",
+			signal: AbortSignal.timeout(10000),
+			fetch: async (_url, init) => {
+				sentHeaders = new Headers(init?.headers);
+				return modelStream("openai-completions", "OK");
+			},
+		});
+		expect(reply.content).toBe("OK");
+		expect(sentHeaders.get("x-opencode-session")).toMatch(/^[0-9a-f-]{36}$/);
+		expect(sentHeaders.get("x-opencode-client")).toBe("sentinel");
 	});
 
 	test("reports a provider failure without retrying or accepting partial content", async () => {

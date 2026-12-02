@@ -893,7 +893,7 @@
 			},
 			"test_model_entry": {
 				"domain": "models",
-				"description": "用一条已保存模型的端点配置发一次探测请求，不保存任何改动。",
+				"description": "用一条已保存模型的配置，通过 Pi SDK 的 `ModelRuntime` 发起一次最小流式调用；读取与实际调用相同的协议、鉴权、自定义请求头、兼容参数和默认思考等级，不保存任何改动。整个测试限时 10 秒，不自动重试，输出预算为 64 token（不超过模型上限，由 SDK 按协议及思考预算调整）。只有 SDK 成功解析模型输出（正文、思考内容或输出 token 用量）才返回成功；HTTP 成功但响应格式错误、流中断或没有模型输出均返回失败。",
 				"fields": "`id` 模型库条目 ID",
 				"replies": [
 					"model_test_result"
@@ -6030,7 +6030,7 @@
 			},
 			"model_test_result": {
 				"domain": "models",
-				"description": "一次端点探测的结果。`result.message` 是给人看的结论，`result.detail` 是技术细节，例如响应正文的片段或出错原因。",
+				"description": "一次 Pi SDK 流式调用测试的结果。`result.message` 是给人看的结论，`result.detail` 是技术细节，例如 SDK 返回的出错原因（最多 400 字符）或配置排查提示。超时、鉴权失败、路径或模型不存在会给出对应提示；诊断中的地址为已保存的 Base URL，实际请求路径由 SDK 生成。",
 				"sentWhen": "回复 `test_model_entry`",
 				"schema": {
 					"$ref": "#/$defs/Ws.server.model_test_result"
