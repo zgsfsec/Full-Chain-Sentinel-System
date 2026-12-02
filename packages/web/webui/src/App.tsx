@@ -31,6 +31,7 @@ import { AssetPanel } from "./components/AssetPanel.tsx";
 import { WebSearchPanel } from "./components/WebSearchPanel.tsx";
 import { McpPanel } from "./components/McpPanel.tsx";
 import { MitmPage } from "./components/MitmPage.tsx";
+import { TrafficPage } from "./components/TrafficPage.tsx";
 import { WebFuzzPage } from "./components/WebFuzzPage.tsx";
 import { NotifyPanel } from "./components/NotifyPanel.tsx";
 import { Overlay } from "./components/Overlay.tsx";
@@ -3536,6 +3537,8 @@ export function App() {
 							onExport={(filters) => send({ type: "export_assets", filters })}
 							onOpenVuln={openVulnFromAsset}
 						/>
+					) : page === "traffic" ? (
+						<TrafficPage key={snapshot?.project?.id ?? "none"} project={snapshot?.project ?? null} />
 					) : page === "mitm" ? (
 						<MitmPage key={snapshot?.project?.id ?? "none"} project={snapshot?.project ?? null} onSendToWebFuzz={(flowId) => {
 							if (!snapshot?.project) return;

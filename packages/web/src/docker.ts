@@ -272,6 +272,12 @@ export async function createContainer(
 		containerName,
 		...(sidecar ? sidecarNetworkFlags(sidecar) : containerNetworkFlags(network)),
 		...(resolvConfPath ? ["-v", `${resolvConfPath}:/etc/resolv.conf:ro`] : []),
+		"-e",
+		"NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt",
+		"-e",
+		"REQUESTS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt",
+		"-e",
+		"SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt",
 		...mounts,
 		"-w",
 		"/work",
@@ -502,7 +508,24 @@ export function dockerBashOperations(containerName: string, options: { hostWorkD
 				const marker = `SENTINEL_BASH_EXEC_ID=${randomUUID()}`;
 				const child = spawn(
 					"docker",
-					["exec", "-i", "-w", workdir, "-e", marker, containerName, "sh", "-c", command],
+					[
+						"exec",
+						"-i",
+						"-w",
+						workdir,
+						"-e",
+						marker,
+						"-e",
+						"NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt",
+						"-e",
+						"REQUESTS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt",
+						"-e",
+						"SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt",
+						containerName,
+						"sh",
+						"-c",
+						command,
+					],
 					{ stdio: ["ignore", "pipe", "pipe"] },
 				);
 				let settled = false;

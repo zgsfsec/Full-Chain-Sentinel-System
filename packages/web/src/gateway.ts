@@ -10,6 +10,7 @@ import { buildOpenVpnProfile, openVpnHookScript } from "./openvpn.ts";
 import type { SentinelProxySettings } from "./protocol.ts";
 import { buildSingboxConfig, parseNameservers, projectProxyConfigPath, projectResolvConfPath } from "./proxy.ts";
 import { ensureProxyNetwork, proxyNetworkName, singboxContainerNameFor } from "./singbox.ts";
+import { ensureTrafficRuntime, trafficDirectory } from "./traffic-runtime.ts";
 import { buildWireGuardConfig } from "./wireguard.ts";
 
 export function projectGatewayDir(agentDir: string, projectId: string): string {
@@ -175,8 +176,10 @@ export async function ensureGateway(
 	const current = await runDocker(["exec", sidecar, "sh", "/etc/sentinel-gateway/runtime.sh", "status"], {
 		timeoutMs: 15000,
 	});
-	if (current.code === 0 && current.stdout.trim() === staged.hash)
+	if (current.code === 0 && current.stdout.trim() === staged.hash) {
+		await ensureTrafficRuntime(agentDir, project, sidecar);
 		return { ok: true, sidecar, resolvConfPath: resolver };
+	}
 	// Validate before disturbing the old client or pausing any project processes.
 	if (settings?.mode === "simple" || settings?.mode === "subscription") {
 		const checked = await runDocker(
@@ -198,12 +201,15 @@ export async function ensureGateway(
 		const paused = await runDocker(["pause", project.container], { timeoutMs: 15000 });
 		if (paused.code !== 0) return { ok: false, error: t("切换前无法暂停项目进程") };
 	}
+	const traffic = trafficDirectory(agentDir, project.id);
+	mkdirSync(traffic, { recursive: true, mode: 0o700 });
+	writeFileSync(join(traffic, "switching"), "", { mode: 0o600 });
 	const applied = await runDocker(
 		["exec", sidecar, "timeout", "--kill-after=5", "150", "sh", "/etc/sentinel-gateway/runtime.sh", "apply"],
 		{
 			timeoutMs: 165000,
 		},
-	);
+	).finally(() => rmSync(join(traffic, "switching"), { force: true }));
 	// Killing only the Docker CLI does not stop an exec inside the container. On an
 	// indeterminate result stop the gateway before resuming project processes.
 	if (applied.code !== 0 && !applied.stderr.includes("rollback") && !applied.stderr.includes("blocked")) {
@@ -230,5 +236,6 @@ export async function ensureGateway(
 			{ mode: 0o600 },
 		);
 	}
+	await ensureTrafficRuntime(agentDir, project, sidecar);
 	return { ok: true, sidecar, resolvConfPath: resolver };
 }

@@ -2930,6 +2930,24 @@
 				"engineId"
 			]
 		},
+		"Http.TrafficConfigInput": {
+			"allOf": [
+				{
+					"type": "object",
+					"properties": {
+						"projectId": {
+							"type": "string"
+						}
+					},
+					"required": [
+						"projectId"
+					]
+				},
+				{
+					"$ref": "#/$defs/Partial__TrafficConfig"
+				}
+			]
+		},
 		"Http.WebFuzzSendInput": {
 			"type": "object",
 			"properties": {
@@ -5313,6 +5331,27 @@
 				},
 				"openai_regex": {
 					"type": "string"
+				}
+			}
+		},
+		"Partial__TrafficConfig": {
+			"type": "object",
+			"properties": {
+				"enabled": {
+					"type": "boolean"
+				},
+				"maxCaptureMb": {
+					"type": "number"
+				},
+				"maxStorageGb": {
+					"type": "number"
+				},
+				"recordOtherProtocols": {
+					"type": "boolean",
+					"description": "HTTP/HTTPS are always recorded when enabled; other protocols are opt-in."
+				},
+				"retentionDays": {
+					"type": "number"
 				}
 			}
 		},
@@ -12835,6 +12874,10 @@
 					"$ref": "#/$defs/ProjectStorageUsage",
 					"description": "Cached project disk usage; absent while the first scan is running."
 				},
+				"trafficAudit": {
+					"type": "boolean",
+					"description": "Project traffic auditing; disabled until the operator enables it."
+				},
 				"vulnCount": {
 					"type": "number",
 					"description": "Findings recorded for this project, so its deletion can state what it takes."
@@ -15948,6 +15991,119 @@
 			},
 			"required": [
 				"name"
+			]
+		},
+		"TrafficConfig": {
+			"type": "object",
+			"properties": {
+				"enabled": {
+					"type": "boolean"
+				},
+				"maxCaptureMb": {
+					"type": "number"
+				},
+				"maxStorageGb": {
+					"type": "number"
+				},
+				"recordOtherProtocols": {
+					"type": "boolean",
+					"description": "HTTP/HTTPS are always recorded when enabled; other protocols are opt-in."
+				},
+				"retentionDays": {
+					"type": "number"
+				}
+			},
+			"required": [
+				"enabled",
+				"recordOtherProtocols",
+				"maxCaptureMb",
+				"retentionDays",
+				"maxStorageGb"
+			]
+		},
+		"TrafficNote": {
+			"type": "object",
+			"properties": {
+				"httpVersion": {
+					"type": "string"
+				},
+				"kind": {
+					"enum": [
+						"websocket",
+						"http",
+						"connection"
+					]
+				},
+				"reason": {
+					"type": "string"
+				},
+				"reqTruncated": {
+					"type": "boolean"
+				},
+				"respTruncated": {
+					"type": "boolean"
+				},
+				"source": {
+					"type": "string"
+				},
+				"state": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"kind"
+			]
+		},
+		"TrafficStatus": {
+			"type": "object",
+			"properties": {
+				"activeConnections": {
+					"type": "number"
+				},
+				"config": {
+					"$ref": "#/$defs/TrafficConfig"
+				},
+				"error": {
+					"type": [
+						"string",
+						"null"
+					]
+				},
+				"projectId": {
+					"type": "string"
+				},
+				"state": {
+					"enum": [
+						"disabled",
+						"unavailable",
+						"legacy",
+						"running",
+						"stopped"
+					]
+				},
+				"storage": {
+					"type": "object",
+					"properties": {
+						"flows": {
+							"type": "number"
+						},
+						"usedBytes": {
+							"type": "number"
+						}
+					},
+					"required": [
+						"usedBytes",
+						"flows"
+					]
+				}
+			},
+			"required": [
+				"projectId",
+				"config",
+				"state",
+				"error",
+				"storage",
+				"activeConnections"
 			]
 		},
 		"TSchema": {
@@ -23703,6 +23859,15 @@
 		"Http.SecurityCheckSubmitResult": {
 			"$ref": "#/$defs/Http.SecurityCheckSubmitResult"
 		},
+		"Http.TrafficConfigInput": {
+			"$ref": "#/$defs/Http.TrafficConfigInput"
+		},
+		"Http.TrafficNote": {
+			"$ref": "#/$defs/TrafficNote"
+		},
+		"Http.TrafficStatus": {
+			"$ref": "#/$defs/TrafficStatus"
+		},
 		"Http.WebFuzzReplayResult": {
 			"$ref": "#/$defs/WebFuzzResult"
 		},
@@ -24788,7 +24953,7 @@
 		}
 	},
 	"typesSource": {
-		"hash": "a7f7002cc4da5bcb5b7f62f13711254073e82a93e6207769822a9bf955148dd0",
+		"hash": "3978eae24520c434143eed0115f587eda5727bac9c13830ef1012c4a8a423c34",
 		"files": [
 			"packages/agent/src/agent-loop.ts",
 			"packages/agent/src/agent.ts",
@@ -25488,6 +25653,9 @@
 			"packages/web/src/tool-audit.ts",
 			"packages/web/src/tool-gate.ts",
 			"packages/web/src/tool-workflow.ts",
+			"packages/web/src/traffic-body-search.ts",
+			"packages/web/src/traffic-runtime.ts",
+			"packages/web/src/traffic-types.ts",
 			"packages/web/src/transcript.ts",
 			"packages/web/src/upload.ts",
 			"packages/web/src/vuln-poc.ts",

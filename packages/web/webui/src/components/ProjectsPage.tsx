@@ -24,7 +24,7 @@ import {
 } from "@ant-design/icons";
 import { ProTable } from "@ant-design/pro-components";
 import type { ProColumns } from "@ant-design/pro-components";
-import { Alert, App, Badge, Button, Dropdown, Form, Input, Modal, Radio, Space, Tag, Tooltip, Typography } from "antd";
+import { Alert, App, Badge, Button, Dropdown, Form, Input, Modal, Radio, Space, Switch, Tag, Tooltip, Typography } from "antd";
 
 import { useState } from "react";
 import { getLanguage, t } from "../i18n.ts";
@@ -154,6 +154,18 @@ export function ProjectsPage({
 	};
 
 	const start = (project: SentinelProjectInfo) => void run(() => onStart(project.id));
+	const saveTrafficAudit = async (project: SentinelProjectInfo, enabled: boolean): Promise<string | null> => {
+		try {
+			const response = await fetch("/api/projects/traffic-audit", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ projectId: project.id, enabled }),
+				signal: AbortSignal.timeout(120000),
+			});
+			const result = await response.json() as { error?: string };
+			return response.ok ? null : result.error ?? (getLanguage() === "en" ? "Could not save traffic audit." : "流量审计保存失败。");
+		} catch (cause) { return cause instanceof Error ? cause.message : String(cause); }
+	};
 
 	const stop = (project: SentinelProjectInfo) => {
 		modal.confirm({
@@ -198,7 +210,7 @@ export function ProjectsPage({
 			title: t("项目名"),
 			dataIndex: "name",
 			key: "name",
-			width: 200,
+			width: 180,
 			ellipsis: { showTitle: true },
 			render: (_, project) => (
 				<Space size={6}>
@@ -217,7 +229,7 @@ export function ProjectsPage({
 			title: t("容器名"),
 			dataIndex: "container",
 			key: "container",
-			width: 220,
+			width: 200,
 			render: (_, project) => (
 				<Space size={6} className="project-container">
 					<Tooltip title={stateHint(project)}>
@@ -236,7 +248,7 @@ export function ProjectsPage({
 		{
 			title: t("代理"),
 			key: "proxy",
-			width: 180,
+			width: 140,
 			ellipsis: true,
 			render: (_, project) =>
 				project.proxyName ? (
@@ -259,10 +271,19 @@ export function ProjectsPage({
 				),
 		},
 		{
+			title: getLanguage() === "en" ? "Traffic audit" : "流量审计",
+			key: "trafficAudit",
+			width: 100,
+			render: (_, project) => <Switch checked={project.trafficAudit === true} disabled={busy || actionBusy}
+				aria-label={`${project.name} ${getLanguage() === "en" ? "traffic audit" : "流量审计"}`}
+				checkedChildren={getLanguage() === "en" ? "On" : "开"} unCheckedChildren={getLanguage() === "en" ? "Off" : "关"}
+				onChange={(enabled) => void run(() => saveTrafficAudit(project, enabled))} />,
+		},
+		{
 			title: t("会话"),
 			dataIndex: "sessionCount",
 			key: "sessions",
-			width: 92,
+			width: 64,
 			align: "right",
 			render: (_, project) => <span className="project-num">{project.sessionCount ?? 0}</span>,
 		},
@@ -270,14 +291,14 @@ export function ProjectsPage({
 			title: t("漏洞"),
 			dataIndex: "vulnCount",
 			key: "vulns",
-			width: 92,
+			width: 64,
 			align: "right",
 			render: (_, project) => <span className="project-num">{project.vulnCount ?? 0}</span>,
 		},
 		{
 			title: getLanguage() === "en" ? "Storage" : "存储占用",
 			key: "storage",
-			width: 150,
+			width: 124,
 			align: "right",
 			sorter: (a, b) => (a.storage?.bytes ?? -1) - (b.storage?.bytes ?? -1),
 			render: (_, project) => {
@@ -313,7 +334,8 @@ export function ProjectsPage({
 		{
 			title: t("操作"),
 			key: "actions",
-			width: 220,
+			width: 128,
+			fixed: "right",
 			align: "right",
 			render: (_, project) => {
 				const running = project.state === "running";
@@ -445,7 +467,7 @@ export function ProjectsPage({
 				search={false}
 				options={false}
 				pagination={false}
-				scroll={{ x: 1154 }}
+				scroll={{ x: 1000 }}
 				toolbar={{
 					title: (
 						<Space size={6}>

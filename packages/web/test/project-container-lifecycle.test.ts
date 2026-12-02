@@ -59,7 +59,11 @@ test("a deliberate stop is remembered and never started again implicitly", async
 	const stopped = await stopProject(agentDir, project.id);
 	expect(stopped.error).toBeUndefined();
 	expect(stopped.project?.manualStop).toBe(true);
-	expect(calls(logPath).slice(-2)).toEqual([`stop ${project.container}`, `stop ${projectSidecarName(project)}`]);
+	expect(
+		calls(logPath)
+			.filter((line) => line.startsWith("stop "))
+			.slice(-2),
+	).toEqual([`stop ${project.container}`, `stop ${projectSidecarName(project)}`]);
 	// The state survives a reload, which is what makes readiness refuse to start it.
 	expect(listProjects(agentDir).projects[0]?.manualStop).toBe(true);
 

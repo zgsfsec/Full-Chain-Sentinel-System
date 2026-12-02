@@ -9,7 +9,7 @@
 | --- | --- |
 | 上行消息 | 13 种 |
 | 下行消息 | 12 种 |
-| 处理代码 | `packages/web/src/server.ts` 第 3274–3426 行（13 条上行消息的处理分支）、第 388–406 行（`runFileAction`，五条修改文件的分支共用）、第 497–500 行（终端管理器，广播 `terminal_output` 和 `terminal_exit`） |
+| 处理代码 | `packages/web/src/server.ts` 第 3289–3441 行（13 条上行消息的处理分支）、第 391–409 行（`runFileAction`，五条修改文件的分支共用）、第 500–503 行（终端管理器，广播 `terminal_output` 和 `terminal_exit`） |
 | 运行时方法 | `packages/web/src/sentinel-session.ts` 的 `listFiles` 到 `makeDirectory`，第 4858–4905 行 |
 | 辅助代码 | `packages/web/src/files.ts`（路径检查、读写）、`packages/web/src/folder-archive.ts`（打包任务）、`packages/web/src/terminal.ts`（终端） |
 

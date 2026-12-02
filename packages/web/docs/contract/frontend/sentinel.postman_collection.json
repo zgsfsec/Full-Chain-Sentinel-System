@@ -12137,6 +12137,4162 @@
 			]
 		},
 		{
+			"name": "流量",
+			"item": [
+				{
+					"name": "当前项目自动流量状态  GET /api/traffic",
+					"request": {
+						"method": "GET",
+						"header": [
+							{
+								"key": "Accept",
+								"value": "application/json"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/api/traffic?projectId=project-1",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"traffic"
+							],
+							"query": [
+								{
+									"key": "projectId",
+									"value": "project-1",
+									"disabled": false
+								}
+							]
+						},
+						"description": "独立于 MITM 中心。state 为 running、disabled、stopped、unavailable、legacy；error 是运行诊断。storage 含 usedBytes 和 flows，activeConnections 是正在处理的 TCP 连接数。默认关闭流量审计，开启后默认仅记录 HTTP/HTTPS；recordOtherProtocols 默认 false。30 天、10 GiB、每侧 2 MiB。需要当前项目 ID；不启动被手动停止的项目。\n鉴权：需要入口 Cookie（先打开过入口地址）、登录后的会话 Cookie、账号已接受授权承诺。"
+					},
+					"response": [
+						{
+							"name": "200 自动流量状态与留存配置。",
+							"originalRequest": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/traffic?projectId=project-1",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"traffic"
+									],
+									"query": [
+										{
+											"key": "projectId",
+											"value": "project-1",
+											"disabled": false
+										}
+									]
+								}
+							},
+							"status": "OK",
+							"code": 200,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"projectId\": \"project-1\",\n  \"config\": {\n    \"enabled\": true,\n    \"recordOtherProtocols\": false,\n    \"maxCaptureMb\": 2,\n    \"retentionDays\": 30,\n    \"maxStorageGb\": 10\n  },\n  \"state\": \"running\",\n  \"error\": null,\n  \"storage\": {\n    \"usedBytes\": 1200,\n    \"flows\": 1\n  },\n  \"activeConnections\": 0\n}"
+						},
+						{
+							"name": "400 请求不合格。",
+							"originalRequest": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/traffic?projectId=project-1",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"traffic"
+									],
+									"query": [
+										{
+											"key": "projectId",
+											"value": "project-1",
+											"disabled": false
+										}
+									]
+								}
+							},
+							"status": "Bad Request",
+							"code": 400,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"请求不合格。\"\n}"
+						},
+						{
+							"name": "401 没有会话 Cookie，或会话已失效。",
+							"originalRequest": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/traffic?projectId=project-1",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"traffic"
+									],
+									"query": [
+										{
+											"key": "projectId",
+											"value": "project-1",
+											"disabled": false
+										}
+									]
+								}
+							},
+							"status": "Unauthorized",
+							"code": 401,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"未登录\"\n}"
+						},
+						{
+							"name": "404 不存在。",
+							"originalRequest": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/traffic?projectId=project-1",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"traffic"
+									],
+									"query": [
+										{
+											"key": "projectId",
+											"value": "project-1",
+											"disabled": false
+										}
+									]
+								}
+							},
+							"status": "Not Found",
+							"code": 404,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"不存在。\"\n}"
+						},
+						{
+							"name": "409 与当前状态冲突。",
+							"originalRequest": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/traffic?projectId=project-1",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"traffic"
+									],
+									"query": [
+										{
+											"key": "projectId",
+											"value": "project-1",
+											"disabled": false
+										}
+									]
+								}
+							},
+							"status": "Conflict",
+							"code": 409,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"与当前状态冲突，请刷新后重试。\"\n}"
+						},
+						{
+							"name": "500 意外故障",
+							"originalRequest": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/traffic?projectId=project-1",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"traffic"
+									],
+									"query": [
+										{
+											"key": "projectId",
+											"value": "project-1",
+											"disabled": false
+										}
+									]
+								}
+							},
+							"status": "Internal Server Error",
+							"code": 500,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"流量操作失败，请检查服务日志。\"\n}"
+						},
+						{
+							"name": "503 后端没有配置目录，对应的功能不可用。",
+							"originalRequest": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/traffic?projectId=project-1",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"traffic"
+									],
+									"query": [
+										{
+											"key": "projectId",
+											"value": "project-1",
+											"disabled": false
+										}
+									]
+								}
+							},
+							"status": "Service Unavailable",
+							"code": 503,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"服务不可用。\"\n}"
+						}
+					]
+				},
+				{
+					"name": "更新当前项目流量记录配置  POST /api/traffic/config",
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Accept",
+								"value": "application/json"
+							},
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"projectId\": \"project-1\",\n  \"enabled\": true,\n  \"recordOtherProtocols\": false,\n  \"maxCaptureMb\": 2,\n  \"retentionDays\": 30,\n  \"maxStorageGb\": 10\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"url": {
+							"raw": "{{baseUrl}}/api/traffic/config",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"traffic",
+								"config"
+							]
+						},
+						"description": "字段可省略，沿用当前值，不能为 null。enabled 默认 false，与项目页流量审计开关同步；recordOtherProtocols 默认 false，开启才保存其他协议连接元数据；maxCaptureMb 为 1–32，retentionDays 为 1–3650，maxStorageGb 为 1–10240。超出保存上限仍完整转发。配置热更新；直连和代理均记录。捕获故障旁路仍使用指定出口，异常窗口可能无记录。关闭后不再捕获新连接和新 HTTP 请求，在途请求可能写入最后记录。\n鉴权：需要入口 Cookie（先打开过入口地址）、登录后的会话 Cookie、账号已接受授权承诺。"
+					},
+					"response": [
+						{
+							"name": "200 保存后的状态。",
+							"originalRequest": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"projectId\": \"project-1\",\n  \"enabled\": true,\n  \"recordOtherProtocols\": false,\n  \"maxCaptureMb\": 2,\n  \"retentionDays\": 30,\n  \"maxStorageGb\": 10\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/traffic/config",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"traffic",
+										"config"
+									]
+								}
+							},
+							"status": "OK",
+							"code": 200,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"projectId\": \"project-1\",\n  \"config\": {\n    \"enabled\": true,\n    \"recordOtherProtocols\": false,\n    \"maxCaptureMb\": 2,\n    \"retentionDays\": 30,\n    \"maxStorageGb\": 10\n  },\n  \"state\": \"running\",\n  \"error\": null,\n  \"storage\": {\n    \"usedBytes\": 1200,\n    \"flows\": 1\n  },\n  \"activeConnections\": 0\n}"
+						},
+						{
+							"name": "400 请求不合格。",
+							"originalRequest": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"projectId\": \"project-1\",\n  \"enabled\": true,\n  \"recordOtherProtocols\": false,\n  \"maxCaptureMb\": 2,\n  \"retentionDays\": 30,\n  \"maxStorageGb\": 10\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/traffic/config",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"traffic",
+										"config"
+									]
+								}
+							},
+							"status": "Bad Request",
+							"code": 400,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"请求不合格。\"\n}"
+						},
+						{
+							"name": "401 没有会话 Cookie，或会话已失效。",
+							"originalRequest": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"projectId\": \"project-1\",\n  \"enabled\": true,\n  \"recordOtherProtocols\": false,\n  \"maxCaptureMb\": 2,\n  \"retentionDays\": 30,\n  \"maxStorageGb\": 10\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/traffic/config",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"traffic",
+										"config"
+									]
+								}
+							},
+							"status": "Unauthorized",
+							"code": 401,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"未登录\"\n}"
+						},
+						{
+							"name": "404 不存在。",
+							"originalRequest": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"projectId\": \"project-1\",\n  \"enabled\": true,\n  \"recordOtherProtocols\": false,\n  \"maxCaptureMb\": 2,\n  \"retentionDays\": 30,\n  \"maxStorageGb\": 10\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/traffic/config",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"traffic",
+										"config"
+									]
+								}
+							},
+							"status": "Not Found",
+							"code": 404,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"不存在。\"\n}"
+						},
+						{
+							"name": "409 与当前状态冲突。",
+							"originalRequest": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"projectId\": \"project-1\",\n  \"enabled\": true,\n  \"recordOtherProtocols\": false,\n  \"maxCaptureMb\": 2,\n  \"retentionDays\": 30,\n  \"maxStorageGb\": 10\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/traffic/config",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"traffic",
+										"config"
+									]
+								}
+							},
+							"status": "Conflict",
+							"code": 409,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"与当前状态冲突，请刷新后重试。\"\n}"
+						},
+						{
+							"name": "413 请求体超过这条路由的上限。",
+							"originalRequest": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"projectId\": \"project-1\",\n  \"enabled\": true,\n  \"recordOtherProtocols\": false,\n  \"maxCaptureMb\": 2,\n  \"retentionDays\": 30,\n  \"maxStorageGb\": 10\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/traffic/config",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"traffic",
+										"config"
+									]
+								}
+							},
+							"status": "Payload Too Large",
+							"code": 413,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"请求内容过大。\"\n}"
+						},
+						{
+							"name": "415 请求头 Content-Type 不是 application/json。",
+							"originalRequest": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"projectId\": \"project-1\",\n  \"enabled\": true,\n  \"recordOtherProtocols\": false,\n  \"maxCaptureMb\": 2,\n  \"retentionDays\": 30,\n  \"maxStorageGb\": 10\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/traffic/config",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"traffic",
+										"config"
+									]
+								}
+							},
+							"status": "Unsupported Media Type",
+							"code": 415,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"请发送 JSON 请求。\"\n}"
+						},
+						{
+							"name": "500 意外故障",
+							"originalRequest": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"projectId\": \"project-1\",\n  \"enabled\": true,\n  \"recordOtherProtocols\": false,\n  \"maxCaptureMb\": 2,\n  \"retentionDays\": 30,\n  \"maxStorageGb\": 10\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/traffic/config",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"traffic",
+										"config"
+									]
+								}
+							},
+							"status": "Internal Server Error",
+							"code": 500,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"流量操作失败，请检查服务日志。\"\n}"
+						},
+						{
+							"name": "503 后端没有配置目录，对应的功能不可用。",
+							"originalRequest": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"projectId\": \"project-1\",\n  \"enabled\": true,\n  \"recordOtherProtocols\": false,\n  \"maxCaptureMb\": 2,\n  \"retentionDays\": 30,\n  \"maxStorageGb\": 10\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/traffic/config",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"traffic",
+										"config"
+									]
+								}
+							},
+							"status": "Service Unavailable",
+							"code": 503,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"服务不可用。\"\n}"
+						}
+					]
+				},
+				{
+					"name": "工作容器自动流量历史  GET /api/traffic/flows",
+					"request": {
+						"method": "GET",
+						"header": [
+							{
+								"key": "Accept",
+								"value": "application/json"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/api/traffic/flows?projectId=project-1&page=1&pageSize=50&q=login&host=example.com&path=%2Fapi%2Flogin&since=1763942400000&until=1764028800000&method=POST&status=2xx&refreshCount=1&cursor=MTc2Mzk0MjQwMDAwMF9mMWEyYjNjNA&protocol=https&body=access_token",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"traffic",
+								"flows"
+							],
+							"query": [
+								{
+									"key": "projectId",
+									"value": "project-1",
+									"disabled": false
+								},
+								{
+									"key": "page",
+									"value": "1",
+									"disabled": true
+								},
+								{
+									"key": "pageSize",
+									"value": "50",
+									"disabled": true
+								},
+								{
+									"key": "q",
+									"value": "login",
+									"disabled": true
+								},
+								{
+									"key": "host",
+									"value": "example.com",
+									"disabled": true
+								},
+								{
+									"key": "path",
+									"value": "/api/login",
+									"disabled": true
+								},
+								{
+									"key": "since",
+									"value": "1763942400000",
+									"disabled": true
+								},
+								{
+									"key": "until",
+									"value": "1764028800000",
+									"disabled": true
+								},
+								{
+									"key": "method",
+									"value": "POST",
+									"disabled": true
+								},
+								{
+									"key": "status",
+									"value": "2xx",
+									"disabled": true
+								},
+								{
+									"key": "refreshCount",
+									"value": "1",
+									"disabled": true
+								},
+								{
+									"key": "cursor",
+									"value": "MTc2Mzk0MjQwMDAwMF9mMWEyYjNjNA",
+									"disabled": true
+								},
+								{
+									"key": "protocol",
+									"value": "https",
+									"disabled": true
+								},
+								{
+									"key": "body",
+									"value": "access_token",
+									"disabled": true
+								}
+							]
+						},
+						"description": "仅当前项目工作容器自动捕获的数据，与 MITM 历史分开。分页、时间、域名、路径、方法和状态筛选与 MITM 列表一致；额外 protocol 精确匹配 scheme（http、https、tcp、udp、icmp、ip-N）。不应用 MITM 隐藏域名名单。HTTP/2 是解析后的可读报文；CONNECTION 行仅元数据。note 是 JSON 字符串，见 Http.TrafficNote。\n鉴权：需要入口 Cookie（先打开过入口地址）、登录后的会话 Cookie、账号已接受授权承诺。"
+					},
+					"response": [
+						{
+							"name": "200 一页流量记录。",
+							"originalRequest": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/traffic/flows?projectId=project-1&page=1&pageSize=50&q=login&host=example.com&path=%2Fapi%2Flogin&since=1763942400000&until=1764028800000&method=POST&status=2xx&refreshCount=1&cursor=MTc2Mzk0MjQwMDAwMF9mMWEyYjNjNA&protocol=https&body=access_token",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"traffic",
+										"flows"
+									],
+									"query": [
+										{
+											"key": "projectId",
+											"value": "project-1",
+											"disabled": false
+										},
+										{
+											"key": "page",
+											"value": "1",
+											"disabled": true
+										},
+										{
+											"key": "pageSize",
+											"value": "50",
+											"disabled": true
+										},
+										{
+											"key": "q",
+											"value": "login",
+											"disabled": true
+										},
+										{
+											"key": "host",
+											"value": "example.com",
+											"disabled": true
+										},
+										{
+											"key": "path",
+											"value": "/api/login",
+											"disabled": true
+										},
+										{
+											"key": "since",
+											"value": "1763942400000",
+											"disabled": true
+										},
+										{
+											"key": "until",
+											"value": "1764028800000",
+											"disabled": true
+										},
+										{
+											"key": "method",
+											"value": "POST",
+											"disabled": true
+										},
+										{
+											"key": "status",
+											"value": "2xx",
+											"disabled": true
+										},
+										{
+											"key": "refreshCount",
+											"value": "1",
+											"disabled": true
+										},
+										{
+											"key": "cursor",
+											"value": "MTc2Mzk0MjQwMDAwMF9mMWEyYjNjNA",
+											"disabled": true
+										},
+										{
+											"key": "protocol",
+											"value": "https",
+											"disabled": true
+										},
+										{
+											"key": "body",
+											"value": "access_token",
+											"disabled": true
+										}
+									]
+								}
+							},
+							"status": "OK",
+							"code": 200,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"items\": [\n    {\n      \"durationMs\": 120,\n      \"error\": \"示例文字\",\n      \"host\": \"example.com\",\n      \"id\": \"item-1\",\n      \"method\": \"GET\",\n      \"note\": \"示例文字\",\n      \"path\": \"/example/path\",\n      \"port\": 443,\n      \"query\": \"示例文字\",\n      \"reqSize\": 1200,\n      \"respSize\": 1200,\n      \"scheme\": \"https\",\n      \"status\": 200,\n      \"ts\": 1795507200000\n    },\n    {\n      \"durationMs\": 120,\n      \"error\": \"示例文字\",\n      \"host\": \"example.com\",\n      \"id\": \"item-2\",\n      \"method\": \"GET\",\n      \"note\": \"示例文字\",\n      \"path\": \"/example/path\",\n      \"port\": 443,\n      \"query\": \"示例文字\",\n      \"reqSize\": 1540,\n      \"respSize\": 1540,\n      \"scheme\": \"https\",\n      \"status\": 200,\n      \"ts\": 1795512600000\n    }\n  ],\n  \"page\": 1,\n  \"pageSize\": 20,\n  \"total\": 1\n}"
+						},
+						{
+							"name": "400 请求体不是 JSON 对象，或者内容无效",
+							"originalRequest": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/traffic/flows?projectId=project-1&page=1&pageSize=50&q=login&host=example.com&path=%2Fapi%2Flogin&since=1763942400000&until=1764028800000&method=POST&status=2xx&refreshCount=1&cursor=MTc2Mzk0MjQwMDAwMF9mMWEyYjNjNA&protocol=https&body=access_token",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"traffic",
+										"flows"
+									],
+									"query": [
+										{
+											"key": "projectId",
+											"value": "project-1",
+											"disabled": false
+										},
+										{
+											"key": "page",
+											"value": "1",
+											"disabled": true
+										},
+										{
+											"key": "pageSize",
+											"value": "50",
+											"disabled": true
+										},
+										{
+											"key": "q",
+											"value": "login",
+											"disabled": true
+										},
+										{
+											"key": "host",
+											"value": "example.com",
+											"disabled": true
+										},
+										{
+											"key": "path",
+											"value": "/api/login",
+											"disabled": true
+										},
+										{
+											"key": "since",
+											"value": "1763942400000",
+											"disabled": true
+										},
+										{
+											"key": "until",
+											"value": "1764028800000",
+											"disabled": true
+										},
+										{
+											"key": "method",
+											"value": "POST",
+											"disabled": true
+										},
+										{
+											"key": "status",
+											"value": "2xx",
+											"disabled": true
+										},
+										{
+											"key": "refreshCount",
+											"value": "1",
+											"disabled": true
+										},
+										{
+											"key": "cursor",
+											"value": "MTc2Mzk0MjQwMDAwMF9mMWEyYjNjNA",
+											"disabled": true
+										},
+										{
+											"key": "protocol",
+											"value": "https",
+											"disabled": true
+										},
+										{
+											"key": "body",
+											"value": "access_token",
+											"disabled": true
+										}
+									]
+								}
+							},
+							"status": "Bad Request",
+							"code": 400,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"请求格式错误。\"\n}"
+						},
+						{
+							"name": "401 没有会话 Cookie，或会话已失效。",
+							"originalRequest": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/traffic/flows?projectId=project-1&page=1&pageSize=50&q=login&host=example.com&path=%2Fapi%2Flogin&since=1763942400000&until=1764028800000&method=POST&status=2xx&refreshCount=1&cursor=MTc2Mzk0MjQwMDAwMF9mMWEyYjNjNA&protocol=https&body=access_token",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"traffic",
+										"flows"
+									],
+									"query": [
+										{
+											"key": "projectId",
+											"value": "project-1",
+											"disabled": false
+										},
+										{
+											"key": "page",
+											"value": "1",
+											"disabled": true
+										},
+										{
+											"key": "pageSize",
+											"value": "50",
+											"disabled": true
+										},
+										{
+											"key": "q",
+											"value": "login",
+											"disabled": true
+										},
+										{
+											"key": "host",
+											"value": "example.com",
+											"disabled": true
+										},
+										{
+											"key": "path",
+											"value": "/api/login",
+											"disabled": true
+										},
+										{
+											"key": "since",
+											"value": "1763942400000",
+											"disabled": true
+										},
+										{
+											"key": "until",
+											"value": "1764028800000",
+											"disabled": true
+										},
+										{
+											"key": "method",
+											"value": "POST",
+											"disabled": true
+										},
+										{
+											"key": "status",
+											"value": "2xx",
+											"disabled": true
+										},
+										{
+											"key": "refreshCount",
+											"value": "1",
+											"disabled": true
+										},
+										{
+											"key": "cursor",
+											"value": "MTc2Mzk0MjQwMDAwMF9mMWEyYjNjNA",
+											"disabled": true
+										},
+										{
+											"key": "protocol",
+											"value": "https",
+											"disabled": true
+										},
+										{
+											"key": "body",
+											"value": "access_token",
+											"disabled": true
+										}
+									]
+								}
+							},
+							"status": "Unauthorized",
+							"code": 401,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"未登录\"\n}"
+						},
+						{
+							"name": "409 当前项目已被切换，或者 MITM 容器名被别的实例占用。",
+							"originalRequest": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/traffic/flows?projectId=project-1&page=1&pageSize=50&q=login&host=example.com&path=%2Fapi%2Flogin&since=1763942400000&until=1764028800000&method=POST&status=2xx&refreshCount=1&cursor=MTc2Mzk0MjQwMDAwMF9mMWEyYjNjNA&protocol=https&body=access_token",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"traffic",
+										"flows"
+									],
+									"query": [
+										{
+											"key": "projectId",
+											"value": "project-1",
+											"disabled": false
+										},
+										{
+											"key": "page",
+											"value": "1",
+											"disabled": true
+										},
+										{
+											"key": "pageSize",
+											"value": "50",
+											"disabled": true
+										},
+										{
+											"key": "q",
+											"value": "login",
+											"disabled": true
+										},
+										{
+											"key": "host",
+											"value": "example.com",
+											"disabled": true
+										},
+										{
+											"key": "path",
+											"value": "/api/login",
+											"disabled": true
+										},
+										{
+											"key": "since",
+											"value": "1763942400000",
+											"disabled": true
+										},
+										{
+											"key": "until",
+											"value": "1764028800000",
+											"disabled": true
+										},
+										{
+											"key": "method",
+											"value": "POST",
+											"disabled": true
+										},
+										{
+											"key": "status",
+											"value": "2xx",
+											"disabled": true
+										},
+										{
+											"key": "refreshCount",
+											"value": "1",
+											"disabled": true
+										},
+										{
+											"key": "cursor",
+											"value": "MTc2Mzk0MjQwMDAwMF9mMWEyYjNjNA",
+											"disabled": true
+										},
+										{
+											"key": "protocol",
+											"value": "https",
+											"disabled": true
+										},
+										{
+											"key": "body",
+											"value": "access_token",
+											"disabled": true
+										}
+									]
+								}
+							},
+							"status": "Conflict",
+							"code": 409,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"当前项目已变更，请刷新页面。\"\n}"
+						},
+						{
+							"name": "500 MITM 操作失败，原因写在服务端日志里。",
+							"originalRequest": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/traffic/flows?projectId=project-1&page=1&pageSize=50&q=login&host=example.com&path=%2Fapi%2Flogin&since=1763942400000&until=1764028800000&method=POST&status=2xx&refreshCount=1&cursor=MTc2Mzk0MjQwMDAwMF9mMWEyYjNjNA&protocol=https&body=access_token",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"traffic",
+										"flows"
+									],
+									"query": [
+										{
+											"key": "projectId",
+											"value": "project-1",
+											"disabled": false
+										},
+										{
+											"key": "page",
+											"value": "1",
+											"disabled": true
+										},
+										{
+											"key": "pageSize",
+											"value": "50",
+											"disabled": true
+										},
+										{
+											"key": "q",
+											"value": "login",
+											"disabled": true
+										},
+										{
+											"key": "host",
+											"value": "example.com",
+											"disabled": true
+										},
+										{
+											"key": "path",
+											"value": "/api/login",
+											"disabled": true
+										},
+										{
+											"key": "since",
+											"value": "1763942400000",
+											"disabled": true
+										},
+										{
+											"key": "until",
+											"value": "1764028800000",
+											"disabled": true
+										},
+										{
+											"key": "method",
+											"value": "POST",
+											"disabled": true
+										},
+										{
+											"key": "status",
+											"value": "2xx",
+											"disabled": true
+										},
+										{
+											"key": "refreshCount",
+											"value": "1",
+											"disabled": true
+										},
+										{
+											"key": "cursor",
+											"value": "MTc2Mzk0MjQwMDAwMF9mMWEyYjNjNA",
+											"disabled": true
+										},
+										{
+											"key": "protocol",
+											"value": "https",
+											"disabled": true
+										},
+										{
+											"key": "body",
+											"value": "access_token",
+											"disabled": true
+										}
+									]
+								}
+							},
+							"status": "Internal Server Error",
+							"code": 500,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"MITM 操作失败，请检查服务日志。\"\n}"
+						},
+						{
+							"name": "503 后端没有配置数据目录，或者没法检查 MITM 容器（Docker 不可用）。",
+							"originalRequest": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/traffic/flows?projectId=project-1&page=1&pageSize=50&q=login&host=example.com&path=%2Fapi%2Flogin&since=1763942400000&until=1764028800000&method=POST&status=2xx&refreshCount=1&cursor=MTc2Mzk0MjQwMDAwMF9mMWEyYjNjNA&protocol=https&body=access_token",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"traffic",
+										"flows"
+									],
+									"query": [
+										{
+											"key": "projectId",
+											"value": "project-1",
+											"disabled": false
+										},
+										{
+											"key": "page",
+											"value": "1",
+											"disabled": true
+										},
+										{
+											"key": "pageSize",
+											"value": "50",
+											"disabled": true
+										},
+										{
+											"key": "q",
+											"value": "login",
+											"disabled": true
+										},
+										{
+											"key": "host",
+											"value": "example.com",
+											"disabled": true
+										},
+										{
+											"key": "path",
+											"value": "/api/login",
+											"disabled": true
+										},
+										{
+											"key": "since",
+											"value": "1763942400000",
+											"disabled": true
+										},
+										{
+											"key": "until",
+											"value": "1764028800000",
+											"disabled": true
+										},
+										{
+											"key": "method",
+											"value": "POST",
+											"disabled": true
+										},
+										{
+											"key": "status",
+											"value": "2xx",
+											"disabled": true
+										},
+										{
+											"key": "refreshCount",
+											"value": "1",
+											"disabled": true
+										},
+										{
+											"key": "cursor",
+											"value": "MTc2Mzk0MjQwMDAwMF9mMWEyYjNjNA",
+											"disabled": true
+										},
+										{
+											"key": "protocol",
+											"value": "https",
+											"disabled": true
+										},
+										{
+											"key": "body",
+											"value": "access_token",
+											"disabled": true
+										}
+									]
+								}
+							},
+							"status": "Service Unavailable",
+							"code": 503,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"控制台未配置数据目录。\"\n}"
+						}
+					]
+				},
+				{
+					"name": "自动流量详情  GET /api/traffic/flows/{flowId}",
+					"request": {
+						"method": "GET",
+						"header": [
+							{
+								"key": "Accept",
+								"value": "application/json"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/api/traffic/flows/:flowId?projectId=project-1",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"traffic",
+								"flows",
+								":flowId"
+							],
+							"query": [
+								{
+									"key": "projectId",
+									"value": "project-1",
+									"disabled": false
+								}
+							],
+							"variable": [
+								{
+									"key": "flowId",
+									"value": "flw_123"
+								}
+							]
+						},
+						"description": "HTTP/HTTPS 返回每侧最多 1 MiB 预览，truncated 表示预览未完，captureTruncated 表示保存时截断；更完整的已保存内容可下载。连接行正文为空。WebSocket 只记录握手，note.kind 为 websocket。\n鉴权：需要入口 Cookie（先打开过入口地址）、登录后的会话 Cookie、账号已接受授权承诺。"
+					},
+					"response": [
+						{
+							"name": "200 流量详情。",
+							"originalRequest": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/traffic/flows/:flowId?projectId=project-1",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"traffic",
+										"flows",
+										":flowId"
+									],
+									"query": [
+										{
+											"key": "projectId",
+											"value": "project-1",
+											"disabled": false
+										}
+									],
+									"variable": [
+										{
+											"key": "flowId",
+											"value": "flw_123"
+										}
+									]
+								}
+							},
+							"status": "OK",
+							"code": 200,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"durationMs\": 120,\n  \"error\": \"示例文字\",\n  \"host\": \"example.com\",\n  \"id\": \"item-1\",\n  \"method\": \"GET\",\n  \"note\": \"示例文字\",\n  \"path\": \"/example/path\",\n  \"port\": 443,\n  \"query\": \"示例文字\",\n  \"reqHeaders\": [\n    {\n      \"n\": \"示例n\",\n      \"v\": \"示例v\"\n    },\n    {\n      \"n\": \"示例n\",\n      \"v\": \"示例v\"\n    }\n  ],\n  \"reqSize\": 1200,\n  \"request\": {\n    \"captureTruncated\": true,\n    \"encoding\": \"utf8\",\n    \"size\": 1200,\n    \"text\": \"示例文字\",\n    \"truncated\": false\n  },\n  \"respHeaders\": [\n    {\n      \"n\": \"示例n\",\n      \"v\": \"示例v\"\n    },\n    {\n      \"n\": \"示例n\",\n      \"v\": \"示例v\"\n    }\n  ],\n  \"response\": {\n    \"captureTruncated\": true,\n    \"encoding\": \"utf8\",\n    \"size\": 1200,\n    \"text\": \"示例文字\",\n    \"truncated\": false\n  },\n  \"respSize\": 1200,\n  \"scheme\": \"https\",\n  \"status\": 200,\n  \"ts\": 1795507200000\n}"
+						},
+						{
+							"name": "400 请求不合格。",
+							"originalRequest": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/traffic/flows/:flowId?projectId=project-1",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"traffic",
+										"flows",
+										":flowId"
+									],
+									"query": [
+										{
+											"key": "projectId",
+											"value": "project-1",
+											"disabled": false
+										}
+									],
+									"variable": [
+										{
+											"key": "flowId",
+											"value": "flw_123"
+										}
+									]
+								}
+							},
+							"status": "Bad Request",
+							"code": 400,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"请求不合格。\"\n}"
+						},
+						{
+							"name": "401 没有会话 Cookie，或会话已失效。",
+							"originalRequest": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/traffic/flows/:flowId?projectId=project-1",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"traffic",
+										"flows",
+										":flowId"
+									],
+									"query": [
+										{
+											"key": "projectId",
+											"value": "project-1",
+											"disabled": false
+										}
+									],
+									"variable": [
+										{
+											"key": "flowId",
+											"value": "flw_123"
+										}
+									]
+								}
+							},
+							"status": "Unauthorized",
+							"code": 401,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"未登录\"\n}"
+						},
+						{
+							"name": "404 不存在。",
+							"originalRequest": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/traffic/flows/:flowId?projectId=project-1",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"traffic",
+										"flows",
+										":flowId"
+									],
+									"query": [
+										{
+											"key": "projectId",
+											"value": "project-1",
+											"disabled": false
+										}
+									],
+									"variable": [
+										{
+											"key": "flowId",
+											"value": "flw_123"
+										}
+									]
+								}
+							},
+							"status": "Not Found",
+							"code": 404,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"不存在。\"\n}"
+						},
+						{
+							"name": "409 与当前状态冲突。",
+							"originalRequest": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/traffic/flows/:flowId?projectId=project-1",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"traffic",
+										"flows",
+										":flowId"
+									],
+									"query": [
+										{
+											"key": "projectId",
+											"value": "project-1",
+											"disabled": false
+										}
+									],
+									"variable": [
+										{
+											"key": "flowId",
+											"value": "flw_123"
+										}
+									]
+								}
+							},
+							"status": "Conflict",
+							"code": 409,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"与当前状态冲突，请刷新后重试。\"\n}"
+						},
+						{
+							"name": "500 意外故障",
+							"originalRequest": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/traffic/flows/:flowId?projectId=project-1",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"traffic",
+										"flows",
+										":flowId"
+									],
+									"query": [
+										{
+											"key": "projectId",
+											"value": "project-1",
+											"disabled": false
+										}
+									],
+									"variable": [
+										{
+											"key": "flowId",
+											"value": "flw_123"
+										}
+									]
+								}
+							},
+							"status": "Internal Server Error",
+							"code": 500,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"流量操作失败，请检查服务日志。\"\n}"
+						},
+						{
+							"name": "503 后端没有配置目录，对应的功能不可用。",
+							"originalRequest": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/traffic/flows/:flowId?projectId=project-1",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"traffic",
+										"flows",
+										":flowId"
+									],
+									"query": [
+										{
+											"key": "projectId",
+											"value": "project-1",
+											"disabled": false
+										}
+									],
+									"variable": [
+										{
+											"key": "flowId",
+											"value": "flw_123"
+										}
+									]
+								}
+							},
+							"status": "Service Unavailable",
+							"code": 503,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"服务不可用。\"\n}"
+						}
+					]
+				},
+				{
+					"name": "下载自动流量已保存报文  GET /api/traffic/flows/{flowId}/{part}",
+					"request": {
+						"method": "GET",
+						"header": [
+							{
+								"key": "Accept",
+								"value": "application/json"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/api/traffic/flows/:flowId/:part?projectId=project-1",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"traffic",
+								"flows",
+								":flowId",
+								":part"
+							],
+							"query": [
+								{
+									"key": "projectId",
+									"value": "project-1",
+									"disabled": false
+								}
+							],
+							"variable": [
+								{
+									"key": "flowId",
+									"value": "flw_123"
+								},
+								{
+									"key": "part",
+									"value": "response"
+								}
+							]
+						},
+						"description": "part 为 request 或 response。返回 application/octet-stream，附件文件名为记录 ID 加侧别。HTTP 报文已解析；HTTP/2 不是原始二进制帧。无报文的连接记录回 404。\n鉴权：需要入口 Cookie（先打开过入口地址）、登录后的会话 Cookie、账号已接受授权承诺。"
+					},
+					"response": [
+						{
+							"name": "400 请求不合格。",
+							"originalRequest": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/traffic/flows/:flowId/:part?projectId=project-1",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"traffic",
+										"flows",
+										":flowId",
+										":part"
+									],
+									"query": [
+										{
+											"key": "projectId",
+											"value": "project-1",
+											"disabled": false
+										}
+									],
+									"variable": [
+										{
+											"key": "flowId",
+											"value": "flw_123"
+										},
+										{
+											"key": "part",
+											"value": "response"
+										}
+									]
+								}
+							},
+							"status": "Bad Request",
+							"code": 400,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"请求不合格。\"\n}"
+						},
+						{
+							"name": "401 没有会话 Cookie，或会话已失效。",
+							"originalRequest": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/traffic/flows/:flowId/:part?projectId=project-1",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"traffic",
+										"flows",
+										":flowId",
+										":part"
+									],
+									"query": [
+										{
+											"key": "projectId",
+											"value": "project-1",
+											"disabled": false
+										}
+									],
+									"variable": [
+										{
+											"key": "flowId",
+											"value": "flw_123"
+										},
+										{
+											"key": "part",
+											"value": "response"
+										}
+									]
+								}
+							},
+							"status": "Unauthorized",
+							"code": 401,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"未登录\"\n}"
+						},
+						{
+							"name": "404 不存在。",
+							"originalRequest": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/traffic/flows/:flowId/:part?projectId=project-1",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"traffic",
+										"flows",
+										":flowId",
+										":part"
+									],
+									"query": [
+										{
+											"key": "projectId",
+											"value": "project-1",
+											"disabled": false
+										}
+									],
+									"variable": [
+										{
+											"key": "flowId",
+											"value": "flw_123"
+										},
+										{
+											"key": "part",
+											"value": "response"
+										}
+									]
+								}
+							},
+							"status": "Not Found",
+							"code": 404,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"不存在。\"\n}"
+						},
+						{
+							"name": "409 与当前状态冲突。",
+							"originalRequest": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/traffic/flows/:flowId/:part?projectId=project-1",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"traffic",
+										"flows",
+										":flowId",
+										":part"
+									],
+									"query": [
+										{
+											"key": "projectId",
+											"value": "project-1",
+											"disabled": false
+										}
+									],
+									"variable": [
+										{
+											"key": "flowId",
+											"value": "flw_123"
+										},
+										{
+											"key": "part",
+											"value": "response"
+										}
+									]
+								}
+							},
+							"status": "Conflict",
+							"code": 409,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"与当前状态冲突，请刷新后重试。\"\n}"
+						},
+						{
+							"name": "500 意外故障",
+							"originalRequest": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/traffic/flows/:flowId/:part?projectId=project-1",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"traffic",
+										"flows",
+										":flowId",
+										":part"
+									],
+									"query": [
+										{
+											"key": "projectId",
+											"value": "project-1",
+											"disabled": false
+										}
+									],
+									"variable": [
+										{
+											"key": "flowId",
+											"value": "flw_123"
+										},
+										{
+											"key": "part",
+											"value": "response"
+										}
+									]
+								}
+							},
+							"status": "Internal Server Error",
+							"code": 500,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"流量操作失败，请检查服务日志。\"\n}"
+						},
+						{
+							"name": "503 后端没有配置目录，对应的功能不可用。",
+							"originalRequest": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/traffic/flows/:flowId/:part?projectId=project-1",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"traffic",
+										"flows",
+										":flowId",
+										":part"
+									],
+									"query": [
+										{
+											"key": "projectId",
+											"value": "project-1",
+											"disabled": false
+										}
+									],
+									"variable": [
+										{
+											"key": "flowId",
+											"value": "flw_123"
+										},
+										{
+											"key": "part",
+											"value": "response"
+										}
+									]
+								}
+							},
+							"status": "Service Unavailable",
+							"code": 503,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"服务不可用。\"\n}"
+						}
+					]
+				},
+				{
+					"name": "清空当前项目自动流量  POST /api/traffic/clear",
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Accept",
+								"value": "application/json"
+							},
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"projectId\": \"project-1\",\n  \"confirm\": true\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"url": {
+							"raw": "{{baseUrl}}/api/traffic/clear",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"traffic",
+								"clear"
+							]
+						},
+						"description": "confirm 必须 true。删除记录并回收无引用报文文件，保留配置和项目 CA；正在产生的新流量可能在删除结束后写入。\n鉴权：需要入口 Cookie（先打开过入口地址）、登录后的会话 Cookie、账号已接受授权承诺。"
+					},
+					"response": [
+						{
+							"name": "200 删除数量。",
+							"originalRequest": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"projectId\": \"project-1\",\n  \"confirm\": true\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/traffic/clear",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"traffic",
+										"clear"
+									]
+								}
+							},
+							"status": "OK",
+							"code": 200,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"ok\": true,\n  \"deleted\": 1\n}"
+						},
+						{
+							"name": "400 请求不合格。",
+							"originalRequest": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"projectId\": \"project-1\",\n  \"confirm\": true\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/traffic/clear",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"traffic",
+										"clear"
+									]
+								}
+							},
+							"status": "Bad Request",
+							"code": 400,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"请求不合格。\"\n}"
+						},
+						{
+							"name": "401 没有会话 Cookie，或会话已失效。",
+							"originalRequest": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"projectId\": \"project-1\",\n  \"confirm\": true\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/traffic/clear",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"traffic",
+										"clear"
+									]
+								}
+							},
+							"status": "Unauthorized",
+							"code": 401,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"未登录\"\n}"
+						},
+						{
+							"name": "404 不存在。",
+							"originalRequest": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"projectId\": \"project-1\",\n  \"confirm\": true\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/traffic/clear",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"traffic",
+										"clear"
+									]
+								}
+							},
+							"status": "Not Found",
+							"code": 404,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"不存在。\"\n}"
+						},
+						{
+							"name": "409 与当前状态冲突。",
+							"originalRequest": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"projectId\": \"project-1\",\n  \"confirm\": true\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/traffic/clear",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"traffic",
+										"clear"
+									]
+								}
+							},
+							"status": "Conflict",
+							"code": 409,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"与当前状态冲突，请刷新后重试。\"\n}"
+						},
+						{
+							"name": "413 请求体超过这条路由的上限。",
+							"originalRequest": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"projectId\": \"project-1\",\n  \"confirm\": true\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/traffic/clear",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"traffic",
+										"clear"
+									]
+								}
+							},
+							"status": "Payload Too Large",
+							"code": 413,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"请求内容过大。\"\n}"
+						},
+						{
+							"name": "415 请求头 Content-Type 不是 application/json。",
+							"originalRequest": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"projectId\": \"project-1\",\n  \"confirm\": true\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/traffic/clear",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"traffic",
+										"clear"
+									]
+								}
+							},
+							"status": "Unsupported Media Type",
+							"code": 415,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"请发送 JSON 请求。\"\n}"
+						},
+						{
+							"name": "500 意外故障",
+							"originalRequest": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"projectId\": \"project-1\",\n  \"confirm\": true\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/traffic/clear",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"traffic",
+										"clear"
+									]
+								}
+							},
+							"status": "Internal Server Error",
+							"code": 500,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"流量操作失败，请检查服务日志。\"\n}"
+						},
+						{
+							"name": "503 后端没有配置目录，对应的功能不可用。",
+							"originalRequest": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"projectId\": \"project-1\",\n  \"confirm\": true\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/traffic/clear",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"traffic",
+										"clear"
+									]
+								}
+							},
+							"status": "Service Unavailable",
+							"code": 503,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"服务不可用。\"\n}"
+						}
+					]
+				},
+				{
+					"name": "删除选中的自动流量  POST /api/traffic/flows/delete",
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Accept",
+								"value": "application/json"
+							},
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"projectId\": \"project-1\",\n  \"confirm\": true,\n  \"ids\": [\n    \"flw_123\"\n  ]\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"url": {
+							"raw": "{{baseUrl}}/api/traffic/flows/delete",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"traffic",
+								"flows",
+								"delete"
+							]
+						},
+						"description": "confirm 必须 true。删除记录并回收无引用报文文件，保留配置和项目 CA；正在产生的新流量可能在删除结束后写入。 ids 为 1–100 个记录 ID。\n鉴权：需要入口 Cookie（先打开过入口地址）、登录后的会话 Cookie、账号已接受授权承诺。"
+					},
+					"response": [
+						{
+							"name": "200 删除数量。",
+							"originalRequest": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"projectId\": \"project-1\",\n  \"confirm\": true,\n  \"ids\": [\n    \"flw_123\"\n  ]\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/traffic/flows/delete",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"traffic",
+										"flows",
+										"delete"
+									]
+								}
+							},
+							"status": "OK",
+							"code": 200,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"ok\": true,\n  \"deleted\": 1\n}"
+						},
+						{
+							"name": "400 请求不合格。",
+							"originalRequest": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"projectId\": \"project-1\",\n  \"confirm\": true,\n  \"ids\": [\n    \"flw_123\"\n  ]\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/traffic/flows/delete",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"traffic",
+										"flows",
+										"delete"
+									]
+								}
+							},
+							"status": "Bad Request",
+							"code": 400,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"请求不合格。\"\n}"
+						},
+						{
+							"name": "401 没有会话 Cookie，或会话已失效。",
+							"originalRequest": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"projectId\": \"project-1\",\n  \"confirm\": true,\n  \"ids\": [\n    \"flw_123\"\n  ]\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/traffic/flows/delete",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"traffic",
+										"flows",
+										"delete"
+									]
+								}
+							},
+							"status": "Unauthorized",
+							"code": 401,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"未登录\"\n}"
+						},
+						{
+							"name": "404 不存在。",
+							"originalRequest": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"projectId\": \"project-1\",\n  \"confirm\": true,\n  \"ids\": [\n    \"flw_123\"\n  ]\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/traffic/flows/delete",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"traffic",
+										"flows",
+										"delete"
+									]
+								}
+							},
+							"status": "Not Found",
+							"code": 404,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"不存在。\"\n}"
+						},
+						{
+							"name": "409 与当前状态冲突。",
+							"originalRequest": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"projectId\": \"project-1\",\n  \"confirm\": true,\n  \"ids\": [\n    \"flw_123\"\n  ]\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/traffic/flows/delete",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"traffic",
+										"flows",
+										"delete"
+									]
+								}
+							},
+							"status": "Conflict",
+							"code": 409,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"与当前状态冲突，请刷新后重试。\"\n}"
+						},
+						{
+							"name": "413 请求体超过这条路由的上限。",
+							"originalRequest": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"projectId\": \"project-1\",\n  \"confirm\": true,\n  \"ids\": [\n    \"flw_123\"\n  ]\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/traffic/flows/delete",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"traffic",
+										"flows",
+										"delete"
+									]
+								}
+							},
+							"status": "Payload Too Large",
+							"code": 413,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"请求内容过大。\"\n}"
+						},
+						{
+							"name": "415 请求头 Content-Type 不是 application/json。",
+							"originalRequest": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"projectId\": \"project-1\",\n  \"confirm\": true,\n  \"ids\": [\n    \"flw_123\"\n  ]\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/traffic/flows/delete",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"traffic",
+										"flows",
+										"delete"
+									]
+								}
+							},
+							"status": "Unsupported Media Type",
+							"code": 415,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"请发送 JSON 请求。\"\n}"
+						},
+						{
+							"name": "500 意外故障",
+							"originalRequest": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"projectId\": \"project-1\",\n  \"confirm\": true,\n  \"ids\": [\n    \"flw_123\"\n  ]\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/traffic/flows/delete",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"traffic",
+										"flows",
+										"delete"
+									]
+								}
+							},
+							"status": "Internal Server Error",
+							"code": 500,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"流量操作失败，请检查服务日志。\"\n}"
+						},
+						{
+							"name": "503 后端没有配置目录，对应的功能不可用。",
+							"originalRequest": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"projectId\": \"project-1\",\n  \"confirm\": true,\n  \"ids\": [\n    \"flw_123\"\n  ]\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/traffic/flows/delete",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"traffic",
+										"flows",
+										"delete"
+									]
+								}
+							},
+							"status": "Service Unavailable",
+							"code": 503,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"服务不可用。\"\n}"
+						}
+					]
+				},
+				{
+					"name": "设置项目流量审计开关  POST /api/projects/traffic-audit",
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Accept",
+								"value": "application/json"
+							},
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"projectId\": \"project-1\",\n  \"enabled\": false\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"url": {
+							"raw": "{{baseUrl}}/api/projects/traffic-audit",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"projects",
+								"traffic-audit"
+							]
+						},
+						"description": "接受任意已有项目，不要求它是当前项目，也不切换项目。enabled 必须为布尔值，默认关闭。与流量设置共用配置。保存后广播 projects，其中 trafficAudit 为最新开关；手动停止的项目不会启动。其他协议默认不记录。请求体上限 16 KiB。\n鉴权：需要入口 Cookie（先打开过入口地址）、登录后的会话 Cookie、账号已接受授权承诺。"
+					},
+					"response": [
+						{
+							"name": "200 保存后的状态；可能 disabled、stopped、legacy 或 unav",
+							"originalRequest": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"projectId\": \"project-1\",\n  \"enabled\": false\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/projects/traffic-audit",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"projects",
+										"traffic-audit"
+									]
+								}
+							},
+							"status": "OK",
+							"code": 200,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"projectId\": \"project-1\",\n  \"config\": {\n    \"enabled\": true,\n    \"recordOtherProtocols\": false,\n    \"maxCaptureMb\": 2,\n    \"retentionDays\": 30,\n    \"maxStorageGb\": 10\n  },\n  \"state\": \"running\",\n  \"error\": null,\n  \"storage\": {\n    \"usedBytes\": 1200,\n    \"flows\": 1\n  },\n  \"activeConnections\": 0\n}"
+						},
+						{
+							"name": "400 请求不合格。",
+							"originalRequest": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"projectId\": \"project-1\",\n  \"enabled\": false\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/projects/traffic-audit",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"projects",
+										"traffic-audit"
+									]
+								}
+							},
+							"status": "Bad Request",
+							"code": 400,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"请求不合格。\"\n}"
+						},
+						{
+							"name": "401 没有会话 Cookie，或会话已失效。",
+							"originalRequest": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"projectId\": \"project-1\",\n  \"enabled\": false\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/projects/traffic-audit",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"projects",
+										"traffic-audit"
+									]
+								}
+							},
+							"status": "Unauthorized",
+							"code": 401,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"未登录\"\n}"
+						},
+						{
+							"name": "404 不存在。",
+							"originalRequest": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"projectId\": \"project-1\",\n  \"enabled\": false\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/projects/traffic-audit",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"projects",
+										"traffic-audit"
+									]
+								}
+							},
+							"status": "Not Found",
+							"code": 404,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"不存在。\"\n}"
+						},
+						{
+							"name": "409 与当前状态冲突。",
+							"originalRequest": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"projectId\": \"project-1\",\n  \"enabled\": false\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/projects/traffic-audit",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"projects",
+										"traffic-audit"
+									]
+								}
+							},
+							"status": "Conflict",
+							"code": 409,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"与当前状态冲突，请刷新后重试。\"\n}"
+						},
+						{
+							"name": "413 请求体超过这条路由的上限。",
+							"originalRequest": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"projectId\": \"project-1\",\n  \"enabled\": false\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/projects/traffic-audit",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"projects",
+										"traffic-audit"
+									]
+								}
+							},
+							"status": "Payload Too Large",
+							"code": 413,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"请求内容过大。\"\n}"
+						},
+						{
+							"name": "415 请求头 Content-Type 不是 application/json。",
+							"originalRequest": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"projectId\": \"project-1\",\n  \"enabled\": false\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/projects/traffic-audit",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"projects",
+										"traffic-audit"
+									]
+								}
+							},
+							"status": "Unsupported Media Type",
+							"code": 415,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"请发送 JSON 请求。\"\n}"
+						},
+						{
+							"name": "500 意外故障",
+							"originalRequest": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"projectId\": \"project-1\",\n  \"enabled\": false\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/projects/traffic-audit",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"projects",
+										"traffic-audit"
+									]
+								}
+							},
+							"status": "Internal Server Error",
+							"code": 500,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"流量操作失败，请检查服务日志。\"\n}"
+						},
+						{
+							"name": "503 后端没有配置目录，对应的功能不可用。",
+							"originalRequest": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"projectId\": \"project-1\",\n  \"enabled\": false\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/projects/traffic-audit",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"projects",
+										"traffic-audit"
+									]
+								}
+							},
+							"status": "Service Unavailable",
+							"code": 503,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"服务不可用。\"\n}"
+						}
+					]
+				},
+				{
+					"name": "导出当前项目筛选后的流量  GET /api/traffic/export",
+					"request": {
+						"method": "GET",
+						"header": [
+							{
+								"key": "Accept",
+								"value": "application/json"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/api/traffic/export?projectId=project-1&q=login&host=example.com&path=%2Fapi%2Flogin&since=1763942400000&until=1764028800000&method=POST&status=2xx&protocol=https&body=access_token",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"traffic",
+								"export"
+							],
+							"query": [
+								{
+									"key": "projectId",
+									"value": "project-1",
+									"disabled": false
+								},
+								{
+									"key": "q",
+									"value": "login",
+									"disabled": true
+								},
+								{
+									"key": "host",
+									"value": "example.com",
+									"disabled": true
+								},
+								{
+									"key": "path",
+									"value": "/api/login",
+									"disabled": true
+								},
+								{
+									"key": "since",
+									"value": "1763942400000",
+									"disabled": true
+								},
+								{
+									"key": "until",
+									"value": "1764028800000",
+									"disabled": true
+								},
+								{
+									"key": "method",
+									"value": "POST",
+									"disabled": true
+								},
+								{
+									"key": "status",
+									"value": "2xx",
+									"disabled": true
+								},
+								{
+									"key": "protocol",
+									"value": "https",
+									"disabled": true
+								},
+								{
+									"key": "body",
+									"value": "access_token",
+									"disabled": true
+								}
+							]
+						},
+						"description": "使用流量列表的全部筛选（含 body），导出全部匹配页，忽略 page/pageSize/cursor。无筛选时前端先提示“您还没有筛选，确定导出全部流量吗？”。有筛选但零匹配时返回空文件。按开始时的最大 rowid 限定范围，不锁定历史；导出期间删除/清理可能中断下载，应重试。每行一个 JSON 对象：列表元数据、reqHeaders/respHeaders、requestRaw/responseRaw（encoding=base64、data=已保存完整报文的 Base64；未保存为字符串空值）。不使用 1 MiB 预览截断，原捕获上限仍保留在 note。附件 traffic.jsonl，application/x-ndjson，no-store。下载过程中持续检查当前项目与登录权限；中途失败会终止连接，文件可能不完整。\n鉴权：需要入口 Cookie（先打开过入口地址）、登录后的会话 Cookie、账号已接受授权承诺。"
+					},
+					"response": [
+						{
+							"name": "400 请求不合格。",
+							"originalRequest": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/traffic/export?projectId=project-1&q=login&host=example.com&path=%2Fapi%2Flogin&since=1763942400000&until=1764028800000&method=POST&status=2xx&protocol=https&body=access_token",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"traffic",
+										"export"
+									],
+									"query": [
+										{
+											"key": "projectId",
+											"value": "project-1",
+											"disabled": false
+										},
+										{
+											"key": "q",
+											"value": "login",
+											"disabled": true
+										},
+										{
+											"key": "host",
+											"value": "example.com",
+											"disabled": true
+										},
+										{
+											"key": "path",
+											"value": "/api/login",
+											"disabled": true
+										},
+										{
+											"key": "since",
+											"value": "1763942400000",
+											"disabled": true
+										},
+										{
+											"key": "until",
+											"value": "1764028800000",
+											"disabled": true
+										},
+										{
+											"key": "method",
+											"value": "POST",
+											"disabled": true
+										},
+										{
+											"key": "status",
+											"value": "2xx",
+											"disabled": true
+										},
+										{
+											"key": "protocol",
+											"value": "https",
+											"disabled": true
+										},
+										{
+											"key": "body",
+											"value": "access_token",
+											"disabled": true
+										}
+									]
+								}
+							},
+							"status": "Bad Request",
+							"code": 400,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"请求不合格。\"\n}"
+						},
+						{
+							"name": "401 没有会话 Cookie，或会话已失效。",
+							"originalRequest": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/traffic/export?projectId=project-1&q=login&host=example.com&path=%2Fapi%2Flogin&since=1763942400000&until=1764028800000&method=POST&status=2xx&protocol=https&body=access_token",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"traffic",
+										"export"
+									],
+									"query": [
+										{
+											"key": "projectId",
+											"value": "project-1",
+											"disabled": false
+										},
+										{
+											"key": "q",
+											"value": "login",
+											"disabled": true
+										},
+										{
+											"key": "host",
+											"value": "example.com",
+											"disabled": true
+										},
+										{
+											"key": "path",
+											"value": "/api/login",
+											"disabled": true
+										},
+										{
+											"key": "since",
+											"value": "1763942400000",
+											"disabled": true
+										},
+										{
+											"key": "until",
+											"value": "1764028800000",
+											"disabled": true
+										},
+										{
+											"key": "method",
+											"value": "POST",
+											"disabled": true
+										},
+										{
+											"key": "status",
+											"value": "2xx",
+											"disabled": true
+										},
+										{
+											"key": "protocol",
+											"value": "https",
+											"disabled": true
+										},
+										{
+											"key": "body",
+											"value": "access_token",
+											"disabled": true
+										}
+									]
+								}
+							},
+							"status": "Unauthorized",
+							"code": 401,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"未登录\"\n}"
+						},
+						{
+							"name": "409 与当前状态冲突。",
+							"originalRequest": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/traffic/export?projectId=project-1&q=login&host=example.com&path=%2Fapi%2Flogin&since=1763942400000&until=1764028800000&method=POST&status=2xx&protocol=https&body=access_token",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"traffic",
+										"export"
+									],
+									"query": [
+										{
+											"key": "projectId",
+											"value": "project-1",
+											"disabled": false
+										},
+										{
+											"key": "q",
+											"value": "login",
+											"disabled": true
+										},
+										{
+											"key": "host",
+											"value": "example.com",
+											"disabled": true
+										},
+										{
+											"key": "path",
+											"value": "/api/login",
+											"disabled": true
+										},
+										{
+											"key": "since",
+											"value": "1763942400000",
+											"disabled": true
+										},
+										{
+											"key": "until",
+											"value": "1764028800000",
+											"disabled": true
+										},
+										{
+											"key": "method",
+											"value": "POST",
+											"disabled": true
+										},
+										{
+											"key": "status",
+											"value": "2xx",
+											"disabled": true
+										},
+										{
+											"key": "protocol",
+											"value": "https",
+											"disabled": true
+										},
+										{
+											"key": "body",
+											"value": "access_token",
+											"disabled": true
+										}
+									]
+								}
+							},
+							"status": "Conflict",
+							"code": 409,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"与当前状态冲突，请刷新后重试。\"\n}"
+						},
+						{
+							"name": "500 MITM 操作失败，原因写在服务端日志里。",
+							"originalRequest": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/traffic/export?projectId=project-1&q=login&host=example.com&path=%2Fapi%2Flogin&since=1763942400000&until=1764028800000&method=POST&status=2xx&protocol=https&body=access_token",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"traffic",
+										"export"
+									],
+									"query": [
+										{
+											"key": "projectId",
+											"value": "project-1",
+											"disabled": false
+										},
+										{
+											"key": "q",
+											"value": "login",
+											"disabled": true
+										},
+										{
+											"key": "host",
+											"value": "example.com",
+											"disabled": true
+										},
+										{
+											"key": "path",
+											"value": "/api/login",
+											"disabled": true
+										},
+										{
+											"key": "since",
+											"value": "1763942400000",
+											"disabled": true
+										},
+										{
+											"key": "until",
+											"value": "1764028800000",
+											"disabled": true
+										},
+										{
+											"key": "method",
+											"value": "POST",
+											"disabled": true
+										},
+										{
+											"key": "status",
+											"value": "2xx",
+											"disabled": true
+										},
+										{
+											"key": "protocol",
+											"value": "https",
+											"disabled": true
+										},
+										{
+											"key": "body",
+											"value": "access_token",
+											"disabled": true
+										}
+									]
+								}
+							},
+							"status": "Internal Server Error",
+							"code": 500,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"MITM 操作失败，请检查服务日志。\"\n}"
+						},
+						{
+							"name": "503 后端没有配置目录，对应的功能不可用。",
+							"originalRequest": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/traffic/export?projectId=project-1&q=login&host=example.com&path=%2Fapi%2Flogin&since=1763942400000&until=1764028800000&method=POST&status=2xx&protocol=https&body=access_token",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"traffic",
+										"export"
+									],
+									"query": [
+										{
+											"key": "projectId",
+											"value": "project-1",
+											"disabled": false
+										},
+										{
+											"key": "q",
+											"value": "login",
+											"disabled": true
+										},
+										{
+											"key": "host",
+											"value": "example.com",
+											"disabled": true
+										},
+										{
+											"key": "path",
+											"value": "/api/login",
+											"disabled": true
+										},
+										{
+											"key": "since",
+											"value": "1763942400000",
+											"disabled": true
+										},
+										{
+											"key": "until",
+											"value": "1764028800000",
+											"disabled": true
+										},
+										{
+											"key": "method",
+											"value": "POST",
+											"disabled": true
+										},
+										{
+											"key": "status",
+											"value": "2xx",
+											"disabled": true
+										},
+										{
+											"key": "protocol",
+											"value": "https",
+											"disabled": true
+										},
+										{
+											"key": "body",
+											"value": "access_token",
+											"disabled": true
+										}
+									]
+								}
+							},
+							"status": "Service Unavailable",
+							"code": 503,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"服务不可用。\"\n}"
+						}
+					]
+				}
+			]
+		},
+		{
 			"name": "MITM 与 WebFuzz",
 			"item": [
 				{

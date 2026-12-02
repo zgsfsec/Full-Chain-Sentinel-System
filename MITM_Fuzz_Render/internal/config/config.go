@@ -46,6 +46,8 @@ type Config struct {
 	OpenBrowser         bool
 	NoProxy             bool
 	Quiet               bool
+	TrafficConfig       string
+	TrafficListen       string
 
 	RetentionDays        int
 	RetentionCount       int
@@ -100,6 +102,8 @@ func Load(args []string) (*Config, error) {
 	fs.StringVar(&cfg.ProxyAuthFile, "proxy-auth-file", "", "代理认证配置文件（不指定则不启用账号认证）")
 	fs.StringVar(&cfg.ProxyDownstreamFile, "proxy-downstream-file", "", "下游代理配置文件（不指定则直连，配置失败时拒绝启动）")
 	fs.StringVar(&cfg.DataDir, "data-dir", cfg.DataDir, "数据目录")
+	fs.StringVar(&cfg.TrafficConfig, "traffic-config", "", "独立透明流量捕获配置（仅 Linux）")
+	fs.StringVar(&cfg.TrafficListen, "traffic-listen", "[::]:18080", "透明流量监听地址")
 	fs.StringVar(&cfg.Token, "token", cfg.Token, "访问令牌（默认自动生成）")
 	fs.StringVar(&cfg.LogLevel, "log-level", cfg.LogLevel, "日志级别: debug|info|warn|error")
 	fs.StringVar(&cfg.LogFormat, "log-format", cfg.LogFormat, "日志格式: text|json")

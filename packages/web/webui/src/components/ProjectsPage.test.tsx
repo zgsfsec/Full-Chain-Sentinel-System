@@ -59,6 +59,14 @@ test("the table is 项目 / 会话 / 漏洞 / 操作 with the counts from the se
 	expect(html).toContain(">12</span>");
 });
 
+test("project traffic audit defaults to off and reflects saved state", () => {
+	const off = render([project()]);
+	expect(off).toContain("流量审计");
+	expect(off).toContain('aria-checked="false"');
+	const on = render([project({ trafficAudit: true })]);
+	expect(on).toContain('aria-checked="true"');
+});
+
 test("storage displays readable capacities, pending scans and partial results", () => {
 	const storage = { bytes: 1.5 * 1024 ** 3, hostBytes: 1024 ** 3, containerBytes: 0.5 * 1024 ** 3, partial: false, measuredAt: 1 };
 	const html = render([project({ storage })]);

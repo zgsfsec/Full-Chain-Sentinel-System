@@ -6,7 +6,7 @@
 | --- | --- |
 | 上行消息 | 7 种 |
 | 下行消息 | 1 种 |
-| 处理代码 | `packages/web/src/server.ts` 第 3072–3075、3076–3092、3093–3163、3164–3203、3204–3222、3223–3241、3242–3273 行 |
+| 处理代码 | `packages/web/src/server.ts` 第 3087–3090、3091–3107、3108–3178、3179–3218、3219–3237、3238–3256、3257–3288 行 |
 
 字段形状以 `packages/web/src/protocol.ts` 为准（浏览器视角在 `packages/web/webui/src/types.ts`）。通用约定见 [README](README.md)。「字段」一行给出字段名、类型和类型定义里的注释。
 
@@ -158,7 +158,7 @@
 
 ### `projects`
 
-项目列表，每个项目带容器状态、统计和代理信息，以及当前项目。
+项目列表，每个项目带容器状态、统计和代理信息，以及当前项目。`trafficAudit` 表示流量审计开关，默认关闭；通过 `POST /api/projects/traffic-audit` 或当前项目流量设置修改，两处共享配置并广播此列表，不切换当前项目。
 
 | 项目 | 内容 |
 | --- | --- |
@@ -184,6 +184,7 @@
 			"sessionCount": 2,
 			"state": "missing",
 			"manualStop": false,
+			"trafficAudit": false,
 			"vulnCount": 2,
 			"assetCount": 2,
 			"gateCount": 2,

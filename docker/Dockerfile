@@ -62,6 +62,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 		openvpn \
 		iputils-ping \
 		iptables \
+		util-linux \
+		libnss3-tools \
 		# recon & enumeration
 		nmap \
 		masscan \

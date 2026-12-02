@@ -25,6 +25,7 @@ import (
 	"github.com/chinaran404/replayd/internal/eventbus"
 	"github.com/chinaran404/replayd/internal/proxy"
 	"github.com/chinaran404/replayd/internal/store"
+	"github.com/chinaran404/replayd/internal/traffic"
 )
 
 // 由 -ldflags "-X main.version=... -X main.commit=... -X main.buildTime=..." 注入。
@@ -57,6 +58,13 @@ func run() int {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if cfg.TrafficConfig != "" {
+		if err := traffic.Run(ctx, cfg.DataDir, cfg.TrafficConfig, cfg.TrafficListen); err != nil {
+			logger.Error("自动流量捕获失败", "err", err)
+			return 1
+		}
+		return 0
+	}
 
 	st, err := store.Open(ctx, cfg.DataDir)
 	if err != nil {

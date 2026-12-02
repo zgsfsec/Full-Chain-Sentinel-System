@@ -107,6 +107,7 @@ Cookie 的值是入口串的 HMAC-SHA256，不是入口串本身。服务端不�
 | 4 KiB | `POST /api/work-processes/control` | 回 `413` |
 | 16 KiB | `POST /api/models/remote` | 回 `413` |
 | 16 KiB | `/api/mitm/*` 的 POST，下面两条除外 | 回 `413` |
+| 16 KiB | `/api/traffic/*` 的 POST | 回 `413` |
 | 128 KiB | `POST /api/assets/remarks` | 当作无效请求，回 `400` |
 | 400 KiB | `/api/reports/templates*`、`/api/reports/html-templates*` 的写操作 | 回 `413` |
 | 1 MiB | `/api/assets/import`、`/api/assets/import/preview` | 回 `400` |
@@ -136,6 +137,7 @@ Cookie 的值是入口串的 HMAC-SHA256，不是入口串本身。服务端不�
 | `GET /api/reports/{id}/download` | `application/zip`（默认）或 `text/markdown; charset=utf-8`（`format=md`），带 `Content-Disposition`，文件名支持 UTF-8 |
 | `GET /api/reports/{id}/images/{image}` | 图片本身 |
 | `GET /api/mitm/flows/{flowId}/{part}` | 原始报文，`application/octet-stream` |
+| `GET /api/traffic/flows/{flowId}/{part}` | 自动捕获保存的报文，`application/octet-stream`；HTTP/2 是解析后的可读报文，不是原始帧 |
 | `GET /api/mitm/ca.pem`、`GET /api/mitm/ca.crt` | 证书，`application/octet-stream`，附件下载 |
 | `GET /api/gate-audit/export` | CSV |
 
@@ -146,7 +148,31 @@ HTML 报告没有下载路由：浏览器用 `GET /api/reports/{id}` 取到正�
 - JSON 响应的 `Content-Type` 是 `application/json; charset=utf-8`。
 - 错误的正文统一是 `{"error": "…"}`。`error` 是给操作员看的完整句子，前端原样显示。
 - 多数错误文案按当前界面语言生成，少数路由固定为中文或英文。
-- 报告、凭据、工作链路、情报、MITM、远端模型列表和代码情报项目开关这些路由的响应带 `Cache-Control: no-store`。
+- 报告、凭据、工作链路、情报、MITM、流量、远端模型列表和代码情报项目开关这些路由的响应带 `Cache-Control: no-store`。
+
+## 工作容器自动流量
+
+`/api/traffic` 只访问当前项目的自动捕获数据，与 `/api/mitm` 的外部代理抓包、Agent replayd 数据分开。所有请求必须携带当前项目的 `projectId`；读取正文之后及返回历史数据之前再次检查账号和项目，失效分别回 `401` 的「登录已失效，请重新登录。」、`409` 的「当前项目已变更，请刷新页面。」。
+
+项目流量审计默认关闭，在项目页或流量页右上角设置开启；使用常驻网关时启动捕获，直连、HTTP/SOCKS5、订阅、WireGuard、OpenVPN 共用当前出口。捕获不改变代理页的配置；失败旁路仍走指定出口。旧的 host/bridge 项目显示 `legacy`，只有操作员重建容器后接入。停止项目保留历史，删除项目及数据才删除自动流量。
+
+HTTP/1.1、HTTP/2 保存解析后的请求响应，包含 JS；依据响应 Content-Type 过滤 CSS、图片、音视频、字体，缺少明确类型才按扩展名过滤。每侧默认最多保存 2 MiB（1–32 可调），完整报文继续转发，保存截断状态在 `note` 与正文的 `captureTruncated` 中标明。并发报文缓冲超过 128 MiB 时仅保存元数据，`reason` 为 `capture-capacity-bypass`。WebSocket 仅保存握手请求响应，消息内容不保存。recordOtherProtocols 默认 false，仅保存 HTTP/HTTPS（含 WebSocket 握手）；开启后才为 HTTP/3、不支持解密的 TLS 及非 HTTP TCP 保存连接元数据；TCP 透传字节数为应用字节，UDP/ICMP 为 IP 数据包字节，按最多一分钟空闲聚合。
+
+`note` 是 JSON 字符串，结构见生成类型 `Http.TrafficNote`。`kind` 区分 `http`、`websocket`、`connection`，可含 `httpVersion`、`state`、`reason`、`source`、`reqTruncated`、`respTruncated`。证书拒绝的首次连接可能失败，随后十分钟对该目标旁路，客户端需重试。TLS 校验不能解密时透传，不关闭客户端自身的证书校验。
+
+工具自行设置显式 HTTP 代理时，其 CONNECT 隧道整体透传并仅在 recordOtherProtocols=true 时记连接元数据；代理页面配置的项目出口仍在透明捕获之后处理，正常保存其中的 HTTP/HTTPS 请求响应。
+
+保存开关默认 false，保留 30 天、10 GiB，每分钟检查任一上限并删除最旧记录和无引用报文文件；数据库空间也回收。配置保存热更新，不重建工作容器。关闭记录停止捕获新连接，已有在途连接可能自然结束并写入最后记录。服务异常网关移除捕获规则，不移除出口故障阻断规则；异常窗口不保证有历史记录。
+
+错误还包括：`400`「流量配置格式错误。」「流量配置字段不能为 null。」「记录开关应为布尔值。」「其他协议开关应为布尔值。」「单侧报文上限应为 1–32 的整数。」「保留天数应为 1–3650 的整数。」「存储上限应为 1–10240 的整数。」「协议筛选无效。」「请确认删除流量记录。」「请选择 1–100 条有效流量记录。」以及与 MITM 历史查询一致的时间、游标、报文下载错误；`404`「项目不存在。」「流量记录不存在。」「没有可下载的原始报文。」「接口不存在或请求方法错误。」；`409`「流量容器名被其他实例占用，请检查 Docker。」；`413`「请求内容过大。」；`415`「请发送 JSON 请求。」；`503`「控制台未配置数据目录。」「无法检查流量容器状态。」「流量查询繁忙，请稍后重试。」「读取实时流量失败，请刷新或检查流量服务。」「流量服务不可用，连接将继续使用当前出口；请检查流量服务状态。」；意外故障 `500`「流量操作失败，请检查服务日志。」。运行状态的 `error` 另外提供容器准备、内核捕获或存储错误，不将运行失败伪报为正在捕获。
+
+`POST /api/projects/traffic-audit` 接受 `{ projectId, enabled }`，可设置任意已有项目，不要求当前项目，也不切换项目。需要同样的入口、登录和授权承诺；enabled 必须是布尔值，默认 false。返回 TrafficStatus，成功保存后广播 projects（trafficAudit 与 enabled 一致）。该接口与 `/api/traffic/config` 共用配置；保存当前项目配置同样广播 projects。手动停止的项目不会启动。正文上限 16 KiB，错误与上述流量配置接口一致。
+
+数据库通过版本迁移自动为协议、方法、状态筛选创建联合时间/ID 排序索引，旧记录保留。域名与路径的任意子串搜索仍需扫描候选记录。
+
+流量列表新增 `body` 查询参数（最多 2048 字符），按不区分大小写的子串匹配已保存的请求体或响应体，排除报文头，与域名、协议、时间等条件叠加。UTF-8 文本支持 gzip/deflate/br 解压，每侧解压最多 32 MiB；损坏或被截断且无法解压的数据不匹配。旧历史同样可搜，无须重建索引；正文存于文件，查询在后台执行，超时需缩小时间范围。超长条件回 400「正文搜索最多 2048 个字符。」。
+
+`GET /api/traffic/export` 使用相同筛选，按批次导出全部匹配页，忽略分页参数，下载 `traffic.jsonl`（application/x-ndjson）。每行包含列表元数据、reqHeaders/respHeaders 和 requestRaw/responseRaw；两侧使用 `{ encoding: "base64", data: "…" }` 保存完整的已捕获原报文，未保存时 data 为空。导出不会加载全部历史到内存。无筛选点击导出前提示「您还没有筛选，确定导出全部流量吗？」；筛选零匹配返回空文件，不扩大为全部。记录范围以开始时最大 rowid 为界，历史删除/清理可能造成下载中断；需重试并丢弃不完整文件，报 409「导出期间历史记录发生变化，请重试。」或中止响应。持续检查登录与当前项目，失效中止下载。
 
 ## 跨站请求的防线
 

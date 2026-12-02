@@ -98,6 +98,7 @@ export const NAV_GROUPS: { group: string; icon: MenuIcon; items: MenuEntry[] }[]
 		group: "执行与审计",
 		icon: AuditOutlined,
 		items: [
+			{ page: "traffic", label: getLanguage() === "en" ? "Traffic" : "流量", icon: ApiOutlined },
 			{ page: "gates", label: t("审批"), icon: AuditOutlined },
 			{ page: "supervisor", label: t("监督"), icon: EyeOutlined },
 			{ page: "work-process", label: getLanguage() === "en" ? "Work links" : "工作链路", icon: ApartmentOutlined },

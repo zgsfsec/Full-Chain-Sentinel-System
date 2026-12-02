@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash, X509Certificate } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -84,6 +84,57 @@ test("installs only the matching project's public CA; stopped work containers ar
 	running = false;
 	await certificates.installProjectMitmCa(root, { id: "a", container: "work-a" }, docker);
 	expect(calls).toHaveLength(before + 1);
+});
+
+test("trust installation distinguishes roots with the same subject and rejects a missing anchor", async () => {
+	const anchors = join(root, "anchors");
+	mkdirSync(anchors);
+	const bundle = join(root, "bundle.pem");
+	const second = join(root, "second.pem");
+	execFileSync(
+		"openssl",
+		[
+			"req",
+			"-x509",
+			"-newkey",
+			"rsa:2048",
+			"-nodes",
+			"-days",
+			"1",
+			"-subj",
+			"/CN=MITM test",
+			"-addext",
+			"basicConstraints=critical,CA:TRUE",
+			"-keyout",
+			join(root, "key.pem"),
+			"-out",
+			second,
+		],
+		{ stdio: "ignore" },
+	);
+	writeFileSync(bundle, pem + readFileSync(second, "utf8").replaceAll("\n", "\r\n"));
+	writeFileSync(join(anchors, "sentinel-traffic.crt"), readFileSync(second));
+	let updateCount = 0;
+	const docker: typeof runDocker = async (args) => {
+		if (args[0] === "inspect") return { code: 0, stdout: "true", stderr: "" };
+		const script = args[args.indexOf("-c") + 1]
+			.replaceAll("/usr/local/share/ca-certificates/", `${anchors}/`)
+			.replaceAll("/etc/ssl/certs/ca-certificates.crt", bundle)
+			.replaceAll("/run/sentinel-mitm-ca.lock", join(root, "lock"))
+			.replace('subprocess.run(["update-ca-certificates"], check=True, timeout=45)', 'print("UPDATE_CA")')
+			.replace("import shutil", "import shutil\n    shutil.which = lambda name: None");
+		const result = spawnSync("python3", ["-c", script, ...args.slice(-2)], { encoding: "utf8" });
+		if (result.stdout.includes("UPDATE_CA")) updateCount++;
+		return { code: result.status ?? 1, stdout: result.stdout, stderr: result.stderr };
+	};
+	await certificates.installProjectCa({ id: "a", container: "work-a" }, second, "sentinel-traffic", docker);
+	expect(updateCount).toBe(0);
+	// A matching name with a different key must not count as trusted.
+	writeFileSync(bundle, pem);
+	await expect(
+		certificates.installProjectCa({ id: "a", container: "work-a" }, second, "sentinel-traffic", docker),
+	).rejects.toThrow("missing from the system certificate bundle");
+	expect(updateCount).toBe(1);
 });
 
 test("clear's rotated directory is respected, and installation failures are not silently accepted", async () => {

@@ -423,6 +423,28 @@ const STEPS: Step[] = [
 		prepare: (context) => ({ query: { id: text(context.kept.workId) } }),
 	},
 
+	// Automatic work-container traffic remains separate from the manual proxy.
+	{
+		method: "POST",
+		path: "/api/projects/traffic-audit",
+		status: 200,
+		changes: true,
+		prepare: (context) => ({ body: { projectId: context.projectId, enabled: false } }),
+	},
+	{ method: "GET", path: "/api/traffic", status: 200 },
+	{ method: "GET", path: "/api/traffic/flows", status: 200 },
+	{ method: "GET", path: "/api/traffic/export", status: 200 },
+	{ method: "GET", path: "/api/traffic/flows/{flowId}", status: 404 },
+	{ method: "GET", path: "/api/traffic/flows/{flowId}/{part}", status: 404 },
+	{
+		method: "POST",
+		path: "/api/traffic/config",
+		status: 200,
+		changes: true,
+		prepare: (context) => ({ body: { projectId: context.projectId, enabled: false } }),
+	},
+	{ method: "POST", path: "/api/traffic/flows/delete", status: 200, changes: true },
+	{ method: "POST", path: "/api/traffic/clear", status: 200, changes: true },
 	// MITM and WebFuzz
 	{ method: "GET", path: "/api/mitm", status: 200 },
 	{ method: "GET", path: "/api/mitm/storage", status: 200 },

@@ -62,6 +62,9 @@
 			"name": "工作链路"
 		},
 		{
+			"name": "流量"
+		},
+		{
 			"name": "MITM 与 WebFuzz"
 		},
 		{
@@ -8654,6 +8657,1063 @@
 					}
 				}
 			}
+		},
+		"/api/traffic": {
+			"get": {
+				"tags": [
+					"流量"
+				],
+				"summary": "当前项目自动流量状态",
+				"description": "独立于 MITM 中心。state 为 running、disabled、stopped、unavailable、legacy；error 是运行诊断。storage 含 usedBytes 和 flows，activeConnections 是正在处理的 TCP 连接数。默认关闭流量审计，开启后默认仅记录 HTTP/HTTPS；recordOtherProtocols 默认 false。30 天、10 GiB、每侧 2 MiB。需要当前项目 ID；不启动被手动停止的项目。",
+				"parameters": [
+					{
+						"$ref": "#/components/parameters/projectId"
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "自动流量状态与留存配置。",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/TrafficStatus"
+								},
+								"example": {
+									"projectId": "project-1",
+									"config": {
+										"enabled": true,
+										"recordOtherProtocols": false,
+										"maxCaptureMb": 2,
+										"retentionDays": 30,
+										"maxStorageGb": 10
+									},
+									"state": "running",
+									"error": null,
+									"storage": {
+										"usedBytes": 1200,
+										"flows": 1
+									},
+									"activeConnections": 0
+								}
+							}
+						}
+					},
+					"400": {
+						"$ref": "#/components/responses/BadRequest"
+					},
+					"401": {
+						"$ref": "#/components/responses/Unauthorized"
+					},
+					"404": {
+						"$ref": "#/components/responses/NotFound"
+					},
+					"409": {
+						"$ref": "#/components/responses/Conflict"
+					},
+					"500": {
+						"description": "意外故障：流量操作失败，请检查服务日志。",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"error": {
+											"type": "string"
+										}
+									},
+									"required": [
+										"error"
+									]
+								},
+								"example": {
+									"error": "流量操作失败，请检查服务日志。"
+								}
+							}
+						}
+					},
+					"503": {
+						"$ref": "#/components/responses/ServiceUnavailable"
+					}
+				}
+			}
+		},
+		"/api/traffic/config": {
+			"post": {
+				"tags": [
+					"流量"
+				],
+				"summary": "更新当前项目流量记录配置",
+				"description": "字段可省略，沿用当前值，不能为 null。enabled 默认 false，与项目页流量审计开关同步；recordOtherProtocols 默认 false，开启才保存其他协议连接元数据；maxCaptureMb 为 1–32，retentionDays 为 1–3650，maxStorageGb 为 1–10240。超出保存上限仍完整转发。配置热更新；直连和代理均记录。捕获故障旁路仍使用指定出口，异常窗口可能无记录。关闭后不再捕获新连接和新 HTTP 请求，在途请求可能写入最后记录。",
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/Http.TrafficConfigInput"
+							},
+							"example": {
+								"projectId": "project-1",
+								"enabled": true,
+								"recordOtherProtocols": false,
+								"maxCaptureMb": 2,
+								"retentionDays": 30,
+								"maxStorageGb": 10
+							}
+						}
+					}
+				},
+				"responses": {
+					"200": {
+						"description": "保存后的状态。",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/TrafficStatus"
+								},
+								"example": {
+									"projectId": "project-1",
+									"config": {
+										"enabled": true,
+										"recordOtherProtocols": false,
+										"maxCaptureMb": 2,
+										"retentionDays": 30,
+										"maxStorageGb": 10
+									},
+									"state": "running",
+									"error": null,
+									"storage": {
+										"usedBytes": 1200,
+										"flows": 1
+									},
+									"activeConnections": 0
+								}
+							}
+						}
+					},
+					"400": {
+						"$ref": "#/components/responses/BadRequest"
+					},
+					"401": {
+						"$ref": "#/components/responses/Unauthorized"
+					},
+					"404": {
+						"$ref": "#/components/responses/NotFound"
+					},
+					"409": {
+						"$ref": "#/components/responses/Conflict"
+					},
+					"413": {
+						"$ref": "#/components/responses/PayloadTooLarge"
+					},
+					"415": {
+						"$ref": "#/components/responses/UnsupportedMediaType"
+					},
+					"500": {
+						"description": "意外故障：流量操作失败，请检查服务日志。",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"error": {
+											"type": "string"
+										}
+									},
+									"required": [
+										"error"
+									]
+								},
+								"example": {
+									"error": "流量操作失败，请检查服务日志。"
+								}
+							}
+						}
+					},
+					"503": {
+						"$ref": "#/components/responses/ServiceUnavailable"
+					}
+				}
+			}
+		},
+		"/api/traffic/flows": {
+			"get": {
+				"tags": [
+					"流量"
+				],
+				"summary": "工作容器自动流量历史",
+				"description": "仅当前项目工作容器自动捕获的数据，与 MITM 历史分开。分页、时间、域名、路径、方法和状态筛选与 MITM 列表一致；额外 protocol 精确匹配 scheme（http、https、tcp、udp、icmp、ip-N）。不应用 MITM 隐藏域名名单。HTTP/2 是解析后的可读报文；CONNECTION 行仅元数据。note 是 JSON 字符串，见 Http.TrafficNote。",
+				"parameters": [
+					{
+						"$ref": "#/components/parameters/projectId"
+					},
+					{
+						"name": "page",
+						"in": "query",
+						"schema": {
+							"default": 1,
+							"type": "integer",
+							"minimum": 1,
+							"maximum": 1000000
+						},
+						"example": 1,
+						"description": "页码，从 1 开始。和 `cursor` 同时给时只用 `cursor`。"
+					},
+					{
+						"name": "pageSize",
+						"in": "query",
+						"schema": {
+							"default": 50,
+							"type": "integer",
+							"minimum": 1,
+							"maximum": 50
+						},
+						"example": 50,
+						"description": "每页条数，最大 50。"
+					},
+					{
+						"name": "q",
+						"in": "query",
+						"schema": {
+							"type": "string"
+						},
+						"example": "login",
+						"description": "在主机、路径和查询串里做不区分大小写的子串匹配。"
+					},
+					{
+						"name": "host",
+						"in": "query",
+						"schema": {
+							"type": "string"
+						},
+						"example": "example.com",
+						"description": "主机名的子串。"
+					},
+					{
+						"name": "path",
+						"in": "query",
+						"schema": {
+							"type": "string"
+						},
+						"example": "/api/login",
+						"description": "路径的子串。"
+					},
+					{
+						"name": "since",
+						"in": "query",
+						"schema": {
+							"type": "integer",
+							"minimum": 0
+						},
+						"example": 1763942400000,
+						"description": "只要这个时间（毫秒时间戳）之后的记录。"
+					},
+					{
+						"name": "until",
+						"in": "query",
+						"schema": {
+							"type": "integer",
+							"minimum": 0
+						},
+						"example": 1764028800000,
+						"description": "只要这个时间（毫秒时间戳）之前的记录。"
+					},
+					{
+						"name": "method",
+						"in": "query",
+						"schema": {
+							"type": "string"
+						},
+						"example": "POST",
+						"description": "请求方法，不区分大小写。"
+					},
+					{
+						"name": "status",
+						"in": "query",
+						"schema": {
+							"type": "string",
+							"enum": [
+								"1xx",
+								"2xx",
+								"3xx",
+								"4xx",
+								"5xx",
+								"error"
+							]
+						},
+						"example": "2xx",
+						"description": "按状态码筛选：三位状态码（如 `200`）、一位加 `xx`（如 `2xx`），或 `error` 表示出错的请求。"
+					},
+					{
+						"name": "refreshCount",
+						"in": "query",
+						"schema": {
+							"type": "string",
+							"enum": [
+								"1"
+							]
+						},
+						"example": "1",
+						"description": "为 `1` 时不用缓存的记录总数，重新统计。"
+					},
+					{
+						"name": "cursor",
+						"in": "query",
+						"schema": {
+							"type": "string"
+						},
+						"example": "MTc2Mzk0MjQwMDAwMF9mMWEyYjNjNA",
+						"description": "上一页响应里的 `nextCursor`，原样带回。"
+					},
+					{
+						"name": "protocol",
+						"in": "query",
+						"schema": {
+							"type": "string"
+						},
+						"example": "https",
+						"description": "协议：http、https、tcp、udp、icmp 或 ip-N。"
+					},
+					{
+						"name": "body",
+						"in": "query",
+						"schema": {
+							"type": "string",
+							"maxLength": 2048
+						},
+						"example": "access_token",
+						"description": "在已保存的请求体或响应体中做不区分大小写的子串搜索，与其他筛选 AND 组合，不搜索报文头。支持 UTF-8 和 gzip/deflate/br 解码，每侧解压上限 32 MiB；截断且无法解压的内容不匹配。只搜索已保存字节。大历史查询超时可缩小时间范围。"
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "一页流量记录。`items` 每项有 `id`、`ts`（毫秒时间戳）、`method`、`scheme`、`host`、`port`、`path`、`query`、`status`（没拿到响应时是 `null`）、`durationMs`、`reqSize`、`respSize`、`error`（`null` 表示没有）和 `note`；`total`、`page`、`pageSize` 是分页信息，`nextCursor` 是取下一页用的游标，没有下一页时是 `null`。",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/MitmFlowPage"
+								},
+								"example": {
+									"items": [
+										{
+											"durationMs": 120,
+											"error": "示例文字",
+											"host": "example.com",
+											"id": "item-1",
+											"method": "GET",
+											"note": "示例文字",
+											"path": "/example/path",
+											"port": 443,
+											"query": "示例文字",
+											"reqSize": 1200,
+											"respSize": 1200,
+											"scheme": "https",
+											"status": 200,
+											"ts": 1795507200000
+										},
+										{
+											"durationMs": 120,
+											"error": "示例文字",
+											"host": "example.com",
+											"id": "item-2",
+											"method": "GET",
+											"note": "示例文字",
+											"path": "/example/path",
+											"port": 443,
+											"query": "示例文字",
+											"reqSize": 1540,
+											"respSize": 1540,
+											"scheme": "https",
+											"status": 200,
+											"ts": 1795512600000
+										}
+									],
+									"page": 1,
+									"pageSize": 20,
+									"total": 1
+								}
+							}
+						}
+					},
+					"400": {
+						"$ref": "#/components/responses/MitmInvalid"
+					},
+					"401": {
+						"$ref": "#/components/responses/Unauthorized"
+					},
+					"409": {
+						"$ref": "#/components/responses/MitmProjectChanged"
+					},
+					"500": {
+						"$ref": "#/components/responses/MitmFailed"
+					},
+					"503": {
+						"$ref": "#/components/responses/MitmUnavailable"
+					}
+				}
+			}
+		},
+		"/api/traffic/flows/{flowId}": {
+			"get": {
+				"tags": [
+					"流量"
+				],
+				"summary": "自动流量详情",
+				"description": "HTTP/HTTPS 返回每侧最多 1 MiB 预览，truncated 表示预览未完，captureTruncated 表示保存时截断；更完整的已保存内容可下载。连接行正文为空。WebSocket 只记录握手，note.kind 为 websocket。",
+				"parameters": [
+					{
+						"$ref": "#/components/parameters/projectId"
+					},
+					{
+						"name": "flowId",
+						"in": "path",
+						"required": true,
+						"schema": {
+							"type": "string"
+						},
+						"example": "flw_123"
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "流量详情。",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/MitmFlowDetail"
+								},
+								"example": {
+									"durationMs": 120,
+									"error": "示例文字",
+									"host": "example.com",
+									"id": "item-1",
+									"method": "GET",
+									"note": "示例文字",
+									"path": "/example/path",
+									"port": 443,
+									"query": "示例文字",
+									"reqHeaders": [
+										{
+											"n": "示例n",
+											"v": "示例v"
+										},
+										{
+											"n": "示例n",
+											"v": "示例v"
+										}
+									],
+									"reqSize": 1200,
+									"request": {
+										"captureTruncated": true,
+										"encoding": "utf8",
+										"size": 1200,
+										"text": "示例文字",
+										"truncated": false
+									},
+									"respHeaders": [
+										{
+											"n": "示例n",
+											"v": "示例v"
+										},
+										{
+											"n": "示例n",
+											"v": "示例v"
+										}
+									],
+									"response": {
+										"captureTruncated": true,
+										"encoding": "utf8",
+										"size": 1200,
+										"text": "示例文字",
+										"truncated": false
+									},
+									"respSize": 1200,
+									"scheme": "https",
+									"status": 200,
+									"ts": 1795507200000
+								}
+							}
+						}
+					},
+					"400": {
+						"$ref": "#/components/responses/BadRequest"
+					},
+					"401": {
+						"$ref": "#/components/responses/Unauthorized"
+					},
+					"404": {
+						"$ref": "#/components/responses/NotFound"
+					},
+					"409": {
+						"$ref": "#/components/responses/Conflict"
+					},
+					"500": {
+						"description": "意外故障：流量操作失败，请检查服务日志。",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"error": {
+											"type": "string"
+										}
+									},
+									"required": [
+										"error"
+									]
+								},
+								"example": {
+									"error": "流量操作失败，请检查服务日志。"
+								}
+							}
+						}
+					},
+					"503": {
+						"$ref": "#/components/responses/ServiceUnavailable"
+					}
+				}
+			}
+		},
+		"/api/traffic/flows/{flowId}/{part}": {
+			"get": {
+				"tags": [
+					"流量"
+				],
+				"summary": "下载自动流量已保存报文",
+				"description": "part 为 request 或 response。返回 application/octet-stream，附件文件名为记录 ID 加侧别。HTTP 报文已解析；HTTP/2 不是原始二进制帧。无报文的连接记录回 404。",
+				"parameters": [
+					{
+						"$ref": "#/components/parameters/projectId"
+					},
+					{
+						"name": "flowId",
+						"in": "path",
+						"required": true,
+						"schema": {
+							"type": "string"
+						},
+						"example": "flw_123"
+					},
+					{
+						"name": "part",
+						"in": "path",
+						"required": true,
+						"schema": {
+							"type": "string",
+							"enum": [
+								"request",
+								"response"
+							]
+						},
+						"example": "response"
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "已保存的报文，可能按保存上限截断。",
+						"content": {
+							"application/octet-stream": {}
+						}
+					},
+					"400": {
+						"$ref": "#/components/responses/BadRequest"
+					},
+					"401": {
+						"$ref": "#/components/responses/Unauthorized"
+					},
+					"404": {
+						"$ref": "#/components/responses/NotFound"
+					},
+					"409": {
+						"$ref": "#/components/responses/Conflict"
+					},
+					"500": {
+						"description": "意外故障：流量操作失败，请检查服务日志。",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"error": {
+											"type": "string"
+										}
+									},
+									"required": [
+										"error"
+									]
+								},
+								"example": {
+									"error": "流量操作失败，请检查服务日志。"
+								}
+							}
+						}
+					},
+					"503": {
+						"$ref": "#/components/responses/ServiceUnavailable"
+					}
+				}
+			}
+		},
+		"/api/traffic/clear": {
+			"post": {
+				"tags": [
+					"流量"
+				],
+				"summary": "清空当前项目自动流量",
+				"description": "confirm 必须 true。删除记录并回收无引用报文文件，保留配置和项目 CA；正在产生的新流量可能在删除结束后写入。",
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"type": "object",
+								"properties": {
+									"projectId": {
+										"type": "string"
+									},
+									"confirm": {
+										"type": "boolean"
+									}
+								},
+								"required": [
+									"projectId",
+									"confirm"
+								]
+							},
+							"example": {
+								"projectId": "project-1",
+								"confirm": true
+							}
+						}
+					}
+				},
+				"responses": {
+					"200": {
+						"description": "删除数量。",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"ok": {
+											"type": "boolean"
+										},
+										"deleted": {
+											"type": "integer"
+										}
+									},
+									"required": [
+										"ok",
+										"deleted"
+									]
+								},
+								"example": {
+									"ok": true,
+									"deleted": 1
+								}
+							}
+						}
+					},
+					"400": {
+						"$ref": "#/components/responses/BadRequest"
+					},
+					"401": {
+						"$ref": "#/components/responses/Unauthorized"
+					},
+					"404": {
+						"$ref": "#/components/responses/NotFound"
+					},
+					"409": {
+						"$ref": "#/components/responses/Conflict"
+					},
+					"413": {
+						"$ref": "#/components/responses/PayloadTooLarge"
+					},
+					"415": {
+						"$ref": "#/components/responses/UnsupportedMediaType"
+					},
+					"500": {
+						"description": "意外故障：流量操作失败，请检查服务日志。",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"error": {
+											"type": "string"
+										}
+									},
+									"required": [
+										"error"
+									]
+								},
+								"example": {
+									"error": "流量操作失败，请检查服务日志。"
+								}
+							}
+						}
+					},
+					"503": {
+						"$ref": "#/components/responses/ServiceUnavailable"
+					}
+				}
+			}
+		},
+		"/api/traffic/flows/delete": {
+			"post": {
+				"tags": [
+					"流量"
+				],
+				"summary": "删除选中的自动流量",
+				"description": "confirm 必须 true。删除记录并回收无引用报文文件，保留配置和项目 CA；正在产生的新流量可能在删除结束后写入。 ids 为 1–100 个记录 ID。",
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"type": "object",
+								"properties": {
+									"projectId": {
+										"type": "string"
+									},
+									"confirm": {
+										"type": "boolean"
+									},
+									"ids": {
+										"type": "array",
+										"minItems": 1,
+										"maxItems": 100,
+										"items": {
+											"type": "string"
+										}
+									}
+								},
+								"required": [
+									"projectId",
+									"confirm",
+									"ids"
+								]
+							},
+							"example": {
+								"projectId": "project-1",
+								"confirm": true,
+								"ids": [
+									"flw_123"
+								]
+							}
+						}
+					}
+				},
+				"responses": {
+					"200": {
+						"description": "删除数量。",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"ok": {
+											"type": "boolean"
+										},
+										"deleted": {
+											"type": "integer"
+										}
+									},
+									"required": [
+										"ok",
+										"deleted"
+									]
+								},
+								"example": {
+									"ok": true,
+									"deleted": 1
+								}
+							}
+						}
+					},
+					"400": {
+						"$ref": "#/components/responses/BadRequest"
+					},
+					"401": {
+						"$ref": "#/components/responses/Unauthorized"
+					},
+					"404": {
+						"$ref": "#/components/responses/NotFound"
+					},
+					"409": {
+						"$ref": "#/components/responses/Conflict"
+					},
+					"413": {
+						"$ref": "#/components/responses/PayloadTooLarge"
+					},
+					"415": {
+						"$ref": "#/components/responses/UnsupportedMediaType"
+					},
+					"500": {
+						"description": "意外故障：流量操作失败，请检查服务日志。",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"error": {
+											"type": "string"
+										}
+									},
+									"required": [
+										"error"
+									]
+								},
+								"example": {
+									"error": "流量操作失败，请检查服务日志。"
+								}
+							}
+						}
+					},
+					"503": {
+						"$ref": "#/components/responses/ServiceUnavailable"
+					}
+				}
+			}
+		},
+		"/api/projects/traffic-audit": {
+			"post": {
+				"tags": [
+					"流量"
+				],
+				"summary": "设置项目流量审计开关",
+				"description": "接受任意已有项目，不要求它是当前项目，也不切换项目。enabled 必须为布尔值，默认关闭。与流量设置共用配置。保存后广播 projects，其中 trafficAudit 为最新开关；手动停止的项目不会启动。其他协议默认不记录。请求体上限 16 KiB。",
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"type": "object",
+								"properties": {
+									"projectId": {
+										"type": "string"
+									},
+									"enabled": {
+										"type": "boolean"
+									}
+								},
+								"required": [
+									"projectId",
+									"enabled"
+								]
+							},
+							"example": {
+								"projectId": "project-1",
+								"enabled": false
+							}
+						}
+					}
+				},
+				"responses": {
+					"200": {
+						"description": "保存后的状态；可能 disabled、stopped、legacy 或 unavailable，不保证运行中的捕获已就绪。",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/TrafficStatus"
+								},
+								"example": {
+									"projectId": "project-1",
+									"config": {
+										"enabled": true,
+										"recordOtherProtocols": false,
+										"maxCaptureMb": 2,
+										"retentionDays": 30,
+										"maxStorageGb": 10
+									},
+									"state": "running",
+									"error": null,
+									"storage": {
+										"usedBytes": 1200,
+										"flows": 1
+									},
+									"activeConnections": 0
+								}
+							}
+						}
+					},
+					"400": {
+						"$ref": "#/components/responses/BadRequest"
+					},
+					"401": {
+						"$ref": "#/components/responses/Unauthorized"
+					},
+					"404": {
+						"$ref": "#/components/responses/NotFound"
+					},
+					"409": {
+						"$ref": "#/components/responses/Conflict"
+					},
+					"413": {
+						"$ref": "#/components/responses/PayloadTooLarge"
+					},
+					"415": {
+						"$ref": "#/components/responses/UnsupportedMediaType"
+					},
+					"500": {
+						"description": "意外故障：流量操作失败，请检查服务日志。",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"error": {
+											"type": "string"
+										}
+									},
+									"required": [
+										"error"
+									]
+								},
+								"example": {
+									"error": "流量操作失败，请检查服务日志。"
+								}
+							}
+						}
+					},
+					"503": {
+						"$ref": "#/components/responses/ServiceUnavailable"
+					}
+				}
+			}
+		},
+		"/api/traffic/export": {
+			"get": {
+				"tags": [
+					"流量"
+				],
+				"summary": "导出当前项目筛选后的流量",
+				"description": "使用流量列表的全部筛选（含 body），导出全部匹配页，忽略 page/pageSize/cursor。无筛选时前端先提示“您还没有筛选，确定导出全部流量吗？”。有筛选但零匹配时返回空文件。按开始时的最大 rowid 限定范围，不锁定历史；导出期间删除/清理可能中断下载，应重试。每行一个 JSON 对象：列表元数据、reqHeaders/respHeaders、requestRaw/responseRaw（encoding=base64、data=已保存完整报文的 Base64；未保存为字符串空值）。不使用 1 MiB 预览截断，原捕获上限仍保留在 note。附件 traffic.jsonl，application/x-ndjson，no-store。下载过程中持续检查当前项目与登录权限；中途失败会终止连接，文件可能不完整。",
+				"parameters": [
+					{
+						"$ref": "#/components/parameters/projectId"
+					},
+					{
+						"name": "q",
+						"in": "query",
+						"schema": {
+							"type": "string"
+						},
+						"example": "login",
+						"description": "在主机、路径和查询串里做不区分大小写的子串匹配。"
+					},
+					{
+						"name": "host",
+						"in": "query",
+						"schema": {
+							"type": "string"
+						},
+						"example": "example.com",
+						"description": "主机名的子串。"
+					},
+					{
+						"name": "path",
+						"in": "query",
+						"schema": {
+							"type": "string"
+						},
+						"example": "/api/login",
+						"description": "路径的子串。"
+					},
+					{
+						"name": "since",
+						"in": "query",
+						"schema": {
+							"type": "integer",
+							"minimum": 0
+						},
+						"example": 1763942400000,
+						"description": "只要这个时间（毫秒时间戳）之后的记录。"
+					},
+					{
+						"name": "until",
+						"in": "query",
+						"schema": {
+							"type": "integer",
+							"minimum": 0
+						},
+						"example": 1764028800000,
+						"description": "只要这个时间（毫秒时间戳）之前的记录。"
+					},
+					{
+						"name": "method",
+						"in": "query",
+						"schema": {
+							"type": "string"
+						},
+						"example": "POST",
+						"description": "请求方法，不区分大小写。"
+					},
+					{
+						"name": "status",
+						"in": "query",
+						"schema": {
+							"type": "string",
+							"enum": [
+								"1xx",
+								"2xx",
+								"3xx",
+								"4xx",
+								"5xx",
+								"error"
+							]
+						},
+						"example": "2xx",
+						"description": "按状态码筛选：三位状态码（如 `200`）、一位加 `xx`（如 `2xx`），或 `error` 表示出错的请求。"
+					},
+					{
+						"name": "protocol",
+						"in": "query",
+						"schema": {
+							"type": "string"
+						},
+						"example": "https",
+						"description": "协议：http、https、tcp、udp、icmp 或 ip-N。"
+					},
+					{
+						"name": "body",
+						"in": "query",
+						"schema": {
+							"type": "string",
+							"maxLength": 2048
+						},
+						"example": "access_token",
+						"description": "在已保存的请求体或响应体中做不区分大小写的子串搜索，与其他筛选 AND 组合，不搜索报文头。支持 UTF-8 和 gzip/deflate/br 解码，每侧解压上限 32 MiB；截断且无法解压的内容不匹配。只搜索已保存字节。大历史查询超时可缩小时间范围。"
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "JSONL 下载；每条一行，HTTP/2 为解析后的报文而非二进制帧。",
+						"content": {
+							"application/x-ndjson": {
+								"schema": {
+									"format": "binary",
+									"type": "string"
+								}
+							}
+						}
+					},
+					"400": {
+						"$ref": "#/components/responses/BadRequest"
+					},
+					"401": {
+						"$ref": "#/components/responses/Unauthorized"
+					},
+					"409": {
+						"$ref": "#/components/responses/Conflict"
+					},
+					"500": {
+						"$ref": "#/components/responses/MitmFailed"
+					},
+					"503": {
+						"$ref": "#/components/responses/ServiceUnavailable"
+					}
+				}
+			}
 		}
 	},
 	"components": {
@@ -12766,6 +13826,123 @@
 					"duplicates",
 					"newIps"
 				]
+			},
+			"TrafficStatus": {
+				"type": "object",
+				"properties": {
+					"activeConnections": {
+						"type": "number"
+					},
+					"config": {
+						"$ref": "#/components/schemas/TrafficConfig"
+					},
+					"error": {
+						"nullable": true,
+						"type": "string"
+					},
+					"projectId": {
+						"type": "string"
+					},
+					"state": {
+						"enum": [
+							"disabled",
+							"unavailable",
+							"legacy",
+							"running",
+							"stopped"
+						]
+					},
+					"storage": {
+						"type": "object",
+						"properties": {
+							"flows": {
+								"type": "number"
+							},
+							"usedBytes": {
+								"type": "number"
+							}
+						},
+						"required": [
+							"usedBytes",
+							"flows"
+						]
+					}
+				},
+				"required": [
+					"projectId",
+					"config",
+					"state",
+					"error",
+					"storage",
+					"activeConnections"
+				]
+			},
+			"TrafficConfig": {
+				"type": "object",
+				"properties": {
+					"enabled": {
+						"type": "boolean"
+					},
+					"maxCaptureMb": {
+						"type": "number"
+					},
+					"maxStorageGb": {
+						"type": "number"
+					},
+					"recordOtherProtocols": {
+						"description": "HTTP/HTTPS are always recorded when enabled; other protocols are opt-in.",
+						"type": "boolean"
+					},
+					"retentionDays": {
+						"type": "number"
+					}
+				},
+				"required": [
+					"enabled",
+					"recordOtherProtocols",
+					"maxCaptureMb",
+					"retentionDays",
+					"maxStorageGb"
+				]
+			},
+			"Http.TrafficConfigInput": {
+				"allOf": [
+					{
+						"type": "object",
+						"properties": {
+							"projectId": {
+								"type": "string"
+							}
+						},
+						"required": [
+							"projectId"
+						]
+					},
+					{
+						"$ref": "#/components/schemas/Partial__TrafficConfig"
+					}
+				]
+			},
+			"Partial__TrafficConfig": {
+				"type": "object",
+				"properties": {
+					"enabled": {
+						"type": "boolean"
+					},
+					"maxCaptureMb": {
+						"type": "number"
+					},
+					"maxStorageGb": {
+						"type": "number"
+					},
+					"recordOtherProtocols": {
+						"description": "HTTP/HTTPS are always recorded when enabled; other protocols are opt-in.",
+						"type": "boolean"
+					},
+					"retentionDays": {
+						"type": "number"
+					}
+				}
 			}
 		}
 	}

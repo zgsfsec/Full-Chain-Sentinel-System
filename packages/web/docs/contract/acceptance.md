@@ -133,7 +133,9 @@ node scripts/contract-proxy.mjs --target "https://10.0.0.5:7770/AbCdEfGhIjKl" \
 | 环境 | 复检；改构建源和容器网络；构建镜像后中止 | 检查项逐条更新；构建日志滚动 | [environment.md](websocket/environment.md) |
 | 代理 | 新建、编辑、删除档案；切换节点；测试连通 | 运行中的项目可以切节点 | [proxy.md](websocket/proxy.md) |
 | MITM 下游代理（需要 Docker） | 分别保存 HTTP、HTTPS、SOCKS5 下游；验证账号密码、运行中修改、下游停机、切换项目 | HTTP/HTTPS/Upgrade 均走指定下游；失败不直连；密码不回显、不入抓包；留空保留、清空账号删除认证；设置按项目保存；变更自动重启，失败恢复旧配置 | [openapi.yaml](openapi.yaml) |
+| 流量（需要 Docker） | 项目流量审计默认关闭；项目页开启，与右侧设置同步；默认只记 HTTP/HTTPS；开启其他协议后检查 UDP/ICMP；调容量和天数限制；查看左右请求响应 | 流量位于执行与审计；不开启时不捕获；默认不存其他协议；HTTP2、JS、WebSocket 握手保留，CSS/媒体过滤；容量或天数任一超限清理最旧记录、报文和数据库空间；筛选使用联合索引；旁路遵循指定出口 | [http-api.md](http-api.md#工作容器自动流量) |
 | 项目（需要 Docker） | 新建、启动、停止、重建、切换、删除项目 | 容器状态与列表一致 | [projects.md](websocket/projects.md) |
+| 流量正文搜索与导出 | 搜索请求体/响应体（含压缩内容），组合协议、时间条件；导出多页、空结果、无筛选结果 | 正文不含报文头；导出全部匹配页且保留完整已保存字节；零匹配不扩大为全部；无筛选必须确认「您还没有筛选，确定导出全部流量吗？」 | [http-api.md](http-api.md#工作容器自动流量) |
 | 文件与终端 | 浏览、预览、编辑、上传、下载文件；打包下载文件夹；打开终端并输入命令 | 文件面板和终端实时更新 | [files-terminal.md](websocket/files-terminal.md) |
 | 漏洞 POC 与评审通知 | 缺失或空白 POC 上报；完整 POC 上报后查看、下载、导出；模拟评审排队、运行、失败、升级与降级；检查旧记录迁移 | 不完整 POC 拒绝入库；新漏洞为已确认，评审进度独立；最终评级以模型为准，Agent 无法覆盖；所有等级仅成功评审后通知，失败或跳过不通知；旧记录按已有成功结果转换或重评 | [vulns.md](websocket/vulns.md) |
 | 漏洞与资产 | （需要模型和 Docker）提交后复核、改级、标误报、导出；翻到下一页、改每页条数、点「全选筛选结果」；资产改状态和标签 | 时间线记录每次改动；导出可下载；列表每页只收到当前页的记录，页脚的总数是筛选结果的总数，「全选筛选结果」选中全部符合条件的记录 | [vulns.md](websocket/vulns.md)、[assets.md](websocket/assets.md) |

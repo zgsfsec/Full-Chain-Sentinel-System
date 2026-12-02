@@ -51,6 +51,7 @@ if [ -n "$GATEWAY_TEST_FAIL" ]; then
   case "$name $*" in "$GATEWAY_TEST_FAIL"*) echo 'RTNETLINK answers: Operation not permitted' >&2; exit 2 ;; esac
 fi
 case "$name $*" in
+  "id -g") echo 65530; exit 0 ;;
   "ip link show "*|"ip -4 rule del pref 0"|"ip -6 rule del pref 0"|"iptables -C "*|"ip6tables -C "*) exit 1 ;;
 esac
 exit 0
@@ -67,7 +68,9 @@ exit 0
 		"ip6tables-restore",
 		"curl",
 		"timeout",
+		"setpriv",
 		"mknod",
+		"id",
 	]) {
 		if (tool !== options.missingTool) symlinkSync(mock, join(bin, tool));
 	}
@@ -153,6 +156,13 @@ test("reports missing IPv6 tools when IPv6 is enabled", () => {
 	const result = runtime.run("probe");
 	expect(result.status).not.toBe(0);
 	expect(result.stderr).toContain("missing gateway tool: ip6tables");
+});
+
+test("reports missing setpriv before starting gateway clients", () => {
+	const runtime = setup({ missingTool: "setpriv" });
+	const result = runtime.run("probe");
+	expect(result.status).not.toBe(0);
+	expect(result.stderr).toContain("missing gateway tool: setpriv");
 });
 
 test("restores the previous IPv4 exit when a client cannot start", () => {

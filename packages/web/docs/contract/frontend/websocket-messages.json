@@ -7000,7 +7000,7 @@
 			},
 			"projects": {
 				"domain": "projects",
-				"description": "项目列表，每个项目带容器状态、统计和代理信息，以及当前项目。",
+				"description": "项目列表，每个项目带容器状态、统计和代理信息，以及当前项目。`trafficAudit` 表示流量审计开关，默认关闭；通过 `POST /api/projects/traffic-audit` 或当前项目流量设置修改，两处共享配置并广播此列表，不切换当前项目。",
 				"fields": "`projects`：SentinelProjectInfo[]；`activeProjectId`：string | null",
 				"sentWhen": "连接建立时发给新连接；由 `broadcastProjects` 发送",
 				"schema": {
@@ -7024,6 +7024,7 @@
 							"sessionCount": 2,
 							"state": "missing",
 							"manualStop": false,
+							"trafficAudit": false,
 							"vulnCount": 2,
 							"assetCount": 2,
 							"gateCount": 2,
@@ -12321,6 +12322,10 @@
 				"storage": {
 					"$ref": "#/$defs/ProjectStorageUsage",
 					"description": "Cached project disk usage; absent while the first scan is running."
+				},
+				"trafficAudit": {
+					"type": "boolean",
+					"description": "Project traffic auditing; disabled until the operator enables it."
 				},
 				"vulnCount": {
 					"type": "number",

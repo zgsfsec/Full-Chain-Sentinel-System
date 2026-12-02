@@ -5,6 +5,23 @@ root=/run/sentinel-gateway
 mkdir -p "$root"
 families="4 6"
 [ ! -f "$root/families" ] || families=$(cat "$root/families")
+# All gateway clients use their own socket group. The capture process excludes
+# this group before redirecting work sockets, so VPN handshakes never loop.
+if [ "$1" != probe ] && [ "$(id -g)" != 65530 ]; then
+  exec setpriv --regid 65530 --clear-groups sh "$0" "$@"
+fi
+
+traffic_bypass() {
+  # Remove only capture hooks. In particular, never remove the egress kill switch.
+  tables=iptables
+  if [ "$families" = "4 6" ]; then tables="iptables ip6tables"; fi
+  for table in $tables; do
+    "$table" -w 2 -t nat -D OUTPUT -j SENTINEL_TRAFFIC 2>/dev/null || true
+    "$table" -w 2 -t mangle -D OUTPUT -j SENTINEL_FLOW_OUT 2>/dev/null || true
+    "$table" -w 2 -t mangle -D INPUT -j SENTINEL_FLOW_IN 2>/dev/null || true
+    "$table" -w 2 -t mangle -D OUTPUT -j SENTINEL_CONNECT 2>/dev/null || true
+  done
+}
 
 ipv6_enabled() {
   [ -d /proc/sys/net/ipv6 ] || return 1
@@ -113,7 +130,7 @@ case "$1" in
     trap 'result=$?; if [ "$result" -ne 0 ]; then echo "gateway init failed: $step (exit $result)" >&2; fi' EXIT
     families=4
     if ipv6_enabled; then families="4 6"; fi
-    tools="ip iptables iptables-save iptables-restore curl timeout"
+    tools="ip iptables iptables-save iptables-restore curl timeout setpriv"
     if [ "$families" = "4 6" ]; then tools="$tools ip6tables ip6tables-save ip6tables-restore"; fi
     for tool in $tools; do
       command -v "$tool" >/dev/null || { echo "missing gateway tool: $tool" >&2; exit 1; }
@@ -147,6 +164,9 @@ case "$1" in
         block
         rm -f "$root/active/hash"
       fi
+      if [ ! -d "$root/switching" ] && ! curl -fsS --max-time 1 http://127.0.0.1:18081/ >/dev/null 2>&1; then
+        traffic_bypass
+      fi
       sleep 1 & wait $! || true
     done
     ;;
@@ -157,6 +177,7 @@ case "$1" in
     n=0
     until [ -f "$root/ready" ]; do n=$((n + 1)); [ "$n" -lt 50 ] || exit 2; sleep 0.1; done
     mkdir "$root/switching" || exit 3
+    traffic_bypass
     rm -f "$root/rolled-back"
     trap 'exit 2' HUP INT TERM
     trap 'result=$?; if [ "$result" -ne 0 ] && [ ! -f "$root/rolled-back" ]; then if block; then echo blocked >&2; else echo containment-failed >&2; fi; rm -f "$root/active/hash"; fi; rmdir "$root/switching"; exit "$result"' EXIT

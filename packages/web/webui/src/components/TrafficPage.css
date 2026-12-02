@@ -1,0 +1,23 @@
+.traffic-page .traffic-summary { padding-block: 4px; }
+.traffic-page .traffic-filters { width: 100%; }
+.traffic-page .traffic-filters .ant-input-search { width: 260px; }
+.traffic-page .traffic-filters .ant-select { min-width: 120px; }
+.traffic-page .traffic-target { max-width: 100%; height: auto; padding: 0; text-align: left; }
+.traffic-page .traffic-target > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.traffic-page .traffic-pagination { padding-top: 16px; }
+.traffic-detail { width: 100%; }
+.traffic-detail .ant-descriptions-item-content { overflow-wrap: anywhere; }
+.traffic-messages { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
+.traffic-message { min-width: 0; }
+.traffic-message + .traffic-message { border-inline-start: 1px solid var(--ant-color-border-secondary, #e5e7eb); padding-inline-start: 20px; }
+.traffic-message .mitm-raw { display: flex; flex-direction: column; height: min(62vh, 850px); }
+.traffic-message .mitm-raw pre { flex: 1; min-height: 0; overflow: auto; margin-bottom: 0; }
+@media (max-width: 700px) {
+	.traffic-messages { grid-template-columns: minmax(0, 1fr); }
+	.traffic-message + .traffic-message { border-inline-start: 0; padding-inline-start: 0; border-block-start: 1px solid var(--ant-color-border-secondary, #e5e7eb); padding-block-start: 16px; }
+}
+@media (max-width: 600px) {
+	.traffic-page .traffic-filters .ant-input-search { width: 100%; }
+	.traffic-page .traffic-filters > .ant-space-item:first-child { width: 100%; }
+	.traffic-page .traffic-filters .ant-picker { max-width: 100%; }
+}

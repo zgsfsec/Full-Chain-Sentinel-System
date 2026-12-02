@@ -57,6 +57,7 @@ import {
 	writeProjectResolvConf,
 	writeProjectWireGuardConfig,
 } from "./singbox.ts";
+import { installTrafficCa, stopTrafficRuntime, trafficDirectory } from "./traffic-runtime.ts";
 
 export interface SentinelProject {
 	id: string;
@@ -264,6 +265,7 @@ async function bringProjectUp(
 	if (!ready.ok) return ready;
 	try {
 		await installProjectMitmCa(agentDir, project);
+		await installTrafficCa(agentDir, project);
 		return ready;
 	} catch (error) {
 		return { ...ready, ok: false, error: error instanceof Error ? error.message : String(error) };
@@ -376,6 +378,7 @@ export async function addProject(
 	const latest = readProjects(agentDir);
 	latest.projects.push(project);
 	writeProjects(agentDir, latest);
+	await installTrafficCa(agentDir, project).catch((error: unknown) => console.error("[traffic]", error));
 	return { project };
 }
 
@@ -411,6 +414,7 @@ async function recreateProjectUnlocked(
 	// reusing the container would leave the new project container on a namespace
 	// nothing is routing.
 	const sidecar = projectSidecarName(project);
+	await stopTrafficRuntime(agentDir, project.id, true);
 	const removedSidecar = await removeSingboxContainer(sidecar);
 	if (!removedSidecar.ok) return { error: t("代理容器删除失败：{error}", { error: removedSidecar.error ?? "" }) };
 	project.gateway = true;
@@ -426,6 +430,7 @@ async function recreateProjectUnlocked(
 	if (!created.ok) return { error: t("容器重建失败：{error}", { error: created.error ?? "" }) };
 	try {
 		await installProjectMitmCa(agentDir, project);
+		await installTrafficCa(agentDir, project);
 	} catch (error) {
 		return { error: error instanceof Error ? error.message : String(error) };
 	}
@@ -466,6 +471,7 @@ async function removeProjectUnlocked(
 	const removed = await removeContainer(project.container);
 	if (!removed.ok) return { error: t("容器删除失败：{error}", { error: removed.error ?? "" }) };
 	await removeSingboxContainer(projectSidecarName(project));
+	await stopTrafficRuntime(agentDir, project.id, true);
 	if (scope === "container") {
 		project.manualStop = true;
 		writeProjects(agentDir, file);
@@ -488,6 +494,7 @@ async function removeProjectUnlocked(
 	rmSync(projectOpenVpnHookPath(agentDir, id), { force: true });
 	rmSync(projectOpenVpnPushedDnsPath(agentDir, id), { force: true });
 	rmSync(projectGatewayDir(agentDir, id), { recursive: true, force: true });
+	rmSync(trafficDirectory(agentDir, id), { recursive: true, force: true });
 	return { removed: project };
 }
 
@@ -659,6 +666,7 @@ async function stopProjectUnlocked(
 	// cost more than the edge it covers (a proxy switched off but not yet applied
 	// by a rebuild, whose sidecar is left for that rebuild or for deletion).
 	if (project.gateway || proxyEnabled(projectProxySettings(agentDir, project))) {
+		await stopTrafficRuntime(agentDir, project.id);
 		await stopSingboxContainer(projectSidecarName(project));
 	}
 	project.manualStop = true;

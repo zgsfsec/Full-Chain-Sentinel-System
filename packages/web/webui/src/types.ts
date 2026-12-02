@@ -34,6 +34,7 @@ export type SentinelPageId =
 	| "credentials"
 	| "assets"
 	| "mitm"
+	| "traffic"
 	| "webfuzz"
 	| "pocs"
 	| "codeintel"
@@ -394,6 +395,8 @@ export interface SentinelProjectInfo {
 	state?: "running" | "stopped" | "missing";
 	/** The operator stopped this container on purpose, so it needs an explicit start. */
 	manualStop?: boolean;
+	/** Project traffic auditing; disabled until the operator enables it. */
+	trafficAudit?: boolean;
 	/** Findings recorded for this project, so its deletion can state what it takes. */
 	vulnCount?: number;
 	/** Inventory assets recorded for this project, for the same reason. */

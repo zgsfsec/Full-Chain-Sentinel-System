@@ -27,8 +27,8 @@ func TestMigrate(t *testing.T) {
 	if err := s.db.QueryRowContext(ctx, `SELECT MAX(version) FROM schema_migrations`).Scan(&version); err != nil {
 		t.Fatalf("读取迁移版本: %v", err)
 	}
-	if version != 4 {
-		t.Errorf("迁移版本 = %d, want 4（含 proxy_paging）", version)
+	if version != 5 {
+		t.Errorf("迁移版本 = %d, want 5（含 traffic_filters）", version)
 	}
 	// 两张表都应可用
 	for _, table := range []string{"flows", "artifacts"} {

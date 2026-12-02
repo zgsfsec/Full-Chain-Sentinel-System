@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { Worker } from "node:worker_threads";
 import type { MitmBody, MitmBodyChunk, MitmFlow, MitmFlowDetail, MitmFlowPage, MitmHeader } from "./mitm-types.ts";
 import { openSqliteDatabase, type SqliteValue } from "./sqlite.ts";
+import { HOST_TRAFFIC_SEARCH } from "./traffic-body-search.ts";
 
 export class MitmError extends Error {
 	readonly status: number;
@@ -207,6 +208,7 @@ parentPort.on('message', ({ path, queries }) => {
     const db = new Database(path, process.versions.bun ? { readonly: true } : { readOnly: true });
     let rows;
     try {
+      if (queries.some(q => q.sql.includes('sentinel_body_contains'))) { ${HOST_TRAFFIC_SEARCH} }
       db.exec('PRAGMA busy_timeout = 1000; PRAGMA query_only = ON;');
       if (!db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'flows'").get()) {
         rows = queries.map(() => []);
@@ -309,6 +311,10 @@ export async function listMitmFlows(
 	counts?: MitmCountCache,
 	/** Hosts kept out of the page and its count; see mitm-host-filter.ts for the two forms. */
 	hiddenHosts: readonly string[] = [],
+	/** Automatic traffic adds a protocol filter without changing MITM query semantics. */
+	protocol?: string,
+	/** Internal traffic-only predicates; SQL never comes from the HTTP caller. */
+	extra?: MitmQuery,
 ): Promise<MitmFlowPage> {
 	const requestedPage = Number(params.get("page") ?? 1);
 	const page = Number.isSafeInteger(requestedPage) && requestedPage > 0 ? Math.min(requestedPage, 1_000_000) : 1;
@@ -316,6 +322,14 @@ export async function listMitmFlows(
 	const pageSize = Number.isSafeInteger(requestedSize) && requestedSize > 0 ? Math.min(requestedSize, 50) : 50;
 	const where = ["source = 'proxy'"];
 	const values: SqliteValue[] = [];
+	if (extra) {
+		where.push(extra.sql);
+		values.push(...extra.params);
+	}
+	if (protocol) {
+		where.push("scheme = ?");
+		values.push(protocol);
+	}
 	for (const [key, column] of [
 		["q", "(host || path || COALESCE(query,''))"],
 		["host", "host"],

@@ -55,6 +55,7 @@ export const server = {
 				sessionCount: 2,
 				state: "missing",
 				manualStop: false,
+				trafficAudit: false,
 				vulnCount: 2,
 				assetCount: 2,
 				gateCount: 2,
