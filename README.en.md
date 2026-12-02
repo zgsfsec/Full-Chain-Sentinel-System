@@ -6,7 +6,7 @@ An authorized penetration-testing agent by Zhigong Shanfang Lab, built on [pi](h
 
 > **Use only against targets for which you hold written authorization.** Auto mode can run arbitrary commands; operators are responsible for the consequences. Read the [authorized-use statement and security boundaries](docs/security.en.md) before use.
 
-[Community](#community) · [Quick start](#quick-start) · [Capabilities](#capabilities) · [Documentation](#documentation) · [License](#license)
+[Community](#community) · [Quick start](#quick-start) · [Capabilities](#capabilities) · [MCP tutorial](docs/mcp.en.md) · [Documentation](#documentation) · [License](#license)
 
 <a id="community"></a>
 
@@ -48,9 +48,13 @@ Open the **complete entry URL** printed at startup. Create an account, accept th
 
 New projects have a work container and a persistent gateway. Switching proxies does not recreate the work container.
 
+Start with the main model and let auxiliary roles follow it, then assign dedicated models as needed. **Test connection** makes a minimal streaming call through the pi SDK using the saved protocol, credentials, custom headers, and compatibility settings. Save edits before testing.
+
 ### 3. Start testing
 
 Describe your authorized scope and target in the conversation. Approval mode is the default. For mobile testing, connect a device first and enable its tools in the current conversation.
+
+Enable additional capabilities as needed: **Traffic audit** on the Projects page, or **Credentials**, **Reports**, and **Work process** in a conversation. Traffic auditing and credential access are off by default. Reports require a type and template. See the [MCP tutorial](docs/mcp.en.md) to connect external tools.
 
 [Deployment and startup flags](docs/deployment.en.md) · [Run from source](docs/deployment.en.md#section-2) · [Usage guide](docs/usage.en.md) · [Device setup](docs/mobile.en.md)
 
@@ -89,7 +93,9 @@ Projects isolate workspaces, containers, conversations, and findings. New projec
 
 ### 4. Findings and asset library
 
-Filter and review finding severity, CVSS, status, and evidence, then export Markdown reports. The asset library merges domains, IPs, services, and URLs per project, with tags, test notes, and linked findings.
+Agent submissions require a reproducible POC: a complete script, filename, invocation, success criteria, and actual execution output. New findings start as confirmed, with separate model-review progress; there is no pending-confirmation status. The reviewer can raise or lower severity and CVSS, and its rating takes precedence while the original estimate remains available. Incomplete or failed reviews do not send finding notifications.
+
+Filter findings, inspect POCs, evidence, review reasons, and change history, and export Markdown reports. Older records without a POC remain readable. The asset library merges domains, IPs, services, and URLs per project, with tags, test notes, and linked findings.
 
 <details>
 <summary>View screenshots</summary>
@@ -204,16 +210,18 @@ Enable a supervision model and intervention policy for a conversation. Review ph
 
 ### 14. Models and runtime environment
 
-Manage endpoints in the model library and assign six roles: main, gatekeeper, reviewer, supervisor, commander, and monitor. The environment page checks Docker, images, mounts, and directory access and configures mirrors, networking, and the default proxy.
+Manage endpoints in the model library and assign seven roles: main, gatekeeper, reviewer, supervisor, commander, monitor, and work-process analysis. Auxiliary roles can follow the main model. The environment page checks Docker, images, mounts, and directory access and configures mirrors, networking, and the default proxy.
 
 When adding or editing a model, choose **Fetch remote models** to search and select model IDs using the current Base URL and API key without saving first. OpenAI-compatible, Anthropic, and Gemini endpoints are supported. Existing entries can reuse their saved key. Manual entry remains available when the provider has no listing endpoint; verify capabilities and pricing separately.
+
+Configure model-specific request headers, reasoning levels, and compatibility options. Connection tests validate streamed model responses through the pi SDK and provide session routing identifiers for endpoints such as OpenCode Go. See [model request headers](packages/web/docs/model-request-headers.md) (Chinese).
 
 <details>
 <summary>View screenshots</summary>
 
 ![Model library](images/screenshots/models.png)
 
-![Six model roles](images/screenshots/model-roles.png)
+![Model roles (historical screenshot)](images/screenshots/model-roles.png)
 
 ![Actual Docker checks and network settings](images/screenshots/environment.png)
 
@@ -247,7 +255,9 @@ Configure FOFA, 360 Quake, Qianxin Hunter, and Tavily. Manage credentials, verif
 
 ### 17. MCP and plugin center
 
-Connect HTTP, SSE, or stdio MCP servers. Manage local or remote plugin hosts, install official plugins, or upload plugin packages. Plugins can provide their own frontend; the development page includes the specification.
+Connect Streamable HTTP, legacy SSE, or stdio MCP servers under System → Settings → MCP. Test the connection and choose script access, on-demand loading, or direct tool exposure. MCP permissions, the server switch, and exposure mode determine how the agent can use tools. stdio runs on the console host and requires explicit acknowledgement.
+
+See the [MCP tutorial](docs/mcp.en.md) for examples, permissions, OAuth, and troubleshooting. Use the plugin center when the platform should build and manage tool containers: connect local or remote plugin hosts, install official plugins, or upload packages. Plugins can also provide their own frontend.
 
 <details>
 <summary>View screenshots</summary>
@@ -260,7 +270,7 @@ Connect HTTP, SSE, or stdio MCP servers. Manage local or remote plugin hosts, in
 
 ### 18. Team notifications
 
-Create global notification groups under Settings → Notifications. Each group independently selects run reports, high-severity findings, open-source intelligence, goal completion, engagement completion, and POC sync failures, and can contain multiple DingTalk, Feishu, or WeCom robots, including repeated platforms. Automatic events reach matching enabled groups; manually enabling notifications in the composer sends to all enabled groups. Enable or disable groups and individual robots, test each robot, and inspect delivery results by group and recipient. Existing settings load as a default group, preserving channels, event choices, and the body character limit.
+Create global notification groups under Settings → Notifications. Each group independently selects run reports, findings, open-source intelligence, goal completion, engagement completion, and POC sync failures, and can contain multiple DingTalk, Feishu, or WeCom robots, including repeated platforms. Findings of all severities notify only after successful model review; disabled automatic review, queued/running reviews, and failed reviews do not notify. Automatic events reach matching enabled groups; manually enabling notifications in the composer sends to all enabled groups. Enable or disable groups and individual robots, test each robot, and inspect delivery results by group and recipient. Existing settings load as a default group, preserving channels, event choices, and the body character limit.
 
 <details>
 <summary>View screenshots</summary>
@@ -271,7 +281,7 @@ Create global notification groups under Settings → Notifications. Each group i
 
 ### 19. Files and evidence
 
-Open the conversation’s Files panel to upload or preview artifacts and download folders as archives. The agent can use `replay_capture` to preserve a real request/response as a PNG evidence artifact, and `replay_flows` to query its history; evidence capture goes through the approval chain.
+Open the conversation’s Files panel to upload or preview artifacts and download folders as archives. After Reports is enabled in a conversation, the agent can use `replay_capture` to preserve a real request/response as a PNG evidence artifact, and `replay_flows` to query its history; evidence capture goes through the approval chain.
 
 <details>
 <summary>View screenshots</summary>
@@ -282,16 +292,18 @@ Open the conversation’s Files panel to upload or preview artifacts and downloa
 
 ### 20. Report center
 
-Archive reports from conversations, persistent goals, engagement tasks, and engagement summaries under the globally selected project. Agents are instructed to submit Markdown reports and evidence images after substantive testing; ordinary questions do not generate reports. An engagement finishes after its final report is successfully archived.
+Archive reports from conversations, persistent goals, and engagement summaries under the globally selected project. Reports have two types: Markdown documents and HTML documents laid out by a template. After Reports is enabled in a conversation, the agent submits reports and evidence after substantive testing; ordinary questions do not generate reports. An engagement has one final report from its commander and finishes only after archival succeeds; its task conversations do not submit separate reports.
 
-Search reports, filter by source, view rendered Markdown or source, zoom images, download, and delete. Edit the title and Markdown on the left with a live preview on the right; save or cancel changes, recover drafts, and detect conflicting edits. Download a complete ZIP bundle containing Markdown, images, attachments, and linked finding evidence, or download Markdown separately. Archived materials remain available after containers stop, are recreated, or are deleted.
+Search reports, filter by source, inspect rendered content or source, zoom images, download, and delete. Edit the title and Markdown on the left with a live preview on the right, including the selected HTML layout; save or cancel changes, recover drafts, and detect conflicting edits. Open a standalone report page and share its URL with authenticated console users without changing their active project. Download a complete ZIP bundle containing the report, images, attachments, and linked finding evidence. Markdown reports offer a separate `.md` download; HTML reports offer a single `.html` file with embedded images. Archived materials remain available after containers stop, are recreated, or are deleted.
 
-**Custom report templates:** create, edit, preview, and copy plain Markdown templates in the Report templates tab. Templates are shared across projects, with an optional default per project. Enable Reports in a conversation and use its arrow button to choose a template, or select a final-report template when creating an engagement. Task reports keep their existing format. The agent preserves section order and writes from actual evidence. No built-in templates are provided; without a template, the agent chooses the structure. Applying a template saves a snapshot, so later edits or deletion do not change existing tasks and reports.
+**Types and templates:** choose a report type and one of its templates when enabling Reports or creating an engagement. There is no default template. Six built-in Markdown templates cover penetration tests, code audits, security checks, vulnerability reproduction, CTF write-ups, and threat tracing. Built-ins can be copied and edited; custom templates are shared across projects. Templates are saved as snapshots, so later edits or deletion do not change existing conversations, engagements, or reports. A paused or unstarted engagement can change its template.
+
+**HTML reports:** the agent still submits Markdown, with the sections and fields required by the selected template. The console applies the HTML/CSS layout for display and export. Built-ins include simple, formal, chapter-based, and red-team layouts. Custom templates support body/section placeholders, fields, charts, and expandable sections without scripts. Required sections and fields are validated. HTML reports can be printed or saved to PDF through the browser; Markdown reports do not export HTML, and HTML reports do not offer a separate Markdown download.
 
 <details>
 <summary>View report and template screenshots</summary>
 
-![Shared templates and project default](images/screenshots/report-templates.jpg)
+![Markdown report templates](images/screenshots/report-templates.jpg)
 
 ![Markdown template editor and live preview](images/screenshots/report-template-editor.jpg)
 
@@ -300,6 +312,39 @@ Search reports, filter by source, view rendered Markdown or source, zoom images,
 </details>
 
 The editor preserves existing archived images and does not currently upload new images. See the [report center guide](docs/report-center.md) (Chinese) for submission, image limits, and data deletion rules.
+
+<a id="traffic-audit"></a>
+
+### 21. Traffic auditing and history export
+
+Enable **Traffic audit** on the Projects page and open Execution & Audit → Traffic to inspect requests from the work container without configuring a capture proxy for each tool. Egress remains configured on the Proxies page. Automatic auditing and the manual MITM Center keep separate records.
+
+- Off by default. When enabled, records HTTP/HTTPS and JavaScript, excluding CSS, images, audio, video, and fonts. HTTP/1.1 and HTTP/2 retain requests and responses; WebSocket retains its handshake. Other protocols and HTTP/3 connection metadata are opt-in.
+- Filter by host, path, query, protocol, method, status, and time; a separate search box checks request and response bodies. Details show request and response side by side, with saved-message downloads.
+- Export all matching records as JSONL, including headers and Base64-encoded saved messages. Exporting without filters requires confirmation. A filter with no matches has no records to export.
+- Settings control the saved-message size, age, and storage limits: defaults are 2 MiB per side, 30 days, and 10 GiB per project. A minute-based cleanup removes oldest records when either retention limit is exceeded. Disabling auditing preserves history.
+
+The project CA is installed in the work container. Certificate pinning, private trust stores, and mutual TLS can limit inspection. Capture failures show a reason and retain the selected egress; the first failed connection may need retrying. History contains only supported traffic captured while auditing was enabled; filtered, truncated, expired, and previously uncaptured data cannot be recovered. See [project gateway](packages/web/docs/project-gateway.md) (Chinese).
+
+### 22. Credential center
+
+Store system, database, device, and application credentials per project. Import CSV/JSON, merge duplicate records, confirm availability manually, or ask an agent to verify credentials. Credential access is off by default per conversation; verification results are bound to credential revisions.
+
+Records use AES-256-GCM encryption; backups require both the database and its key. Explicit agent reads place plaintext in model context and conversation records. See [credential center](docs/credentials.md) (Chinese).
+
+### 23. Security checks
+
+Under Engagements → Security checks, select rules, provide targets, optionally associate credentials, and configure execution and schedules. Checks reuse engagement tasks, progress, and report archival. Maintain local rules or synchronize GitHub sources; selected versions and requirements are frozen at submission. See [security checks](docs/security-checks.md) (Chinese).
+
+### 24. Work process
+
+Enable recording for a conversation or engagement under Execution & Audit → Work process. Visible messages, tool results, and task records become a goal tree and workflow graph with evidence references. Analyze history, pause, retry, and follow child-agent branches.
+
+This analysis runs independently of supervision and does not send instructions to the executing agent. It uses its own model role and additional tokens; inferred relationships should be checked against evidence. See [work process](docs/work-process.md) (Chinese).
+
+### 25. Threat tracing
+
+Connect WAF, firewall, or security-monitoring sources under Intelligence → Threat tracing. Sources use individual tokens to submit source IPs and alert metadata. The console deduplicates them per project and, when automatic analysis is enabled and its threshold is reached, creates tracing engagements using the selected doctrine. See [source integration and batch policies](docs/threat-intelligence.md) (Chinese).
 
 See the [feature reference](docs/features.en.md), [usage guide](docs/usage.en.md), and [security boundaries](docs/security.en.md) for requirements, workflows, and limitations.
 
@@ -315,15 +360,23 @@ See the [feature reference](docs/features.en.md), [usage guide](docs/usage.en.md
 | Full capabilities and configuration conditions | [Feature reference](docs/features.en.md) |
 | Projects, Web / mini-programs, engagements, approval, POCs | [Usage guide](docs/usage.en.md) |
 | HTTP proxy, HTTPS CA, captured traffic | [MITM Center](docs/mitm-center.md) (Chinese) |
+| Automatic work-container traffic history, retention, egress | [Traffic audit](#traffic-audit) · [Project gateway](packages/web/docs/project-gateway.md) (Chinese) |
 | Manual request replay and response inspection | [WebFuzz](docs/webfuzz.md) (Chinese) |
 | Android and iOS devices | [Mobile setup](docs/mobile.en.md) |
 | Proxy switching, gateways, project migration | [Project gateway](packages/web/docs/project-gateway.md) (Chinese) |
 | Asset reporting, linked findings, exports | [Asset library](docs/asset-library.md) (Chinese) |
 | Report templates, archived evidence, live editing, complete bundles | [Report center](docs/report-center.md) (Chinese) |
+| MCP setup, HTTP / SSE / stdio examples, troubleshooting | [MCP tutorial](docs/mcp.en.md) |
+| Credential import, verification, access, encrypted backups | [Credential center](docs/credentials.md) (Chinese) |
+| Check rules, targets, scheduled engagements | [Security checks](docs/security-checks.md) (Chinese) |
+| Goal trees, workflow graphs, historical analysis, evidence | [Work process](docs/work-process.md) (Chinese) |
+| WAF / firewall alert integration and tracing engagements | [Threat tracing](docs/threat-intelligence.md) (Chinese) |
 | Local and remote plugins | [Plugin center](docs/plugin-center.md) (Chinese) |
 | Plugin development and frontend | [Authoring](docs/plugin-authoring.md) · [Plugin UI](docs/plugin-ui.md) (Chinese) |
 | Repository structure, builds, tests | [Development](docs/development.en.md) |
+| Frontend and backend HTTP / WebSocket interfaces | [Interface contract](packages/web/docs/contract/README.md) (Chinese) |
 | Authorization, approval scope, data boundaries | [Security boundaries](docs/security.en.md) |
+| Check releases and update manually | [Version checks](docs/version-updates.md) (Chinese) |
 
 <a id="license"></a>
 

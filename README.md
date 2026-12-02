@@ -6,7 +6,7 @@
 
 > **仅用于已获得书面授权的目标。** 自动执行模式可运行任意命令，使用者须自行承担操作后果。使用前请阅读[授权声明与安全边界](docs/security.md)。
 
-[交流群](#community) · [快速开始](#quick-start) · [核心能力](#capabilities) · [常见问题 Q&A](#faq) · [文档导航](#documentation) · [许可](#license)
+[交流群](#community) · [快速开始](#quick-start) · [核心能力](#capabilities) · [MCP 使用教程](docs/mcp.md) · [常见问题 Q&A](#faq) · [文档导航](#documentation) · [许可](#license)
 
 <a id="community"></a>
 
@@ -48,9 +48,13 @@ Windows 解压 `sentinel-web-windows-x64.zip` 后，在 PowerShell 运行 `.\sen
 
 新项目包含工作容器与常驻网关，切换代理无需重建工作容器。
 
+辅助模型角色可以先跟随主模型，再按需为守门、漏洞评审等角色选择独立模型。「测试连接」通过 pi SDK 发起一次最小流式调用，使用已保存的协议、鉴权、自定义请求头和兼容配置；修改配置后先保存再测试。
+
 ### 3. 开始测试
 
 在对话中描述授权范围和目标，默认使用审批模式。移动端测试需先接入设备，再启用当前会话的对应工具。
+
+按任务需要开启额外能力：项目页的「流量审计」、对话中的「凭据中心」「报告中心」「工作链路」。流量审计和凭据访问默认关闭；报告需要先选择类型和模板。接入外部工具见 [MCP 使用教程](docs/mcp.md)。
 
 [安装部署与启动参数](docs/deployment.md) · [源码运行](docs/deployment.md#section-3) · [使用指南](docs/usage.md) · [设备接入](docs/mobile.md)
 
@@ -89,7 +93,9 @@ Windows 解压 `sentinel-web-windows-x64.zip` 后，在 PowerShell 运行 `.\sen
 
 ### 4. 漏洞与资产库
 
-在漏洞页筛选、复核严重程度、CVSS、状态与证据，导出 Markdown 报告；资产库按项目归并域名、IP、服务和 URL，维护标签、测试记录与关联漏洞。
+Agent 上报漏洞时必须提供一键复现 POC：完整脚本、文件名、执行命令、成功判定和实际运行输出。新记录直接为「已确认」，模型评审进度独立展示，不再设「待确认」。评审模型可升级或降级严重程度和 CVSS，以评审结果为准，保留提交时的原始评分；评审未完成或失败不发送漏洞通知。
+
+在漏洞页筛选、复核状态与证据，查看 POC、评审意见和变更时间线，导出 Markdown 报告；资产库按项目归并域名、IP、服务和 URL，维护标签、测试记录与关联漏洞。历史漏洞未提供 POC 的记录仍可查看。
 
 <details>
 <summary>查看界面截图</summary>
@@ -204,16 +210,18 @@ Windows 解压 `sentinel-web-windows-x64.zip` 后，在 PowerShell 运行 `.\sen
 
 ### 14. 模型与运行环境
 
-模型库集中管理端点，将主模型、守门、漏洞评审、监督、指挥和监测六个角色分配给不同模型。环境页检查 Docker、镜像、挂载与目录权限，并管理镜像源、网络与默认代理。
+模型库集中管理端点，将主模型、守门、漏洞评审、监督、指挥、监测和工作链路七个角色分配给不同模型，也可让辅助角色跟随主模型。环境页检查 Docker、镜像、挂载与目录权限，并管理镜像源、网络与默认代理。
 
 添加或编辑模型时，可使用当前 Base URL 和 API Key「获取远端模型列表」，搜索并选择模型 ID，无需先保存；支持 OpenAI 兼容、Anthropic 和 Gemini 接口。已有模型可复用已保存的密钥；服务商未提供列表接口时仍可手动填写，模型能力与价格需单独核对。
+
+支持按模型设置额外请求头、思考等级和兼容参数；连接测试通过 pi SDK 验证实际流式响应，OpenCode Go 等需要会话路由的端点自动携带会话标识。自定义请求头的使用方式见 [模型请求头说明](packages/web/docs/model-request-headers.md)。
 
 <details>
 <summary>查看界面截图</summary>
 
 ![模型库](images/screenshots/models.png)
 
-![六个模型角色分配](images/screenshots/model-roles.png)
+![模型角色分配（历史截图）](images/screenshots/model-roles.png)
 
 ![真实 Docker 环境检查与网络设置](images/screenshots/environment.png)
 
@@ -247,7 +255,9 @@ Windows 解压 `sentinel-web-windows-x64.zip` 后，在 PowerShell 运行 `.\sen
 
 ### 17. MCP 与插件中心
 
-连接 HTTP、SSE 或 stdio MCP 服务器；管理本地和远端插件主机，安装官方插件或上传插件包。插件可提供独立前端，开发页提供完整规范。
+在「系统 → 设置 → MCP」连接 Streamable HTTP、旧版 SSE 或 stdio MCP 服务器，测试后按脚本调用、按需加载或直接声明的方式提供给 Agent。MCP 总权限、服务器开关与工具暴露方式共同决定可用入口；stdio 在控制台宿主机运行，需要明确确认。
+
+完整示例、权限配置、OAuth 与故障排查见 [MCP 使用教程](docs/mcp.md)。需要由平台构建和管理工具容器时，使用插件中心：管理本地和远端插件主机，安装官方插件或上传插件包；插件还可提供独立前端。
 
 <details>
 <summary>查看界面截图</summary>
@@ -260,7 +270,7 @@ Windows 解压 `sentinel-web-windows-x64.zip` 后，在 PowerShell 运行 `.\sen
 
 ### 18. 团队通知
 
-在「设置 → 通知」创建多个全局通知组，每组独立选择运行报告、高危漏洞、开源情报、持续目标、工程完成和 POC 同步失败等事件，可添加多个钉钉、飞书与企业微信群机器人，同类型不限一个。自动通知按类别发送到匹配的启用组；对话中手动开启通知时发送到所有启用组。组与机器人可独立启停、逐个测试，最近投递结果按组和机器人展示。现有配置会自动读取为默认通知组，保留原有渠道、类别与正文字数上限。
+在「设置 → 通知」创建多个全局通知组，每组独立选择运行报告、漏洞、开源情报、持续目标、工程完成和 POC 同步失败等事件，可添加多个钉钉、飞书与企业微信群机器人，同类型不限一个。漏洞事件覆盖各严重等级，仅在漏洞评审成功完成后发送；关闭自动评审、排队中、评审中或评审失败均不发送。自动通知按类别发送到匹配的启用组；对话中手动开启通知时发送到所有启用组。组与机器人可独立启停、逐个测试，最近投递结果按组和机器人展示。现有配置会自动读取为默认通知组，保留原有渠道、类别与正文字数上限。
 
 <details>
 <summary>查看界面截图</summary>
@@ -271,7 +281,7 @@ Windows 解压 `sentinel-web-windows-x64.zip` 后，在 PowerShell 运行 `.\sen
 
 ### 19. 文件与证据留存
 
-从对话页打开「文件」，上传、预览项目产物，或将目录打包下载。Agent 可用 `replay_capture` 将真实请求与响应保存为 PNG 证据，用 `replay_flows` 查询历史；取证截图经过审批链。
+从对话页打开「文件」，上传、预览项目产物，或将目录打包下载。对话启用「报告中心」后，Agent 可用 `replay_capture` 将真实请求与响应保存为 PNG 证据，用 `replay_flows` 查询历史；取证截图经过审批链。
 
 <details>
 <summary>查看界面截图</summary>
@@ -303,6 +313,39 @@ Windows 解压 `sentinel-web-windows-x64.zip` 后，在 PowerShell 运行 `.\sen
 
 编辑器保留已有归档图片，暂不上传新图片。完整提交方式、图片限制与数据清理规则见[报告中心使用说明](docs/report-center.md)。
 
+<a id="traffic-audit"></a>
+
+### 21. 流量审计与历史导出
+
+在项目页开启「流量审计」，到「执行与审计 → 流量」查看工作容器的历史请求，无需给 curl 等工具单独配置抓包代理。出口仍在「代理」页设置；自动流量审计与手动 MITM 中心各自保存记录。
+
+- 默认关闭；开启后记录 HTTP/HTTPS，保留 JavaScript，过滤 CSS、图片、音视频和字体。HTTP/1.1、HTTP/2 保存请求与响应，WebSocket 只保存握手；其他协议及 HTTP/3 的连接元数据需单独开启。
+- 按域名、路径、参数、协议、方法、状态和时间筛选，另有搜索框检索请求体与响应体；详情左侧请求、右侧响应，可下载已保存的报文。
+- 导出全部匹配记录为 JSONL，包含请求头、响应头及 Base64 编码的已保存报文；未设置筛选条件时先确认是否导出全部。筛选结果为零时没有匹配记录可导出。
+- 右上角「设置」可调整单侧报文保存上限、保留天数和存储容量，默认 2 MiB / 30 天 / 10 GiB。每分钟检查，超过天数或容量任一限制时从最旧记录开始清理。关闭审计保留历史。
+
+项目 CA 自动安装到工作容器；证书固定、自带证书库或双向 TLS 可能限制解密，捕获异常时显示原因并继续使用当前出口，首次失败连接可能需要重试。只记录开启后的受支持流量，不能恢复从未捕获、被过滤、截断或已经清理的内容。架构与限制见 [项目网关](packages/web/docs/project-gateway.md)。
+
+### 22. 凭据中心
+
+按项目管理系统、数据库、设备及应用凭据，支持 CSV/JSON 导入、去重、人工确认和交给 Agent 验证。对话中的「凭据中心」默认关闭，开启后 Agent 才能按需读取和管理该项目凭据；验证结论绑定凭据版本。
+
+凭据库使用 AES-256-GCM 加密，备份须同时保存数据库和独立密钥。Agent 主动读取后，明文会进入模型上下文与会话记录。操作和存储规则见 [凭据中心](docs/credentials.md)。
+
+### 23. 安全检查
+
+在「工程 → 安全检查」选择规则、输入目标、按需关联凭据并设置执行计划，提交为普通工程，复用任务会话、进度和报告归档。规则支持本地维护及 GitHub 来源同步，提交时冻结规则版本和执行要求；凭据不是必选项。见 [安全检查教程](docs/security-checks.md)。
+
+### 24. 工作链路
+
+在「执行与审计 → 工作链路」为对话或工程开启记录，将可见消息、工具返回和任务记录整理为目标树与链路图，追溯步骤、结果和转向依据。支持历史补分析、暂停、重试及原始证据定位，也会纳入所属子 Agent 分支。
+
+工作链路独立于执行监督，不向执行 Agent 注入指令；分析使用独立模型角色并产生额外 Token 消耗，图中的推断需结合证据核对。见 [工作链路说明](docs/work-process.md)。
+
+### 25. 威胁反制
+
+在「情报 → 威胁反制」接入 WAF、防火墙或态势感知的数据源，通过独立 Token 上报威胁来源 IP 和告警元数据。按项目去重汇总，可在开启自动分析并达到阈值后创建溯源工程，使用所选指挥思路生成报告。设备接入格式、批次策略与清理规则见 [威胁反制接入指南](docs/threat-intelligence.md)。
+
 配置条件、操作步骤与限制见[功能详解](docs/features.md)、[使用指南](docs/usage.md)与[安全边界](docs/security.md)。
 
 ---
@@ -323,16 +366,23 @@ Windows 解压 `sentinel-web-windows-x64.zip` 后，在 PowerShell 运行 `.\sen
 | 完整功能与配置条件 | [功能详解](docs/features.md) |
 | 创建项目、Web / 小程序、工程、审批与 POC | [使用指南](docs/usage.md) |
 | HTTP 代理、HTTPS 证书与流量查询 | [MITM 中心](docs/mitm-center.md) |
+| 工作容器自动流量审计、保留策略与出口 | [流量审计](#traffic-audit) · [项目网关](packages/web/docs/project-gateway.md) |
 | 原始 HTTP 手动发包与响应检查 | [WebFuzz](docs/webfuzz.md) |
 | 安卓与 iOS 设备接入 | [移动端指南](docs/mobile.md) |
 | 代理切换、网关与旧项目迁移 | [项目网关](packages/web/docs/project-gateway.md) |
 | 资产上报、关联漏洞与导出 | [资产库](docs/asset-library.md) |
 | 报告模板、证据归档、实时编辑与完整报告包 | [报告中心](docs/report-center.md) |
+| MCP 接入、HTTP / SSE / stdio 示例与排错 | [MCP 使用教程](docs/mcp.md) |
+| 凭据导入、验证、授权与加密备份 | [凭据中心](docs/credentials.md) |
+| 检查规则、目标与定时工程 | [安全检查](docs/security-checks.md) |
+| 目标树、链路图、历史补分析与证据定位 | [工作链路](docs/work-process.md) |
+| WAF / 防火墙告警上报与溯源工程 | [威胁反制](docs/threat-intelligence.md) |
 | 安装本地 / 远端插件 | [插件中心](docs/plugin-center.md) |
 | 开发插件与插件前端 | [插件开发](docs/plugin-authoring.md) · [插件前端](docs/plugin-ui.md) |
 | 仓库结构、构建与测试 | [开发指南](docs/development.md) |
 | 前后端之间的接口约定，或要重写后端 | [接口契约](packages/web/docs/contract/README.md) |
 | 授权、审批范围与数据边界 | [授权声明与安全边界](docs/security.md) |
+| 检测新版本与手动更新 | [版本检测](docs/version-updates.md) |
 
 <a id="license"></a>
 
