@@ -27,7 +27,7 @@ import {
 	createReadTool,
 	createToolSearchExtension,
 	createWriteTool,
-	DefaultResourceLoader,
+	type DefaultResourceLoader,
 	type ExtensionFactory,
 	getAgentDir,
 	getDefaultSessionDir,
@@ -39,7 +39,7 @@ import {
 	SessionManager,
 	type SessionStats,
 	type SessionTreeNode,
-	SettingsManager,
+	type SettingsManager,
 	type ThinkingLevel,
 	type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
@@ -320,6 +320,7 @@ import {
 	SESSION_REPORT_TEMPLATE_CUSTOM_TYPE,
 	SESSION_REPORTS_CUSTOM_TYPE,
 } from "./session-reports.ts";
+import { createConsoleSessionResources } from "./session-resources.ts";
 import {
 	readSessionStatus,
 	SESSION_STATUS_CUSTOM_TYPE,
@@ -861,14 +862,13 @@ export class SentinelRuntime {
 		// and injects reminders, so it belongs in every session.
 		extensionFactories.push(createLoopGuardExtension());
 		extensionFactories.push(createToolWorkflowExtension());
-		const resourceLoader = new DefaultResourceLoader({
+		const { resourceLoader, settingsManager } = createConsoleSessionResources({
 			cwd,
 			agentDir: this.agentDir,
 			extensionFactories,
 			...(appendSystemPrompt ? { appendSystemPrompt } : {}),
 		});
 		await resourceLoader.reload();
-		const settingsManager = SettingsManager.create(cwd, this.agentDir);
 		// Modifier-only entries append to the configured default tools instead of
 		// replacing them, so an operator's own `defaultTools` setting still applies.
 		const modifiers: string[] = [];

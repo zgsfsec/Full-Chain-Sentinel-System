@@ -20,6 +20,7 @@ import {
 	buildSystemPromptSections,
 	buildSystemPromptState,
 	diffSystemPromptSections,
+	withUntrustedContentPolicy,
 } from "../src/core/system-prompt.ts";
 import type { ExtensionFactory } from "../src/index.ts";
 import { createHarness } from "./suite/harness.ts";
@@ -45,7 +46,14 @@ describe("system prompt updates", () => {
 			const head = harness.session.messages[0];
 			if (head?.role !== "system") throw new Error("expected system message");
 			expect(head.content).toBe("");
-			expect(Object.keys(head.sections ?? {})).toEqual(["preamble", "tools", "rules", "ops", "cwd"]);
+			expect(Object.keys(head.sections ?? {})).toEqual([
+				"preamble",
+				"tools",
+				"rules",
+				"ops",
+				"cwd",
+				"untrusted_content_policy",
+			]);
 			expect(head.toolsAdded?.map((tool) => tool.name)).toEqual(["read", "bash", "edit", "write"]);
 			expect(getSystemMessageText(head)).toBe(harness.session.systemPrompt);
 		} finally {
@@ -98,7 +106,7 @@ describe("system prompt updates", () => {
 		expect(diffSystemPromptSections(previous, current)).toEqual({ preamble: "You are B." });
 
 		expect(buildSystemPromptState({ forceSystemPrompt: "Exact prompt.", cwd: "/tmp" })).toEqual({
-			content: "Exact prompt.",
+			content: withUntrustedContentPolicy("Exact prompt."),
 		});
 		expect(buildSystemPromptState({ cwd: "/tmp" })).toEqual({
 			content: "",
@@ -137,12 +145,12 @@ describe("system prompt updates", () => {
 			const forced = systemMessages[1]?.at(-1);
 			expect(forced).toEqual({
 				role: "system",
-				content: "Exact prompt.",
+				content: withUntrustedContentPolicy("Exact prompt."),
 				toolsAdded: systemMessages[0]?.[0]?.toolsAdded,
 				timestamp: systemMessages[0]?.[0]?.timestamp,
 			});
 			expect(systemMessages[2]?.at(-1)).toEqual(forced);
-			expect(getCurrentSystemPrompt(requests[2]!.messages)).toBe("Exact prompt.");
+			expect(getCurrentSystemPrompt(requests[2]!.messages)).toBe(withUntrustedContentPolicy("Exact prompt."));
 			expect(requests[2]!.messages.map((message) => message.role)).toEqual([
 				"system",
 				"user",

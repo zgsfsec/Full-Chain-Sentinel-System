@@ -144,6 +144,7 @@ import {
 	diffSystemPromptSections,
 	type NormalizedBuildSystemPromptOptions,
 	normalizeBuildSystemPromptOptions,
+	withUntrustedContentPolicy,
 } from "./system-prompt.ts";
 import { type BashOperations, createLocalBashOperations } from "./tools/bash.ts";
 import { createAllToolDefinitions } from "./tools/index.ts";
@@ -1763,12 +1764,12 @@ export class AgentSession {
 	/**
 	 * Send a forced prompt as the provider's leading system prompt without recording it.
 	 *
-	 * A `before_agent_start` handler that returns `systemPrompt` needs that exact text at the
+	 * A `before_agent_start` handler that returns `systemPrompt` needs its replacement text at the
 	 * head of the request; a mid-conversation system message would leave the original prompt
 	 * in place. The forced text is a rendering of the current prompt, so the transcript keeps
 	 * its structured sections and the request is projected instead: the system messages
 	 * collapse into one head holding the forced text and the current tools. Runs after the
-	 * `context` extension handlers.
+	 * `context` extension handlers. The shared untrusted-content policy remains attached.
 	 */
 	/**
 	 * Remove the declarations that `prepareLoadout` hooks hide from every request. The whole
@@ -1804,7 +1805,7 @@ export class AgentSession {
 			const current = getCurrentSystemMessage(transformed);
 			const head: SystemMessage = {
 				role: "system",
-				content: forced,
+				content: withUntrustedContentPolicy(forced),
 				...(current?.toolsAdded ? { toolsAdded: current.toolsAdded } : {}),
 				timestamp: current?.timestamp ?? Date.now(),
 			};

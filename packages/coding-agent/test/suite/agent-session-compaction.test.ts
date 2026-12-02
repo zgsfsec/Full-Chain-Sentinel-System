@@ -493,7 +493,8 @@ describe("AgentSession compaction characterization", () => {
 			const order: string[] = [];
 			const observedSettings: unknown[] = [];
 			const harness = await createHarness({
-				models: [{ id: "faux-1", contextWindow: 3100, maxTokens: 100 }],
+				// Leave room for the shared security policy as well as the retained tool result.
+				models: [{ id: "faux-1", contextWindow: 3500, maxTokens: 100 }],
 				settings: {
 					compaction: modelOverride
 						? {
@@ -541,7 +542,7 @@ describe("AgentSession compaction characterization", () => {
 			await harness.session.prompt("run the large tool");
 
 			// The retained tool result and prompt state must also fit after compaction.
-			expect(harness.eventsOfType("compaction_end")[0]?.result?.estimatedTokensAfter).toBeLessThan(2700);
+			expect(harness.eventsOfType("compaction_end")[0]?.result?.estimatedTokensAfter).toBeLessThan(3100);
 			expect(order.slice(0, 2)).toEqual(["compaction", "provider"]);
 			expect(observedSettings[0]).toEqual({ enabled: true, reserveTokens: 400, keepRecentTokens: 1750 });
 			expect(harness.eventsOfType("agent_start")).toHaveLength(agentStartsBefore + 1);
