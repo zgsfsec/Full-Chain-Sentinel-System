@@ -6,7 +6,7 @@
 | --- | --- |
 | 上行消息 | 5 种 |
 | 下行消息 | 4 种 |
-| 处理代码 | `packages/web/src/server.ts` 第 4574–4576、4577–4584、4585–4589、4590–4594、4595–4603 行 |
+| 处理代码 | `packages/web/src/server.ts` 第 4675–4677、4678–4685、4686–4690、4691–4695、4696–4704 行 |
 
 字段形状以 `packages/web/src/protocol.ts` 为准（浏览器视角在 `packages/web/webui/src/types.ts`）。通用约定见 [README](README.md)。「字段」一行给出字段名、类型和类型定义里的注释。
 

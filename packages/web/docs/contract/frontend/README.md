@@ -57,13 +57,15 @@ ApiFox：
 
 三个 Cookie 都是 `HttpOnly` 的，前端代码读不到，也不需要读。前端只要认两个错误值：`未登录`（回登录页）和 `consent_required`（显示授权承诺页）。其余错误的 `error` 是给操作员看的句子，原样显示，不要按内容匹配。
 
+免密登录是另一种进门方式：管理员在「设置 → 安全」用 `POST /api/auth/passwordless` 存一个字符串（要带当前密码），之后谁打开 `GET /auth/auto/<字符串>` 都直接登录并被 `302` 到 `/`。这条路径不需要任何 Cookie，所以前端不用为它做什么——操作员打开链接，落地时 Cookie 已经在了，页面照常调 `/api/auth/session`。设置页在「安全」的「免密登录」子页里用 `GET /api/auth/passwordless` 取回字符串，拼上 `window.location.origin` 和前缀 `/auth/auto/` 显示完整链接；页面默认只遮住字符串那一段，复制按钮复制的始终是完整链接。字符串不对时回的是纯文本 `404`，不是 JSON。
+
 ## 哪些功能走 HTTP
 
 控制台的大部分功能走 WebSocket `/ws`：对话、项目、模型、权限、代理、漏洞、POC、工程、插件、设备等。走 HTTP 的是：
 
 | 功能 | 入口 |
 | --- | --- |
-| 账号、授权承诺、界面语言 | `/api/auth/*`、`/api/consent*`、`/api/ui-language` |
+| 账号、免密登录、授权承诺、界面语言 | `/api/auth/*`、`/auth/auto/{token}`、`/api/consent*`、`/api/ui-language` |
 | 对话附件上传、POC 包上传、文件夹下载 | `/api/upload`、`/api/pocs/import*`、`/api/folder-archives/{id}` |
 | 报告中心 | `/api/reports*` |
 | 资产批量导入和备注 | `/api/assets/*` |

@@ -2694,16 +2694,6 @@ body {
 	align-items: start;
 }
 
-.security-columns {
-	grid-template-columns: minmax(0, 1.4fr) minmax(260px, 1fr);
-}
-
-@media (max-width: 900px) {
-	.security-columns {
-		grid-template-columns: 1fr;
-	}
-}
-
 .settings-grid {
 	display: grid;
 	grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -2748,6 +2738,24 @@ body {
 	display: block;
 	margin-bottom: 6px;
 	font-size: 15px;
+}
+
+/* The section switch of 设置 → 安全, spread across the page like the one of 设置 → 模型. */
+.security-section-nav .ant-segmented,
+.security-section-nav .ant-segmented-group {
+	width: 100%;
+}
+
+.security-section-nav .ant-segmented-item {
+	flex: 1;
+	text-align: center;
+}
+
+@media (max-width: 680px) {
+	.security-section-nav .ant-segmented-item-label {
+		padding-inline: 5px;
+		font-size: 12px;
+	}
 }
 
 /* ---------- Preset panel ---------- */
@@ -7570,6 +7578,10 @@ body {
 .settings-page .security-form {
 	max-width: 420px;
 	margin-top: 0;
+}
+/* The entry form carries a link that is one long line; 420px would cut it. */
+.settings-page .security-form.security-entry {
+	max-width: 640px;
 }
 .app {
 	height: 100dvh;

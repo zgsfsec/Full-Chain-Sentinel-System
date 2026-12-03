@@ -4106,6 +4106,27 @@ export const EN_MESSAGES: Record<string, string> = {
 	"退出登录在侧栏底部；修改密码后其他已登录的会话（包括别的浏览器）会全部退出。":
 		"Sign out from the sider footer. Changing the password signs out every other session, including other browsers.",
 	"密码只以哈希存在本机，从不保存明文。": "The password is stored only as a local hash, never in plain text.",
+	免密登录: "Passwordless sign-in",
+	启用免密登录: "Enable passwordless sign-in",
+	免密字符串: "Secret string",
+	"免密字符串只能是字母、数字、下划线或连字符，长度 16 到 128 个字符":
+		"The secret string may contain only letters, digits, underscores and hyphens, 16 to 128 characters",
+	免密登录开关无效: "The passwordless sign-in switch is invalid",
+	"免密登录已保存。": "Passwordless sign-in saved.",
+	完整链接: "Full link",
+	"这是当前生效的链接。": "This is the link in effect right now.",
+	"保存后才会生效。": "It takes effect once saved.",
+	"生成一个链接，打开即可免密登录。它等同于管理员密码：拿到链接的人拥有全部权限，访问时会把其他已登录的终端挤下线。修改管理员密码后链接自动失效。":
+		"Create a link that signs in without a password. It is equivalent to the administrator password: whoever holds it has full access, and opening it signs out every other terminal. Changing the administrator password invalidates the link.",
+	随机生成: "Generate randomly",
+	复制链接: "Copy link",
+	显示: "Show",
+	"复制失败，请选中链接手动复制。": "Copying failed. Select the link and copy it yourself.",
+	安全设置分区: "Security settings sections",
+	"修改密码后，免密登录链接同时失效，需要重新开启。":
+		"Changing the password also invalidates the passwordless link; switch it on again to use it.",
+	"免密字符串原样保存在服务端的 auth.json 中，不像密码那样只存哈希。":
+		"The secret string is stored as is in the server's auth.json, not hashed like the password.",
 	监督设置: "Supervisor settings",
 	全局默认与新会话的默认值: "Global defaults and the default for new sessions",
 	"先保存到列表，再点上方「保存监督设置」写入配置。":

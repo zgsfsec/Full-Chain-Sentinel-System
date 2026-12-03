@@ -1750,6 +1750,358 @@
 							"body": "{\n  \"error\": \"服务端内部错误。\"\n}"
 						}
 					]
+				},
+				{
+					"name": "免密登录入口  GET /auth/auto/{token}",
+					"request": {
+						"method": "GET",
+						"header": [
+							{
+								"key": "Accept",
+								"value": "application/json"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/auth/auto/:token",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"auth",
+								"auto",
+								":token"
+							],
+							"variable": [
+								{
+									"key": "token",
+									"value": "a-custom-entry-string-0123456789"
+								}
+							]
+						},
+						"description": "打开即登录，并跳转到控制台首页。不需要入口 Cookie 和会话 Cookie：这条路径在三道门之前处理，\n所以在开了入口串的控制台上，一个书签就够。成功时同时下发会话 Cookie，入口串开着的话还下发入口 Cookie。\n免密登录需要在「设置 → 安全」里由管理员开启（`/api/auth/passwordless`），字符串由管理员自定义或随机生成。\n登录行为与密码登录一致：之前所有终端的会话失效，它们的 WebSocket 连接以关闭码 `4001`、原因 `session_replaced` 关闭。\n只有 `GET` 会登录。字符串不对、免密登录未开启、还没有管理员账号，或者请求方法不是 `GET`，\n一律回纯文本 `404`，与入口串的 `404` 完全相同，不泄露这个入口是否存在或是否开启。\n鉴权：不需要 Cookie，也不需要登录。"
+					},
+					"response": []
+				},
+				{
+					"name": "免密登录的当前设置  GET /api/auth/passwordless",
+					"request": {
+						"method": "GET",
+						"header": [
+							{
+								"key": "Accept",
+								"value": "application/json"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/api/auth/passwordless",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"auth",
+								"passwordless"
+							]
+						},
+						"description": "返回免密字符串和它对应的路径，供「设置 → 安全」展示和复制完整链接。字符串原样返回，不脱敏：\n调用方已经登录，并且改这个设置本身就要密码。免密登录关闭时 `token` 和 `path` 是 `null`。\n接受授权承诺之前就能访问，和修改密码一样。\n鉴权：需要入口 Cookie（先打开过入口地址）、登录后的会话 Cookie、账号已接受授权承诺。"
+					},
+					"response": [
+						{
+							"name": "200 当前的免密登录设置。",
+							"originalRequest": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/auth/passwordless",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"auth",
+										"passwordless"
+									]
+								}
+							},
+							"status": "OK",
+							"code": 200,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"enabled\": true,\n  \"token\": \"a-custom-entry-string-0123456789\",\n  \"path\": \"/auth/auto/a-custom-entry-string-0123456789\",\n  \"updatedAt\": \"2026-12-03T03:30:00.000Z\"\n}"
+						},
+						{
+							"name": "401 没有会话 Cookie，或会话已失效。",
+							"originalRequest": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/auth/passwordless",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"auth",
+										"passwordless"
+									]
+								}
+							},
+							"status": "Unauthorized",
+							"code": 401,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"未登录\"\n}"
+						}
+					]
+				},
+				{
+					"name": "开启、更换或关闭免密登录  POST /api/auth/passwordless",
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Accept",
+								"value": "application/json"
+							},
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"current\": \"change-me-please\",\n  \"enabled\": true,\n  \"token\": \"a-custom-entry-string-0123456789\"\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"url": {
+							"raw": "{{baseUrl}}/api/auth/passwordless",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"auth",
+								"passwordless"
+							]
+						},
+						"description": "`enabled` 为 `true` 时保存 `token` 作为免密字符串并开启；为 `false` 时关闭并清空字符串。\n两种情况都要带当前密码，因为结果是一种跳过密码的办法。\n开启或更换后，旧的字符串立刻失效。修改管理员密码会自动关闭免密登录；退出登录不影响它。\n这条请求本身不改变会话：当前终端保持登录，其它终端也不受影响。\n鉴权：需要入口 Cookie（先打开过入口地址）、登录后的会话 Cookie、账号已接受授权承诺。"
+					},
+					"response": [
+						{
+							"name": "200 已保存。",
+							"originalRequest": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"current\": \"change-me-please\",\n  \"enabled\": true,\n  \"token\": \"a-custom-entry-string-0123456789\"\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/auth/passwordless",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"auth",
+										"passwordless"
+									]
+								}
+							},
+							"status": "OK",
+							"code": 200,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"enabled\": true,\n  \"token\": \"a-custom-entry-string-0123456789\",\n  \"path\": \"/auth/auto/a-custom-entry-string-0123456789\",\n  \"updatedAt\": \"2026-12-03T03:30:00.000Z\"\n}"
+						},
+						{
+							"name": "400 请求体不是 JSON、enabled 不是布尔值、当前密码不正确，或字符串不合格",
+							"originalRequest": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"current\": \"change-me-please\",\n  \"enabled\": true,\n  \"token\": \"a-custom-entry-string-0123456789\"\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/auth/passwordless",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"auth",
+										"passwordless"
+									]
+								}
+							},
+							"status": "Bad Request",
+							"code": 400,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"请求体不是 JSON、enabled 不是布尔值、当前密码不正确，或字符串不合格（只能是字母、数字、下划线、连字符，长度 16 到 128 个字符）。\"\n}"
+						},
+						{
+							"name": "401 没有会话 Cookie，或会话已失效。",
+							"originalRequest": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"current\": \"change-me-please\",\n  \"enabled\": true,\n  \"token\": \"a-custom-entry-string-0123456789\"\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/auth/passwordless",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"auth",
+										"passwordless"
+									]
+								}
+							},
+							"status": "Unauthorized",
+							"code": 401,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"未登录\"\n}"
+						},
+						{
+							"name": "500 服务端内部错误。",
+							"originalRequest": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"current\": \"change-me-please\",\n  \"enabled\": true,\n  \"token\": \"a-custom-entry-string-0123456789\"\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/auth/passwordless",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"auth",
+										"passwordless"
+									]
+								}
+							},
+							"status": "Internal Server Error",
+							"code": 500,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"服务端内部错误。\"\n}"
+						}
+					]
 				}
 			]
 		},

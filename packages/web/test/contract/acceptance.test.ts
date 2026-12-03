@@ -379,4 +379,69 @@ describe.sequential("contract acceptance", () => {
 		expect(login.status).toBe(200);
 		target.keepCookie(login.headers.get("set-cookie"));
 	});
+
+	test("the passwordless entry logs in, and the password change switches it off", async (context) => {
+		if (!whenReady(context) || !target.mayChangeAccount) return context.skip();
+		const json = { type: "application/json" };
+		const entry = "contract-passwordless-entry-0123456789";
+
+		// Before it is switched on, the entry reads as off and the path is a plain 404.
+		const off = await target.request("GET", "/api/auth/passwordless");
+		expect(off.status).toBe(200);
+		expect(off.json()).toEqual({ enabled: false, token: null, path: null, updatedAt: null });
+		const closed = await target.request("GET", `/auth/auto/${entry}`, { anonymous: true });
+		expect(closed.status).toBe(404);
+		expect(closed.text).toBe("Not Found\n");
+
+		// Switching it on needs the password.
+		const wrong = await target.request("POST", "/api/auth/passwordless", {
+			...json,
+			body: JSON.stringify({ current: `${password}-wrong`, enabled: true, token: entry }),
+		});
+		expect(wrong.status).toBe(400);
+		const saved = await target.request("POST", "/api/auth/passwordless", {
+			...json,
+			body: JSON.stringify({ current: password, enabled: true, token: entry }),
+		});
+		expect(saved.status).toBe(200);
+		expect(saved.json()).toMatchObject({ enabled: true, token: entry, path: `/auth/auto/${entry}` });
+
+		// The terminal that is logged in now is replaced by the entry, as by a password.
+		const socket = await target.socket();
+		await socket.next(ofTypes("ui_config"));
+		const opened = await target.request("GET", `/auth/auto/${entry}`, { anonymous: true });
+		expect(opened.status).toBe(302);
+		expect(opened.headers.get("location")).toBe("/");
+		expect(await socket.closed()).toEqual({ code: 4001, reason: "session_replaced" });
+		const attributes = target.keepCookie(opened.headers.get("set-cookie"));
+		expect(attributes.slice(0, 3)).toEqual(["Path=/", "HttpOnly", "SameSite=Strict"]);
+		expect(attributes).toContain("Max-Age=2592000");
+		expect((await target.request("GET", "/api/auth/session")).status).toBe(200);
+
+		// A wrong string, and anything but GET, is the same plain 404.
+		for (const [method, path] of [
+			["GET", "/auth/auto/another-contract-entry-string-0000"],
+			["HEAD", `/auth/auto/${entry}`],
+			["POST", `/auth/auto/${entry}`],
+		]) {
+			const reply = await target.request(method, path, { anonymous: true });
+			expect(reply.status, `${method} ${path}`).toBe(404);
+		}
+		expect((await target.request("GET", "/api/auth/session")).status).toBe(200);
+
+		// Changing the password switches the entry off.
+		const next = `${password}-next`;
+		const changed = await target.request("POST", "/api/auth/change-password", {
+			...json,
+			body: JSON.stringify({ current: password, next }),
+		});
+		expect(changed.status).toBe(200);
+		target.keepCookie(changed.headers.get("set-cookie"));
+		password = next;
+		const after = await target.request("GET", "/api/auth/passwordless");
+		expect(after.json()).toMatchObject({ enabled: false, token: null, path: null });
+		const dead = await target.request("GET", `/auth/auto/${entry}`, { anonymous: true });
+		expect(dead.status).toBe(404);
+		expect(dead.text).toBe("Not Found\n");
+	});
 });

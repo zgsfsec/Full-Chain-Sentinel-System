@@ -29,13 +29,27 @@ Cookie 的值是入口串的 HMAC-SHA256，不是入口串本身。服务端不�
 
 这道门**不是**鉴权。它只决定一个陌生人能不能发现有控制台在这里；能不能用由密码决定。
 
+### 第二道之前：免密登录入口
+
+管理员可以在「设置 → 安全」开启免密登录：一个自定义或随机生成的字符串，打开 `/auth/auto/<字符串>` 就直接登录。它等同于管理员密码，所以字符串原样存在 `auth.json`（权限 0600）里，和密码哈希放在同一个文件。
+
+| 请求 | 响应 |
+| --- | --- |
+| `GET /auth/auto/<字符串>`，字符串正确且已开启 | `302`，`Location: /`，下发 `sentinel-auth`（见下表第一行）；入口串开着时另有一条 `sentinel-gate`。响应带 `Cache-Control: no-store` 和 `Referrer-Policy: no-referrer` |
+| 字符串不对、未开启、还没有管理员账号，或请求方法不是 `GET` | `404`，纯文本，和入口串的 `404` 完全相同 |
+
+- 这条路径在三道门**之前**处理，不需要入口 Cookie 和会话 Cookie。所以在开了入口串的控制台上，一个书签就够了：跳转到 `/` 时代码里的入口 Cookie 已经下发。
+- 登录行为和密码登录一致：只有这一次登录有效，其它终端的会话失效，它们的 WebSocket 连接以关闭码 `4001`、原因 `session_replaced` 关闭。
+- 只有 `GET` 会登录。聊天软件的链接预览或扫描器常发 `HEAD`，这些请求回 `404`，不会顶掉当前在线的终端。
+- 修改管理员密码会自动关闭免密登录；退出登录不影响它。开启、更换和关闭走 `POST /api/auth/passwordless`，都要带当前密码。
+
 ### 第二道：会话
 
 一个管理员账号。首次使用时创建，之后再创建回 `409`。
 
 | 请求 | Cookie 的变化 |
 | --- | --- |
-| `POST /api/auth/setup`、`POST /api/auth/login`（`remember` 不是 `false`）、`POST /api/auth/change-password` | 下发 `sentinel-auth=<令牌>; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000` |
+| `POST /api/auth/setup`、`POST /api/auth/login`（`remember` 不是 `false`）、`POST /api/auth/change-password`、`GET /auth/auto/<字符串>` | 下发 `sentinel-auth=<令牌>; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000` |
 | `POST /api/auth/login`，`remember` 为 `false` | 下发 `sentinel-auth=<令牌>; Path=/; HttpOnly; SameSite=Strict`，没有 `Max-Age`，浏览器关闭后失效 |
 | `POST /api/auth/logout` | `Set-Cookie: sentinel-auth=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0` |
 
@@ -43,7 +57,7 @@ Cookie 的值是入口串的 HMAC-SHA256，不是入口串本身。服务端不�
 
 - **登录**：每次登录成功都换一把签名密钥，所以只有最后一次登录有效。其它浏览器的令牌立刻失效，它们的 WebSocket 连接以关闭码 `4001`、原因 `session_replaced` 关闭。
 - **退出登录、修改密码**：同样换密钥，并把签发时间的下限设为此刻。所有连接以关闭码 `4001`、原因 `session_expired` 关闭。
-- 同一个来源地址连续 5 次登录失败后锁定 30 秒，期间回 `429`。
+- 同一个来源地址连续 5 次登录失败后锁定 30 秒，期间回 `429`。免密登录入口不计入：它对错误字符串只回 `404`，不锁定。
 
 ### 第三道：授权承诺
 
@@ -57,6 +71,8 @@ Cookie 的值是入口串的 HMAC-SHA256，不是入口串本身。服务端不�
 | `/api/auth/state`、`setup`、`login`、`logout` | 要 | 不要 | 不要 |
 | `/api/ui-language` | 要 | 不要 | 不要 |
 | `/api/auth/session`、`/api/consent`、`/api/consent/accept` | 要 | 要 | **不要**（否则没法接受承诺） |
+| `/api/auth/passwordless` | 要 | 要 | **不要**（和修改密码一样，是账号自己的设置） |
+| `/auth/auto/*` | **不要** | **不要** | **不要**，路径里的字符串就是凭据 |
 | 其余 `/api/*`、`/plugin-icon/*` | 要 | 要 | 要 |
 | `/plugin-ui/*` | 不要 | 不要 | 不要，改用路径里的临时令牌 |
 | `/assets/swagger-ui-*` | 不要 | 不要 | 不要 |
@@ -203,3 +219,5 @@ HTTP/1.1、HTTP/2 保存解析后的请求响应，包含 JS；依据响应 Cont
 ## 跨站请求的防线
 
 Cookie 是 `HttpOnly` 的，`SameSite` 是 `Strict`（会话）或 `Lax`（入口），浏览器不会在跨站请求里带上它们。凭据和安全检查两组路由另外检查请求头 `Origin` 的主机部分必须和 `Host` 一致，否则拒绝。
+
+免密登录入口是个例外，而且必须是的：操作员从聊天窗口或书签里打开 `/auth/auto/<字符串>`，那是一次跨站的顶层导航。它随后的 `302` 到 `/` 只校验入口 Cookie（`Lax`，跨站顶层导航会带上），不校验会话 Cookie；页面加载后前端再发的 `/api/auth/session` 和 WebSocket 握手都是同站请求，这时 `Strict` 的 `sentinel-auth` 才被带上。所以入口的会话 Cookie 可以保持 `Strict`，不降低其它路由的防护。

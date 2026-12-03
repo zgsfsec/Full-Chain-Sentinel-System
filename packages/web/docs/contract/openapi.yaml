@@ -15,6 +15,10 @@ info:
     3. **授权承诺**：账号还没接受首次使用的授权承诺时，已登录的请求访问 `/api/*` 回 `403`，正文
        `{"error":"consent_required"}`。
 
+    管理员还可以在「设置 → 安全」开启**免密登录**：一个自定义或随机生成的字符串，打开
+    `/auth/auto/<字符串>` 即直接登录。这条路径在三道门之前处理，不需要入口 Cookie 和会话 Cookie；
+    字符串不对、免密登录未开启或请求方法不是 `GET` 时，回和入口串一样的纯文本 `404`。
+
     通用约定：
 
     - JSON 响应的 `Content-Type` 是 `application/json; charset=utf-8`。出错的正文都是 `{"error": "…"}`，
@@ -357,6 +361,113 @@ paths:
               example: { ok: true }
         "400":
           description: 请求体不是 JSON、当前密码不正确，或新密码太短。
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/Internal"
+
+  /auth/auto/{token}:
+    get:
+      tags: [入口与登录]
+      summary: 免密登录入口
+      description: |-
+        打开即登录，并跳转到控制台首页。不需要入口 Cookie 和会话 Cookie：这条路径在三道门之前处理，
+        所以在开了入口串的控制台上，一个书签就够。成功时同时下发会话 Cookie，入口串开着的话还下发入口 Cookie。
+        免密登录需要在「设置 → 安全」里由管理员开启（`/api/auth/passwordless`），字符串由管理员自定义或随机生成。
+        登录行为与密码登录一致：之前所有终端的会话失效，它们的 WebSocket 连接以关闭码 `4001`、原因 `session_replaced` 关闭。
+        只有 `GET` 会登录。字符串不对、免密登录未开启、还没有管理员账号，或者请求方法不是 `GET`，
+        一律回纯文本 `404`，与入口串的 `404` 完全相同，不泄露这个入口是否存在或是否开启。
+      security: []
+      parameters:
+        - name: token
+          in: path
+          required: true
+          schema: { type: string }
+          example: a-custom-entry-string-0123456789
+          description: "免密字符串。字母、数字、下划线、连字符，16 到 128 个字符；末尾可以多一个 `/`。"
+      responses:
+        "302":
+          description: "已登录。`Location: /`。`Set-Cookie` 下发 `sentinel-auth`（`Max-Age` 为 30 天）；入口串开着时另有一条 `sentinel-gate`。响应带 `Cache-Control: no-store` 和 `Referrer-Policy: no-referrer`。"
+          headers:
+            Set-Cookie:
+              schema: { type: string }
+              description: "`sentinel-auth=<令牌>; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000`，入口串开着时再加 `sentinel-gate=<值>; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000`。"
+        "404":
+          description: "纯文本 `Not Found\n`。字符串不对、未开启、没有账号，或请求方法不是 `GET`。"
+
+  /api/auth/passwordless:
+    get:
+      tags: [入口与登录]
+      summary: 免密登录的当前设置
+      description: |-
+        返回免密字符串和它对应的路径，供「设置 → 安全」展示和复制完整链接。字符串原样返回，不脱敏：
+        调用方已经登录，并且改这个设置本身就要密码。免密登录关闭时 `token` 和 `path` 是 `null`。
+        接受授权承诺之前就能访问，和修改密码一样。
+      responses:
+        "200":
+          description: 当前的免密登录设置。
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [enabled, token, path, updatedAt]
+                properties:
+                  enabled: { type: boolean, description: "是否开启免密登录。" }
+                  token: { type: [string, "null"], description: "免密字符串；未开启时是 `null`。" }
+                  path: { type: [string, "null"], description: "`/auth/auto/<字符串>`；未开启时是 `null`。" }
+                  updatedAt: { type: [string, "null"], description: "最近一次保存的时间，ISO 8601；从未开启过时是 `null`。" }
+              example:
+                enabled: true
+                token: a-custom-entry-string-0123456789
+                path: /auth/auto/a-custom-entry-string-0123456789
+                updatedAt: "2026-12-03T03:30:00.000Z"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+    post:
+      tags: [入口与登录]
+      summary: 开启、更换或关闭免密登录
+      description: |-
+        `enabled` 为 `true` 时保存 `token` 作为免密字符串并开启；为 `false` 时关闭并清空字符串。
+        两种情况都要带当前密码，因为结果是一种跳过密码的办法。
+        开启或更换后，旧的字符串立刻失效。修改管理员密码会自动关闭免密登录；退出登录不影响它。
+        这条请求本身不改变会话：当前终端保持登录，其它终端也不受影响。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [current, enabled]
+              properties:
+                current: { type: string, description: 当前的管理员密码。 }
+                enabled: { type: boolean }
+                token:
+                  type: string
+                  description: "免密字符串，`enabled` 为 `true` 时必填。字母、数字、下划线、连字符，16 到 128 个字符。"
+            example: { current: change-me-please, enabled: true, token: a-custom-entry-string-0123456789 }
+      responses:
+        "200":
+          description: 已保存。正文是保存后的设置，与 `GET` 相同。
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [enabled, token, path, updatedAt]
+                properties:
+                  enabled: { type: boolean }
+                  token: { type: [string, "null"] }
+                  path: { type: [string, "null"] }
+                  updatedAt: { type: [string, "null"] }
+              example:
+                enabled: true
+                token: a-custom-entry-string-0123456789
+                path: /auth/auto/a-custom-entry-string-0123456789
+                updatedAt: "2026-12-03T03:30:00.000Z"
+        "400":
+          description: "请求体不是 JSON、`enabled` 不是布尔值、当前密码不正确，或字符串不合格（只能是字母、数字、下划线、连字符，长度 16 到 128 个字符）。"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }

@@ -64,6 +64,8 @@ const METHODS = ["get", "post", "put", "patch", "delete", "head", "options"];
 const JSON_TYPE = "application/json";
 const NO_REPORT = "00000000-0000-0000-0000-000000000000";
 const EXAMPLE_PASSWORD = "change-me-please";
+/** The example string of the passwordless entry, as the document's example names it. */
+const EXAMPLE_ENTRY_STRING = "a-custom-entry-string-0123456789";
 
 function dereference<T extends { $ref?: string }>(entry: T): T {
 	return entry.$ref ? (resolveReference(entry.$ref, api) as T) : entry;
@@ -627,6 +629,26 @@ const STEPS: Step[] = [
 	{ method: "POST", path: "/api/ui-language", status: 200, changes: true },
 
 	// The account, at the very end: both end the session.
+	// The passwordless entry comes before the password change, because that
+	// change switches it off again; what it reads afterwards is in acceptance.test.ts.
+	{
+		method: "POST",
+		path: "/api/auth/passwordless",
+		status: 200,
+		changes: true,
+		prepare: (context) => ({ body: { current: context.password, enabled: true, token: EXAMPLE_ENTRY_STRING } }),
+	},
+	{ method: "GET", path: "/api/auth/passwordless", status: 200 },
+	// Opening the entry answers a redirect, not JSON, and replaces the session.
+	{
+		method: "GET",
+		path: "/auth/auto/{token}",
+		status: 302,
+		changes: true,
+		keep: (context, reply) => {
+			context.target.keepCookie(reply.headers.get("set-cookie"));
+		},
+	},
 	{
 		method: "POST",
 		path: "/api/auth/change-password",

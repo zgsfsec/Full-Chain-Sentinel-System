@@ -24,13 +24,20 @@ import {
 	createAuth,
 	createLoginLimiter,
 	hasValidSession,
+	isPasswordlessPath,
 	issueSessionToken,
+	type PasswordlessView,
+	passwordlessTokenOf,
+	passwordlessTokenProblem,
+	passwordlessView,
 	readStoredAuth,
 	revokeSessions,
 	type StoredAuth,
 	sessionCookieHeader,
+	setPasswordless,
 	validateCredentials,
 	verifyLogin,
+	verifyPasswordlessToken,
 } from "./auth.ts";
 import { CodeMonitorManager } from "./code-monitor.ts";
 import { CodeMonitorStore, codeMonitorDbPath } from "./code-monitor-store.ts";
@@ -1352,6 +1359,88 @@ export async function startSentinelServer(
 	}
 
 	/**
+	 * The passwordless entry, `GET /auth/auto/<string>`: log in and go to the
+	 * console. It runs before the gate, so a bookmark works on a console the
+	 * search engines are not meant to find, and it hands out the gate cookie
+	 * too. Everything else about the path is a plain 404 — the same answer the
+	 * gate gives — so a wrong string never reveals that the entry exists, or
+	 * whether it is switched on. Only GET logs in: a link preview or a scanner
+	 * sending HEAD must not replace the session of whoever is logged in.
+	 */
+	function handlePasswordlessEntry(request: IncomingMessage, response: ServerResponse, path: string): void {
+		const stored = authEnabled && agentDir ? readStoredAuth(agentDir) : null;
+		if (
+			request.method !== "GET" ||
+			!agentDir ||
+			!stored ||
+			!isPasswordlessPath(path) ||
+			!verifyPasswordlessToken(stored, passwordlessTokenOf(path))
+		) {
+			sendGateNotFound(response);
+			return;
+		}
+		// Like a password login, this is the one valid terminal now.
+		const token = issueSessionToken(revokeSessions(agentDir, stored));
+		// Two cookies go in two headers; Set-Cookie cannot be folded into one.
+		const setCookie = [sessionCookieHeader(token.value, token.maxAge)];
+		if (gateEnabled) setCookie.push(gateCookieHeader(gateToken));
+		response.writeHead(302, {
+			location: "/",
+			"cache-control": "no-store",
+			"referrer-policy": "no-referrer",
+			"set-cookie": setCookie,
+		});
+		response.end();
+		disconnectClients("session_replaced");
+	}
+
+	/**
+	 * Read or change the passwordless entry. Reading needs nothing but the
+	 * session: it shows the operator the URL the settings page is for. Changing
+	 * it asks for the password again, because the result is a way to skip it.
+	 */
+	async function handlePasswordlessSettings(request: IncomingMessage, response: ServerResponse): Promise<void> {
+		const stored = currentAuth();
+		if (request.method === "GET") {
+			sendJson(response, stored ? passwordlessView(stored) : PASSWORDLESS_OFF);
+			return;
+		}
+		if (!agentDir) {
+			sendJson(response, { error: t("缺少配置目录") }, 500);
+			return;
+		}
+		if (!stored || !hasValidSession(stored, request)) {
+			sendJson(response, { error: t("未登录") }, 401);
+			return;
+		}
+		const body = await readJsonBody(request);
+		if (!body) {
+			sendJson(response, { error: t("请求体不是合法的 JSON") }, 400);
+			return;
+		}
+		// Read after the body: a delayed request must not rewrite old credentials.
+		const latest = currentAuth();
+		if (!latest || !hasValidSession(latest, request)) {
+			sendJson(response, { error: t("未登录") }, 401);
+			return;
+		}
+		if (!verifyLogin(latest, latest.username, textField(body, "current"))) {
+			sendJson(response, { error: t("当前密码不正确") }, 400);
+			return;
+		}
+		const problem = body.enabled === false ? null : passwordlessTokenProblem(textField(body, "token"));
+		const invalid = body.enabled !== true && body.enabled !== false ? t("免密登录开关无效") : problem;
+		if (invalid) {
+			sendJson(response, { error: invalid }, 400);
+			return;
+		}
+		const updated = setPasswordless(agentDir, latest, body.enabled ? textField(body, "token") : null);
+		sendJson(response, passwordlessView(updated));
+	}
+
+	const PASSWORDLESS_OFF: PasswordlessView = { enabled: false, token: null, path: null, updatedAt: null };
+
+	/**
 	 * Records the promise for this account. The body has to say `accepted: true`:
 	 * the checkbox is the point, so an empty POST must not be enough.
 	 */
@@ -1659,6 +1748,12 @@ export async function startSentinelServer(
 			serveStatic(webuiDistDir(), path, response);
 			return;
 		}
+		// The passwordless entry comes before the gate too: it carries its own
+		// secret in the path, and it is what a bookmark on a gated console opens.
+		if (path.startsWith("/auth/auto/")) {
+			handlePasswordlessEntry(request, response, path);
+			return;
+		}
 		// The gate answers before anything else — before the auth endpoints too, so a
 		// scanner that does not know the entry URL never learns that a console, or its
 		// first-run setup flow, is here at all.
@@ -1911,6 +2006,12 @@ export async function startSentinelServer(
 					return;
 				}
 				void handleChangePassword(request, response);
+				return;
+			}
+			// The passwordless entry is about the HTTP session, like the password
+			// it stands in for, so it stays reachable before the promise too.
+			if (path === "/api/auth/passwordless" && (request.method === "GET" || request.method === "POST")) {
+				void handlePasswordlessSettings(request, response);
 				return;
 			}
 			// One chat attachment: the raw body is the file, `name` is what to call

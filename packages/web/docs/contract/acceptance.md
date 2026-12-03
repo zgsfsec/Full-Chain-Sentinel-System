@@ -44,13 +44,13 @@ node "$(git rev-parse --show-toplevel)/node_modules/vitest/dist/cli.js" --run te
 | `SENTINEL_CONTRACT_URL` | 是 | 后端的入口地址（启动日志里打印的那一条）。入口串关掉时填 `https://主机:端口` |
 | `SENTINEL_CONTRACT_USERNAME`、`SENTINEL_CONTRACT_PASSWORD` | 后端已有账号时是 | 用来登录。后端还没有账号时，测试用它们创建 |
 | `SENTINEL_CONTRACT_ACCEPT_CONSENT=1` | 否 | 允许测试替这个账号接受首次使用的授权承诺。不设时，如果承诺还没接受，需要登录的用例会被跳过 |
-| `SENTINEL_CONTRACT_DESTRUCTIVE=1` | 否 | 允许测试退出登录、重复登录和修改密码。不设时这三个用例会被跳过 |
+| `SENTINEL_CONTRACT_DESTRUCTIVE=1` | 否 | 允许测试退出登录、重复登录、修改密码和开关免密登录。不设时这些用例会被跳过 |
 
 说明：
 
 - 后端用自签证书提供 HTTPS 也可以，测试不校验证书。
 - 不设后两个变量时，测试不改动后端的任何配置，除了界面语言：语言切换的用例结束时会把语言改回原值。
-- 设了 `SENTINEL_CONTRACT_DESTRUCTIVE=1`，测试会退出登录、重复登录、修改密码，并发送 11 种修改配置的消息。用例结束时账号密码会被改成「原密码加 `-next`」。
+- 设了 `SENTINEL_CONTRACT_DESTRUCTIVE=1`，测试会退出登录、重复登录、修改密码、开关免密登录，并发送 11 种修改配置的消息。用例结束时账号密码会被改成「原密码加 `-next`」，免密登录是关闭状态。
 
 ### 测试检查什么
 
@@ -73,6 +73,7 @@ node "$(git rev-parse --show-toplevel)/node_modules/vitest/dist/cli.js" --run te
 | 退出登录：所有连接以 `4001`、`session_expired` 关闭 | 关闭码 |
 | 再次登录：旧连接以 `4001`、`session_replaced` 关闭 | 关闭码 |
 | 修改密码：所有连接以 `4001`、`session_expired` 关闭，旧密码失效 | 关闭码 |
+| 免密登录：`GET /api/auth/passwordless` 的结构；开启后打开 `/auth/auto/<字符串>`，`302` 到 `/`，下发 `sentinel-auth`，入口串开着时另下发 `sentinel-gate`；字符串不对、关闭后或 `HEAD` 请求都是纯文本 `404`。只对测试自己启动的后端执行，或者设了 `SENTINEL_CONTRACT_DESTRUCTIVE=1` 时 | 免密登录入口 |
 
 只读消息那一项用的是各功能域文档里的 JSON 样例，所以文档、样例和后端三者被同一项检查串起来。修改配置的那一项同理，它留下的配置会写进后端的配置目录。
 
@@ -120,7 +121,7 @@ node scripts/contract-proxy.mjs --target "https://10.0.0.5:7770/AbCdEfGhIjKl" \
 
 | 功能 | 操作 | 应看到 | 文档 |
 | --- | --- | --- | --- |
-| 入口与登录 | 打开入口地址，登录 | 跳回控制台；密码错误有提示 | [http-api.md](http-api.md) |
+| 入口与登录 | 打开入口地址，登录；在「设置 → 安全」开启免密登录后打开免密链接 | 跳回控制台；密码错误有提示；免密链接直接进入控制台，其它终端被退出 | [http-api.md](http-api.md) |
 | 界面语言 | 切到英文，再切回中文 | 服务端的提示和错误文案跟着换 | [connection.md](websocket/connection.md) |
 | 发送消息（需要模型和 Docker） | 发一句话，中途点中止 | 流式输出思考、正文和工具调用；中止后状态回到空闲 | [session.md](websocket/session.md) |
 | 防诱导与配置加载 | 在目标目录放置 AGENTS.md、系统提示词、技能与带副作用的扩展；查看默认、自定义、完整替换提示词及委派和压缩路径 | 目标配置不自动加载或执行；操作员配置保留；公共规则要求外部内容保持数据身份、摘要保留来源、授权不明时暂停相关动作。提示词只提供模型约束，不构成硬隔离保证 | [安全边界](../../../../docs/security.md) |
