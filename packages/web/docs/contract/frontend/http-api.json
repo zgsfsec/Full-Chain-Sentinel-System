@@ -1325,19 +1325,50 @@
 				"tags": [
 					"项目"
 				],
-				"summary": "读取当前项目的内网连接限制及实际状态",
+				"summary": "读取当前项目的出网限制及实际状态或 Agent 申请",
 				"parameters": [
 					{
 						"$ref": "#/components/parameters/projectId"
+					},
+					{
+						"in": "query",
+						"name": "changesOnly",
+						"description": "值为 1 时仅返回 projectId 和 requests，不检查 Docker。",
+						"schema": {
+							"type": "integer",
+							"enum": [
+								1
+							]
+						},
+						"example": 1
 					}
 				],
 				"responses": {
 					"200": {
-						"description": "项目配置及实际状态；开关默认关闭。",
+						"description": "项目配置及实际状态；changesOnly=1 时仅返回申请。开关默认关闭。",
 						"content": {
 							"application/json": {
 								"schema": {
 									"type": "object",
+									"oneOf": [
+										{
+											"required": [
+												"config",
+												"state",
+												"detail"
+											]
+										},
+										{
+											"not": {
+												"required": [
+													"config"
+												]
+											},
+											"required": [
+												"requests"
+											]
+										}
+									],
 									"properties": {
 										"projectId": {
 											"type": "string"
@@ -1348,6 +1379,26 @@
 												"enabled": {
 													"type": "boolean"
 												},
+												"mode": {
+													"default": "private",
+													"type": "string",
+													"enum": [
+														"private",
+														"allowlist"
+													]
+												},
+												"allowPrivate": {
+													"default": false,
+													"type": "boolean"
+												},
+												"agentAdditions": {
+													"default": "approval",
+													"type": "string",
+													"enum": [
+														"auto",
+														"approval"
+													]
+												},
 												"allow": {
 													"type": "array",
 													"maxItems": 100,
@@ -1355,6 +1406,7 @@
 														"type": "object",
 														"properties": {
 															"cidr": {
+																"description": "IP/CIDR；allowlist 模式也接受域名和包含根域名及所有层级子域名的通配符域名。",
 																"type": "string"
 															},
 															"protocol": {
@@ -1393,13 +1445,79 @@
 										},
 										"detail": {
 											"type": "string"
+										},
+										"requests": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"id": {
+														"type": "string"
+													},
+													"projectId": {
+														"type": "string"
+													},
+													"sessionId": {
+														"type": "string"
+													},
+													"rule": {
+														"type": "object",
+														"properties": {
+															"cidr": {
+																"type": "string"
+															},
+															"protocol": {
+																"type": "string",
+																"enum": [
+																	"tcp",
+																	"udp",
+																	"any"
+																]
+															},
+															"ports": {
+																"type": "string"
+															}
+														},
+														"required": [
+															"cidr",
+															"protocol",
+															"ports"
+														]
+													},
+													"reason": {
+														"type": "string"
+													},
+													"at": {
+														"type": "integer"
+													},
+													"state": {
+														"type": "string",
+														"enum": [
+															"pending",
+															"approved",
+															"rejected",
+															"auto",
+															"blocked"
+														]
+													},
+													"detail": {
+														"type": "string"
+													}
+												},
+												"required": [
+													"id",
+													"projectId",
+													"sessionId",
+													"rule",
+													"reason",
+													"at",
+													"state"
+												]
+											}
 										}
 									},
 									"required": [
-										"projectId",
-										"config",
-										"state",
-										"detail"
+										"projectId"
 									]
 								},
 								"example": {
@@ -1435,20 +1553,130 @@
 				"tags": [
 					"项目"
 				],
-				"summary": "保存项目内网限制并立即应用，无法验证时暂停或停止工作容器",
-				"description": "默认关闭。白名单是 IP/CIDR、协议和端口；内网代理和 DNS 同样需要放行。旧容器需要显式重建时返回 blocked；不自动丢弃容器可写层。保存后广播 projects 更新容器状态。三平台使用 Linux containers。",
+				"summary": "保存出网限制或审批 Agent 白名单申请",
+				"description": "默认关闭。private 保留禁止内网连接；allowlist 默认拒绝，支持域名、通配符、IP/CIDR、协议端口和内网组，元数据须明确 IP 规则。域名按受控 DNS 解析结果及 TTL 放行，可能放行共享 IP。Agent 新增选择自动或人工审批；approve/reject 仅处理当前项目申请。模式切换须显式重建，失败返回 blocked，不自动删除可写层。保存后广播 projects。三平台使用 Linux containers。",
 				"requestBody": {
 					"required": true,
 					"content": {
 						"application/json": {
 							"schema": {
 								"type": "object",
+								"oneOf": [
+									{
+										"not": {
+											"required": [
+												"action"
+											]
+										},
+										"required": [
+											"enabled",
+											"allow"
+										]
+									},
+									{
+										"required": [
+											"action",
+											"requestId"
+										]
+									}
+								],
 								"properties": {
 									"projectId": {
 										"type": "string"
 									},
 									"enabled": {
 										"type": "boolean"
+									},
+									"mode": {
+										"default": "private",
+										"type": "string",
+										"enum": [
+											"private",
+											"allowlist"
+										]
+									},
+									"allowPrivate": {
+										"default": false,
+										"type": "boolean"
+									},
+									"agentAdditions": {
+										"default": "approval",
+										"type": "string",
+										"enum": [
+											"auto",
+											"approval"
+										]
+									},
+									"action": {
+										"type": "string",
+										"enum": [
+											"approve",
+											"reject"
+										]
+									},
+									"requestId": {
+										"type": "string"
+									},
+									"expectedConfig": {
+										"type": "object",
+										"properties": {
+											"enabled": {
+												"type": "boolean"
+											},
+											"mode": {
+												"default": "private",
+												"type": "string",
+												"enum": [
+													"private",
+													"allowlist"
+												]
+											},
+											"allowPrivate": {
+												"default": false,
+												"type": "boolean"
+											},
+											"agentAdditions": {
+												"default": "approval",
+												"type": "string",
+												"enum": [
+													"auto",
+													"approval"
+												]
+											},
+											"allow": {
+												"type": "array",
+												"maxItems": 100,
+												"items": {
+													"type": "object",
+													"properties": {
+														"cidr": {
+															"description": "IP/CIDR；allowlist 模式也接受域名和包含根域名及所有层级子域名的通配符域名。",
+															"type": "string"
+														},
+														"protocol": {
+															"type": "string",
+															"enum": [
+																"tcp",
+																"udp",
+																"any"
+															]
+														},
+														"ports": {
+															"type": "string"
+														}
+													},
+													"required": [
+														"cidr",
+														"protocol",
+														"ports"
+													]
+												}
+											}
+										},
+										"required": [
+											"enabled",
+											"allow"
+										]
 									},
 									"allow": {
 										"type": "array",
@@ -1457,6 +1685,7 @@
 											"type": "object",
 											"properties": {
 												"cidr": {
+													"description": "IP/CIDR；allowlist 模式也接受域名和 *.域名。",
 													"type": "string"
 												},
 												"protocol": {
@@ -1480,9 +1709,7 @@
 									}
 								},
 								"required": [
-									"projectId",
-									"enabled",
-									"allow"
+									"projectId"
 								]
 							},
 							"example": {
@@ -1505,69 +1732,186 @@
 						"content": {
 							"application/json": {
 								"schema": {
-									"type": "object",
-									"properties": {
-										"projectId": {
-											"type": "string"
-										},
-										"config": {
+									"allOf": [
+										{
 											"type": "object",
-											"properties": {
-												"enabled": {
-													"type": "boolean"
+											"oneOf": [
+												{
+													"required": [
+														"config",
+														"state",
+														"detail"
+													]
 												},
-												"allow": {
+												{
+													"not": {
+														"required": [
+															"config"
+														]
+													},
+													"required": [
+														"requests"
+													]
+												}
+											],
+											"properties": {
+												"projectId": {
+													"type": "string"
+												},
+												"config": {
+													"type": "object",
+													"properties": {
+														"enabled": {
+															"type": "boolean"
+														},
+														"mode": {
+															"default": "private",
+															"type": "string",
+															"enum": [
+																"private",
+																"allowlist"
+															]
+														},
+														"allowPrivate": {
+															"default": false,
+															"type": "boolean"
+														},
+														"agentAdditions": {
+															"default": "approval",
+															"type": "string",
+															"enum": [
+																"auto",
+																"approval"
+															]
+														},
+														"allow": {
+															"type": "array",
+															"maxItems": 100,
+															"items": {
+																"type": "object",
+																"properties": {
+																	"cidr": {
+																		"description": "IP/CIDR；allowlist 模式也接受域名和包含根域名及所有层级子域名的通配符域名。",
+																		"type": "string"
+																	},
+																	"protocol": {
+																		"type": "string",
+																		"enum": [
+																			"tcp",
+																			"udp",
+																			"any"
+																		]
+																	},
+																	"ports": {
+																		"type": "string"
+																	}
+																},
+																"required": [
+																	"cidr",
+																	"protocol",
+																	"ports"
+																]
+															}
+														}
+													},
+													"required": [
+														"enabled",
+														"allow"
+													]
+												},
+												"state": {
+													"type": "string",
+													"enum": [
+														"disabled",
+														"protected",
+														"stopped",
+														"blocked"
+													]
+												},
+												"detail": {
+													"type": "string"
+												},
+												"requests": {
 													"type": "array",
-													"maxItems": 100,
 													"items": {
 														"type": "object",
 														"properties": {
-															"cidr": {
+															"id": {
 																"type": "string"
 															},
-															"protocol": {
-																"type": "string",
-																"enum": [
-																	"tcp",
-																	"udp",
-																	"any"
+															"projectId": {
+																"type": "string"
+															},
+															"sessionId": {
+																"type": "string"
+															},
+															"rule": {
+																"type": "object",
+																"properties": {
+																	"cidr": {
+																		"type": "string"
+																	},
+																	"protocol": {
+																		"type": "string",
+																		"enum": [
+																			"tcp",
+																			"udp",
+																			"any"
+																		]
+																	},
+																	"ports": {
+																		"type": "string"
+																	}
+																},
+																"required": [
+																	"cidr",
+																	"protocol",
+																	"ports"
 																]
 															},
-															"ports": {
+															"reason": {
+																"type": "string"
+															},
+															"at": {
+																"type": "integer"
+															},
+															"state": {
+																"type": "string",
+																"enum": [
+																	"pending",
+																	"approved",
+																	"rejected",
+																	"auto",
+																	"blocked"
+																]
+															},
+															"detail": {
 																"type": "string"
 															}
 														},
 														"required": [
-															"cidr",
-															"protocol",
-															"ports"
+															"id",
+															"projectId",
+															"sessionId",
+															"rule",
+															"reason",
+															"at",
+															"state"
 														]
 													}
 												}
 											},
 											"required": [
-												"enabled",
-												"allow"
+												"projectId"
 											]
 										},
-										"state": {
-											"type": "string",
-											"enum": [
-												"disabled",
-												"protected",
-												"stopped",
-												"blocked"
+										{
+											"required": [
+												"config",
+												"state",
+												"detail"
 											]
-										},
-										"detail": {
-											"type": "string"
 										}
-									},
-									"required": [
-										"projectId",
-										"config",
-										"state",
-										"detail"
 									]
 								},
 								"example": {
@@ -1592,7 +1936,7 @@
 						"$ref": "#/components/responses/ConsentRequired"
 					},
 					"409": {
-						"description": "当前项目已变更。"
+						"description": "当前项目已变更，或 expectedConfig 与当前配置不一致。"
 					},
 					"413": {
 						"description": "请求超过 16 KiB。"

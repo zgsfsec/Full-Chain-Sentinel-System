@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Alert, Button, Empty, Tabs } from "antd";
+import { Alert, Button, Empty } from "antd";
+import { Page } from "./ui/Page.tsx";
 import type { CodeVulnTag } from "../../src/code-vuln-tags.ts";
 import { AboutPage } from "./components/AboutPage.tsx";
 import { ReportCenterPage } from "./components/ReportCenterPage.tsx";
@@ -2366,6 +2367,7 @@ export function App() {
 				send({ type: "list_presets" });
 				break;
 			case "settings.security":
+			case "egress":
 				// REST-backed; nothing to pull over the socket.
 				break;
 			case "about":
@@ -3538,6 +3540,11 @@ export function App() {
 							onExport={(filters) => send({ type: "export_assets", filters })}
 							onOpenVuln={openVulnFromAsset}
 						/>
+					) : page === "egress" ? (
+						<Page title={getLanguage() === "en" ? "Egress management" : "出网管理"}
+							description={getLanguage() === "en" ? "Manage the current project's outbound allowlist, network isolation and Agent requests." : "管理当前项目的出网白名单、网络隔离和 Agent 放行申请。"}>
+							<NetworkSecurityPanel key={activeProject?.id ?? "no-project"} project={activeProject} />
+						</Page>
 					) : page === "traffic" ? (
 						<TrafficPage key={snapshot?.project?.id ?? "none"} project={snapshot?.project ?? null} />
 					) : page === "mitm" ? (
@@ -3901,21 +3908,7 @@ export function App() {
 						</SettingsPage>
 					) : page === "settings.security" ? (
 						<SettingsPage page={page}>
-							<Tabs
-								defaultActiveKey="network"
-								items={[
-									{
-										key: "network",
-										label: getLanguage() === "en" ? "Network isolation" : "网络隔离",
-										children: <NetworkSecurityPanel key={activeProject?.id ?? "no-project"} project={activeProject} />,
-									},
-									{
-										key: "account",
-										label: getLanguage() === "en" ? "Account security" : "账户安全",
-										children: <SecurityPanel username={authUser} />,
-									},
-								]}
-							/>
+							<SecurityPanel username={authUser} />
 						</SettingsPage>
 					) : page === "settings.notify" ? (
 						<SettingsPage page={page}>

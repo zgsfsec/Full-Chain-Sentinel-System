@@ -35,6 +35,7 @@ export type SentinelPageId =
 	| "assets"
 	| "mitm"
 	| "traffic"
+	| "egress"
 	| "webfuzz"
 	| "pocs"
 	| "codeintel"

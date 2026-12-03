@@ -769,6 +769,15 @@ export async function checkSidecar(
 	const mode = await runDocker(["inspect", "-f", "{{.HostConfig.NetworkMode}}", containerName], { timeoutMs: 15000 });
 	const exists = mode.code === 0;
 	const value = exists ? mode.stdout.trim() : "";
+	if (value === "none") {
+		const label = await runDocker(["inspect", "-f", '{{index .Config.Labels "sentinel.egress"}}', containerName], {
+			timeoutMs: 15000,
+		});
+		if (label.code === 0 && label.stdout.trim() === "routed-v1") {
+			const link = await runDocker(["exec", sidecarName, "ip", "link", "show", "s-worker"], { timeoutMs: 15000 });
+			return { exists, joined: link.code === 0, netnsStale: link.code !== 0, configStale: false };
+		}
+	}
 	const onSidecar = value.startsWith("container:");
 	const [sidecarId, sidecarStarted, containerStarted] = await Promise.all([
 		containerId(sidecarName),

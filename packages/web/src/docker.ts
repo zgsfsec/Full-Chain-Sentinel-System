@@ -17,6 +17,7 @@ import type { Readable } from "node:stream";
 import type { BashOperations } from "@earendil-works/pi-coding-agent";
 import { embeddedDockerfile } from "./assets.ts";
 import { containerNetworkFlags, sidecarNetworkFlags } from "./container-network.ts";
+import { connectEgressWorker } from "./egress-network.ts";
 import { t } from "./i18n.ts";
 import type { SentinelContainerNetwork, SentinelSources } from "./protocol.ts";
 import { buildArgs } from "./sources.ts";
@@ -251,7 +252,7 @@ export async function createContainer(
 	 * ("conflicting options: dns and the network mode").
 	 */
 	resolvConfPath?: string,
-	secured = false,
+	secured: boolean | "allowlist" = false,
 ): Promise<{ ok: boolean; error?: string }> {
 	if (secured && !sidecar) return { ok: false, error: "禁止内网连接需要隔离网关" };
 	const mounts = ["-v", `${workDir}:/work`];
@@ -286,6 +287,13 @@ export async function createContainer(
 		SENTINEL_IMAGE,
 	]);
 	if (result.code !== 0) return { ok: false, error: result.stderr.trim() };
+	if (sidecar && secured === "allowlist") {
+		try {
+			await connectEgressWorker(containerName, sidecar);
+		} catch (error) {
+			return { ok: false, error: error instanceof Error ? error.message : String(error) };
+		}
+	}
 	if (sidecar) await alignHostAlias(containerName, sidecar);
 	return { ok: true };
 }
@@ -350,7 +358,7 @@ export async function ensureContainer(
 	network: SentinelContainerNetwork,
 	sidecar?: string,
 	resolvConfPath?: string,
-	secured = false,
+	secured: boolean | "allowlist" = false,
 ): Promise<{ ok: boolean; created: boolean; error?: string }> {
 	const state = await runDocker(["inspect", "-f", "{{.State.Running}}", containerName], { timeoutMs: 15000 });
 	if (state.code !== 0) {
@@ -360,9 +368,13 @@ export async function ensureContainer(
 		const created = await createContainer(containerName, workDir, network, sidecar, resolvConfPath, secured);
 		return { ok: created.ok, created: true, error: created.error };
 	}
-	if (state.stdout.trim() === "true") return { ok: true, created: false };
+	if (state.stdout.trim() === "true") {
+		if (sidecar && secured === "allowlist") await connectEgressWorker(containerName, sidecar);
+		return { ok: true, created: false };
+	}
 	const start = await runDocker(["start", containerName], { timeoutMs: 60000 });
 	if (start.code !== 0) return { ok: false, created: false, error: start.stderr.trim() };
+	if (sidecar && secured === "allowlist") await connectEgressWorker(containerName, sidecar);
 	if (sidecar) await alignHostAlias(containerName, sidecar);
 	return { ok: true, created: false };
 }

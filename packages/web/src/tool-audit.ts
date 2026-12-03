@@ -25,6 +25,7 @@
 import type { ExtensionFactory } from "@earendil-works/pi-coding-agent";
 import { readGatekeeperConfig } from "./gatekeeper-config.ts";
 import type { GatekeeperStore } from "./gatekeeper-store.ts";
+import { createNetworkSecurityTools } from "./network-security-tool.ts";
 import { shouldJudgeTool, stringifyToolArgs, type ToolGateContext } from "./tool-gate.ts";
 
 /** Tools whose own execution path writes the audit row, outcome included. */
@@ -36,6 +37,9 @@ export function createToolAuditExtension(options: {
 	context: ToolGateContext;
 }): ExtensionFactory {
 	return (pi) => {
+		// Main, task and subagent sessions already supply their fixed project ID.
+		// Commanders retain their scheduling-only loadout.
+		createNetworkSecurityTools(options.agentDir, options.context.projectId)(pi);
 		pi.on("tool_call", (event) => {
 			if (SELF_RECORDED.has(event.toolName)) return undefined;
 			// Read per call, like every other gate decision: the operator can turn

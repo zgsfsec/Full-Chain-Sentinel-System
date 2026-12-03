@@ -23,6 +23,13 @@ export const DEFAULT_CONTAINER_NETWORK: SentinelContainerNetwork = "host";
 // Linux bind mounts retain host ownership. Root still needs file capabilities
 // to write /work and maintain installed files without SETUID/SETGID/NET_RAW.
 export const SECURE_WORKER_FILE_CAPABILITIES = ["DAC_OVERRIDE", "CHOWN", "FOWNER"] as const;
+// Confined to the worker's own namespace; the gateway owns enforcement.
+export const ROUTED_WORKER_CAPABILITIES = [
+	...SECURE_WORKER_FILE_CAPABILITIES,
+	"NET_RAW",
+	"NET_ADMIN",
+	"NET_BIND_SERVICE",
+] as const;
 
 export function containerNetworkPath(agentDir: string): string {
 	return join(agentDir, "container-network.json");
@@ -82,7 +89,7 @@ export function containerNetworkFlags(network: SentinelContainerNetwork): string
  * `docker run` flags for a container that takes its network from a sing-box
  * sidecar. Every packet then enters the sidecar's tunnel.
  *
- * NET_ADMIN is not granted: the tunnel interface belongs to the sidecar, which is
+ * Shared-namespace workers do not get NET_ADMIN: the tunnel belongs to the sidecar, which is
  * the only container that has to create and route it. NET_RAW stays, because raw
  * sockets are what the scanners need.
  *
@@ -92,15 +99,22 @@ export function containerNetworkFlags(network: SentinelContainerNetwork): string
  * resolves it on Docker Desktop; on a plain Linux engine the console adds the
  * line to the container's `/etc/hosts` after every start instead, because Docker
  * rewrites that file each time the container starts.
+ * Allowlist workers instead start on network none and receive a veth from a
+ * short-lived helper. Their network capabilities cannot change gateway rules.
  */
-export function sidecarNetworkFlags(sidecar: string, secured = false): string[] {
+export function sidecarNetworkFlags(sidecar: string, secured: boolean | "allowlist" = false): string[] {
 	if (secured)
 		return [
 			"--network",
-			`container:${sidecar}`,
+			secured === "allowlist" ? "none" : `container:${sidecar}`,
+			...(secured === "allowlist"
+				? ["--label", "sentinel.egress=routed-v1", "--sysctl", "net.ipv6.conf.all.disable_ipv6=0"]
+				: []),
 			"--cap-drop",
 			"ALL",
-			...SECURE_WORKER_FILE_CAPABILITIES.flatMap((capability) => ["--cap-add", capability]),
+			...(secured === "allowlist" ? ROUTED_WORKER_CAPABILITIES : SECURE_WORKER_FILE_CAPABILITIES).flatMap(
+				(capability) => ["--cap-add", capability],
+			),
 			"--security-opt",
 			"no-new-privileges",
 			"--user",

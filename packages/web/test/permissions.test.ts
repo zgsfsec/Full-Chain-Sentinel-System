@@ -114,6 +114,16 @@ test("turning read off also denies the discovery tools", () => {
 	expect(allowed).not.toEqual(expect.arrayContaining(["read", "grep", "find", "ls"]));
 });
 
+test("network tools follow read and bash permissions, including the locked preset", () => {
+	const full = defaultPermissions().main;
+	expect(excludeToolsFor({ ...full, read: false })).toContain("network_allowlist_read");
+	expect(excludeToolsFor({ ...full, bash: false })).toContain("network_allowlist_add");
+	const locked = PERMISSION_PRESETS.find((preset) => preset.id === "locked")!;
+	expect(excludeToolsFor(locked.main)).toEqual(
+		expect.arrayContaining(["network_allowlist_read", "network_allowlist_add"]),
+	);
+});
+
 test("the effective sub-agent map is the intersection of both agents", () => {
 	const merged = effectiveSubagentPlugins({
 		plugins: {

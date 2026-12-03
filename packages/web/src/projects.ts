@@ -67,7 +67,7 @@ import {
 	writeProjectResolvConf,
 	writeProjectWireGuardConfig,
 } from "./singbox.ts";
-import { installTrafficCa, stopTrafficRuntime, trafficDirectory } from "./traffic-runtime.ts";
+import { ensureTrafficRuntime, installTrafficCa, stopTrafficRuntime, trafficDirectory } from "./traffic-runtime.ts";
 
 export interface SentinelProject {
 	id: string;
@@ -140,11 +140,36 @@ export function saveProjectNetworkSecurity(
 	assertAccess: () => void = () => {},
 ): Promise<NetworkSecurityStatus> {
 	const config = validateNetworkSecurity(value);
+	const expected =
+		value && typeof value === "object" && "expectedConfig" in value && value.expectedConfig !== undefined
+			? validateNetworkSecurity(value.expectedConfig)
+			: undefined;
+	return updateProjectNetworkSecurity(
+		agentDir,
+		id,
+		(current) => {
+			if (expected && JSON.stringify(current) !== JSON.stringify(expected))
+				throw new Error("白名单已变更，请刷新后重试");
+			return config;
+		},
+		assertAccess,
+	);
+}
+
+/** Compute additions while holding the project lock so concurrent agents cannot lose rules. */
+export function updateProjectNetworkSecurity(
+	agentDir: string,
+	id: string,
+	update: (current: ReturnType<typeof readNetworkSecurity>) => ReturnType<typeof readNetworkSecurity>,
+	assertAccess: () => void = () => {},
+): Promise<NetworkSecurityStatus> {
 	return withGatewayLock(`${agentDir}:${id}`, async () => {
 		assertAccess();
 		const project = readProjects(agentDir).projects.find((entry) => entry.id === id);
 		if (!project) throw new Error("项目不存在");
 		const previous = readNetworkSecurity(agentDir, id);
+		const config = validateNetworkSecurity(update(previous));
+		const networkModeChanged = (config.mode === "allowlist") !== (previous.mode === "allowlist");
 		const state = await runDocker(["inspect", "-f", "{{.State.Running}} {{.State.Paused}}", project.container], {
 			timeoutMs: 15000,
 		});
@@ -153,7 +178,13 @@ export function saveProjectNetworkSecurity(
 		const running = state.code === 0 && state.stdout.startsWith("true");
 		const resume = running && state.stdout.trim() === "true false";
 		try {
-			if (running && (config.enabled || previous.enabled)) await containWorker(project.container);
+			if (running && (config.enabled || previous.enabled || networkModeChanged))
+				await containWorker(project.container);
+			if (running && networkModeChanged) {
+				await containWorker(project.container);
+				throw new Error("出网模式已保存，请在项目页重建容器以应用独立网关；/work 保留，容器内安装会清除");
+			}
+			await requireSecureWorker(agentDir, project);
 			if (running && project.gateway) {
 				const ready = await ensureGateway(agentDir, project, projectProxySettings(agentDir, project));
 				if (!ready.ok) throw new Error(ready.error ?? "网关安全规则应用失败");
@@ -163,6 +194,8 @@ export function saveProjectNetworkSecurity(
 				const resumed = await runDocker(["unpause", project.container], { timeoutMs: 15000 });
 				if (resumed.code !== 0) throw new Error("安全规则已更新，容器恢复失败，请检查项目状态");
 			}
+			if (running && config.mode === "allowlist")
+				await ensureTrafficRuntime(agentDir, project, projectSidecarName(project));
 			return await networkSecurityStatus(agentDir, project);
 		} catch (error) {
 			if (running) await containWorker(project.container);
@@ -329,6 +362,8 @@ async function bringProjectUp(
 			if (resumed.code !== 0) throw new Error("容器恢复失败，请检查 Docker 状态");
 		}
 		await installProjectMitmCa(agentDir, project);
+		if (readNetworkSecurity(agentDir, project.id).mode === "allowlist")
+			await ensureTrafficRuntime(agentDir, project, projectSidecarName(project));
 		await installTrafficCa(agentDir, project);
 		return ready;
 	} catch (error) {
@@ -349,8 +384,9 @@ async function bringProjectContainerUp(
 	if (!prepared.ok) return { ok: false, created: false, error: prepared.error };
 	const network = readContainerNetwork(agentDir);
 	if (project.gateway && prepared.sidecar) {
-		const health = await checkSidecar(project.container, prepared.sidecar, "");
-		if (health.exists && (!health.joined || health.netnsStale)) {
+		const config = readNetworkSecurity(agentDir, project.id);
+		const health = config.mode === "allowlist" ? null : await checkSidecar(project.container, prepared.sidecar, "");
+		if (health?.exists && (!health.joined || health.netnsStale)) {
 			// A restart can rejoin the namespace without destroying the writable layer.
 			const stopped = await stopContainer(project.container);
 			if (!stopped.ok) return { ok: false, created: false, error: stopped.error };
@@ -361,7 +397,7 @@ async function bringProjectContainerUp(
 			network,
 			prepared.sidecar,
 			prepared.resolvConfPath,
-			readNetworkSecurity(agentDir, project.id).enabled,
+			config.mode === "allowlist" ? "allowlist" : config.enabled,
 		);
 	}
 	if (!prepared.sidecar || !prepared.configPath) {
@@ -440,7 +476,9 @@ export async function addProject(
 				readContainerNetwork(agentDir),
 				prepared.sidecar,
 				prepared.resolvConfPath,
-				readNetworkSecurity(agentDir, project.id).enabled,
+				readNetworkSecurity(agentDir, project.id).mode === "allowlist"
+					? "allowlist"
+					: readNetworkSecurity(agentDir, project.id).enabled,
 			)
 		: { ok: false, error: prepared.error };
 	if (!created.ok) {
@@ -455,6 +493,8 @@ export async function addProject(
 	const latest = readProjects(agentDir);
 	latest.projects.push(project);
 	writeProjects(agentDir, latest);
+	if (readNetworkSecurity(agentDir, project.id).mode === "allowlist")
+		await ensureTrafficRuntime(agentDir, project, projectSidecarName(project));
 	await installTrafficCa(agentDir, project).catch((error: unknown) => console.error("[traffic]", error));
 	return { project };
 }
@@ -503,11 +543,15 @@ async function recreateProjectUnlocked(
 		readContainerNetwork(agentDir),
 		prepared.sidecar,
 		prepared.resolvConfPath,
-		readNetworkSecurity(agentDir, project.id).enabled,
+		readNetworkSecurity(agentDir, project.id).mode === "allowlist"
+			? "allowlist"
+			: readNetworkSecurity(agentDir, project.id).enabled,
 	);
 	if (!created.ok) return { error: t("容器重建失败：{error}", { error: created.error ?? "" }) };
 	try {
 		await installProjectMitmCa(agentDir, project);
+		if (readNetworkSecurity(agentDir, project.id).mode === "allowlist")
+			await ensureTrafficRuntime(agentDir, project, projectSidecarName(project));
 		await installTrafficCa(agentDir, project);
 	} catch (error) {
 		return { error: error instanceof Error ? error.message : String(error) };
@@ -573,6 +617,7 @@ async function removeProjectUnlocked(
 	rmSync(projectOpenVpnPushedDnsPath(agentDir, id), { force: true });
 	rmSync(projectGatewayDir(agentDir, id), { recursive: true, force: true });
 	rmSync(join(agentDir, "network-security", `${id}.json`), { force: true });
+	rmSync(join(agentDir, "network-security", `${id}.changes.json`), { force: true });
 	rmSync(trafficDirectory(agentDir, id), { recursive: true, force: true });
 	return { removed: project };
 }

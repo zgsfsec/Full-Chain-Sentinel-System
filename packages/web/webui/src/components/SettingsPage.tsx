@@ -38,7 +38,7 @@ const PAGES: Record<SettingsPageId, { title: string; description: string; icon: 
 	"settings.websearch": { title: "Web 搜索", description: "管理 Tavily 号池、连接状态与搜索额度。", icon: AssetIcon },
 	"settings.mcp": { title: "MCP", description: "连接外部工具服务器，管理传输配置与工具挂载。", icon: McpIcon },
 	"settings.plugins": { title: "插件", description: "管理插件、运行主机与扩展能力。", icon: PluginIcon },
-	"settings.security": { title: "安全", description: "管理项目容器网络隔离和管理员登录凭据。", icon: LockIcon },
+	"settings.security": { title: "安全", description: "管理管理员登录凭据。", icon: LockIcon },
 	"settings.environment": {
 		title: "环境",
 		description: "检查运行环境，配置镜像源、容器网络与代理。",
@@ -70,7 +70,7 @@ export function SettingsPage({
 			}
 			description={
 				page === "settings.security" && getLanguage() === "en"
-					? "Manage project container network isolation and administrator credentials."
+					? "Manage administrator credentials."
 					: t(description)
 			}
 			extra={status}

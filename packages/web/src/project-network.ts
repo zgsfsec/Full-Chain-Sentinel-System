@@ -1,4 +1,6 @@
 /** Resolve and verify the network a host-side request borrows from a project. */
+
+import { readNetworkSecurity } from "./network-security.ts";
 import {
 	ensureProjectReady,
 	listProjects,
@@ -41,9 +43,10 @@ export function createProjectNetwork(
 		const project = listProjects(agentDir).projects.find((entry) => entry.id === projectId);
 		if (!project) throw new Error("所选项目不存在，请重新选择项目");
 		const settings = projectProxySettings(agentDir, project);
-		if (!proxyEnabled(settings)) return null;
+		const security = readNetworkSecurity(agentDir, projectId);
+		if (!proxyEnabled(settings) && security.mode !== "allowlist") return null;
 		if (project.manualStop) throw new Error("项目容器已手动停止；请求使用项目代理，请先启动项目容器");
-		const networkKey = JSON.stringify([project, settings]);
+		const networkKey = JSON.stringify([project, settings, security]);
 		if (!ready || readyKey !== networkKey) {
 			readyKey = networkKey;
 			ready = (async () => {
@@ -52,9 +55,9 @@ export function createProjectNetwork(
 				}
 				const configPath = project.gateway
 					? ""
-					: settings.mode === "wireguard"
+					: settings?.mode === "wireguard"
 						? projectWireGuardConfigPath(agentDir, projectId)
-						: settings.mode === "openvpn"
+						: settings?.mode === "openvpn"
 							? projectOpenVpnConfigPath(agentDir, projectId)
 							: projectProxyConfigPath(agentDir, projectId);
 				const health = await (operations.checkSidecar ?? checkSidecar)(

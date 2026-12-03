@@ -2786,7 +2786,7 @@
 			"name": "项目",
 			"item": [
 				{
-					"name": "读取当前项目的内网连接限制及实际状态  GET /api/projects/network-security",
+					"name": "读取当前项目的出网限制及实际状态或 Agent 申请  GET /api/projects/network-security",
 					"request": {
 						"method": "GET",
 						"header": [
@@ -2796,7 +2796,7 @@
 							}
 						],
 						"url": {
-							"raw": "{{baseUrl}}/api/projects/network-security?projectId=project-1",
+							"raw": "{{baseUrl}}/api/projects/network-security?projectId=project-1&changesOnly=1",
 							"host": [
 								"{{baseUrl}}"
 							],
@@ -2810,6 +2810,11 @@
 									"key": "projectId",
 									"value": "project-1",
 									"disabled": false
+								},
+								{
+									"key": "changesOnly",
+									"value": "1",
+									"disabled": true
 								}
 							]
 						},
@@ -2817,7 +2822,7 @@
 					},
 					"response": [
 						{
-							"name": "200 项目配置及实际状态；开关默认关闭。",
+							"name": "200 项目配置及实际状态；changesOnly=1 时仅返回申请。",
 							"originalRequest": {
 								"method": "GET",
 								"header": [
@@ -2827,7 +2832,7 @@
 									}
 								],
 								"url": {
-									"raw": "{{baseUrl}}/api/projects/network-security?projectId=project-1",
+									"raw": "{{baseUrl}}/api/projects/network-security?projectId=project-1&changesOnly=1",
 									"host": [
 										"{{baseUrl}}"
 									],
@@ -2841,6 +2846,11 @@
 											"key": "projectId",
 											"value": "project-1",
 											"disabled": false
+										},
+										{
+											"key": "changesOnly",
+											"value": "1",
+											"disabled": true
 										}
 									]
 								}
@@ -2868,7 +2878,7 @@
 									}
 								],
 								"url": {
-									"raw": "{{baseUrl}}/api/projects/network-security?projectId=project-1",
+									"raw": "{{baseUrl}}/api/projects/network-security?projectId=project-1&changesOnly=1",
 									"host": [
 										"{{baseUrl}}"
 									],
@@ -2882,6 +2892,11 @@
 											"key": "projectId",
 											"value": "project-1",
 											"disabled": false
+										},
+										{
+											"key": "changesOnly",
+											"value": "1",
+											"disabled": true
 										}
 									]
 								}
@@ -2909,7 +2924,7 @@
 									}
 								],
 								"url": {
-									"raw": "{{baseUrl}}/api/projects/network-security?projectId=project-1",
+									"raw": "{{baseUrl}}/api/projects/network-security?projectId=project-1&changesOnly=1",
 									"host": [
 										"{{baseUrl}}"
 									],
@@ -2923,6 +2938,11 @@
 											"key": "projectId",
 											"value": "project-1",
 											"disabled": false
+										},
+										{
+											"key": "changesOnly",
+											"value": "1",
+											"disabled": true
 										}
 									]
 								}
@@ -2950,7 +2970,7 @@
 									}
 								],
 								"url": {
-									"raw": "{{baseUrl}}/api/projects/network-security?projectId=project-1",
+									"raw": "{{baseUrl}}/api/projects/network-security?projectId=project-1&changesOnly=1",
 									"host": [
 										"{{baseUrl}}"
 									],
@@ -2964,6 +2984,11 @@
 											"key": "projectId",
 											"value": "project-1",
 											"disabled": false
+										},
+										{
+											"key": "changesOnly",
+											"value": "1",
+											"disabled": true
 										}
 									]
 								}
@@ -2983,7 +3008,7 @@
 					]
 				},
 				{
-					"name": "保存项目内网限制并立即应用，无法验证时暂停或停止工作容器  POST /api/projects/network-security",
+					"name": "保存出网限制或审批 Agent 白名单申请  POST /api/projects/network-security",
 					"request": {
 						"method": "POST",
 						"header": [
@@ -3016,7 +3041,7 @@
 								"network-security"
 							]
 						},
-						"description": "默认关闭。白名单是 IP/CIDR、协议和端口；内网代理和 DNS 同样需要放行。旧容器需要显式重建时返回 blocked；不自动丢弃容器可写层。保存后广播 projects 更新容器状态。三平台使用 Linux containers。\n鉴权：需要入口 Cookie（先打开过入口地址）、登录后的会话 Cookie、账号已接受授权承诺。"
+						"description": "默认关闭。private 保留禁止内网连接；allowlist 默认拒绝，支持域名、通配符、IP/CIDR、协议端口和内网组，元数据须明确 IP 规则。域名按受控 DNS 解析结果及 TTL 放行，可能放行共享 IP。Agent 新增选择自动或人工审批；approve/reject 仅处理当前项目申请。模式切换须显式重建，失败返回 blocked，不自动删除可写层。保存后广播 projects。三平台使用 Linux containers。\n鉴权：需要入口 Cookie（先打开过入口地址）、登录后的会话 Cookie、账号已接受授权承诺。"
 					},
 					"response": [
 						{

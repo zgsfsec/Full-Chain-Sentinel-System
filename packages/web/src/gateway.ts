@@ -53,7 +53,7 @@ async function stageGateway(
 	if (settings?.mode === "simple" || settings?.mode === "subscription") {
 		const built = buildSingboxConfig(settings, { port, secret });
 		if (!built.config) return { error: built.error ?? t("代理配置生成失败") };
-		if (security.enabled) {
+		if (security.enabled && security.mode !== "allowlist") {
 			const config = JSON.parse(built.config) as { route: { rules: Record<string, unknown>[]; final: string } };
 			// Reject original private destinations before a remote proxy can resolve them.
 			const exceptions = security.allow.map((rule) => ({
@@ -158,6 +158,10 @@ export async function ensureGateway(
 				"NET_RAW",
 				"--sysctl",
 				"net.ipv4.conf.all.src_valid_mark=1",
+				"--sysctl",
+				"net.ipv4.ip_forward=1",
+				"--sysctl",
+				"net.ipv6.conf.all.forwarding=1",
 				...(existsSync("/dev/net/tun") ? ["--device", "/dev/net/tun"] : []),
 				"-p",
 				`127.0.0.1::${staged.port}`,
@@ -206,7 +210,7 @@ export async function ensureGateway(
 	if (current.code === 0 && current.stdout.trim() === staged.hash) {
 		await applyGatewaySecurity(agentDir, project.id, project.container);
 		await ensureTrafficRuntime(agentDir, project, sidecar);
-		return { ok: true, sidecar, resolvConfPath: resolver };
+		return { ok: true, sidecar, resolvConfPath: workerResolver(agentDir, project.id, resolver) };
 	}
 	// Validate before disturbing the old client or pausing any project processes.
 	if (settings?.mode === "simple" || settings?.mode === "subscription") {
@@ -271,5 +275,12 @@ export async function ensureGateway(
 	}
 	await applyGatewaySecurity(agentDir, project.id, project.container);
 	await ensureTrafficRuntime(agentDir, project, sidecar);
-	return { ok: true, sidecar, resolvConfPath: resolver };
+	return { ok: true, sidecar, resolvConfPath: workerResolver(agentDir, project.id, resolver) };
+}
+
+function workerResolver(agentDir: string, id: string, fallback: string): string {
+	if (readNetworkSecurity(agentDir, id).mode !== "allowlist") return fallback;
+	const path = join(projectGatewayDir(agentDir, id), "worker-resolv.conf");
+	writeFileSync(path, "nameserver 10.254.254.1\noptions timeout:5 attempts:2\n", { mode: 0o644 });
+	return path;
 }

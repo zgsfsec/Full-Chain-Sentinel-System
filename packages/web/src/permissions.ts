@@ -411,6 +411,8 @@ export function excludeToolsFor(set: SentinelPermissionSet): string[] {
 	// Searching is reading: one switch gates read plus the three discovery tools,
 	// so turning read off cannot be bypassed by grepping the workspace.
 	if (!set.read) excluded.push("grep", "find", "ls");
+	if (!set.read) excluded.push("network_allowlist_read");
+	if (!set.bash) excluded.push("network_allowlist_add");
 	// The hub's switches are not 1:1 with tool names: reading covers two tools.
 	if (!set.vuln_submit) excluded.push("vuln_submit");
 	if (!set.vuln_read) excluded.push("vuln_list", "vuln_get");

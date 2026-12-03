@@ -24976,7 +24976,7 @@
 		}
 	},
 	"typesSource": {
-		"hash": "1f6dc7eaebf5c7f6f14f7225ccd9dc77a8d071d3ba68890cea8ead8e522b3071",
+		"hash": "9fc76950cb3db1ebe38bc0bf7cbd7b53bc97ef8effb4224f132390f0d9c01732",
 		"files": [
 			"packages/agent/src/agent-loop.ts",
 			"packages/agent/src/agent.ts",
@@ -25556,6 +25556,8 @@
 			"packages/web/src/droid-protocol.ts",
 			"packages/web/src/droid-tool.ts",
 			"packages/web/src/droid.ts",
+			"packages/web/src/egress-network.ts",
+			"packages/web/src/egress-runtime.ts",
 			"packages/web/src/engine-schedule.ts",
 			"packages/web/src/engine-store.ts",
 			"packages/web/src/engine-submission.ts",
@@ -25602,6 +25604,8 @@
 			"packages/web/src/model-thinking.ts",
 			"packages/web/src/modeling.ts",
 			"packages/web/src/network-security-runtime.ts",
+			"packages/web/src/network-security-store.ts",
+			"packages/web/src/network-security-tool.ts",
 			"packages/web/src/network-security-types.ts",
 			"packages/web/src/network-security.ts",
 			"packages/web/src/node-test.ts",

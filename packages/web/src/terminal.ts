@@ -199,8 +199,8 @@ export function createTerminal(hooks: TerminalHooks, deps: TerminalDeps = defaul
 					outcome: "failed",
 					error:
 						getServerLanguage() === "en"
-							? `Project work container is paused: ${input.container}. Check Settings → Security → Network isolation, then start or rebuild the work container on the Projects page; building an image does not replace existing containers.`
-							: `项目工作容器已暂停：${input.container}。请到「设置 → 安全 → 网络隔离」查看原因，再到「项目」页启动或重建工作容器；构建镜像不会替换已有容器。`,
+							? `Project work container is paused: ${input.container}. Check Execution & Audit → Egress management, then start or rebuild the work container on the Projects page; building an image does not replace existing containers.`
+							: `项目工作容器已暂停：${input.container}。请到「执行与审计 → 出网管理」查看原因，再到「项目」页启动或重建工作容器；构建镜像不会替换已有容器。`,
 				};
 			}
 			if (state !== "running") {

@@ -4,8 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
 import * as docker from "../src/docker.ts";
-import { readNetworkSecurity } from "../src/network-security.ts";
+import { readNetworkSecurity, writeNetworkSecurity } from "../src/network-security.ts";
 import { handleNetworkSecurityApi } from "../src/network-security-api.ts";
+import { requestNetworkRule } from "../src/network-security-tool.ts";
 
 const directories: string[] = [];
 const servers: Server[] = [];
@@ -99,4 +100,53 @@ test("HTTP save persists stopped-project intent and rejects authorization lost d
 	expect((await post(false)).status).toBe(401);
 	expect(readNetworkSecurity(dir, "p1").enabled).toBe(true);
 	expect(context.changed).toHaveBeenCalledTimes(1);
+});
+
+test("changes polling avoids Docker and approval grants only the selected project's pending rule", async () => {
+	const { dir, url } = await setup();
+	writeNetworkSecurity(dir, "p1", { enabled: true, mode: "allowlist", agentAdditions: "approval", allow: [] });
+	const run = vi.spyOn(docker, "runDocker").mockResolvedValue({ code: 1, stdout: "", stderr: "No such container" });
+	const pending = await requestNetworkRule(
+		dir,
+		"p1",
+		{ cidr: "*.baidu.com", protocol: "any", ports: "" },
+		"当前目标",
+		"s1",
+	);
+	const response = await fetch(`${url}?projectId=p1&changesOnly=1`);
+	expect(await response.json()).toMatchObject({ projectId: "p1", requests: [{ id: pending.id, state: "pending" }] });
+	expect(run).not.toHaveBeenCalled();
+	const post = (projectId: string, action: string, requestId: string) =>
+		fetch(url, {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ projectId, action, requestId }),
+		});
+	expect((await post("other", "approve", pending.id)).status).toBe(409);
+	expect((await post("p1", "unknown", pending.id)).status).toBe(400);
+	expect((await post("p1", "approve", "missing")).status).toBe(400);
+	const approved = await post("p1", "approve", pending.id);
+	expect(approved.status).toBe(200);
+	expect(await approved.json()).toMatchObject({
+		state: "stopped",
+		requests: [{ state: "approved" }],
+		config: { allow: [{ cidr: "*.baidu.com" }] },
+	});
+	expect((await post("p1", "approve", pending.id)).status).toBe(400);
+});
+
+test("a stale settings form cannot overwrite an Agent addition", async () => {
+	const { dir, url } = await setup();
+	const previous = { enabled: true, mode: "allowlist" as const, allow: [] };
+	writeNetworkSecurity(dir, "p1", { ...previous, allow: [{ cidr: "example.com", protocol: "tcp", ports: "443" }] });
+	const run = vi.spyOn(docker, "runDocker");
+	const response = await fetch(url, {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({ projectId: "p1", ...previous, expectedConfig: previous }),
+	});
+	expect(response.status).toBe(409);
+	expect(await response.json()).toEqual({ error: "白名单已变更，请刷新后重试" });
+	expect(readNetworkSecurity(dir, "p1").allow).toHaveLength(1);
+	expect(run).not.toHaveBeenCalled();
 });

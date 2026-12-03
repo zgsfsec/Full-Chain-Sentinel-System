@@ -159,6 +159,10 @@ def check():
                 raise RuntimeError('security rules changed')
 
 try:
+    if json.loads((root / 'security.json').read_text()).get('mode') == 'allowlist':
+        os.execv(sys.executable, [sys.executable, str(root / 'egress.py'), *sys.argv[1:]])
+    if sys.argv[1] == 'apply' and pathlib.Path('/run/sentinel-egress').exists():
+        subprocess.run([sys.executable, str(root / 'egress.py'), 'cleanup'], check=True)
     if sys.argv[1] == 'watch':
         state.mkdir(exist_ok=True)
         lock = os.open(state / 'watch.lock', os.O_CREAT | os.O_RDWR, 0o600)

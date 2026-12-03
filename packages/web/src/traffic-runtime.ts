@@ -6,6 +6,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { containerPrefix, runDocker, SENTINEL_IMAGE } from "./docker.ts";
 import { installProjectCa } from "./mitm-certificate.ts";
 import { MitmError } from "./mitm-store.ts";
+import { readNetworkSecurity } from "./network-security.ts";
 import { readReplaydBinary, replaydArchFromUname, replaydBinaryHint } from "./replayd-binary.ts";
 import type { TrafficConfig } from "./traffic-types.ts";
 
@@ -101,6 +102,7 @@ print(body.decode())
 // not replace the loop that PID 1 has already parsed.
 export const TRAFFIC_WATCHDOG = `set -eu
 root=/run/sentinel-gateway
+mkdir -p "$root"
 if [ -f "$root/traffic-watchdog.pid" ] && kill -0 "$(cat "$root/traffic-watchdog.pid")" 2>/dev/null; then exit 0; fi
 echo $$ > "$root/traffic-watchdog.pid"
 while :; do
@@ -138,6 +140,15 @@ export async function ensureTrafficRuntime(
 	gateway: string,
 	docker: typeof runDocker = runDocker,
 ): Promise<void> {
+	if (readNetworkSecurity(agentDir, project.id).mode === "allowlist") {
+		// Capture sockets in the worker namespace; the external gateway still
+		// filters both original raw traffic and the capture service's real exit.
+		gateway = project.container;
+		const worker = await docker(["inspect", "-f", "{{.State.Running}} {{.State.Paused}}", gateway], {
+			timeoutMs: 15000,
+		});
+		if (worker.code !== 0 || worker.stdout.trim() !== "true false") return;
+	}
 	const root = trafficDirectory(agentDir, project.id);
 	mkdirSync(join(root, "data"), { recursive: true, mode: 0o700 });
 	const errorPath = join(root, "runtime-error.json");
