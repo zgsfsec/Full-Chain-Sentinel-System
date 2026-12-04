@@ -1,8 +1,8 @@
 /** Copy only a project's public MITM CA into its own work container's system trust store. */
-import { X509Certificate } from "node:crypto";
+import { randomUUID, X509Certificate } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { runDocker } from "./docker.ts";
+import { recordConsoleExec, runDocker } from "./docker.ts";
 
 export function projectMitmDirectory(agentDir: string, id: string): string {
 	if (!/^[a-zA-Z0-9_-]{1,80}$/.test(id)) throw new Error("MITM 项目 ID 无效。");
@@ -88,11 +88,21 @@ export async function installProjectCa(
 		throw new Error(`无法检查工作容器证书状态：${state.stderr.trim().slice(-1000)}`);
 	}
 	if (state.stdout.trim() !== "true") return;
+	const execId = randomUUID();
+	recordConsoleExec({
+		type: "start",
+		container: project.container,
+		kind: "exec",
+		id: execId,
+		command: "python3 update-ca-certificates openssl keytool certutil",
+	});
 	const result = await docker(
 		[
 			"exec",
 			"--user",
 			"0",
+			"-e",
+			`SENTINEL_EXEC_ID=${execId}`,
 			project.container,
 			"python3",
 			"-c",
@@ -102,6 +112,7 @@ export async function installProjectCa(
 		],
 		{ timeoutMs: 60000 },
 	);
+	recordConsoleExec({ type: "end", container: project.container, id: execId, endedAt: Date.now() });
 	if (result.code !== 0)
 		throw new Error(`MITM CA 自动安装失败：${(result.stderr || result.stdout).trim().slice(-1500)}`);
 }

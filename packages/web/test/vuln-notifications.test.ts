@@ -69,7 +69,15 @@ beforeEach(async () => {
 				id: "group",
 				name: "fixture",
 				enabled: true,
-				kinds: { runs: false, vulns: true, codeIntel: false, goals: false, engines: false, pocs: false },
+				kinds: {
+					runs: false,
+					vulns: true,
+					codeIntel: false,
+					goals: false,
+					engines: false,
+					pocs: false,
+					containerSecurity: false,
+				},
 				targets: (["dingtalk", "feishu", "wecom"] as SentinelNotifyChannel[]).map((channel) => ({
 					id: channel,
 					name: channel,

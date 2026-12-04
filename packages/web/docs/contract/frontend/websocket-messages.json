@@ -1151,7 +1151,8 @@
 									"codeIntel": true,
 									"goals": true,
 									"engines": true,
-									"pocs": true
+									"pocs": true,
+									"containerSecurity": true
 								},
 								"targets": [
 									{
@@ -5872,7 +5873,8 @@
 							"supervisor": "follow-main",
 							"commander": "follow-main",
 							"monitor": "follow-main",
-							"workprocess": "follow-main"
+							"workprocess": "follow-main",
+							"guard": "follow-main"
 						},
 						"reviewerAuto": true,
 						"resolved": {
@@ -5913,6 +5915,12 @@
 								"followedMain": true
 							},
 							"workprocess": {
+								"entryId": "m-1",
+								"entryName": "DeepSeek",
+								"modelId": "deepseek-chat",
+								"followedMain": true
+							},
+							"guard": {
 								"entryId": "m-1",
 								"entryName": "DeepSeek",
 								"modelId": "deepseek-chat",
@@ -6330,7 +6338,8 @@
 									"codeIntel": true,
 									"goals": true,
 									"engines": true,
-									"pocs": true
+									"pocs": true,
+									"containerSecurity": true
 								},
 								"targets": [
 									{
@@ -16988,7 +16997,8 @@
 				"reviewer",
 				"supervisor",
 				"monitor",
-				"workprocess"
+				"workprocess",
+				"guard"
 			]
 		},
 		"Ws.client.set_reviewer_auto": {
@@ -17059,6 +17069,16 @@
 								}
 							]
 						},
+						"guard": {
+							"anyOf": [
+								{
+									"$ref": "#/$defs/SentinelResolvedModelView"
+								},
+								{
+									"type": "null"
+								}
+							]
+						},
 						"judge": {
 							"anyOf": [
 								{
@@ -17127,7 +17147,8 @@
 						"supervisor",
 						"commander",
 						"monitor",
-						"workprocess"
+						"workprocess",
+						"guard"
 					]
 				},
 				"reviewerAuto": {
@@ -17137,6 +17158,9 @@
 					"type": "object",
 					"properties": {
 						"commander": {
+							"type": "string"
+						},
+						"guard": {
 							"type": "string"
 						},
 						"judge": {
@@ -17168,7 +17192,8 @@
 						"supervisor",
 						"commander",
 						"monitor",
-						"workprocess"
+						"workprocess",
+						"guard"
 					]
 				}
 			},
@@ -18499,6 +18524,9 @@
 				"codeIntel": {
 					"type": "boolean"
 				},
+				"containerSecurity": {
+					"type": "boolean"
+				},
 				"engines": {
 					"type": "boolean"
 				},
@@ -18521,7 +18549,8 @@
 				"codeIntel",
 				"goals",
 				"engines",
-				"pocs"
+				"pocs",
+				"containerSecurity"
 			]
 		},
 		"SentinelNotifyTarget": {

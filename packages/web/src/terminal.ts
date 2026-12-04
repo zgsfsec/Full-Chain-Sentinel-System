@@ -15,8 +15,9 @@
  */
 
 import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { TextDecoder } from "node:util";
-import { runDocker } from "./docker.ts";
+import { recordConsoleExec, runDocker } from "./docker.ts";
 import { getServerLanguage, t } from "./i18n.ts";
 
 /** Scrollback kept for a panel that was closed and reopened. */
@@ -54,7 +55,7 @@ export interface TerminalDeps {
 	/** Paused containers cannot accept docker exec, even when Running is true. */
 	containerState(container: string): Promise<"running" | "paused" | "stopped">;
 	/** Starts the shell; injectable so the bookkeeping is testable without Docker. */
-	start(container: string, cols: number, rows: number): ChildProcessWithoutNullStreams;
+	start(container: string, cols: number, rows: number, terminalId?: string): ChildProcessWithoutNullStreams;
 	now(): number;
 }
 
@@ -86,14 +87,32 @@ function clamp(value: number, low: number, high: number, fallback: number): numb
 	return Math.min(high, Math.max(low, Math.trunc(value)));
 }
 
-function spawnShell(container: string, cols: number, rows: number): ChildProcessWithoutNullStreams {
+function spawnShell(
+	container: string,
+	cols: number,
+	rows: number,
+	terminalId?: string,
+): ChildProcessWithoutNullStreams {
 	const command = SHELL.replace("{rows}", String(rows)).replace("{cols}", String(cols));
 	// `script` gives the shell a pty inside the container; `-q` keeps its own banner
 	// off the screen, `-f` flushes so output is not held back in blocks, and the
 	// `/dev/null` typescript file is what util-linux wants as an argument.
 	return spawn(
 		"docker",
-		["exec", "-i", "-e", "TERM=xterm-256color", "-w", "/work", container, "script", "-qfc", command, "/dev/null"],
+		[
+			"exec",
+			"-i",
+			"-e",
+			"TERM=xterm-256color",
+			...(terminalId ? ["-e", `SENTINEL_TERMINAL_ID=${terminalId}`] : []),
+			"-w",
+			"/work",
+			container,
+			"script",
+			"-qfc",
+			command,
+			"/dev/null",
+		],
 		{ stdio: ["pipe", "pipe", "pipe"] },
 	);
 }
@@ -144,7 +163,10 @@ export function createTerminal(hooks: TerminalHooks, deps: TerminalDeps = defaul
 		cols: number;
 		rows: number;
 	}): Live => {
-		const child = deps.start(input.container, input.cols, input.rows);
+		const terminalId = randomUUID();
+		// A shell the operator opened has no end to report: what they start in it is theirs to keep.
+		recordConsoleExec({ type: "start", container: input.container, kind: "terminal", id: terminalId });
+		const child = deps.start(input.container, input.cols, input.rows, terminalId);
 		const entry: Live = {
 			session: {
 				status: "running",

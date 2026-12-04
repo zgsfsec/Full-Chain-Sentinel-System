@@ -66,27 +66,43 @@ case "$cmd" in
 		name=""
 		network=""
 		prev=""
-		gateway_dir=""
-		resolver=""
-		for arg in "$@"; do
-			[ "$prev" = "--name" ] && name="$arg"
-			[ "$prev" = "--network" ] && network="$arg"
-			case "$arg" in *:/etc/sentinel-gateway:ro) gateway_dir="\${arg%:/etc/sentinel-gateway:ro}" ;; esac
-			case "$arg" in *:/etc/resolv.conf) resolver="\${arg%:/etc/resolv.conf}" ;; esac
-			prev="$arg"
-		done
-		if [ -n "$name" ]; then
-			mark running "$name"
-			if [ -n "$gateway_dir" ]; then
-				printf '%s' "$gateway_dir" > "$meta/$name.gateway"
-				printf '%s' "$resolver" > "$meta/$name.resolver"
-				rm -f "$meta/$name.hash"
+			gateway_dir=""
+			resolver=""
+			watch_owner=""
+			watch_hash=""
+			for arg in "$@"; do
+				[ "$prev" = "--name" ] && name="$arg"
+				[ "$prev" = "--network" ] && network="$arg"
+				if [ "$prev" = "--label" ]; then
+					case "$arg" in
+						sentinel.watch.owner=*) watch_owner="\${arg#sentinel.watch.owner=}" ;;
+						sentinel.watch.hash=*) watch_hash="\${arg#sentinel.watch.hash=}" ;;
+					esac
+				fi
+				case "$arg" in *:/etc/sentinel-gateway:ro) gateway_dir="\${arg%:/etc/sentinel-gateway:ro}" ;; esac
+				case "$arg" in *:/etc/resolv.conf) resolver="\${arg%:/etc/resolv.conf}" ;; esac
+				prev="$arg"
+			done
+			if [ -n "$name" ]; then
+				mark running "$name"
+				if [ -n "$gateway_dir" ]; then
+					printf '%s' "$gateway_dir" > "$meta/$name.gateway"
+					printf '%s' "$resolver" > "$meta/$name.resolver"
+					rm -f "$meta/$name.hash"
+				fi
+				if [ -n "$network" ]; then
+					mkdir -p "$meta"
+					printf '%s' "$network" > "$meta/$name.network"
+				fi
+				if [ -n "$watch_owner" ]; then
+					mkdir -p "$meta"
+					printf '%s' "$watch_owner" > "$meta/$name.watch-owner"
+				fi
+				if [ -n "$watch_hash" ]; then
+					mkdir -p "$meta"
+					printf '%s' "$watch_hash" > "$meta/$name.watch-hash"
+				fi
 			fi
-			if [ -n "$network" ]; then
-				mkdir -p "$meta"
-				printf '%s' "$network" > "$meta/$name.network"
-			fi
-		fi
 		exit 0
 		;;
 	start) mark running "$(last_arg "$@")"; exit 0 ;;
@@ -98,15 +114,30 @@ case "$cmd" in
 		[ -n "$state_dir" ] && [ -f "$state_dir/$target" ] && state=$(cat "$state_dir/$target")
 		# The MITM proxy and the gateway are containers the console inspects before
 		# it ever starts them: for those, never seen means not there, as Docker says.
-		case "$target:$state" in
-			*-sb-*: ) echo "no such gateway" >&2; exit 1 ;;
-			*-mitm-*: ) echo "Error: No such object: $target" >&2; exit 1 ;;
-			*-traffic-*: ) echo "Error: No such object: $target" >&2; exit 1 ;;
-		esac
-		format=""
-		for arg in "$@"; do
-			case "$arg" in *"{{"*) format="$arg" ;; esac
-		done
+			case "$target:$state" in
+				*-sb-*: ) echo "no such gateway" >&2; exit 1 ;;
+				*-mitm-*: ) echo "Error: No such object: $target" >&2; exit 1 ;;
+				*-traffic-*: ) echo "Error: No such object: $target" >&2; exit 1 ;;
+				*-watch-*: ) echo "Error: No such object: $target" >&2; exit 1 ;;
+			esac
+			format=""
+			for arg in "$@"; do
+				case "$arg" in *"{{"*) format="$arg" ;; esac
+			done
+			case "$format" in
+				*"sentinel.watch.hash"*"sentinel.watch.owner"*)
+					case "$state" in ""|removed) echo "Error: No such container: $target" >&2; exit 1 ;; esac
+					w_run="false"; [ "$state" = "running" ] && w_run="true"
+					w_hash=""; [ -f "$meta/$target.watch-hash" ] && w_hash=$(cat "$meta/$target.watch-hash")
+					w_owner=""; [ -f "$meta/$target.watch-owner" ] && w_owner=$(cat "$meta/$target.watch-owner")
+					printf '%s %s %s\\n' "$w_run" "$w_hash" "$w_owner"
+					exit 0 ;;
+				*"sentinel.watch.owner"*)
+					case "$state" in ""|removed) echo "Error: No such container: $target" >&2; exit 1 ;; esac
+					[ -f "$meta/$target.watch-owner" ] && cat "$meta/$target.watch-owner"
+					printf '\\n'
+					exit 0 ;;
+			esac
 		# The fields the console asks about that Docker answers from its own record
 		# rather than from the container's run state. Like Docker, they are only
 		# answered for a container that exists.

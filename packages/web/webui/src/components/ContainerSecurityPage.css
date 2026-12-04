@@ -1,0 +1,84 @@
+.csec-page .csec-command,
+.csec-detail code,
+.csec-reasons code {
+	font-family: var(--mono, ui-monospace, monospace);
+	font-size: 12px;
+	overflow-wrap: anywhere;
+}
+.csec-page .csec-link {
+	max-width: 100%;
+	height: auto;
+	padding: 0;
+	text-align: left;
+	font-family: var(--mono, ui-monospace, monospace);
+	font-size: 12px;
+}
+.csec-page .csec-link > span {
+	display: block;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.csec-page .csec-search {
+	width: 220px;
+}
+.csec-page .csec-enable {
+	margin-top: 16px;
+}
+.csec-code {
+	max-width: 100%;
+	max-height: 260px;
+	margin: 8px 0 0;
+	padding: 12px;
+	overflow: auto;
+	border: 1px solid var(--ant-color-border-secondary, #e4e4e7);
+	border-radius: 6px;
+	background: var(--ant-color-fill-quaternary, #fafafa);
+	font-family: var(--mono, ui-monospace, monospace);
+	font-size: 12px;
+	line-height: 1.6;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+.csec-detail {
+	width: 100%;
+}
+.csec-detail .ant-descriptions-item-content {
+	overflow-wrap: anywhere;
+}
+.csec-detail__head {
+	padding-bottom: 8px;
+}
+.csec-reasons {
+	margin: 8px 0 0;
+	padding-left: 18px;
+}
+.csec-reasons li + li {
+	margin-top: 4px;
+}
+.csec-connections {
+	margin-top: 8px;
+}
+.csec-process {
+	margin-top: 12px;
+}
+.csec-process + .csec-process {
+	padding-top: 12px;
+	border-top: 1px dashed var(--ant-color-border-secondary, #e4e4e7);
+}
+.csec-evidence {
+	margin-top: 8px;
+}
+.csec-rules {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+.csec-settings-save {
+	padding-top: 8px;
+}
+@media (max-width: 700px) {
+	.csec-page .csec-search {
+		width: 100%;
+	}
+}

@@ -69,7 +69,7 @@ function setup() {
 		ensureReady: vi.fn(async () => true),
 		checkSidecar: vi.fn(async () => ({ exists: true, joined: true, netnsStale: false, configStale: false })),
 		// Exercise the actual curl transfer locally, without requiring or touching Docker.
-		spawn: vi.fn((_command: string, args: string[]) => spawn("curl", args.slice(4))),
+		spawn: vi.fn((_command: string, args: string[]) => spawn("curl", args.slice(args.indexOf("curl") + 1))),
 	};
 	return { dir, project, saveProjects, bytes, operations };
 }
@@ -135,7 +135,7 @@ describe("POC subscription network", () => {
 		await first(url, "", "");
 		await createPocSubscriptionDownload(fixture.dir, fixture.operations)(url, "", "");
 
-		expect(fixture.operations.spawn.mock.calls.map((call) => call[1][2])).toEqual([
+		expect(fixture.operations.spawn.mock.calls.map((call) => call[1][4])).toEqual([
 			fixture.project.container,
 			second.container,
 		]);

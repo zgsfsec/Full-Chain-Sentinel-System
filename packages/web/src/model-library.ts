@@ -56,6 +56,7 @@ export const SENTINEL_MODEL_ROLE_NAMES: SentinelModelRoleName[] = [
 	"commander",
 	"monitor",
 	"workprocess",
+	"guard",
 ];
 export const SENTINEL_MODEL_ROLE_LABELS: Record<SentinelModelRoleName, string> = {
 	get main() {
@@ -79,6 +80,9 @@ export const SENTINEL_MODEL_ROLE_LABELS: Record<SentinelModelRoleName, string> =
 	get workprocess() {
 		return "工作链路模型";
 	},
+	get guard() {
+		return t("容器守护模型");
+	},
 };
 
 export interface SentinelModelEntry {
@@ -101,6 +105,7 @@ export interface SentinelModelLibrary {
 		commander: SentinelRoleRef;
 		monitor: SentinelRoleRef;
 		workprocess: SentinelRoleRef;
+		guard: SentinelRoleRef;
 	};
 	/** When off, submissions are not queued for the reviewer at all. */
 	reviewerAuto: boolean;
@@ -205,6 +210,7 @@ export function normalizeModelLibrary(value: unknown): SentinelModelLibrary {
 			commander,
 			monitor: roleRef(rawRoles.monitor, { kind: "follow-main" }),
 			workprocess: roleRef(rawRoles.workprocess, { kind: "follow-main" }),
+			guard: roleRef(rawRoles.guard, { kind: "follow-main" }),
 		},
 		reviewerAuto: typeof source.reviewerAuto === "boolean" ? source.reviewerAuto : true,
 	};
@@ -279,6 +285,7 @@ export function migrateModelLibrary(agentDir: string): SentinelModelLibrary {
 				: { kind: "follow-main" },
 			monitor: { kind: "follow-main" },
 			workprocess: { kind: "follow-main" },
+			guard: { kind: "follow-main" },
 		},
 		reviewerAuto: true,
 	});
@@ -368,6 +375,7 @@ export function libraryView(agentDir: string): SentinelModelLibraryView {
 			commander: library.roles.commander.kind === "model" ? library.roles.commander.id : FOLLOW_MAIN,
 			monitor: library.roles.monitor.kind === "model" ? library.roles.monitor.id : FOLLOW_MAIN,
 			workprocess: library.roles.workprocess.kind === "model" ? library.roles.workprocess.id : FOLLOW_MAIN,
+			guard: library.roles.guard.kind === "model" ? library.roles.guard.id : FOLLOW_MAIN,
 		},
 		reviewerAuto: library.reviewerAuto,
 		resolved: {
@@ -378,6 +386,7 @@ export function libraryView(agentDir: string): SentinelModelLibraryView {
 			commander: toResolvedModelView(resolveLibraryRole(agentDir, "commander")),
 			monitor: toResolvedModelView(resolveLibraryRole(agentDir, "monitor")),
 			workprocess: toResolvedModelView(resolveLibraryRole(agentDir, "workprocess")),
+			guard: toResolvedModelView(resolveLibraryRole(agentDir, "guard")),
 		},
 	};
 }

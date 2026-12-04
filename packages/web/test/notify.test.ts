@@ -57,6 +57,7 @@ const ALL_KINDS: SentinelNotifyKinds = {
 	goals: true,
 	engines: true,
 	pocs: true,
+	containerSecurity: true,
 };
 
 function robot(id: string, patch: Partial<SentinelNotifyTarget> = {}): SentinelNotifyTarget {
@@ -407,7 +408,7 @@ test("multiple groups and repeated platforms deliver independently", async () =>
 	]);
 });
 
-test.each<SentinelNotifyKind>(["runs", "vulns", "codeIntel", "goals", "engines", "pocs"])(
+test.each<SentinelNotifyKind>(["runs", "vulns", "codeIntel", "goals", "engines", "pocs", "containerSecurity"])(
 	"%s reaches only matching enabled groups and robots",
 	async (kind) => {
 		const settings = config([

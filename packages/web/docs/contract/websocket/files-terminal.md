@@ -9,13 +9,13 @@
 | --- | --- |
 | 上行消息 | 13 种 |
 | 下行消息 | 12 种 |
-| 处理代码 | `packages/web/src/server.ts` 第 3401–3553 行（13 条上行消息的处理分支）、第 399–417 行（`runFileAction`，五条修改文件的分支共用）、第 508–511 行（终端管理器，广播 `terminal_output` 和 `terminal_exit`） |
-| 运行时方法 | `packages/web/src/sentinel-session.ts` 的 `listFiles` 到 `makeDirectory`，第 4858–4905 行 |
+| 处理代码 | `packages/web/src/server.ts` 第 3432–3584行（13 条上行消息的处理分支）、第 406–424行（`runFileAction`，五条修改文件的分支共用）、第 515–518行（终端管理器，广播 `terminal_output` 和 `terminal_exit`） |
+| 运行时方法 | `packages/web/src/sentinel-session.ts` 的 `listFiles` 到 `makeDirectory`，第 5011–5062行 |
 | 辅助代码 | `packages/web/src/files.ts`（路径检查、读写）、`packages/web/src/folder-archive.ts`（打包任务）、`packages/web/src/terminal.ts`（终端） |
 
 字段形状以两份类型文件为准，本域涉及的类型在两边结构一致：
 
-- 服务端视角：`packages/web/src/protocol.ts` 的 `SentinelFileEntry`、`SentinelFilePreview`、`SentinelTerminalSession`（第 575–613 行）。
+- 服务端视角：`packages/web/src/protocol.ts` 的 `SentinelFileEntry`、`SentinelFilePreview`、`SentinelTerminalSession`（第 577–615行）。
 - 浏览器视角：`packages/web/webui/src/types.ts` 里的同名类型。
 
 通用约定见 [README](README.md)。每个上行消息下面的表里：

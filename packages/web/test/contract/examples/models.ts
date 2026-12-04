@@ -78,6 +78,7 @@ export const server = {
 				commander: "follow-main",
 				monitor: "follow-main",
 				workprocess: "follow-main",
+				guard: "follow-main",
 			},
 			reviewerAuto: true,
 			resolved: {
@@ -88,6 +89,7 @@ export const server = {
 				commander: { entryId: "m-1", entryName: "DeepSeek", modelId: "deepseek-chat", followedMain: true },
 				monitor: { entryId: "m-1", entryName: "DeepSeek", modelId: "deepseek-chat", followedMain: true },
 				workprocess: { entryId: "m-1", entryName: "DeepSeek", modelId: "deepseek-chat", followedMain: true },
+				guard: { entryId: "m-1", entryName: "DeepSeek", modelId: "deepseek-chat", followedMain: true },
 			},
 		},
 	},

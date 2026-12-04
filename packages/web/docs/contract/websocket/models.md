@@ -1,18 +1,18 @@
 # 模型与角色
 
-本域管理模型库。一条模型是 Base URL、模型 ID 和 API Key 的组合；七个角色（主模型、守门、漏洞评审、监督、指挥、监测、工程）各自指向一条模型，或者「跟随主模型」。
+本域管理模型库。一条模型是 Base URL、模型 ID 和 API Key 的组合；八个角色（主模型、守门、漏洞评审、监督、指挥、监测、工程、容器守护）各自指向一条模型，或者「跟随主模型」。容器守护模型只在做两件事时被调用：容器安全监控里判断规则解释不了的进程，以及巡检。
 
 | 项目 | 说明 |
 | --- | --- |
 | 上行消息 | 10 种 |
 | 下行消息 | 5 种 |
-| 处理代码 | `packages/web/src/server.ts` 第 2325–2382 行 |
-| 运行时方法 | `packages/web/src/sentinel-session.ts` 的 `getModelLibrary` 到 `setReviewerAuto`，第 4587–4700 行 |
+| 处理代码 | `packages/web/src/server.ts` 第 2356–2413行 |
+| 运行时方法 | `packages/web/src/sentinel-session.ts` 的 `getModelLibrary` 到 `setReviewerAuto`，第 4740–4857行 |
 | 存取函数 | `packages/web/src/model-library.ts` |
 
 字段形状以两份类型文件为准，本域涉及的类型在两边结构一致：
 
-- 服务端视角：`packages/web/src/protocol.ts` 的 `SentinelModelLibraryView`、`SentinelModelEntryView`、`SentinelBuiltinModelDefaults`、`SentinelBuiltinChannel`、`SentinelBuiltinModelPreset`、`SentinelTestResult`（第 217–354 行）。
+- 服务端视角：`packages/web/src/protocol.ts` 的 `SentinelModelLibraryView`、`SentinelModelEntryView`、`SentinelBuiltinModelDefaults`、`SentinelBuiltinChannel`、`SentinelBuiltinModelPreset`、`SentinelTestResult`（第 224–361行）。
 - 浏览器视角：`packages/web/webui/src/types.ts` 里的同名类型。
 
 通用约定见 [README](README.md)。每个上行消息下面的表里：
@@ -28,7 +28,7 @@
 | 取值 | 含义 |
 | --- | --- |
 | 条目的 `id` | 指向模型库里的一条模型 |
-| `"follow-main"` | 跟随主模型。只有主模型以外的六个角色可以用 |
+| `"follow-main"` | 跟随主模型。只有主模型以外的七个角色可以用 |
 | `null` | 没有设置。只有主模型可以用 |
 
 `resolved` 给出每个角色此刻实际解析到的端点，`followedMain` 为 `true` 表示它是通过主模型解析出来的。主模型为 `null` 时，跟随它的角色也解析不到任何端点，`resolved` 里对应的位置是 `null`。
@@ -278,10 +278,11 @@
 			"reviewer": "follow-main",
 			"supervisor": "follow-main",
 			"commander": "follow-main",
-			"monitor": "follow-main",
-			"workprocess": "follow-main"
-		},
-		"reviewerAuto": true,
+				"monitor": "follow-main",
+				"workprocess": "follow-main",
+				"guard": "follow-main"
+			},
+			"reviewerAuto": true,
 		"resolved": {
 			"main": {
 				"entryId": "m-1",
@@ -319,15 +320,21 @@
 				"modelId": "deepseek-chat",
 				"followedMain": true
 			},
-			"workprocess": {
-				"entryId": "m-1",
-				"entryName": "DeepSeek",
-				"modelId": "deepseek-chat",
-				"followedMain": true
+				"workprocess": {
+					"entryId": "m-1",
+					"entryName": "DeepSeek",
+					"modelId": "deepseek-chat",
+					"followedMain": true
+				},
+				"guard": {
+					"entryId": "m-1",
+					"entryName": "DeepSeek",
+					"modelId": "deepseek-chat",
+					"followedMain": true
+				}
 			}
 		}
 	}
-}
 ```
 
 ### `model_defaults`

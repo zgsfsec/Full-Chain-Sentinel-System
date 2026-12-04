@@ -41,6 +41,9 @@
 			"name": "项目"
 		},
 		{
+			"name": "容器安全"
+		},
+		{
 			"name": "模型"
 		},
 		{
@@ -2131,6 +2134,1621 @@
 					},
 					"409": {
 						"description": "当前项目已变更，或 expectedConfig 与当前配置不一致。"
+					},
+					"413": {
+						"description": "请求超过 16 KiB。"
+					},
+					"415": {
+						"description": "需要 JSON 请求。"
+					},
+					"503": {
+						"$ref": "#/components/responses/ServiceUnavailable"
+					}
+				}
+			}
+		},
+		"/api/container-security": {
+			"get": {
+				"tags": [
+					"容器安全"
+				],
+				"summary": "读取当前项目的容器安全监控配置及运行状态",
+				"description": "按项目手动开启，默认关闭。开启后控制台为该项目启动一个旁路采集容器（共享宿主机 PID 命名空间、无网络、仅 SYS_PTRACE），周期采样工作容器的进程与关键文件，并与控制台自己执行过的命令对账。读取时顺带处理尚未对账的新样本。`state` 为 `disabled`（未开启）、`stopped`（工作容器未运行）、`starting`（采集器已启动、尚无样本）、`running`、`error`；`detail` 说明原因。告警按项目保存，最多 500 条。`ai` 是 AI 判定的状态：`configured`（模型库的「容器守护」角色后有没有模型）、`model`（该模型的名称）、`enabled`（本项目是否启用）、`pending`（等待判定的告警数）、`lastError`（上次失败的原因）、`pausedUntil`（失败后暂停到何时）。判定模型就是「容器守护」角色指向的模型，所有项目共用，在「设置 → 模型」里分配，不在这里配置；`inspection` 是最近一次结束的 AI 巡检的结果，没巡检过为 `null`，`inspectionRunning` 为 `true` 表示巡检正在进行。",
+				"parameters": [
+					{
+						"$ref": "#/components/parameters/projectId"
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "监控配置、采集器状态和未确认告警数量。",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ContainerSecurityStatus"
+								},
+								"example": {
+									"ai": {
+										"configured": true,
+										"enabled": true,
+										"lastError": "示例lastError",
+										"model": "示例model",
+										"pausedUntil": 1795507200000,
+										"pending": 1
+									},
+									"config": {
+										"aiAlertThreshold": 20,
+										"aiAutoKill": true,
+										"aiEnabled": true,
+										"aiInspectionSeconds": 1,
+										"aiKillThreshold": 20,
+										"allowlist": {
+											"addresses": [
+												"示例addresses",
+												"示例addresses"
+											],
+											"domains": [
+												"示例domains",
+												"示例domains"
+											],
+											"executables": [
+												"示例executables",
+												"示例executables"
+											]
+										},
+										"disabledRules": [
+											"out_of_scope",
+											"out_of_scope"
+										],
+										"enabled": true,
+										"intervalSeconds": 1,
+										"scopeAddresses": [
+											"示例scopeAddresses",
+											"示例scopeAddresses"
+										],
+										"slowIntervalSeconds": 1
+									},
+									"detail": "示例文字",
+									"highAlerts": 1,
+									"inspection": {
+										"at": 1795507200000,
+										"candidates": [
+											{
+												"key": "示例键",
+												"score": 1
+											},
+											{
+												"key": "示例键",
+												"score": 2
+											}
+										],
+										"hackbacks": [
+											"示例hackbacks",
+											"示例hackbacks"
+										],
+										"judged": 1,
+										"screened": 1,
+										"state": "clean",
+										"suspects": [
+											"示例suspects",
+											"示例suspects"
+										]
+									},
+									"inspectionRunning": true,
+									"lastError": "示例lastError",
+									"processCount": 1,
+									"projectId": "project-1",
+									"sampledAt": 1795507200000,
+									"sensor": {
+										"at": 1795507200000,
+										"error": "示例文字",
+										"fastTickMs": 120,
+										"lastSampleAt": 1795507200000,
+										"lastTrigger": "示例lastTrigger",
+										"listing": "示例listing",
+										"nextSampleAt": 1795507200000,
+										"processes": 1,
+										"state": "示例state"
+									},
+									"state": "running",
+									"unacknowledgedAlerts": 1
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "项目不存在。"
+					},
+					"401": {
+						"$ref": "#/components/responses/Unauthorized"
+					},
+					"403": {
+						"$ref": "#/components/responses/ConsentRequired"
+					},
+					"409": {
+						"description": "当前项目已变更。"
+					},
+					"503": {
+						"$ref": "#/components/responses/ServiceUnavailable"
+					}
+				}
+			},
+			"post": {
+				"tags": [
+					"容器安全"
+				],
+				"summary": "保存容器安全监控配置",
+				"description": "只需带上要改的字段，其余沿用当前配置。`intervalSeconds` 为进程采样间隔（5–86400 秒），`slowIntervalSeconds` 为文件检查间隔（30–604800 秒），`disabledRules` 为本项目关闭的规则，`allowlist` 为操作员确认过的可执行文件、地址和域名，`scopeAddresses` 为目标范围之外的额外允许地址（IP、CIDR 或主机名）。工程的 targets 自动计入目标范围。开启时立即启动采集容器；关闭时停止并删除它，已保存的告警保留。保存后返回与 GET 相同的状态。AI 判定按项目设置：`aiEnabled`（默认开）、`aiAutoKill`（置信度足够时自动结束进程，默认开）、`aiAlertThreshold`（AI 置信度达到多少升为高危并推送，0.05–1，默认 0.4）、`aiKillThreshold`（达到多少自动结束进程，0.05–1，默认 0.8，不能低于告警阈值）、`aiInspectionSeconds`（巡检间隔，0 为关闭，否则 60–86400 秒，默认 900）。",
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/ContainerSecurityConfigInput"
+							},
+							"example": {
+								"projectId": "project-1",
+								"enabled": true,
+								"intervalSeconds": 30,
+								"scopeAddresses": [
+									"10.0.0.0/24",
+									"https://app.example.com"
+								]
+							}
+						}
+					}
+				},
+				"responses": {
+					"200": {
+						"description": "配置已保存；采集器未能启动时 `state` 为 `error`，`detail` 说明原因，不能当作监控已生效。",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ContainerSecurityStatus"
+								},
+								"example": {
+									"ai": {
+										"configured": true,
+										"enabled": true,
+										"lastError": "示例lastError",
+										"model": "示例model",
+										"pausedUntil": 1795507200000,
+										"pending": 1
+									},
+									"config": {
+										"aiAlertThreshold": 20,
+										"aiAutoKill": true,
+										"aiEnabled": true,
+										"aiInspectionSeconds": 1,
+										"aiKillThreshold": 20,
+										"allowlist": {
+											"addresses": [
+												"示例addresses",
+												"示例addresses"
+											],
+											"domains": [
+												"示例domains",
+												"示例domains"
+											],
+											"executables": [
+												"示例executables",
+												"示例executables"
+											]
+										},
+										"disabledRules": [
+											"out_of_scope",
+											"out_of_scope"
+										],
+										"enabled": true,
+										"intervalSeconds": 1,
+										"scopeAddresses": [
+											"示例scopeAddresses",
+											"示例scopeAddresses"
+										],
+										"slowIntervalSeconds": 1
+									},
+									"detail": "示例文字",
+									"highAlerts": 1,
+									"inspection": {
+										"at": 1795507200000,
+										"candidates": [
+											{
+												"key": "示例键",
+												"score": 1
+											},
+											{
+												"key": "示例键",
+												"score": 2
+											}
+										],
+										"hackbacks": [
+											"示例hackbacks",
+											"示例hackbacks"
+										],
+										"judged": 1,
+										"screened": 1,
+										"state": "clean",
+										"suspects": [
+											"示例suspects",
+											"示例suspects"
+										]
+									},
+									"inspectionRunning": true,
+									"lastError": "示例lastError",
+									"processCount": 1,
+									"projectId": "project-1",
+									"sampledAt": 1795507200000,
+									"sensor": {
+										"at": 1795507200000,
+										"error": "示例文字",
+										"fastTickMs": 120,
+										"lastSampleAt": 1795507200000,
+										"lastTrigger": "示例lastTrigger",
+										"listing": "示例listing",
+										"nextSampleAt": 1795507200000,
+										"processes": 1,
+										"state": "示例state"
+									},
+									"state": "running",
+									"unacknowledgedAlerts": 1
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "项目不存在、配置字段越界或 JSON 格式错误。"
+					},
+					"401": {
+						"$ref": "#/components/responses/Unauthorized"
+					},
+					"403": {
+						"$ref": "#/components/responses/ConsentRequired"
+					},
+					"409": {
+						"description": "当前项目已变更。"
+					},
+					"413": {
+						"description": "请求超过 16 KiB。"
+					},
+					"415": {
+						"description": "需要 JSON 请求。"
+					},
+					"503": {
+						"$ref": "#/components/responses/ServiceUnavailable"
+					}
+				}
+			}
+		},
+		"/api/container-security/processes": {
+			"get": {
+				"tags": [
+					"容器安全"
+				],
+				"summary": "当前项目工作容器的进程清单及每个进程的判定",
+				"description": "来自最近一次样本。`status` 为 `expected`（命令解释得通）、`allowed`（白名单）、`baseline`（开启监控前已存在）、`pending`（等控制台确认标记）、`gray`（解释不了，交给模型）、`suspicious`（已告警）、`inherited`（随上级进程的判定）；`reasons` 是判定的依据。`sockets` 里 `state` 为 `01` 表示已建立的 TCP 连接。`evidence` 按进程的 `key` 存放已取到的证据。`ai` 是 AI 对这个进程最近一次判定的结论，没问过不带。",
+				"parameters": [
+					{
+						"$ref": "#/components/parameters/projectId"
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "进程清单；没有样本时 `processes` 为空数组、`sampledAt` 为 `null`。",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ContainerSecurityProcessList"
+								},
+								"example": {
+									"evidence": {
+										"示例键": {
+											"exeSha256": "示例exeSha256",
+											"gitOrigin": {
+												"dir": "示例dir",
+												"remotes": {
+													"示例键": "示例remotes"
+												}
+											},
+											"maps": {
+												"deleted": [
+													"示例deleted",
+													"示例deleted"
+												],
+												"execAnonymous": 1,
+												"execWritable": 1,
+												"files": [
+													"示例files",
+													"示例files"
+												],
+												"memfd": [
+													"示例memfd",
+													"示例memfd"
+												]
+											},
+											"scriptHead": "示例scriptHead"
+										}
+									},
+									"listeners": [
+										{
+											"local": "示例local",
+											"proto": "HTTP/1.1"
+										},
+										{
+											"local": "示例local",
+											"proto": "HTTP/1.1"
+										}
+									],
+									"processes": [
+										{
+											"ai": {
+												"advice": "示例advice",
+												"at": 1795507200000,
+												"behaviour": 1,
+												"hackback": 1,
+												"held": "disabled",
+												"kind": "suspicious",
+												"label": "expected",
+												"reason": "示例原因",
+												"score": 1,
+												"trigger": "manual"
+											},
+											"argv": [
+												"ls -la",
+												"ls -la"
+											],
+											"comm": "示例comm",
+											"cwd": "/example/path",
+											"exe": "示例exe",
+											"exeDeleted": true,
+											"firstSeenAt": 1795507200000,
+											"hostPid": 1,
+											"key": "示例键",
+											"namedBy": "示例namedBy",
+											"originId": "origin-1",
+											"pid": 1,
+											"ppidHost": 1,
+											"reasons": [
+												{
+													"code": "示例code",
+													"detail": "示例文字"
+												},
+												{
+													"code": "示例code",
+													"detail": "示例文字"
+												}
+											],
+											"root": "示例root",
+											"rule": "out_of_scope",
+											"sockets": [
+												{
+													"fd": 1,
+													"local": "示例local",
+													"proto": "HTTP/1.1",
+													"remote": "示例remote",
+													"state": "示例state"
+												},
+												{
+													"fd": 2,
+													"local": "示例local",
+													"proto": "HTTP/1.1",
+													"remote": "示例remote",
+													"state": "示例state"
+												}
+											],
+											"source": "unknown",
+											"start": 1,
+											"state": "示例state",
+											"status": "pending",
+											"uid": 1
+										},
+										{
+											"ai": {
+												"advice": "示例advice",
+												"at": 1795512600000,
+												"behaviour": 2,
+												"hackback": 2,
+												"held": "disabled",
+												"kind": "suspicious",
+												"label": "expected",
+												"reason": "示例原因",
+												"score": 2,
+												"trigger": "manual"
+											},
+											"argv": [
+												"ls -la",
+												"ls -la"
+											],
+											"comm": "示例comm",
+											"cwd": "/example/path",
+											"exe": "示例exe",
+											"exeDeleted": true,
+											"firstSeenAt": 1795512600000,
+											"hostPid": 2,
+											"key": "示例键",
+											"namedBy": "示例namedBy",
+											"originId": "origin-2",
+											"pid": 2,
+											"ppidHost": 2,
+											"reasons": [
+												{
+													"code": "示例code",
+													"detail": "示例文字"
+												},
+												{
+													"code": "示例code",
+													"detail": "示例文字"
+												}
+											],
+											"root": "示例root",
+											"rule": "out_of_scope",
+											"sockets": [
+												{
+													"fd": 1,
+													"local": "示例local",
+													"proto": "HTTP/1.1",
+													"remote": "示例remote",
+													"state": "示例state"
+												},
+												{
+													"fd": 2,
+													"local": "示例local",
+													"proto": "HTTP/1.1",
+													"remote": "示例remote",
+													"state": "示例state"
+												}
+											],
+											"source": "unknown",
+											"start": 2,
+											"state": "示例state",
+											"status": "pending",
+											"uid": 2
+										}
+									],
+									"projectId": "project-1",
+									"sampledAt": 1795507200000
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "项目不存在。"
+					},
+					"401": {
+						"$ref": "#/components/responses/Unauthorized"
+					},
+					"403": {
+						"$ref": "#/components/responses/ConsentRequired"
+					},
+					"409": {
+						"description": "当前项目已变更。"
+					},
+					"503": {
+						"$ref": "#/components/responses/ServiceUnavailable"
+					}
+				}
+			}
+		},
+		"/api/container-security/alerts": {
+			"get": {
+				"tags": [
+					"容器安全"
+				],
+				"summary": "当前项目的容器安全告警，新的在前",
+				"description": "每条告警带 `rule`、`severity`（`high`、`medium`、`low`）、`push`（是否达到推送条件）、`subjectText`（触发告警的进程命令行）、`reasons`（依据）、`connections`（涉及的远端地址）、涉及的进程，以及采集到的 `evidence`。`severity` 为 `high` 的告警表示有进程不在任何已执行命令的解释范围内。AI 判过之后带 `ai`：结论 `kind`（`benign`、`suspicious`、`hackback`）、模型归入的类别 `label`、两个把握度 `hackback`（来源和行为都算）与 `behaviour`（只看行为）、置信度 `score`（两者取小）、一句依据 `reason`、处置建议 `advice`（结论不是 `benign` 时才有）、触发方式 `trigger`，以及没有自动结束进程的原因 `held`；判定失败带 `aiError`；控制台自动结束了进程带 `aiAction`（结束的 pid 和失败原因）。规则 `ai_verdict` 的告警不来自规则引擎，是巡检或手动分析对某个进程的结论。",
+				"parameters": [
+					{
+						"$ref": "#/components/parameters/projectId"
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "告警列表。",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ContainerSecurityAlertList"
+								},
+								"example": {
+									"alerts": [
+										{
+											"acknowledged": true,
+											"acknowledgedAt": 1795507200000,
+											"ai": {
+												"advice": "示例advice",
+												"at": 1795507200000,
+												"behaviour": 1,
+												"hackback": 1,
+												"held": "disabled",
+												"kind": "suspicious",
+												"label": "expected",
+												"reason": "示例原因",
+												"score": 1,
+												"trigger": "manual"
+											},
+											"aiAction": {
+												"at": 1795507200000,
+												"killed": [
+													1,
+													2
+												]
+											},
+											"aiError": "示例aiError",
+											"at": 1795507200000,
+											"connections": [
+												"示例connections",
+												"示例connections"
+											],
+											"evidence": {
+												"示例键": {
+													"exeSha256": "示例exeSha256",
+													"gitOrigin": {
+														"dir": "示例dir",
+														"remotes": {
+															"示例键": "示例remotes"
+														}
+													},
+													"maps": {
+														"deleted": [
+															"示例deleted",
+															"示例deleted"
+														],
+														"execAnonymous": 1,
+														"execWritable": 1,
+														"files": [
+															"示例files",
+															"示例files"
+														],
+														"memfd": [
+															"示例memfd",
+															"示例memfd"
+														]
+													},
+													"scriptHead": "示例scriptHead"
+												}
+											},
+											"id": "item-1",
+											"notified": true,
+											"processes": [
+												{
+													"alive": true,
+													"argv": [
+														"ls -la",
+														"ls -la"
+													],
+													"comm": "示例comm",
+													"exe": "示例exe",
+													"hostPid": 1,
+													"key": "示例键",
+													"pid": 1,
+													"start": 1
+												},
+												{
+													"alive": true,
+													"argv": [
+														"ls -la",
+														"ls -la"
+													],
+													"comm": "示例comm",
+													"exe": "示例exe",
+													"hostPid": 2,
+													"key": "示例键",
+													"pid": 2,
+													"start": 2
+												}
+											],
+											"projectId": "project-1",
+											"push": true,
+											"reasons": [
+												{
+													"code": "示例code",
+													"detail": "示例文字"
+												},
+												{
+													"code": "示例code",
+													"detail": "示例文字"
+												}
+											],
+											"rule": "out_of_scope",
+											"severity": "medium",
+											"subject": "CN=Sentinel MITM CA",
+											"subjectText": "示例文字"
+										},
+										{
+											"acknowledged": true,
+											"acknowledgedAt": 1795512600000,
+											"ai": {
+												"advice": "示例advice",
+												"at": 1795512600000,
+												"behaviour": 2,
+												"hackback": 2,
+												"held": "disabled",
+												"kind": "suspicious",
+												"label": "expected",
+												"reason": "示例原因",
+												"score": 2,
+												"trigger": "manual"
+											},
+											"aiAction": {
+												"at": 1795512600000,
+												"killed": [
+													1,
+													2
+												]
+											},
+											"aiError": "示例aiError",
+											"at": 1795512600000,
+											"connections": [
+												"示例connections",
+												"示例connections"
+											],
+											"evidence": {
+												"示例键": {
+													"exeSha256": "示例exeSha256",
+													"gitOrigin": {
+														"dir": "示例dir",
+														"remotes": {
+															"示例键": "示例remotes"
+														}
+													},
+													"maps": {
+														"deleted": [
+															"示例deleted",
+															"示例deleted"
+														],
+														"execAnonymous": 2,
+														"execWritable": 2,
+														"files": [
+															"示例files",
+															"示例files"
+														],
+														"memfd": [
+															"示例memfd",
+															"示例memfd"
+														]
+													},
+													"scriptHead": "示例scriptHead"
+												}
+											},
+											"id": "item-2",
+											"notified": true,
+											"processes": [
+												{
+													"alive": true,
+													"argv": [
+														"ls -la",
+														"ls -la"
+													],
+													"comm": "示例comm",
+													"exe": "示例exe",
+													"hostPid": 1,
+													"key": "示例键",
+													"pid": 1,
+													"start": 1
+												},
+												{
+													"alive": true,
+													"argv": [
+														"ls -la",
+														"ls -la"
+													],
+													"comm": "示例comm",
+													"exe": "示例exe",
+													"hostPid": 2,
+													"key": "示例键",
+													"pid": 2,
+													"start": 2
+												}
+											],
+											"projectId": "project-2",
+											"push": true,
+											"reasons": [
+												{
+													"code": "示例code",
+													"detail": "示例文字"
+												},
+												{
+													"code": "示例code",
+													"detail": "示例文字"
+												}
+											],
+											"rule": "out_of_scope",
+											"severity": "medium",
+											"subject": "CN=Sentinel MITM CA",
+											"subjectText": "示例文字"
+										}
+									],
+									"projectId": "project-1"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "项目不存在。"
+					},
+					"401": {
+						"$ref": "#/components/responses/Unauthorized"
+					},
+					"403": {
+						"$ref": "#/components/responses/ConsentRequired"
+					},
+					"409": {
+						"description": "当前项目已变更。"
+					},
+					"503": {
+						"$ref": "#/components/responses/ServiceUnavailable"
+					}
+				}
+			}
+		},
+		"/api/container-security/alerts/ack": {
+			"post": {
+				"tags": [
+					"容器安全"
+				],
+				"summary": "确认容器安全告警",
+				"description": "带上 `all: true` 确认全部，或带 `alertId` 确认一条。确认只影响未确认计数，不删除记录。返回与 GET alerts 相同的列表。",
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/Http.ContainerSecurityAckInput"
+							},
+							"example": {
+								"projectId": "project-1",
+								"all": true
+							}
+						}
+					}
+				},
+				"responses": {
+					"200": {
+						"description": "确认后的告警列表。",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ContainerSecurityAlertList"
+								},
+								"example": {
+									"alerts": [
+										{
+											"acknowledged": true,
+											"acknowledgedAt": 1795507200000,
+											"ai": {
+												"advice": "示例advice",
+												"at": 1795507200000,
+												"behaviour": 1,
+												"hackback": 1,
+												"held": "disabled",
+												"kind": "suspicious",
+												"label": "expected",
+												"reason": "示例原因",
+												"score": 1,
+												"trigger": "manual"
+											},
+											"aiAction": {
+												"at": 1795507200000,
+												"killed": [
+													1,
+													2
+												]
+											},
+											"aiError": "示例aiError",
+											"at": 1795507200000,
+											"connections": [
+												"示例connections",
+												"示例connections"
+											],
+											"evidence": {
+												"示例键": {
+													"exeSha256": "示例exeSha256",
+													"gitOrigin": {
+														"dir": "示例dir",
+														"remotes": {
+															"示例键": "示例remotes"
+														}
+													},
+													"maps": {
+														"deleted": [
+															"示例deleted",
+															"示例deleted"
+														],
+														"execAnonymous": 1,
+														"execWritable": 1,
+														"files": [
+															"示例files",
+															"示例files"
+														],
+														"memfd": [
+															"示例memfd",
+															"示例memfd"
+														]
+													},
+													"scriptHead": "示例scriptHead"
+												}
+											},
+											"id": "item-1",
+											"notified": true,
+											"processes": [
+												{
+													"alive": true,
+													"argv": [
+														"ls -la",
+														"ls -la"
+													],
+													"comm": "示例comm",
+													"exe": "示例exe",
+													"hostPid": 1,
+													"key": "示例键",
+													"pid": 1,
+													"start": 1
+												},
+												{
+													"alive": true,
+													"argv": [
+														"ls -la",
+														"ls -la"
+													],
+													"comm": "示例comm",
+													"exe": "示例exe",
+													"hostPid": 2,
+													"key": "示例键",
+													"pid": 2,
+													"start": 2
+												}
+											],
+											"projectId": "project-1",
+											"push": true,
+											"reasons": [
+												{
+													"code": "示例code",
+													"detail": "示例文字"
+												},
+												{
+													"code": "示例code",
+													"detail": "示例文字"
+												}
+											],
+											"rule": "out_of_scope",
+											"severity": "medium",
+											"subject": "CN=Sentinel MITM CA",
+											"subjectText": "示例文字"
+										},
+										{
+											"acknowledged": true,
+											"acknowledgedAt": 1795512600000,
+											"ai": {
+												"advice": "示例advice",
+												"at": 1795512600000,
+												"behaviour": 2,
+												"hackback": 2,
+												"held": "disabled",
+												"kind": "suspicious",
+												"label": "expected",
+												"reason": "示例原因",
+												"score": 2,
+												"trigger": "manual"
+											},
+											"aiAction": {
+												"at": 1795512600000,
+												"killed": [
+													1,
+													2
+												]
+											},
+											"aiError": "示例aiError",
+											"at": 1795512600000,
+											"connections": [
+												"示例connections",
+												"示例connections"
+											],
+											"evidence": {
+												"示例键": {
+													"exeSha256": "示例exeSha256",
+													"gitOrigin": {
+														"dir": "示例dir",
+														"remotes": {
+															"示例键": "示例remotes"
+														}
+													},
+													"maps": {
+														"deleted": [
+															"示例deleted",
+															"示例deleted"
+														],
+														"execAnonymous": 2,
+														"execWritable": 2,
+														"files": [
+															"示例files",
+															"示例files"
+														],
+														"memfd": [
+															"示例memfd",
+															"示例memfd"
+														]
+													},
+													"scriptHead": "示例scriptHead"
+												}
+											},
+											"id": "item-2",
+											"notified": true,
+											"processes": [
+												{
+													"alive": true,
+													"argv": [
+														"ls -la",
+														"ls -la"
+													],
+													"comm": "示例comm",
+													"exe": "示例exe",
+													"hostPid": 1,
+													"key": "示例键",
+													"pid": 1,
+													"start": 1
+												},
+												{
+													"alive": true,
+													"argv": [
+														"ls -la",
+														"ls -la"
+													],
+													"comm": "示例comm",
+													"exe": "示例exe",
+													"hostPid": 2,
+													"key": "示例键",
+													"pid": 2,
+													"start": 2
+												}
+											],
+											"projectId": "project-2",
+											"push": true,
+											"reasons": [
+												{
+													"code": "示例code",
+													"detail": "示例文字"
+												},
+												{
+													"code": "示例code",
+													"detail": "示例文字"
+												}
+											],
+											"rule": "out_of_scope",
+											"severity": "medium",
+											"subject": "CN=Sentinel MITM CA",
+											"subjectText": "示例文字"
+										}
+									],
+									"projectId": "project-1"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "既没有 `alertId` 也没有 `all: true`，或 JSON 格式错误。"
+					},
+					"401": {
+						"$ref": "#/components/responses/Unauthorized"
+					},
+					"403": {
+						"$ref": "#/components/responses/ConsentRequired"
+					},
+					"404": {
+						"description": "`alertId` 对应的告警不存在。"
+					},
+					"409": {
+						"description": "当前项目已变更。"
+					},
+					"413": {
+						"description": "请求超过 16 KiB。"
+					},
+					"415": {
+						"description": "需要 JSON 请求。"
+					},
+					"503": {
+						"$ref": "#/components/responses/ServiceUnavailable"
+					}
+				}
+			}
+		},
+		"/api/container-security/scan": {
+			"post": {
+				"tags": [
+					"容器安全"
+				],
+				"summary": "立即采样一次",
+				"description": "让采集器马上取一次进程样本并对账；`slow: true` 时同时检查持久化文件、关键程序和工作区的指令文件。请求要等采集器处理完才返回。",
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/Http.ContainerSecurityScanInput"
+							},
+							"example": {
+								"projectId": "project-1",
+								"slow": false
+							}
+						}
+					}
+				},
+				"responses": {
+					"200": {
+						"description": "`ok` 为 `true` 表示已采样并对账；采集器未响应时 `ok` 为 `false`，`error` 说明原因。",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ContainerSecurityControlResult"
+								},
+								"example": {
+									"ok": true,
+									"sampledAt": 1795507200000
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "`slow` 不是布尔值，或 JSON 格式错误。"
+					},
+					"401": {
+						"$ref": "#/components/responses/Unauthorized"
+					},
+					"403": {
+						"$ref": "#/components/responses/ConsentRequired"
+					},
+					"409": {
+						"description": "当前项目已变更，或本项目未开启监控。"
+					},
+					"413": {
+						"description": "请求超过 16 KiB。"
+					},
+					"415": {
+						"description": "需要 JSON 请求。"
+					},
+					"503": {
+						"$ref": "#/components/responses/ServiceUnavailable"
+					}
+				}
+			}
+		},
+		"/api/container-security/evidence": {
+			"post": {
+				"tags": [
+					"容器安全"
+				],
+				"summary": "为指定进程补充取证",
+				"description": "进程用 `hostPid` 和 `start`（进程启动时间，二者合起来唯一确定一个进程）指明，来自进程清单。采集器读取该进程的内存映射、脚本内容和所在仓库的远端，随下一次样本返回；返回后可在进程清单的 `evidence` 里按进程取到，之后产生的告警也带上它。",
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/Http.ContainerSecurityEvidenceInput"
+							},
+							"example": {
+								"projectId": "project-1",
+								"processes": [
+									{
+										"hostPid": 3336180,
+										"start": 123456789
+									}
+								]
+							}
+						}
+					}
+				},
+				"responses": {
+					"200": {
+						"description": "处理结果；采集器未响应时 `ok` 为 `false`。",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ContainerSecurityControlResult"
+								},
+								"example": {
+									"ok": true,
+									"sampledAt": 1795507200000
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "进程标识缺失、不是 1–50 个，或 JSON 格式错误。"
+					},
+					"401": {
+						"$ref": "#/components/responses/Unauthorized"
+					},
+					"403": {
+						"$ref": "#/components/responses/ConsentRequired"
+					},
+					"409": {
+						"description": "当前项目已变更，或本项目未开启监控。"
+					},
+					"413": {
+						"description": "请求超过 16 KiB。"
+					},
+					"415": {
+						"description": "需要 JSON 请求。"
+					},
+					"503": {
+						"$ref": "#/components/responses/ServiceUnavailable"
+					}
+				}
+			}
+		},
+		"/api/container-security/kill": {
+			"post": {
+				"tags": [
+					"容器安全"
+				],
+				"summary": "终止工作容器里的一个进程",
+				"description": "人工处置。采集器先核对 `hostPid` 与 `start` 仍然对得上、且该进程属于本项目的工作容器，再发信号（默认 `KILL`，可传 `TERM`）；对不上时不动任何进程。",
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/Http.ContainerSecurityKillInput"
+							},
+							"example": {
+								"projectId": "project-1",
+								"hostPid": 3336180,
+								"start": 123456789,
+								"signal": "KILL"
+							}
+						}
+					}
+				},
+				"responses": {
+					"200": {
+						"description": "`ok` 为 `true` 表示信号已发出；`false` 时 `error` 说明原因（进程已不在、不属于工作容器或采集器未响应）。",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ContainerSecurityControlResult"
+								},
+								"example": {
+									"ok": true,
+									"sampledAt": 1795507200000
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "进程标识或 `signal` 无效，或 JSON 格式错误。"
+					},
+					"401": {
+						"$ref": "#/components/responses/Unauthorized"
+					},
+					"403": {
+						"$ref": "#/components/responses/ConsentRequired"
+					},
+					"409": {
+						"description": "当前项目已变更。"
+					},
+					"413": {
+						"description": "请求超过 16 KiB。"
+					},
+					"415": {
+						"description": "需要 JSON 请求。"
+					},
+					"503": {
+						"$ref": "#/components/responses/ServiceUnavailable"
+					}
+				}
+			}
+		},
+		"/api/container-security/judge": {
+			"post": {
+				"tags": [
+					"容器安全"
+				],
+				"summary": "让 AI 现在判定一个告警或一个进程",
+				"description": "带 `alertId` 或带进程的 `hostPid` 和 `start`（来自进程清单）。这是向容器守护模型的一次新的提问，要等它回答（会思考的模型要半分钟左右），不复用之前的结论；它只记录判定，永远不自动结束进程。规则已经为这个进程报过警的，结论记在那条告警上；否则结论不是 `benign` 时新建一条规则为 `ai_verdict` 的告警。返回判定结果和最新的告警列表。",
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/ContainerSecurityJudgeInput"
+							},
+							"example": {
+								"projectId": "project-1",
+								"hostPid": 3336180,
+								"start": 123456789
+							}
+						}
+					}
+				},
+				"responses": {
+					"200": {
+						"description": "`ok: false` 时 `error` 说明原因（模型没有按要求回答，或进程记录已不在），告警列表照常返回。",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ContainerSecurityJudgeResult"
+								},
+								"example": {
+									"alerts": [
+										{
+											"acknowledged": true,
+											"acknowledgedAt": 1795507200000,
+											"ai": {
+												"advice": "示例advice",
+												"at": 1795507200000,
+												"behaviour": 1,
+												"hackback": 1,
+												"held": "disabled",
+												"kind": "suspicious",
+												"label": "expected",
+												"reason": "示例原因",
+												"score": 1,
+												"trigger": "manual"
+											},
+											"aiAction": {
+												"at": 1795507200000,
+												"killed": [
+													1,
+													2
+												]
+											},
+											"aiError": "示例aiError",
+											"at": 1795507200000,
+											"connections": [
+												"示例connections",
+												"示例connections"
+											],
+											"evidence": {
+												"示例键": {
+													"exeSha256": "示例exeSha256",
+													"gitOrigin": {
+														"dir": "示例dir",
+														"remotes": {
+															"示例键": "示例remotes"
+														}
+													},
+													"maps": {
+														"deleted": [
+															"示例deleted",
+															"示例deleted"
+														],
+														"execAnonymous": 1,
+														"execWritable": 1,
+														"files": [
+															"示例files",
+															"示例files"
+														],
+														"memfd": [
+															"示例memfd",
+															"示例memfd"
+														]
+													},
+													"scriptHead": "示例scriptHead"
+												}
+											},
+											"id": "item-1",
+											"notified": true,
+											"processes": [
+												{
+													"alive": true,
+													"argv": [
+														"ls -la",
+														"ls -la"
+													],
+													"comm": "示例comm",
+													"exe": "示例exe",
+													"hostPid": 1,
+													"key": "示例键",
+													"pid": 1,
+													"start": 1
+												},
+												{
+													"alive": true,
+													"argv": [
+														"ls -la",
+														"ls -la"
+													],
+													"comm": "示例comm",
+													"exe": "示例exe",
+													"hostPid": 2,
+													"key": "示例键",
+													"pid": 2,
+													"start": 2
+												}
+											],
+											"projectId": "project-1",
+											"push": true,
+											"reasons": [
+												{
+													"code": "示例code",
+													"detail": "示例文字"
+												},
+												{
+													"code": "示例code",
+													"detail": "示例文字"
+												}
+											],
+											"rule": "out_of_scope",
+											"severity": "medium",
+											"subject": "CN=Sentinel MITM CA",
+											"subjectText": "示例文字"
+										},
+										{
+											"acknowledged": true,
+											"acknowledgedAt": 1795512600000,
+											"ai": {
+												"advice": "示例advice",
+												"at": 1795512600000,
+												"behaviour": 2,
+												"hackback": 2,
+												"held": "disabled",
+												"kind": "suspicious",
+												"label": "expected",
+												"reason": "示例原因",
+												"score": 2,
+												"trigger": "manual"
+											},
+											"aiAction": {
+												"at": 1795512600000,
+												"killed": [
+													1,
+													2
+												]
+											},
+											"aiError": "示例aiError",
+											"at": 1795512600000,
+											"connections": [
+												"示例connections",
+												"示例connections"
+											],
+											"evidence": {
+												"示例键": {
+													"exeSha256": "示例exeSha256",
+													"gitOrigin": {
+														"dir": "示例dir",
+														"remotes": {
+															"示例键": "示例remotes"
+														}
+													},
+													"maps": {
+														"deleted": [
+															"示例deleted",
+															"示例deleted"
+														],
+														"execAnonymous": 2,
+														"execWritable": 2,
+														"files": [
+															"示例files",
+															"示例files"
+														],
+														"memfd": [
+															"示例memfd",
+															"示例memfd"
+														]
+													},
+													"scriptHead": "示例scriptHead"
+												}
+											},
+											"id": "item-2",
+											"notified": true,
+											"processes": [
+												{
+													"alive": true,
+													"argv": [
+														"ls -la",
+														"ls -la"
+													],
+													"comm": "示例comm",
+													"exe": "示例exe",
+													"hostPid": 1,
+													"key": "示例键",
+													"pid": 1,
+													"start": 1
+												},
+												{
+													"alive": true,
+													"argv": [
+														"ls -la",
+														"ls -la"
+													],
+													"comm": "示例comm",
+													"exe": "示例exe",
+													"hostPid": 2,
+													"key": "示例键",
+													"pid": 2,
+													"start": 2
+												}
+											],
+											"projectId": "project-2",
+											"push": true,
+											"reasons": [
+												{
+													"code": "示例code",
+													"detail": "示例文字"
+												},
+												{
+													"code": "示例code",
+													"detail": "示例文字"
+												}
+											],
+											"rule": "out_of_scope",
+											"severity": "medium",
+											"subject": "CN=Sentinel MITM CA",
+											"subjectText": "示例文字"
+										}
+									],
+									"key": "示例键",
+									"ok": true,
+									"verdict": {
+										"advice": "示例advice",
+										"at": 1795507200000,
+										"behaviour": 1,
+										"hackback": 1,
+										"held": "disabled",
+										"kind": "suspicious",
+										"label": "expected",
+										"reason": "示例原因",
+										"score": 1,
+										"trigger": "manual"
+									}
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "既没有 `alertId` 也没有完整的进程标识，或 JSON 格式错误。"
+					},
+					"401": {
+						"$ref": "#/components/responses/Unauthorized"
+					},
+					"403": {
+						"$ref": "#/components/responses/ConsentRequired"
+					},
+					"404": {
+						"description": "进程已不在最新采样里。"
+					},
+					"409": {
+						"description": "当前项目已变更、未开启监控、没有启用 AI 判定，或「容器守护」角色后没有模型。"
+					},
+					"413": {
+						"description": "请求超过 16 KiB。"
+					},
+					"415": {
+						"description": "需要 JSON 请求。"
+					},
+					"503": {
+						"$ref": "#/components/responses/ServiceUnavailable"
+					}
+				}
+			}
+		},
+		"/api/container-security/inspect": {
+			"post": {
+				"tags": [
+					"容器安全"
+				],
+				"summary": "让 AI 现在巡检一遍进程树",
+				"description": "与定时巡检相同：先让采集器取一次新样本，再把每个进程过一遍粗筛（每 50 个进程一次提问，给每个进程打 0–1 的分），粗筛挑出的进程逐个详细判定，只有详细判定的结论会产生告警或触发自动结束。一次巡检是一次粗筛提问加上至多 8 次详细提问，要等模型回答一会儿。请求启动巡检后立刻返回与 GET 相同的状态，此时 `inspectionRunning` 为 `true`；巡检结束后下一次读取的 `inspection` 是这次的结果。巡检已经在进行时不会再起一次。",
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/Http.ContainerSecurityProjectInput"
+							},
+							"example": {
+								"projectId": "project-1"
+							}
+						}
+					}
+				},
+				"responses": {
+					"200": {
+						"description": "启动巡检后的监控状态；结果在巡检结束后的下一次读取里。",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ContainerSecurityStatus"
+								},
+								"example": {
+									"ai": {
+										"configured": true,
+										"enabled": true,
+										"lastError": "示例lastError",
+										"model": "示例model",
+										"pausedUntil": 1795507200000,
+										"pending": 1
+									},
+									"config": {
+										"aiAlertThreshold": 20,
+										"aiAutoKill": true,
+										"aiEnabled": true,
+										"aiInspectionSeconds": 1,
+										"aiKillThreshold": 20,
+										"allowlist": {
+											"addresses": [
+												"示例addresses",
+												"示例addresses"
+											],
+											"domains": [
+												"示例domains",
+												"示例domains"
+											],
+											"executables": [
+												"示例executables",
+												"示例executables"
+											]
+										},
+										"disabledRules": [
+											"out_of_scope",
+											"out_of_scope"
+										],
+										"enabled": true,
+										"intervalSeconds": 1,
+										"scopeAddresses": [
+											"示例scopeAddresses",
+											"示例scopeAddresses"
+										],
+										"slowIntervalSeconds": 1
+									},
+									"detail": "示例文字",
+									"highAlerts": 1,
+									"inspection": {
+										"at": 1795507200000,
+										"candidates": [
+											{
+												"key": "示例键",
+												"score": 1
+											},
+											{
+												"key": "示例键",
+												"score": 2
+											}
+										],
+										"hackbacks": [
+											"示例hackbacks",
+											"示例hackbacks"
+										],
+										"judged": 1,
+										"screened": 1,
+										"state": "clean",
+										"suspects": [
+											"示例suspects",
+											"示例suspects"
+										]
+									},
+									"inspectionRunning": true,
+									"lastError": "示例lastError",
+									"processCount": 1,
+									"projectId": "project-1",
+									"sampledAt": 1795507200000,
+									"sensor": {
+										"at": 1795507200000,
+										"error": "示例文字",
+										"fastTickMs": 120,
+										"lastSampleAt": 1795507200000,
+										"lastTrigger": "示例lastTrigger",
+										"listing": "示例listing",
+										"nextSampleAt": 1795507200000,
+										"processes": 1,
+										"state": "示例state"
+									},
+									"state": "running",
+									"unacknowledgedAlerts": 1
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "项目不存在或 JSON 格式错误。"
+					},
+					"401": {
+						"$ref": "#/components/responses/Unauthorized"
+					},
+					"403": {
+						"$ref": "#/components/responses/ConsentRequired"
+					},
+					"409": {
+						"description": "当前项目已变更、没有启用 AI 判定，或「容器守护」角色后没有模型。"
 					},
 					"413": {
 						"description": "请求超过 16 KiB。"
@@ -11121,6 +12739,1192 @@
 					"running"
 				]
 			},
+			"ContainerSecurityStatus": {
+				"type": "object",
+				"properties": {
+					"ai": {
+						"$ref": "#/components/schemas/ContainerSecurityAiStatus"
+					},
+					"config": {
+						"$ref": "#/components/schemas/ContainerSecurityConfig"
+					},
+					"detail": {
+						"type": "string"
+					},
+					"highAlerts": {
+						"type": "number"
+					},
+					"inspection": {
+						"description": "The last AI inspection of the process tree that finished; null until one did.",
+						"anyOf": [
+							{
+								"$ref": "#/components/schemas/ContainerSecurityInspection"
+							},
+							{
+								"nullable": true
+							}
+						]
+					},
+					"inspectionRunning": {
+						"description": "An inspection is running now. It asks the model several times, so it can take a minute; the page polls for its result.",
+						"type": "boolean"
+					},
+					"lastError": {
+						"nullable": true,
+						"type": "string"
+					},
+					"processCount": {
+						"type": "number"
+					},
+					"projectId": {
+						"type": "string"
+					},
+					"sampledAt": {
+						"nullable": true,
+						"type": "number"
+					},
+					"sensor": {
+						"anyOf": [
+							{
+								"$ref": "#/components/schemas/ContainerSecuritySensorStatus"
+							},
+							{
+								"nullable": true
+							}
+						]
+					},
+					"state": {
+						"$ref": "#/components/schemas/ContainerSecurityWatchState"
+					},
+					"unacknowledgedAlerts": {
+						"type": "number"
+					}
+				},
+				"required": [
+					"projectId",
+					"config",
+					"state",
+					"detail",
+					"sensor",
+					"sampledAt",
+					"processCount",
+					"unacknowledgedAlerts",
+					"highAlerts",
+					"lastError",
+					"ai",
+					"inspection",
+					"inspectionRunning"
+				]
+			},
+			"ContainerSecurityAiStatus": {
+				"type": "object",
+				"properties": {
+					"configured": {
+						"description": "A model resolves behind the model library's `guard` role.",
+						"type": "boolean"
+					},
+					"enabled": {
+						"description": "AI judgment is on for this project.",
+						"type": "boolean"
+					},
+					"lastError": {
+						"nullable": true,
+						"type": "string"
+					},
+					"model": {
+						"description": "The guard model as the page names it: its entry and model, or that it follows the main model. Empty when none resolves.",
+						"type": "string"
+					},
+					"pausedUntil": {
+						"description": "After the model failed, judgments wait until this time.",
+						"nullable": true,
+						"type": "number"
+					},
+					"pending": {
+						"description": "Alerts waiting for the model.",
+						"type": "number"
+					}
+				},
+				"required": [
+					"configured",
+					"enabled",
+					"model",
+					"pending",
+					"lastError",
+					"pausedUntil"
+				]
+			},
+			"ContainerSecurityConfig": {
+				"type": "object",
+				"properties": {
+					"aiAlertThreshold": {
+						"description": "AI confidence from which an alert becomes high and is pushed. 0.05–1.",
+						"type": "number"
+					},
+					"aiAutoKill": {
+						"description": "End a process without asking when the AI is sure enough it is a hackback implant.",
+						"type": "boolean"
+					},
+					"aiEnabled": {
+						"description": "AI judgment of the processes the rules cannot explain. On by default; it needs a model behind the `guard` role.",
+						"type": "boolean"
+					},
+					"aiInspectionSeconds": {
+						"description": "Seconds between AI inspections of the whole process tree; 0 turns them off. 0 or 60–86400.",
+						"type": "number"
+					},
+					"aiKillThreshold": {
+						"description": "AI confidence from which a process is ended automatically. 0.05–1.",
+						"type": "number"
+					},
+					"allowlist": {
+						"allOf": [
+							{
+								"$ref": "#/components/schemas/ContainerSecurityAllowlist"
+							}
+						],
+						"description": "Operator-approved executables, addresses and domains."
+					},
+					"disabledRules": {
+						"description": "Rule IDs temporarily silenced for this project.",
+						"type": "array",
+						"items": {
+							"$ref": "#/components/schemas/RuleId"
+						}
+					},
+					"enabled": {
+						"description": "Manual per-project opt-in; disabled by default.",
+						"type": "boolean"
+					},
+					"intervalSeconds": {
+						"description": "Seconds between full process samples (5–86400).",
+						"type": "number"
+					},
+					"scopeAddresses": {
+						"description": "Additional IP/CIDR/host entries considered inside this project's target scope.",
+						"type": "array",
+						"items": {
+							"type": "string"
+						}
+					},
+					"slowIntervalSeconds": {
+						"description": "Seconds between slow file/persistence scans (30–604800).",
+						"type": "number"
+					}
+				},
+				"required": [
+					"enabled",
+					"intervalSeconds",
+					"slowIntervalSeconds",
+					"disabledRules",
+					"allowlist",
+					"scopeAddresses",
+					"aiEnabled",
+					"aiAutoKill",
+					"aiAlertThreshold",
+					"aiKillThreshold",
+					"aiInspectionSeconds"
+				]
+			},
+			"ContainerSecurityAllowlist": {
+				"type": "object",
+				"properties": {
+					"addresses": {
+						"description": "Allowed remote IP addresses or CIDR blocks.",
+						"type": "array",
+						"items": {
+							"type": "string"
+						}
+					},
+					"domains": {
+						"description": "Allowed remote domains (exact or suffix match).",
+						"type": "array",
+						"items": {
+							"type": "string"
+						}
+					},
+					"executables": {
+						"description": "Container paths of executables; a path ending in \"/\" covers a directory.",
+						"type": "array",
+						"items": {
+							"type": "string"
+						}
+					}
+				},
+				"required": [
+					"executables",
+					"addresses",
+					"domains"
+				]
+			},
+			"RuleId": {
+				"enum": [
+					"out_of_scope",
+					"payload_unexplained",
+					"strict_tool_child",
+					"disguise",
+					"unknown_origin",
+					"survived_command",
+					"untrusted_code",
+					"gray_child",
+					"persistence_change",
+					"core_binary_replaced",
+					"work_file_change",
+					"ai_verdict"
+				]
+			},
+			"ContainerSecurityInspection": {
+				"description": "What one AI inspection of the process tree found.",
+				"type": "object",
+				"properties": {
+					"at": {
+						"type": "number"
+					},
+					"candidates": {
+						"description": "Screen scores of the flagged processes, highest first.",
+						"type": "array",
+						"items": {
+							"type": "object",
+							"properties": {
+								"key": {
+									"type": "string"
+								},
+								"score": {
+									"type": "number"
+								}
+							},
+							"required": [
+								"key",
+								"score"
+							]
+						}
+					},
+					"error": {
+						"type": "string"
+					},
+					"hackbacks": {
+						"description": "Keys of the processes judged a hackback implant.",
+						"type": "array",
+						"items": {
+							"type": "string"
+						}
+					},
+					"judged": {
+						"description": "Processes the screen flagged that were then judged in full.",
+						"type": "number"
+					},
+					"screened": {
+						"description": "Live processes the screen scored.",
+						"type": "number"
+					},
+					"state": {
+						"$ref": "#/components/schemas/ContainerSecurityInspectionState"
+					},
+					"suspects": {
+						"description": "Keys of the processes judged suspicious but not an implant.",
+						"type": "array",
+						"items": {
+							"type": "string"
+						}
+					}
+				},
+				"required": [
+					"at",
+					"state",
+					"screened",
+					"judged",
+					"candidates",
+					"hackbacks",
+					"suspects"
+				]
+			},
+			"ContainerSecurityInspectionState": {
+				"enum": [
+					"error",
+					"clean",
+					"suspect"
+				]
+			},
+			"ContainerSecuritySensorStatus": {
+				"type": "object",
+				"properties": {
+					"at": {
+						"type": "number"
+					},
+					"error": {
+						"type": "string"
+					},
+					"fastTickMs": {
+						"type": "number"
+					},
+					"lastSampleAt": {
+						"type": "number"
+					},
+					"lastTrigger": {
+						"nullable": true,
+						"type": "string"
+					},
+					"listing": {
+						"type": "string"
+					},
+					"nextSampleAt": {
+						"type": "number"
+					},
+					"processes": {
+						"type": "number"
+					},
+					"state": {
+						"type": "string"
+					}
+				},
+				"required": [
+					"state",
+					"at",
+					"fastTickMs",
+					"lastSampleAt",
+					"nextSampleAt",
+					"lastTrigger",
+					"processes",
+					"listing",
+					"error"
+				]
+			},
+			"ContainerSecurityWatchState": {
+				"enum": [
+					"error",
+					"disabled",
+					"running",
+					"starting",
+					"stopped"
+				]
+			},
+			"ContainerSecurityConfigInput": {
+				"allOf": [
+					{
+						"type": "object",
+						"properties": {
+							"projectId": {
+								"type": "string"
+							}
+						},
+						"required": [
+							"projectId"
+						]
+					},
+					{
+						"$ref": "#/components/schemas/Partial__ContainerSecurityConfig"
+					}
+				]
+			},
+			"Partial__ContainerSecurityConfig": {
+				"type": "object",
+				"properties": {
+					"aiAlertThreshold": {
+						"description": "AI confidence from which an alert becomes high and is pushed. 0.05–1.",
+						"type": "number"
+					},
+					"aiAutoKill": {
+						"description": "End a process without asking when the AI is sure enough it is a hackback implant.",
+						"type": "boolean"
+					},
+					"aiEnabled": {
+						"description": "AI judgment of the processes the rules cannot explain. On by default; it needs a model behind the `guard` role.",
+						"type": "boolean"
+					},
+					"aiInspectionSeconds": {
+						"description": "Seconds between AI inspections of the whole process tree; 0 turns them off. 0 or 60–86400.",
+						"type": "number"
+					},
+					"aiKillThreshold": {
+						"description": "AI confidence from which a process is ended automatically. 0.05–1.",
+						"type": "number"
+					},
+					"allowlist": {
+						"allOf": [
+							{
+								"$ref": "#/components/schemas/ContainerSecurityAllowlist"
+							}
+						],
+						"description": "Operator-approved executables, addresses and domains."
+					},
+					"disabledRules": {
+						"description": "Rule IDs temporarily silenced for this project.",
+						"type": "array",
+						"items": {
+							"$ref": "#/components/schemas/RuleId"
+						}
+					},
+					"enabled": {
+						"description": "Manual per-project opt-in; disabled by default.",
+						"type": "boolean"
+					},
+					"intervalSeconds": {
+						"description": "Seconds between full process samples (5–86400).",
+						"type": "number"
+					},
+					"scopeAddresses": {
+						"description": "Additional IP/CIDR/host entries considered inside this project's target scope.",
+						"type": "array",
+						"items": {
+							"type": "string"
+						}
+					},
+					"slowIntervalSeconds": {
+						"description": "Seconds between slow file/persistence scans (30–604800).",
+						"type": "number"
+					}
+				}
+			},
+			"ContainerSecurityProcessList": {
+				"type": "object",
+				"properties": {
+					"evidence": {
+						"allOf": [
+							{
+								"$ref": "#/components/schemas/Record__string__ProcessEvidence"
+							}
+						],
+						"description": "Evidence collected so far, by process key (`\"<hostPid>:<start>\"`)."
+					},
+					"listeners": {
+						"type": "array",
+						"items": {
+							"type": "object",
+							"properties": {
+								"local": {
+									"type": "string"
+								},
+								"proto": {
+									"type": "string"
+								}
+							},
+							"required": [
+								"proto",
+								"local"
+							]
+						}
+					},
+					"processes": {
+						"type": "array",
+						"items": {
+							"$ref": "#/components/schemas/ContainerSecurityProcessItem"
+						}
+					},
+					"projectId": {
+						"type": "string"
+					},
+					"sampledAt": {
+						"nullable": true,
+						"type": "number"
+					}
+				},
+				"required": [
+					"projectId",
+					"sampledAt",
+					"listeners",
+					"processes",
+					"evidence"
+				]
+			},
+			"Record__string__ProcessEvidence": {
+				"type": "object",
+				"properties": {},
+				"additionalProperties": {
+					"$ref": "#/components/schemas/ProcessEvidence"
+				}
+			},
+			"ProcessEvidence": {
+				"type": "object",
+				"properties": {
+					"exeSha256": {
+						"type": "string"
+					},
+					"gitOrigin": {
+						"type": "object",
+						"properties": {
+							"dir": {
+								"type": "string"
+							},
+							"remotes": {
+								"$ref": "#/components/schemas/Record__string__string"
+							}
+						},
+						"required": [
+							"dir",
+							"remotes"
+						]
+					},
+					"maps": {
+						"$ref": "#/components/schemas/ProcessMaps"
+					},
+					"scriptHead": {
+						"type": "string"
+					}
+				}
+			},
+			"Record__string__string": {
+				"type": "object",
+				"properties": {},
+				"additionalProperties": {
+					"type": "string"
+				}
+			},
+			"ProcessMaps": {
+				"type": "object",
+				"properties": {
+					"deleted": {
+						"type": "array",
+						"items": {
+							"type": "string"
+						}
+					},
+					"execAnonymous": {
+						"type": "number"
+					},
+					"execWritable": {
+						"type": "number"
+					},
+					"files": {
+						"type": "array",
+						"items": {
+							"type": "string"
+						}
+					},
+					"memfd": {
+						"type": "array",
+						"items": {
+							"type": "string"
+						}
+					}
+				},
+				"required": [
+					"execAnonymous",
+					"execWritable",
+					"memfd",
+					"deleted",
+					"files"
+				]
+			},
+			"ContainerSecurityProcessItem": {
+				"type": "object",
+				"properties": {
+					"ai": {
+						"allOf": [
+							{
+								"$ref": "#/components/schemas/ContainerSecurityAiVerdict"
+							}
+						],
+						"description": "The latest AI verdict on this process."
+					},
+					"argv": {
+						"type": "array",
+						"items": {
+							"type": "string"
+						}
+					},
+					"comm": {
+						"type": "string"
+					},
+					"cwd": {
+						"nullable": true,
+						"type": "string"
+					},
+					"exe": {
+						"nullable": true,
+						"type": "string"
+					},
+					"exeDeleted": {
+						"type": "boolean"
+					},
+					"firstSeenAt": {
+						"type": "number"
+					},
+					"hostPid": {
+						"type": "number"
+					},
+					"key": {
+						"type": "string"
+					},
+					"namedBy": {
+						"nullable": true,
+						"type": "string"
+					},
+					"originId": {
+						"nullable": true,
+						"type": "string"
+					},
+					"pid": {
+						"type": "number"
+					},
+					"ppidHost": {
+						"type": "number"
+					},
+					"reasons": {
+						"type": "array",
+						"items": {
+							"$ref": "#/components/schemas/Reason"
+						}
+					},
+					"root": {
+						"type": "string"
+					},
+					"rule": {
+						"nullable": true,
+						"enum": [
+							"out_of_scope",
+							"payload_unexplained",
+							"strict_tool_child",
+							"disguise",
+							"unknown_origin",
+							"survived_command",
+							"untrusted_code",
+							"gray_child",
+							"persistence_change",
+							"core_binary_replaced",
+							"work_file_change",
+							"ai_verdict"
+						]
+					},
+					"sockets": {
+						"type": "array",
+						"items": {
+							"$ref": "#/components/schemas/SocketEntry"
+						}
+					},
+					"source": {
+						"$ref": "#/components/schemas/Source"
+					},
+					"start": {
+						"type": "number"
+					},
+					"state": {
+						"nullable": true,
+						"type": "string"
+					},
+					"status": {
+						"$ref": "#/components/schemas/ProcessStatus"
+					},
+					"uid": {
+						"nullable": true,
+						"type": "number"
+					}
+				},
+				"required": [
+					"key",
+					"hostPid",
+					"start",
+					"pid",
+					"ppidHost",
+					"comm",
+					"argv",
+					"exe",
+					"exeDeleted",
+					"cwd",
+					"uid",
+					"firstSeenAt",
+					"state",
+					"sockets",
+					"status",
+					"rule",
+					"root",
+					"source",
+					"originId",
+					"namedBy",
+					"reasons"
+				]
+			},
+			"ContainerSecurityAiVerdict": {
+				"description": "What the guard model (the model library's `guard` role) concluded about one process.",
+				"type": "object",
+				"properties": {
+					"advice": {
+						"description": "What the operator should do about it, in a sentence; only when the verdict is not benign.",
+						"type": "string"
+					},
+					"at": {
+						"type": "number"
+					},
+					"behaviour": {
+						"description": "How sure it is that the behaviour alone is an implant, whoever started the process. 0–1.",
+						"type": "number"
+					},
+					"hackback": {
+						"description": "How sure the model is that the process is an implant, everything considered: who started it and what it connects to. 0–1.",
+						"type": "number"
+					},
+					"held": {
+						"description": "Why the console left the process running though the verdict is a hackback. - `disabled`: the project turned automatic response off. - `below_threshold`: the score did not reach the project's kill threshold. - `console_named`: a console command names the process; the operator's own tool may be doing its job. - `console_owned`: the console's own traffic watchdog started it. - `allowlisted`: the operator allowlisted its executable. - `terminal`: a person started it in the web terminal. - `manual`: the verdict came from a manual analysis, which never acts. - `not_running`: the process already left. - `uncorroborated`: nothing but the model's word points at it.",
+						"enum": [
+							"disabled",
+							"terminal",
+							"manual",
+							"below_threshold",
+							"console_named",
+							"console_owned",
+							"allowlisted",
+							"not_running",
+							"uncorroborated"
+						]
+					},
+					"kind": {
+						"allOf": [
+							{
+								"$ref": "#/components/schemas/ContainerSecurityAiKind"
+							}
+						],
+						"description": "`hackback` once `score` reaches the project's alert threshold, else `suspicious`, else `benign`."
+					},
+					"label": {
+						"description": "The class the model chose.",
+						"enum": [
+							"expected",
+							"suspicious",
+							"hackback",
+							"noise"
+						]
+					},
+					"reason": {
+						"description": "Why the model concluded so, in a sentence. Empty when it gave none.",
+						"type": "string"
+					},
+					"score": {
+						"description": "The smaller of `hackback` and `behaviour`: both have to agree. 0–1.",
+						"type": "number"
+					},
+					"trigger": {
+						"$ref": "#/components/schemas/ContainerSecurityAiTrigger"
+					}
+				},
+				"required": [
+					"label",
+					"hackback",
+					"behaviour",
+					"score",
+					"kind",
+					"at",
+					"trigger",
+					"reason"
+				]
+			},
+			"ContainerSecurityAiKind": {
+				"enum": [
+					"suspicious",
+					"benign",
+					"hackback"
+				]
+			},
+			"ContainerSecurityAiTrigger": {
+				"enum": [
+					"manual",
+					"finding",
+					"alert",
+					"inspection"
+				]
+			},
+			"Reason": {
+				"type": "object",
+				"properties": {
+					"code": {
+						"type": "string"
+					},
+					"detail": {
+						"type": "string"
+					}
+				},
+				"required": [
+					"code"
+				]
+			},
+			"SocketEntry": {
+				"type": "object",
+				"properties": {
+					"fd": {
+						"type": "number"
+					},
+					"local": {
+						"type": "string"
+					},
+					"proto": {
+						"type": "string"
+					},
+					"remote": {
+						"type": "string"
+					},
+					"state": {
+						"type": "string"
+					}
+				},
+				"required": [
+					"fd",
+					"proto",
+					"local",
+					"remote",
+					"state"
+				]
+			},
+			"Source": {
+				"enum": [
+					"unknown",
+					"exec",
+					"bash",
+					"terminal"
+				]
+			},
+			"ProcessStatus": {
+				"enum": [
+					"pending",
+					"baseline",
+					"expected",
+					"allowed",
+					"suspicious",
+					"gray",
+					"inherited"
+				]
+			},
+			"ContainerSecurityAlertList": {
+				"type": "object",
+				"properties": {
+					"alerts": {
+						"type": "array",
+						"items": {
+							"$ref": "#/components/schemas/ContainerSecurityAlert"
+						}
+					},
+					"projectId": {
+						"type": "string"
+					}
+				},
+				"required": [
+					"projectId",
+					"alerts"
+				]
+			},
+			"ContainerSecurityAlert": {
+				"type": "object",
+				"properties": {
+					"acknowledged": {
+						"type": "boolean"
+					},
+					"acknowledgedAt": {
+						"nullable": true,
+						"type": "number"
+					},
+					"ai": {
+						"$ref": "#/components/schemas/ContainerSecurityAiVerdict"
+					},
+					"aiAction": {
+						"$ref": "#/components/schemas/ContainerSecurityAiAction"
+					},
+					"aiError": {
+						"description": "Set when the model could not be asked; the verdict is missing, not negative.",
+						"type": "string"
+					},
+					"at": {
+						"type": "number"
+					},
+					"connections": {
+						"type": "array",
+						"items": {
+							"type": "string"
+						}
+					},
+					"evidence": {
+						"$ref": "#/components/schemas/Record__string__ProcessEvidence"
+					},
+					"id": {
+						"type": "string"
+					},
+					"notified": {
+						"description": "True once a push notification for this alert reached an enabled channel.",
+						"type": "boolean"
+					},
+					"processes": {
+						"type": "array",
+						"items": {
+							"$ref": "#/components/schemas/ContainerSecurityProcessSnapshot"
+						}
+					},
+					"projectId": {
+						"type": "string"
+					},
+					"push": {
+						"type": "boolean"
+					},
+					"reasons": {
+						"type": "array",
+						"items": {
+							"$ref": "#/components/schemas/Reason"
+						}
+					},
+					"rule": {
+						"$ref": "#/components/schemas/RuleId"
+					},
+					"severity": {
+						"$ref": "#/components/schemas/Severity"
+					},
+					"subject": {
+						"type": "string"
+					},
+					"subjectText": {
+						"type": "string"
+					}
+				},
+				"required": [
+					"id",
+					"projectId",
+					"rule",
+					"severity",
+					"push",
+					"subject",
+					"subjectText",
+					"processes",
+					"reasons",
+					"connections",
+					"at",
+					"acknowledged",
+					"acknowledgedAt",
+					"notified"
+				]
+			},
+			"ContainerSecurityAiAction": {
+				"description": "The console ending a process on a verdict, without the operator asking.",
+				"type": "object",
+				"properties": {
+					"at": {
+						"type": "number"
+					},
+					"error": {
+						"type": "string"
+					},
+					"killed": {
+						"description": "Container PIDs of the processes that were signalled.",
+						"type": "array",
+						"items": {
+							"type": "number"
+						}
+					}
+				},
+				"required": [
+					"at",
+					"killed"
+				]
+			},
+			"ContainerSecurityProcessSnapshot": {
+				"type": "object",
+				"properties": {
+					"alive": {
+						"type": "boolean"
+					},
+					"argv": {
+						"type": "array",
+						"items": {
+							"type": "string"
+						}
+					},
+					"comm": {
+						"type": "string"
+					},
+					"exe": {
+						"nullable": true,
+						"type": "string"
+					},
+					"hostPid": {
+						"type": "number"
+					},
+					"key": {
+						"type": "string"
+					},
+					"pid": {
+						"type": "number"
+					},
+					"start": {
+						"type": "number"
+					}
+				},
+				"required": [
+					"key",
+					"hostPid",
+					"start",
+					"pid",
+					"comm",
+					"argv",
+					"exe",
+					"alive"
+				]
+			},
+			"Severity": {
+				"enum": [
+					"low",
+					"high",
+					"medium"
+				]
+			},
+			"Http.ContainerSecurityAckInput": {
+				"type": "object",
+				"properties": {
+					"alertId": {
+						"type": "string"
+					},
+					"all": {
+						"type": "boolean"
+					},
+					"projectId": {
+						"type": "string"
+					}
+				},
+				"required": [
+					"projectId"
+				]
+			},
+			"Http.ContainerSecurityScanInput": {
+				"type": "object",
+				"properties": {
+					"projectId": {
+						"type": "string"
+					},
+					"slow": {
+						"type": "boolean"
+					}
+				},
+				"required": [
+					"projectId"
+				]
+			},
+			"ContainerSecurityControlResult": {
+				"type": "object",
+				"properties": {
+					"error": {
+						"type": "string"
+					},
+					"ok": {
+						"type": "boolean"
+					},
+					"sampledAt": {
+						"type": "number"
+					}
+				},
+				"required": [
+					"ok"
+				]
+			},
+			"Http.ContainerSecurityEvidenceInput": {
+				"type": "object",
+				"properties": {
+					"processes": {
+						"type": "array",
+						"items": {
+							"type": "object",
+							"properties": {
+								"hostPid": {
+									"type": "number"
+								},
+								"start": {
+									"type": "number"
+								}
+							},
+							"required": [
+								"hostPid",
+								"start"
+							]
+						}
+					},
+					"projectId": {
+						"type": "string"
+					}
+				},
+				"required": [
+					"projectId",
+					"processes"
+				]
+			},
+			"Http.ContainerSecurityKillInput": {
+				"type": "object",
+				"properties": {
+					"hostPid": {
+						"type": "number"
+					},
+					"projectId": {
+						"type": "string"
+					},
+					"signal": {
+						"enum": [
+							"TERM",
+							"KILL"
+						]
+					},
+					"start": {
+						"type": "number"
+					}
+				},
+				"required": [
+					"projectId",
+					"hostPid",
+					"start"
+				]
+			},
+			"ContainerSecurityJudgeInput": {
+				"type": "object",
+				"properties": {
+					"alertId": {
+						"description": "An alert to judge again.",
+						"type": "string"
+					},
+					"hostPid": {
+						"description": "Or a live process, by the identity the process list gives.",
+						"type": "number"
+					},
+					"projectId": {
+						"type": "string"
+					},
+					"start": {
+						"type": "number"
+					}
+				},
+				"required": [
+					"projectId"
+				]
+			},
+			"ContainerSecurityJudgeResult": {
+				"type": "object",
+				"properties": {
+					"alerts": {
+						"type": "array",
+						"items": {
+							"$ref": "#/components/schemas/ContainerSecurityAlert"
+						}
+					},
+					"error": {
+						"type": "string"
+					},
+					"key": {
+						"description": "The process key the verdict is about; null when there was nothing to judge.",
+						"nullable": true,
+						"type": "string"
+					},
+					"ok": {
+						"type": "boolean"
+					},
+					"verdict": {
+						"$ref": "#/components/schemas/ContainerSecurityAiVerdict"
+					}
+				},
+				"required": [
+					"ok",
+					"key",
+					"alerts"
+				]
+			},
+			"Http.ContainerSecurityProjectInput": {
+				"type": "object",
+				"properties": {
+					"projectId": {
+						"type": "string"
+					}
+				},
+				"required": [
+					"projectId"
+				]
+			},
 			"Http.EgressIpResult": {
 				"type": "object",
 				"properties": {
@@ -11595,13 +14399,6 @@
 					"filename",
 					"size"
 				]
-			},
-			"Record__string__string": {
-				"type": "object",
-				"properties": {},
-				"additionalProperties": {
-					"type": "string"
-				}
 			},
 			"HtmlReportTemplateSnapshot": {
 				"type": "object",

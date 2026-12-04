@@ -7,7 +7,15 @@ const group: SentinelNotifyGroup = {
 	id: "security",
 	name: "安全团队",
 	enabled: true,
-	kinds: { runs: false, vulns: true, codeIntel: true, goals: false, engines: false, pocs: false },
+	kinds: {
+		runs: false,
+		vulns: true,
+		codeIntel: true,
+		goals: false,
+		engines: false,
+		pocs: false,
+		containerSecurity: true,
+	},
 	targets: ["钉钉一群", "钉钉二群"].map((name, index) => ({
 		id: String(index),
 		name,
@@ -33,7 +41,7 @@ test("the empty page explains how to create groups and their global scope", () =
 	expect(html).toContain("所有通知组全局生效");
 });
 
-test("a group editor renders all six categories and separate same-platform robots", () => {
+test("a group editor renders all seven categories and separate same-platform robots", () => {
 	const html = renderToStaticMarkup(
 		<NotifyGroupEditor group={group} onChange={() => {}} testing={null} results={{}} onTest={() => {}} />,
 	);
@@ -44,12 +52,13 @@ test("a group editor renders all six categories and separate same-platform robot
 		"持续目标结束",
 		"工程完成",
 		"POC 订阅失败",
+		"容器安全告警",
 		"钉钉一群",
 		"钉钉二群",
 	])
 		expect(html).toContain(label);
-	expect(html).toContain("已选 2 / 6");
-	expect(html.match(/type="checkbox"/g)).toHaveLength(6);
+	expect(html).toContain("已选 3 / 7");
+	expect(html.match(/type="checkbox"/g)).toHaveLength(7);
 	expect(html).toContain("手动通知发送到所有已启用组");
 });
 

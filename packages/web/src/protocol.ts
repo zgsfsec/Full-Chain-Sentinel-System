@@ -208,7 +208,8 @@ export type SentinelModelRoleName =
 	| "supervisor"
 	| "commander"
 	| "monitor"
-	| "workprocess";
+	| "workprocess"
+	| "guard";
 
 /**
  * One row of the model library as the settings screen sees it. The key itself is
@@ -307,6 +308,7 @@ export interface SentinelModelLibraryView {
 		commander: string;
 		monitor: string;
 		workprocess: string;
+		guard: string;
 	};
 	reviewerAuto: boolean;
 	resolved: {
@@ -317,6 +319,7 @@ export interface SentinelModelLibraryView {
 		commander: SentinelResolvedModelView | null;
 		monitor: SentinelResolvedModelView | null;
 		workprocess: SentinelResolvedModelView | null;
+		guard: SentinelResolvedModelView | null;
 	};
 }
 

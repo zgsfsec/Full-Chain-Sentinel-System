@@ -1,7 +1,7 @@
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { dockerBashOperations } from "../src/docker.ts";
+import { type ConsoleExecEvent, dockerBashOperations, onConsoleExec } from "../src/docker.ts";
 
 const { spawn } = vi.hoisted(() => ({ spawn: vi.fn() }));
 vi.mock("node:child_process", () => ({ spawn }));
@@ -88,6 +88,8 @@ test("enforces the requested timeout even when Docker never closes its pipes", a
 	const marker = spawn.mock.calls[0][1][5];
 	expect(spawn.mock.calls[1][1]).toEqual([
 		"exec",
+		"-e",
+		expect.stringMatching(/^SENTINEL_EXEC_ID=/),
 		"project",
 		"sh",
 		"-c",
@@ -173,4 +175,38 @@ test("uses a different cleanup marker for each concurrent call", async () => {
 	children[0].emit("close", 0);
 	children[1].emit("close", 0);
 	await Promise.all([first, second]);
+});
+
+test("tells the security journal when an exec starts and when it is over", async () => {
+	const events: ConsoleExecEvent[] = [];
+	const unsubscribe = onConsoleExec((event) => events.push(event));
+	try {
+		const result = dockerBashOperations("project", { hostWorkDir: "/host/project" }).exec(
+			"nmap -sV 10.0.0.5",
+			"/host/project/task",
+			{
+				onData: vi.fn(),
+			},
+		);
+		expect(events).toEqual([
+			{
+				type: "start",
+				container: "project",
+				kind: "bash",
+				id: expect.any(String),
+				command: "nmap -sV 10.0.0.5",
+				cwd: "/work/task",
+			},
+		]);
+		const start = events[0];
+		if (start.type !== "start") throw new Error("the first event is the start");
+		// The marker on the exec is the id the journal was given.
+		expect(spawn.mock.calls[0][1][5]).toBe(`SENTINEL_BASH_EXEC_ID=${start.id}`);
+		expect(events).toHaveLength(1);
+		children[0].emit("close", 0);
+		await expect(result).resolves.toEqual({ exitCode: 0 });
+		expect(events[1]).toEqual({ type: "end", container: "project", id: start.id, endedAt: expect.any(Number) });
+	} finally {
+		unsubscribe();
+	}
 });

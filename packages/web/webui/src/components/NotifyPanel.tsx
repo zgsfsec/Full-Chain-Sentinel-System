@@ -44,10 +44,19 @@ const KINDS: readonly [SentinelNotifyKind, string, string][] = [
 	["goals", t("持续目标结束"), t("目标完成、阻塞、暂停或轮数用完")],
 	["engines", t("工程完成"), t("工程总报告提交时")],
 	["pocs", t("POC 订阅失败"), t("订阅源同步失败时（成功不推送）")],
+	["containerSecurity", t("容器安全告警"), t("容器内出现高危异常进程、持久化修改或残留联网进程时推送")],
 ];
 
 function allKinds(value: boolean): SentinelNotifyKinds {
-	return { runs: value, vulns: value, codeIntel: value, goals: value, engines: value, pocs: value };
+	return {
+		runs: value,
+		vulns: value,
+		codeIntel: value,
+		goals: value,
+		engines: value,
+		pocs: value,
+		containerSecurity: value,
+	};
 }
 
 function newTarget(): SentinelNotifyTarget {

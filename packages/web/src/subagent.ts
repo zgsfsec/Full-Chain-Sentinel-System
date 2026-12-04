@@ -28,6 +28,8 @@ import {
 	type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
+import { recordConsoleFileWrite } from "./container-security.ts";
+import { toContainerWorkPath } from "./files.ts";
 import { t } from "./i18n.ts";
 import { excludeToolsFor, type SentinelPermissionSet } from "./permissions.ts";
 import type { SubagentRegistry } from "./subagents.ts";
@@ -196,6 +198,12 @@ export function createSubagentTool(options: SubagentToolOptions): ToolDefinition
 							handle.push({ kind: "thinking", text: block.thinking });
 					}
 				} else if (event.type === "tool_execution_start") {
+					if (event.toolName === "write" || event.toolName === "edit") {
+						const path = (event.args as { path?: unknown } | undefined)?.path;
+						if (typeof path === "string") {
+							recordConsoleFileWrite(options.getProjectId?.(), toContainerWorkPath(path, options.cwd));
+						}
+					}
 					toolStartedAt.set(event.toolCallId, Date.now());
 					handle.push({
 						kind: "tool_start",

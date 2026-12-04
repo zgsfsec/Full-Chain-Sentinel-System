@@ -45,6 +45,8 @@ test("probes ping0 inside the selected container and persists IP and location ac
 	expect(result).toEqual({ ip: "1.1.1.1", location: "中国 香港", testedAt: expect.any(Number) });
 	expect(run.mock.calls[0]?.[0]).toEqual([
 		"exec",
+		"-e",
+		expect.stringMatching(/^SENTINEL_EXEC_ID=/),
 		"project-one",
 		"curl",
 		"--disable",
@@ -86,7 +88,12 @@ test("accepts IPv6 with a location and Windows line endings", async () => {
 		testedAt: expect.any(Number),
 	});
 	expect(run).toHaveBeenCalledTimes(1);
-	expect(run.mock.calls[0]?.[0].slice(0, 2)).toEqual(["exec", "project-two"]);
+	expect(run.mock.calls[0]?.[0].slice(0, 4)).toEqual([
+		"exec",
+		"-e",
+		expect.stringMatching(/^SENTINEL_EXEC_ID=/),
+		"project-two",
+	]);
 });
 
 test.each([

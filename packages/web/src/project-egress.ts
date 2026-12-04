@@ -1,6 +1,7 @@
+import { randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { isIP } from "node:net";
-import { runDocker } from "./docker.ts";
+import { recordConsoleExec, runDocker } from "./docker.ts";
 import { withGatewayLock } from "./gateway.ts";
 import { getServerLanguage } from "./i18n.ts";
 import type { ProjectEgressIp } from "./project-egress-types.ts";
@@ -21,9 +22,19 @@ export function testProjectEgressIp(agentDir: string, projectId: string): Promis
 				getServerLanguage() === "en" ? "Start the project container before testing." : "请先启动项目容器再测试。",
 			);
 		}
+		const execId = randomUUID();
+		recordConsoleExec({
+			type: "start",
+			container: project.container,
+			kind: "exec",
+			id: execId,
+			command: "curl https://ping0.cc/geo",
+		});
 		const response = await runDocker(
 			[
 				"exec",
+				"-e",
+				`SENTINEL_EXEC_ID=${execId}`,
 				project.container,
 				"curl",
 				"--disable",
@@ -40,6 +51,7 @@ export function testProjectEgressIp(agentDir: string, projectId: string): Promis
 			],
 			{ timeoutMs: 10000 },
 		);
+		recordConsoleExec({ type: "end", container: project.container, id: execId, endedAt: Date.now() });
 		// ping0 /geo returns IP, location, ASN and organization on separate lines.
 		const [ip, location] = response.stdout
 			.trim()

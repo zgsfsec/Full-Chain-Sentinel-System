@@ -36,6 +36,7 @@ export type SentinelPageId =
 	| "mitm"
 	| "traffic"
 	| "egress"
+	| "container-security"
 	| "webfuzz"
 	| "pocs"
 	| "codeintel"
@@ -182,7 +183,7 @@ export interface SentinelModelConfig {
 }
 
 /** The jobs a model can be assigned to. */
-export type SentinelModelRoleName = "main" | "judge" | "reviewer" | "supervisor" | "commander" | "monitor" | "workprocess";
+export type SentinelModelRoleName = "main" | "judge" | "reviewer" | "supervisor" | "commander" | "monitor" | "workprocess" | "guard";
 
 /** One row of the model library. The key itself never leaves the server. */
 export interface SentinelModelEntryView {
@@ -269,6 +270,7 @@ export interface SentinelModelLibraryView {
 		commander: string;
 		monitor: string;
 		workprocess: string;
+		guard: string;
 	};
 	reviewerAuto: boolean;
 	resolved: {
@@ -279,6 +281,7 @@ export interface SentinelModelLibraryView {
 		commander: SentinelResolvedModelView | null;
 		monitor: SentinelResolvedModelView | null;
 		workprocess: SentinelResolvedModelView | null;
+		guard: SentinelResolvedModelView | null;
 	};
 }
 

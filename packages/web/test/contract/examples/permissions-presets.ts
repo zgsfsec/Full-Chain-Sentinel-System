@@ -82,6 +82,7 @@ export const client = {
 						goals: true,
 						engines: true,
 						pocs: true,
+						containerSecurity: true,
 					},
 					targets: [
 						{
@@ -312,6 +313,7 @@ export const server = {
 						goals: true,
 						engines: true,
 						pocs: true,
+						containerSecurity: true,
 					},
 					targets: [
 						{

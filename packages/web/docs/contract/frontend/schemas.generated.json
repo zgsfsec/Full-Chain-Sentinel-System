@@ -1673,6 +1673,888 @@
 				"footnote"
 			]
 		},
+		"ContainerSecurityAiAction": {
+			"type": "object",
+			"description": "The console ending a process on a verdict, without the operator asking.",
+			"properties": {
+				"at": {
+					"type": "number"
+				},
+				"error": {
+					"type": "string"
+				},
+				"killed": {
+					"type": "array",
+					"description": "Container PIDs of the processes that were signalled.",
+					"items": {
+						"type": "number"
+					}
+				}
+			},
+			"required": [
+				"at",
+				"killed"
+			]
+		},
+		"ContainerSecurityAiKind": {
+			"enum": [
+				"suspicious",
+				"benign",
+				"hackback"
+			]
+		},
+		"ContainerSecurityAiStatus": {
+			"type": "object",
+			"properties": {
+				"configured": {
+					"type": "boolean",
+					"description": "A model resolves behind the model library's `guard` role."
+				},
+				"enabled": {
+					"type": "boolean",
+					"description": "AI judgment is on for this project."
+				},
+				"lastError": {
+					"type": [
+						"string",
+						"null"
+					]
+				},
+				"model": {
+					"type": "string",
+					"description": "The guard model as the page names it: its entry and model, or that it follows the main model. Empty when none resolves."
+				},
+				"pausedUntil": {
+					"type": [
+						"number",
+						"null"
+					],
+					"description": "After the model failed, judgments wait until this time."
+				},
+				"pending": {
+					"type": "number",
+					"description": "Alerts waiting for the model."
+				}
+			},
+			"required": [
+				"configured",
+				"enabled",
+				"model",
+				"pending",
+				"lastError",
+				"pausedUntil"
+			]
+		},
+		"ContainerSecurityAiTrigger": {
+			"enum": [
+				"manual",
+				"finding",
+				"alert",
+				"inspection"
+			]
+		},
+		"ContainerSecurityAiVerdict": {
+			"type": "object",
+			"description": "What the guard model (the model library's `guard` role) concluded about one process.",
+			"properties": {
+				"advice": {
+					"type": "string",
+					"description": "What the operator should do about it, in a sentence; only when the verdict is not benign."
+				},
+				"at": {
+					"type": "number"
+				},
+				"behaviour": {
+					"type": "number",
+					"description": "How sure it is that the behaviour alone is an implant, whoever started the process. 0–1."
+				},
+				"hackback": {
+					"type": "number",
+					"description": "How sure the model is that the process is an implant, everything considered: who started it and what it connects to. 0–1."
+				},
+				"held": {
+					"description": "Why the console left the process running though the verdict is a hackback. - `disabled`: the project turned automatic response off. - `below_threshold`: the score did not reach the project's kill threshold. - `console_named`: a console command names the process; the operator's own tool may be doing its job. - `console_owned`: the console's own traffic watchdog started it. - `allowlisted`: the operator allowlisted its executable. - `terminal`: a person started it in the web terminal. - `manual`: the verdict came from a manual analysis, which never acts. - `not_running`: the process already left. - `uncorroborated`: nothing but the model's word points at it.",
+					"enum": [
+						"disabled",
+						"terminal",
+						"manual",
+						"below_threshold",
+						"console_named",
+						"console_owned",
+						"allowlisted",
+						"not_running",
+						"uncorroborated"
+					]
+				},
+				"kind": {
+					"$ref": "#/$defs/ContainerSecurityAiKind",
+					"description": "`hackback` once `score` reaches the project's alert threshold, else `suspicious`, else `benign`."
+				},
+				"label": {
+					"description": "The class the model chose.",
+					"enum": [
+						"expected",
+						"suspicious",
+						"hackback",
+						"noise"
+					]
+				},
+				"reason": {
+					"type": "string",
+					"description": "Why the model concluded so, in a sentence. Empty when it gave none."
+				},
+				"score": {
+					"type": "number",
+					"description": "The smaller of `hackback` and `behaviour`: both have to agree. 0–1."
+				},
+				"trigger": {
+					"$ref": "#/$defs/ContainerSecurityAiTrigger"
+				}
+			},
+			"required": [
+				"label",
+				"hackback",
+				"behaviour",
+				"score",
+				"kind",
+				"at",
+				"trigger",
+				"reason"
+			]
+		},
+		"ContainerSecurityAlert": {
+			"type": "object",
+			"properties": {
+				"acknowledged": {
+					"type": "boolean"
+				},
+				"acknowledgedAt": {
+					"type": [
+						"number",
+						"null"
+					]
+				},
+				"ai": {
+					"$ref": "#/$defs/ContainerSecurityAiVerdict"
+				},
+				"aiAction": {
+					"$ref": "#/$defs/ContainerSecurityAiAction"
+				},
+				"aiError": {
+					"type": "string",
+					"description": "Set when the model could not be asked; the verdict is missing, not negative."
+				},
+				"at": {
+					"type": "number"
+				},
+				"connections": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"evidence": {
+					"$ref": "#/$defs/Record__string__ProcessEvidence"
+				},
+				"id": {
+					"type": "string"
+				},
+				"notified": {
+					"type": "boolean",
+					"description": "True once a push notification for this alert reached an enabled channel."
+				},
+				"processes": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/ContainerSecurityProcessSnapshot"
+					}
+				},
+				"projectId": {
+					"type": "string"
+				},
+				"push": {
+					"type": "boolean"
+				},
+				"reasons": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/Reason"
+					}
+				},
+				"rule": {
+					"$ref": "#/$defs/RuleId"
+				},
+				"severity": {
+					"$ref": "#/$defs/Severity"
+				},
+				"subject": {
+					"type": "string"
+				},
+				"subjectText": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"id",
+				"projectId",
+				"rule",
+				"severity",
+				"push",
+				"subject",
+				"subjectText",
+				"processes",
+				"reasons",
+				"connections",
+				"at",
+				"acknowledged",
+				"acknowledgedAt",
+				"notified"
+			]
+		},
+		"ContainerSecurityAlertList": {
+			"type": "object",
+			"properties": {
+				"alerts": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/ContainerSecurityAlert"
+					}
+				},
+				"projectId": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"projectId",
+				"alerts"
+			]
+		},
+		"ContainerSecurityAllowlist": {
+			"type": "object",
+			"properties": {
+				"addresses": {
+					"type": "array",
+					"description": "Allowed remote IP addresses or CIDR blocks.",
+					"items": {
+						"type": "string"
+					}
+				},
+				"domains": {
+					"type": "array",
+					"description": "Allowed remote domains (exact or suffix match).",
+					"items": {
+						"type": "string"
+					}
+				},
+				"executables": {
+					"type": "array",
+					"description": "Container paths of executables; a path ending in \"/\" covers a directory.",
+					"items": {
+						"type": "string"
+					}
+				}
+			},
+			"required": [
+				"executables",
+				"addresses",
+				"domains"
+			]
+		},
+		"ContainerSecurityConfig": {
+			"type": "object",
+			"properties": {
+				"aiAlertThreshold": {
+					"type": "number",
+					"description": "AI confidence from which an alert becomes high and is pushed. 0.05–1."
+				},
+				"aiAutoKill": {
+					"type": "boolean",
+					"description": "End a process without asking when the AI is sure enough it is a hackback implant."
+				},
+				"aiEnabled": {
+					"type": "boolean",
+					"description": "AI judgment of the processes the rules cannot explain. On by default; it needs a model behind the `guard` role."
+				},
+				"aiInspectionSeconds": {
+					"type": "number",
+					"description": "Seconds between AI inspections of the whole process tree; 0 turns them off. 0 or 60–86400."
+				},
+				"aiKillThreshold": {
+					"type": "number",
+					"description": "AI confidence from which a process is ended automatically. 0.05–1."
+				},
+				"allowlist": {
+					"$ref": "#/$defs/ContainerSecurityAllowlist",
+					"description": "Operator-approved executables, addresses and domains."
+				},
+				"disabledRules": {
+					"type": "array",
+					"description": "Rule IDs temporarily silenced for this project.",
+					"items": {
+						"$ref": "#/$defs/RuleId"
+					}
+				},
+				"enabled": {
+					"type": "boolean",
+					"description": "Manual per-project opt-in; disabled by default."
+				},
+				"intervalSeconds": {
+					"type": "number",
+					"description": "Seconds between full process samples (5–86400)."
+				},
+				"scopeAddresses": {
+					"type": "array",
+					"description": "Additional IP/CIDR/host entries considered inside this project's target scope.",
+					"items": {
+						"type": "string"
+					}
+				},
+				"slowIntervalSeconds": {
+					"type": "number",
+					"description": "Seconds between slow file/persistence scans (30–604800)."
+				}
+			},
+			"required": [
+				"enabled",
+				"intervalSeconds",
+				"slowIntervalSeconds",
+				"disabledRules",
+				"allowlist",
+				"scopeAddresses",
+				"aiEnabled",
+				"aiAutoKill",
+				"aiAlertThreshold",
+				"aiKillThreshold",
+				"aiInspectionSeconds"
+			]
+		},
+		"ContainerSecurityConfigInput": {
+			"allOf": [
+				{
+					"type": "object",
+					"properties": {
+						"projectId": {
+							"type": "string"
+						}
+					},
+					"required": [
+						"projectId"
+					]
+				},
+				{
+					"$ref": "#/$defs/Partial__ContainerSecurityConfig"
+				}
+			]
+		},
+		"ContainerSecurityControlResult": {
+			"type": "object",
+			"properties": {
+				"error": {
+					"type": "string"
+				},
+				"ok": {
+					"type": "boolean"
+				},
+				"sampledAt": {
+					"type": "number"
+				}
+			},
+			"required": [
+				"ok"
+			]
+		},
+		"ContainerSecurityInspection": {
+			"type": "object",
+			"description": "What one AI inspection of the process tree found.",
+			"properties": {
+				"at": {
+					"type": "number"
+				},
+				"candidates": {
+					"type": "array",
+					"description": "Screen scores of the flagged processes, highest first.",
+					"items": {
+						"type": "object",
+						"properties": {
+							"key": {
+								"type": "string"
+							},
+							"score": {
+								"type": "number"
+							}
+						},
+						"required": [
+							"key",
+							"score"
+						]
+					}
+				},
+				"error": {
+					"type": "string"
+				},
+				"hackbacks": {
+					"type": "array",
+					"description": "Keys of the processes judged a hackback implant.",
+					"items": {
+						"type": "string"
+					}
+				},
+				"judged": {
+					"type": "number",
+					"description": "Processes the screen flagged that were then judged in full."
+				},
+				"screened": {
+					"type": "number",
+					"description": "Live processes the screen scored."
+				},
+				"state": {
+					"$ref": "#/$defs/ContainerSecurityInspectionState"
+				},
+				"suspects": {
+					"type": "array",
+					"description": "Keys of the processes judged suspicious but not an implant.",
+					"items": {
+						"type": "string"
+					}
+				}
+			},
+			"required": [
+				"at",
+				"state",
+				"screened",
+				"judged",
+				"candidates",
+				"hackbacks",
+				"suspects"
+			]
+		},
+		"ContainerSecurityInspectionState": {
+			"enum": [
+				"error",
+				"clean",
+				"suspect"
+			]
+		},
+		"ContainerSecurityJudgeInput": {
+			"type": "object",
+			"properties": {
+				"alertId": {
+					"type": "string",
+					"description": "An alert to judge again."
+				},
+				"hostPid": {
+					"type": "number",
+					"description": "Or a live process, by the identity the process list gives."
+				},
+				"projectId": {
+					"type": "string"
+				},
+				"start": {
+					"type": "number"
+				}
+			},
+			"required": [
+				"projectId"
+			]
+		},
+		"ContainerSecurityJudgeResult": {
+			"type": "object",
+			"properties": {
+				"alerts": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/ContainerSecurityAlert"
+					}
+				},
+				"error": {
+					"type": "string"
+				},
+				"key": {
+					"type": [
+						"string",
+						"null"
+					],
+					"description": "The process key the verdict is about; null when there was nothing to judge."
+				},
+				"ok": {
+					"type": "boolean"
+				},
+				"verdict": {
+					"$ref": "#/$defs/ContainerSecurityAiVerdict"
+				}
+			},
+			"required": [
+				"ok",
+				"key",
+				"alerts"
+			]
+		},
+		"ContainerSecurityProcessItem": {
+			"type": "object",
+			"properties": {
+				"ai": {
+					"$ref": "#/$defs/ContainerSecurityAiVerdict",
+					"description": "The latest AI verdict on this process."
+				},
+				"argv": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"comm": {
+					"type": "string"
+				},
+				"cwd": {
+					"type": [
+						"string",
+						"null"
+					]
+				},
+				"exe": {
+					"type": [
+						"string",
+						"null"
+					]
+				},
+				"exeDeleted": {
+					"type": "boolean"
+				},
+				"firstSeenAt": {
+					"type": "number"
+				},
+				"hostPid": {
+					"type": "number"
+				},
+				"key": {
+					"type": "string"
+				},
+				"namedBy": {
+					"type": [
+						"string",
+						"null"
+					]
+				},
+				"originId": {
+					"type": [
+						"string",
+						"null"
+					]
+				},
+				"pid": {
+					"type": "number"
+				},
+				"ppidHost": {
+					"type": "number"
+				},
+				"reasons": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/Reason"
+					}
+				},
+				"root": {
+					"type": "string"
+				},
+				"rule": {
+					"enum": [
+						"out_of_scope",
+						"payload_unexplained",
+						"strict_tool_child",
+						"disguise",
+						"unknown_origin",
+						"survived_command",
+						"untrusted_code",
+						"gray_child",
+						"persistence_change",
+						"core_binary_replaced",
+						"work_file_change",
+						"ai_verdict",
+						null
+					]
+				},
+				"sockets": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/SocketEntry"
+					}
+				},
+				"source": {
+					"$ref": "#/$defs/Source"
+				},
+				"start": {
+					"type": "number"
+				},
+				"state": {
+					"type": [
+						"string",
+						"null"
+					]
+				},
+				"status": {
+					"$ref": "#/$defs/ProcessStatus"
+				},
+				"uid": {
+					"type": [
+						"number",
+						"null"
+					]
+				}
+			},
+			"required": [
+				"key",
+				"hostPid",
+				"start",
+				"pid",
+				"ppidHost",
+				"comm",
+				"argv",
+				"exe",
+				"exeDeleted",
+				"cwd",
+				"uid",
+				"firstSeenAt",
+				"state",
+				"sockets",
+				"status",
+				"rule",
+				"root",
+				"source",
+				"originId",
+				"namedBy",
+				"reasons"
+			]
+		},
+		"ContainerSecurityProcessList": {
+			"type": "object",
+			"properties": {
+				"evidence": {
+					"$ref": "#/$defs/Record__string__ProcessEvidence",
+					"description": "Evidence collected so far, by process key (`\"<hostPid>:<start>\"`)."
+				},
+				"listeners": {
+					"type": "array",
+					"items": {
+						"type": "object",
+						"properties": {
+							"local": {
+								"type": "string"
+							},
+							"proto": {
+								"type": "string"
+							}
+						},
+						"required": [
+							"proto",
+							"local"
+						]
+					}
+				},
+				"processes": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/ContainerSecurityProcessItem"
+					}
+				},
+				"projectId": {
+					"type": "string"
+				},
+				"sampledAt": {
+					"type": [
+						"number",
+						"null"
+					]
+				}
+			},
+			"required": [
+				"projectId",
+				"sampledAt",
+				"listeners",
+				"processes",
+				"evidence"
+			]
+		},
+		"ContainerSecurityProcessSnapshot": {
+			"type": "object",
+			"properties": {
+				"alive": {
+					"type": "boolean"
+				},
+				"argv": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"comm": {
+					"type": "string"
+				},
+				"exe": {
+					"type": [
+						"string",
+						"null"
+					]
+				},
+				"hostPid": {
+					"type": "number"
+				},
+				"key": {
+					"type": "string"
+				},
+				"pid": {
+					"type": "number"
+				},
+				"start": {
+					"type": "number"
+				}
+			},
+			"required": [
+				"key",
+				"hostPid",
+				"start",
+				"pid",
+				"comm",
+				"argv",
+				"exe",
+				"alive"
+			]
+		},
+		"ContainerSecuritySensorStatus": {
+			"type": "object",
+			"properties": {
+				"at": {
+					"type": "number"
+				},
+				"error": {
+					"type": "string"
+				},
+				"fastTickMs": {
+					"type": "number"
+				},
+				"lastSampleAt": {
+					"type": "number"
+				},
+				"lastTrigger": {
+					"type": [
+						"string",
+						"null"
+					]
+				},
+				"listing": {
+					"type": "string"
+				},
+				"nextSampleAt": {
+					"type": "number"
+				},
+				"processes": {
+					"type": "number"
+				},
+				"state": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"state",
+				"at",
+				"fastTickMs",
+				"lastSampleAt",
+				"nextSampleAt",
+				"lastTrigger",
+				"processes",
+				"listing",
+				"error"
+			]
+		},
+		"ContainerSecurityStatus": {
+			"type": "object",
+			"properties": {
+				"ai": {
+					"$ref": "#/$defs/ContainerSecurityAiStatus"
+				},
+				"config": {
+					"$ref": "#/$defs/ContainerSecurityConfig"
+				},
+				"detail": {
+					"type": "string"
+				},
+				"highAlerts": {
+					"type": "number"
+				},
+				"inspection": {
+					"description": "The last AI inspection of the process tree that finished; null until one did.",
+					"anyOf": [
+						{
+							"$ref": "#/$defs/ContainerSecurityInspection"
+						},
+						{
+							"type": "null"
+						}
+					]
+				},
+				"inspectionRunning": {
+					"type": "boolean",
+					"description": "An inspection is running now. It asks the model several times, so it can take a minute; the page polls for its result."
+				},
+				"lastError": {
+					"type": [
+						"string",
+						"null"
+					]
+				},
+				"processCount": {
+					"type": "number"
+				},
+				"projectId": {
+					"type": "string"
+				},
+				"sampledAt": {
+					"type": [
+						"number",
+						"null"
+					]
+				},
+				"sensor": {
+					"anyOf": [
+						{
+							"$ref": "#/$defs/ContainerSecuritySensorStatus"
+						},
+						{
+							"type": "null"
+						}
+					]
+				},
+				"state": {
+					"$ref": "#/$defs/ContainerSecurityWatchState"
+				},
+				"unacknowledgedAlerts": {
+					"type": "number"
+				}
+			},
+			"required": [
+				"projectId",
+				"config",
+				"state",
+				"detail",
+				"sensor",
+				"sampledAt",
+				"processCount",
+				"unacknowledgedAlerts",
+				"highAlerts",
+				"lastError",
+				"ai",
+				"inspection",
+				"inspectionRunning"
+			]
+		},
+		"ContainerSecurityWatchState": {
+			"enum": [
+				"error",
+				"disabled",
+				"running",
+				"starting",
+				"stopped"
+			]
+		},
 		"ContextEditableContent": {
 			"description": "Content that an append-only context edit may replace without changing message metadata.",
 			"anyOf": [
@@ -2508,6 +3390,103 @@
 				"acceptedAt",
 				"version",
 				"text"
+			]
+		},
+		"Http.ContainerSecurityAckInput": {
+			"type": "object",
+			"properties": {
+				"alertId": {
+					"type": "string"
+				},
+				"all": {
+					"type": "boolean"
+				},
+				"projectId": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"projectId"
+			]
+		},
+		"Http.ContainerSecurityEvidenceInput": {
+			"type": "object",
+			"properties": {
+				"processes": {
+					"type": "array",
+					"items": {
+						"type": "object",
+						"properties": {
+							"hostPid": {
+								"type": "number"
+							},
+							"start": {
+								"type": "number"
+							}
+						},
+						"required": [
+							"hostPid",
+							"start"
+						]
+					}
+				},
+				"projectId": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"projectId",
+				"processes"
+			]
+		},
+		"Http.ContainerSecurityKillInput": {
+			"type": "object",
+			"properties": {
+				"hostPid": {
+					"type": "number"
+				},
+				"projectId": {
+					"type": "string"
+				},
+				"signal": {
+					"enum": [
+						"TERM",
+						"KILL"
+					]
+				},
+				"start": {
+					"type": "number"
+				}
+			},
+			"required": [
+				"projectId",
+				"hostPid",
+				"start"
+			]
+		},
+		"Http.ContainerSecurityProjectInput": {
+			"type": "object",
+			"properties": {
+				"projectId": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"projectId"
+			]
+		},
+		"Http.ContainerSecurityScanInput": {
+			"type": "object",
+			"properties": {
+				"projectId": {
+					"type": "string"
+				},
+				"slow": {
+					"type": "boolean"
+				}
+			},
+			"required": [
+				"projectId"
 			]
 		},
 		"Http.CredentialConfirmInput": {
@@ -5308,6 +6287,61 @@
 				}
 			}
 		},
+		"Partial__ContainerSecurityConfig": {
+			"type": "object",
+			"properties": {
+				"aiAlertThreshold": {
+					"type": "number",
+					"description": "AI confidence from which an alert becomes high and is pushed. 0.05–1."
+				},
+				"aiAutoKill": {
+					"type": "boolean",
+					"description": "End a process without asking when the AI is sure enough it is a hackback implant."
+				},
+				"aiEnabled": {
+					"type": "boolean",
+					"description": "AI judgment of the processes the rules cannot explain. On by default; it needs a model behind the `guard` role."
+				},
+				"aiInspectionSeconds": {
+					"type": "number",
+					"description": "Seconds between AI inspections of the whole process tree; 0 turns them off. 0 or 60–86400."
+				},
+				"aiKillThreshold": {
+					"type": "number",
+					"description": "AI confidence from which a process is ended automatically. 0.05–1."
+				},
+				"allowlist": {
+					"$ref": "#/$defs/ContainerSecurityAllowlist",
+					"description": "Operator-approved executables, addresses and domains."
+				},
+				"disabledRules": {
+					"type": "array",
+					"description": "Rule IDs temporarily silenced for this project.",
+					"items": {
+						"$ref": "#/$defs/RuleId"
+					}
+				},
+				"enabled": {
+					"type": "boolean",
+					"description": "Manual per-project opt-in; disabled by default."
+				},
+				"intervalSeconds": {
+					"type": "number",
+					"description": "Seconds between full process samples (5–86400)."
+				},
+				"scopeAddresses": {
+					"type": "array",
+					"description": "Additional IP/CIDR/host entries considered inside this project's target scope.",
+					"items": {
+						"type": "string"
+					}
+				},
+				"slowIntervalSeconds": {
+					"type": "number",
+					"description": "Seconds between slow file/persistence scans (30–604800)."
+				}
+			}
+		},
 		"Partial__Omit__enabled_url_username_hasPassword__hasPassword": {
 			"type": "object",
 			"properties": {
@@ -5466,6 +6500,82 @@
 				"current"
 			]
 		},
+		"ProcessEvidence": {
+			"type": "object",
+			"properties": {
+				"exeSha256": {
+					"type": "string"
+				},
+				"gitOrigin": {
+					"type": "object",
+					"properties": {
+						"dir": {
+							"type": "string"
+						},
+						"remotes": {
+							"$ref": "#/$defs/Record__string__string"
+						}
+					},
+					"required": [
+						"dir",
+						"remotes"
+					]
+				},
+				"maps": {
+					"$ref": "#/$defs/ProcessMaps"
+				},
+				"scriptHead": {
+					"type": "string"
+				}
+			}
+		},
+		"ProcessMaps": {
+			"type": "object",
+			"properties": {
+				"deleted": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"execAnonymous": {
+					"type": "number"
+				},
+				"execWritable": {
+					"type": "number"
+				},
+				"files": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"memfd": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				}
+			},
+			"required": [
+				"execAnonymous",
+				"execWritable",
+				"memfd",
+				"deleted",
+				"files"
+			]
+		},
+		"ProcessStatus": {
+			"enum": [
+				"pending",
+				"baseline",
+				"expected",
+				"allowed",
+				"suspicious",
+				"gray",
+				"inherited"
+			]
+		},
 		"ProjectEgressIp": {
 			"type": "object",
 			"description": "The last successful, explicitly requested public IP measurement for a project.",
@@ -5513,6 +6623,20 @@
 				"containerBytes",
 				"partial",
 				"measuredAt"
+			]
+		},
+		"Reason": {
+			"type": "object",
+			"properties": {
+				"code": {
+					"type": "string"
+				},
+				"detail": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"code"
 			]
 		},
 		"Record__SentinelAssetKind__number": {
@@ -5698,6 +6822,13 @@
 						"type": "null"
 					}
 				]
+			}
+		},
+		"Record__string__ProcessEvidence": {
+			"type": "object",
+			"properties": {},
+			"additionalProperties": {
+				"$ref": "#/$defs/ProcessEvidence"
 			}
 		},
 		"Record__string__string": {
@@ -6130,6 +7261,22 @@
 				"updatedAt",
 				"builtin",
 				"kind"
+			]
+		},
+		"RuleId": {
+			"enum": [
+				"out_of_scope",
+				"payload_unexplained",
+				"strict_tool_child",
+				"disguise",
+				"unknown_origin",
+				"survived_command",
+				"untrusted_code",
+				"gray_child",
+				"persistence_change",
+				"core_binary_replaced",
+				"work_file_change",
+				"ai_verdict"
 			]
 		},
 		"SecurityCheckRule": {
@@ -11319,6 +12466,16 @@
 								}
 							]
 						},
+						"guard": {
+							"anyOf": [
+								{
+									"$ref": "#/$defs/SentinelResolvedModelView"
+								},
+								{
+									"type": "null"
+								}
+							]
+						},
 						"judge": {
 							"anyOf": [
 								{
@@ -11387,7 +12544,8 @@
 						"supervisor",
 						"commander",
 						"monitor",
-						"workprocess"
+						"workprocess",
+						"guard"
 					]
 				},
 				"reviewerAuto": {
@@ -11397,6 +12555,9 @@
 					"type": "object",
 					"properties": {
 						"commander": {
+							"type": "string"
+						},
+						"guard": {
 							"type": "string"
 						},
 						"judge": {
@@ -11428,7 +12589,8 @@
 						"supervisor",
 						"commander",
 						"monitor",
-						"workprocess"
+						"workprocess",
+						"guard"
 					]
 				}
 			},
@@ -11460,7 +12622,8 @@
 				"reviewer",
 				"supervisor",
 				"monitor",
-				"workprocess"
+				"workprocess",
+				"guard"
 			]
 		},
 		"SentinelNotifyChannel": {
@@ -11560,6 +12723,9 @@
 				"codeIntel": {
 					"type": "boolean"
 				},
+				"containerSecurity": {
+					"type": "boolean"
+				},
 				"engines": {
 					"type": "boolean"
 				},
@@ -11582,7 +12748,8 @@
 				"codeIntel",
 				"goals",
 				"engines",
-				"pocs"
+				"pocs",
+				"containerSecurity"
 			]
 		},
 		"SentinelNotifyStatus": {
@@ -15769,6 +16936,48 @@
 			"required": [
 				"entry",
 				"children"
+			]
+		},
+		"Severity": {
+			"enum": [
+				"low",
+				"high",
+				"medium"
+			]
+		},
+		"SocketEntry": {
+			"type": "object",
+			"properties": {
+				"fd": {
+					"type": "number"
+				},
+				"local": {
+					"type": "string"
+				},
+				"proto": {
+					"type": "string"
+				},
+				"remote": {
+					"type": "string"
+				},
+				"state": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"fd",
+				"proto",
+				"local",
+				"remote",
+				"state"
+			]
+		},
+		"Source": {
+			"enum": [
+				"unknown",
+				"exec",
+				"bash",
+				"terminal"
 			]
 		},
 		"StopReason": {
@@ -23741,6 +24950,42 @@
 		"Http.ConsentStatus": {
 			"$ref": "#/$defs/ConsentStatus"
 		},
+		"Http.ContainerSecurityAckInput": {
+			"$ref": "#/$defs/Http.ContainerSecurityAckInput"
+		},
+		"Http.ContainerSecurityAlertList": {
+			"$ref": "#/$defs/ContainerSecurityAlertList"
+		},
+		"Http.ContainerSecurityConfigInput": {
+			"$ref": "#/$defs/ContainerSecurityConfigInput"
+		},
+		"Http.ContainerSecurityControlResult": {
+			"$ref": "#/$defs/ContainerSecurityControlResult"
+		},
+		"Http.ContainerSecurityEvidenceInput": {
+			"$ref": "#/$defs/Http.ContainerSecurityEvidenceInput"
+		},
+		"Http.ContainerSecurityJudgeInput": {
+			"$ref": "#/$defs/ContainerSecurityJudgeInput"
+		},
+		"Http.ContainerSecurityJudgeResult": {
+			"$ref": "#/$defs/ContainerSecurityJudgeResult"
+		},
+		"Http.ContainerSecurityKillInput": {
+			"$ref": "#/$defs/Http.ContainerSecurityKillInput"
+		},
+		"Http.ContainerSecurityProcessList": {
+			"$ref": "#/$defs/ContainerSecurityProcessList"
+		},
+		"Http.ContainerSecurityProjectInput": {
+			"$ref": "#/$defs/Http.ContainerSecurityProjectInput"
+		},
+		"Http.ContainerSecurityScanInput": {
+			"$ref": "#/$defs/Http.ContainerSecurityScanInput"
+		},
+		"Http.ContainerSecurityStatus": {
+			"$ref": "#/$defs/ContainerSecurityStatus"
+		},
 		"Http.CredentialConfirmInput": {
 			"$ref": "#/$defs/Http.CredentialConfirmInput"
 		},
@@ -24976,7 +26221,7 @@
 		}
 	},
 	"typesSource": {
-		"hash": "7c982a2bf8d62ac78eea0da5fa50a1fbe6cce7ed443e1a8219e44c82cbed8d66",
+		"hash": "34dddde9a0265c69fc8cfb7caf4852200339ef353c070c792b7e66f0b6b82001",
 		"files": [
 			"packages/agent/src/agent-loop.ts",
 			"packages/agent/src/agent.ts",
@@ -25544,6 +26789,12 @@
 			"packages/web/src/commander-tools.ts",
 			"packages/web/src/consent.ts",
 			"packages/web/src/container-network.ts",
+			"packages/web/src/container-security-decision.ts",
+			"packages/web/src/container-security-judge.ts",
+			"packages/web/src/container-security-reconcile.ts",
+			"packages/web/src/container-security-sensor.ts",
+			"packages/web/src/container-security-types.ts",
+			"packages/web/src/container-security.ts",
 			"packages/web/src/credential-import.ts",
 			"packages/web/src/credential-store.ts",
 			"packages/web/src/credential-tool.ts",

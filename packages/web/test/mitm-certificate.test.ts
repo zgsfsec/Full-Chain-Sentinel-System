@@ -72,12 +72,22 @@ test("installs only the matching project's public CA; stopped work containers ar
 	};
 	await certificates.installProjectMitmCa(root, { id: "a", container: "work-a" }, docker);
 	expect(calls[0]).toEqual(["inspect", "--format", "{{.State.Running}}", "work-a"]);
-	expect(calls[1].slice(0, 7)).toEqual(["exec", "--user", "0", "work-a", "python3", "-c", expect.any(String)]);
-	const copied = Buffer.from(calls[1][7], "base64").toString();
+	expect(calls[1].slice(0, 9)).toEqual([
+		"exec",
+		"--user",
+		"0",
+		"-e",
+		expect.stringMatching(/^SENTINEL_EXEC_ID=/),
+		"work-a",
+		"python3",
+		"-c",
+		expect.any(String),
+	]);
+	const copied = Buffer.from(calls[1][9], "base64").toString();
 	expect(new X509Certificate(copied).fingerprint256).toBe(new X509Certificate(pem).fingerprint256);
 	expect(copied).not.toContain("PRIVATE KEY");
 	expect(calls.flat().join(" ")).not.toContain("never-copy-private-key");
-	expect(calls[1][6]).toContain("update-ca-certificates");
+	expect(calls[1][8]).toContain("update-ca-certificates");
 	const before = calls.length;
 	await certificates.installProjectMitmCa(root, { id: "b", container: "work-b" }, docker);
 	expect(calls).toHaveLength(before);
@@ -164,7 +174,7 @@ test("starting an already running MITM worker repairs trust in its registered wo
 		if (args[0] === "inspect" && args[1] === "--format") return { code: 0, stdout: "true", stderr: "" };
 		if (args[0] === "exec") {
 			installed = true;
-			expect(args[3]).toBe("work-a");
+			expect(args[5]).toBe("work-a");
 			return { code: 0, stdout: "", stderr: "" };
 		}
 		return {

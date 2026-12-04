@@ -31,6 +31,7 @@ function kinds(value: unknown): SentinelNotifyKinds {
 		goals: source.goals !== false,
 		engines: source.engines !== false,
 		pocs: source.pocs !== false,
+		containerSecurity: source.containerSecurity !== false,
 	};
 }
 

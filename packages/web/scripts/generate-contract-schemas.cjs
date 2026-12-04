@@ -161,6 +161,19 @@ const HTTP_ROOTS = [
 	["Http.CredentialRef", "CredentialRef"],
 	["Http.GateAuditFilter", "SentinelGateFilter"],
 	["Http.ConsentStatus", "ConsentStatus"],
+	["Http.ContainerSecurityStatus", "ContainerSecurityStatus"],
+	["Http.ContainerSecurityConfigInput", "ContainerSecurityConfigInput"],
+	["Http.ContainerSecurityProcessList", "ContainerSecurityProcessList"],
+	["Http.ContainerSecurityAlertList", "ContainerSecurityAlertList"],
+	// The control and acknowledgement routes take the project in the body too.
+	["Http.ContainerSecurityAckInput", "{ projectId: string; alertId?: string; all?: boolean }"],
+	["Http.ContainerSecurityScanInput", "{ projectId: string; slow?: boolean }"],
+	["Http.ContainerSecurityEvidenceInput", "{ projectId: string; processes: { hostPid: number; start: number }[] }"],
+	["Http.ContainerSecurityKillInput", '{ projectId: string; hostPid: number; start: number; signal?: "KILL" | "TERM" }'],
+	["Http.ContainerSecurityControlResult", "ContainerSecurityControlResult"],
+	["Http.ContainerSecurityJudgeInput", "ContainerSecurityJudgeInput"],
+	["Http.ContainerSecurityJudgeResult", "ContainerSecurityJudgeResult"],
+	["Http.ContainerSecurityProjectInput", "{ projectId: string }"],
 ];
 
 /** The import lines of the generated file, relative to where it is written. */
@@ -170,6 +183,10 @@ function importsFor(fromDir) {
 		["AssetImportPreview", src("asset-import-types.ts")],
 		["AssetLibraryStore", src("asset-library.ts")],
 		["ConsentStatus, ConsentText", src("consent.ts")],
+		[
+			"ContainerSecurityAlertList, ContainerSecurityConfigInput, ContainerSecurityControlResult, ContainerSecurityJudgeInput, ContainerSecurityJudgeResult, ContainerSecurityProcessList, ContainerSecurityStatus",
+			src("container-security-types.ts"),
+		],
 		["CredentialInput, CredentialView", src("credential-types.ts")],
 		["CredentialRef", src("credentials.ts")],
 		["CredentialStore", src("credential-store.ts")],

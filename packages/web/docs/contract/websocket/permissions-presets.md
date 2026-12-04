@@ -6,7 +6,7 @@
 | --- | --- |
 | 上行消息 | 14 种 |
 | 下行消息 | 11 种 |
-| 处理代码 | `packages/web/src/server.ts` 第 2383–2393、2394–2410、2411–2417、2418–2425、2426–2430、4544–4549、4550–4567、4568–4580、4581–4583、4584–4600、4601–4612、4613–4626、4627–4641、4642–4667 行 |
+| 处理代码 | `packages/web/src/server.ts` 第 2414–2424、2425–2441、2442–2448、2449–2456、2457–2461、4575–4580、4581–4598、4599–4611、4612–4614、4615–4631、4632–4643、4644–4657、4658–4672、4673–4698行 |
 
 字段形状以 `packages/web/src/protocol.ts` 为准（浏览器视角在 `packages/web/webui/src/types.ts`）。通用约定见 [README](README.md)。「字段」一行给出字段名、类型和类型定义里的注释。
 
@@ -154,7 +154,8 @@
 					"codeIntel": true,
 					"goals": true,
 					"engines": true,
-					"pocs": true
+					"pocs": true,
+					"containerSecurity": true
 				},
 				"targets": [
 					{
@@ -549,6 +550,8 @@
 
 通知配置，以及有投递结果时最近一次的结果。
 
+`config.groups[].kinds` 是一个通知组接收哪些类别的推送：`runs`（运行报告）、`vulns`（漏洞评审结果）、`codeIntel`（开源情报）、`goals`（持续目标结束）、`engines`（工程完成）、`pocs`（POC 订阅失败）、`containerSecurity`（容器安全告警）。每一项缺省为 `true`，服务端保存时补齐。`containerSecurity` 由容器安全监控在产生 `push` 为 `true` 的告警时触发（见 [http-api.md](../http-api.md) 的「容器安全监控」）。
+
 | 项目 | 内容 |
 | --- | --- |
 | 字段 | `config`：SentinelNotifyConfig；`status`：SentinelNotifyStatus |
@@ -569,7 +572,8 @@
 					"codeIntel": true,
 					"goals": true,
 					"engines": true,
-					"pocs": true
+					"pocs": true,
+					"containerSecurity": true
 				},
 				"targets": [
 					{

@@ -15,6 +15,11 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { dirname, join } from "node:path";
 import { readContainerNetwork } from "./container-network.ts";
 import {
+	containerSecurityDir,
+	ensureContainerSecurityRuntime,
+	stopContainerSecurityRuntime,
+} from "./container-security.ts";
+import {
 	containerNameFor,
 	createContainer,
 	ensureContainer,
@@ -365,6 +370,9 @@ async function bringProjectUp(
 		if (readNetworkSecurity(agentDir, project.id).mode === "allowlist")
 			await ensureTrafficRuntime(agentDir, project, projectSidecarName(project));
 		await installTrafficCa(agentDir, project);
+		await ensureContainerSecurityRuntime(agentDir, project).catch((error: unknown) =>
+			console.error("[container-security]", error),
+		);
 		return ready;
 	} catch (error) {
 		return { ...ready, ok: false, error: error instanceof Error ? error.message : String(error) };
@@ -532,6 +540,7 @@ async function recreateProjectUnlocked(
 	// nothing is routing.
 	const sidecar = projectSidecarName(project);
 	await stopTrafficRuntime(agentDir, project.id, true);
+	await stopContainerSecurityRuntime(agentDir, project.id, true);
 	const removedSidecar = await removeSingboxContainer(sidecar);
 	if (!removedSidecar.ok) return { error: t("代理容器删除失败：{error}", { error: removedSidecar.error ?? "" }) };
 	project.gateway = true;
@@ -553,6 +562,9 @@ async function recreateProjectUnlocked(
 		if (readNetworkSecurity(agentDir, project.id).mode === "allowlist")
 			await ensureTrafficRuntime(agentDir, project, projectSidecarName(project));
 		await installTrafficCa(agentDir, project);
+		await ensureContainerSecurityRuntime(agentDir, project).catch((error: unknown) =>
+			console.error("[container-security]", error),
+		);
 	} catch (error) {
 		return { error: error instanceof Error ? error.message : String(error) };
 	}
@@ -594,6 +606,7 @@ async function removeProjectUnlocked(
 	if (!removed.ok) return { error: t("容器删除失败：{error}", { error: removed.error ?? "" }) };
 	await removeSingboxContainer(projectSidecarName(project));
 	await stopTrafficRuntime(agentDir, project.id, true);
+	await stopContainerSecurityRuntime(agentDir, project.id, true);
 	if (scope === "container") {
 		project.manualStop = true;
 		writeProjects(agentDir, file);
@@ -619,6 +632,7 @@ async function removeProjectUnlocked(
 	rmSync(join(agentDir, "network-security", `${id}.json`), { force: true });
 	rmSync(join(agentDir, "network-security", `${id}.changes.json`), { force: true });
 	rmSync(trafficDirectory(agentDir, id), { recursive: true, force: true });
+	rmSync(containerSecurityDir(agentDir, id), { recursive: true, force: true });
 	return { removed: project };
 }
 
@@ -799,6 +813,7 @@ async function stopProjectUnlocked(
 	// settings rather than Docker: an inspect on every stop of every project would
 	// cost more than the edge it covers (a proxy switched off but not yet applied
 	// by a rebuild, whose sidecar is left for that rebuild or for deletion).
+	await stopContainerSecurityRuntime(agentDir, project.id);
 	if (project.gateway || proxyEnabled(projectProxySettings(agentDir, project))) {
 		await stopTrafficRuntime(agentDir, project.id);
 		await stopSingboxContainer(projectSidecarName(project));

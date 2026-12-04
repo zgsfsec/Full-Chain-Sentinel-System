@@ -1,5 +1,7 @@
 /** POC archives use the selected project's network without base64/JSON buffering. */
 import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { recordConsoleExec } from "./docker.ts";
 import { t } from "./i18n.ts";
 import { MAX_ZIP_TOTAL_BYTES } from "./poc-zip.ts";
 import { createProjectNetwork, type ProjectNetworkOperations } from "./project-network.ts";
@@ -61,9 +63,20 @@ export function createPocSubscriptionDownload(
 				}
 			}
 
+			const parsedUrl = new URL(url);
+			const execId = randomUUID();
+			recordConsoleExec({
+				type: "start",
+				container: project.container,
+				kind: "exec",
+				id: execId,
+				command: `curl ${parsedUrl.origin}`,
+			});
 			const args = [
 				"exec",
 				"-i",
+				"-e",
+				`SENTINEL_EXEC_ID=${execId}`,
 				project.container,
 				"curl",
 				"--disable",
@@ -124,6 +137,7 @@ export function createPocSubscriptionDownload(
 				child.once("error", fail);
 				child.stdin.on("error", fail);
 				child.once("close", (code) => {
+					recordConsoleExec({ type: "end", container: project.container, id: execId, endedAt: Date.now() });
 					if (settled) return;
 					const status = /\nsentinel-poc-http-status:(\d{3})\s*$/.exec(stderr);
 					if (code === 63) {

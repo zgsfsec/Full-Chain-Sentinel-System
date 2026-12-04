@@ -23,6 +23,7 @@ export const ROLE_ORDER: SentinelModelRoleName[] = [
 	"commander",
 	"monitor",
 	"workprocess",
+	"guard",
 ];
 
 export const ROLE_LABELS: Record<SentinelModelRoleName, string> = {
@@ -33,6 +34,7 @@ export const ROLE_LABELS: Record<SentinelModelRoleName, string> = {
 	commander: t("指挥端点"),
 	monitor: t("监测模型"),
 	workprocess: "工作链路模型",
+	guard: t("容器守护模型"),
 };
 
 export const ROLE_HINTS: Record<SentinelModelRoleName, string> = {
@@ -43,6 +45,7 @@ export const ROLE_HINTS: Record<SentinelModelRoleName, string> = {
 	commander: t("建议使用按量付费 API；工程模式的指挥官；跟随主模型时共用主模型端点"),
 	monitor: t("开源情报判断每个新提交是否为安全修复；改完下一次检查生效"),
 	workprocess: "根据对话和工程记录分析目标、步骤与转向原因；每个对象单独手动开启",
+	guard: t("建议使用按量付费 API；容器安全监控里判断规则解释不了的进程是不是反制植入；只在开启了监控的项目上调用"),
 };
 
 export const ROLE_SHORT: Record<SentinelModelRoleName, string> = {
@@ -52,7 +55,8 @@ export const ROLE_SHORT: Record<SentinelModelRoleName, string> = {
 	supervisor: t("介入判断"),
 	commander: t("工程指挥"),
 	monitor: t("提交定级"),
-	workprocess: "过程重建",
+	workprocess: t("过程重建"),
+	guard: t("进程判定"),
 };
 
 export const MODEL_API_OPTIONS = [

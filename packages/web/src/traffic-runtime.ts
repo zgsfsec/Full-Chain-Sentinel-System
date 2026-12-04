@@ -1,9 +1,9 @@
 /** Automatic traffic capture is isolated from the operator's manual MITM service. */
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { containerPrefix, runDocker, SENTINEL_IMAGE } from "./docker.ts";
+import { containerPrefix, recordConsoleExec, runDocker, SENTINEL_IMAGE } from "./docker.ts";
 import { installProjectCa } from "./mitm-certificate.ts";
 import { MitmError } from "./mitm-store.ts";
 import { readNetworkSecurity } from "./network-security.ts";
@@ -159,7 +159,29 @@ export async function ensureTrafficRuntime(
 		writeTrafficConfig(agentDir, project.id, config);
 		// Existing histories still need retention maintenance while auditing is off.
 		if (!config.enabled && !existsSync(join(root, "data", "replayd.db"))) return;
-		const watchdog = await docker(["exec", "-d", "--user", "0:65530", gateway, "sh", "-c", TRAFFIC_WATCHDOG]);
+		const watchdogEnv: string[] = [];
+		if (gateway === project.container) {
+			const execId = randomUUID();
+			recordConsoleExec({
+				type: "start",
+				container: project.container,
+				kind: "exec",
+				id: execId,
+				command: `nohup sh -c ${TRAFFIC_WATCHDOG}`,
+			});
+			watchdogEnv.push("-e", `SENTINEL_EXEC_ID=${execId}`);
+		}
+		const watchdog = await docker([
+			"exec",
+			"-d",
+			"--user",
+			"0:65530",
+			...watchdogEnv,
+			gateway,
+			"sh",
+			"-c",
+			TRAFFIC_WATCHDOG,
+		]);
 		if (watchdog.code !== 0) throw new Error("无法启动流量旁路守护，暂不启用捕获。");
 		const architecture = await docker(["image", "inspect", "--format", "{{.Architecture}}", SENTINEL_IMAGE]);
 		const arch = replaydArchFromUname(architecture.stdout);

@@ -40,6 +40,7 @@ import { PermissionsPanel } from "./components/PermissionsPanel.tsx";
 import { PluginPanel } from "./components/PluginPanel.tsx";
 import { PluginUiOverlay, type PluginUiCallResult, type PluginUiContext } from "./components/PluginUiOverlay.tsx";
 import { CodeIntelPage, type BranchProbe } from "./components/CodeIntelPage.tsx";
+import { ContainerSecurityPage } from "./components/ContainerSecurityPage.tsx";
 import { ThreatIntelPage } from "./components/ThreatIntelPage.tsx";
 import { CodeActivityRequest } from "./code-activity-request.ts";
 import { PocPage } from "./components/PocPage.tsx";
@@ -2368,6 +2369,7 @@ export function App() {
 				break;
 			case "settings.security":
 			case "egress":
+			case "container-security":
 				// REST-backed; nothing to pull over the socket.
 				break;
 			case "about":
@@ -3547,6 +3549,8 @@ export function App() {
 						</Page>
 					) : page === "traffic" ? (
 						<TrafficPage key={snapshot?.project?.id ?? "none"} project={snapshot?.project ?? null} />
+					) : page === "container-security" ? (
+						<ContainerSecurityPage key={snapshot?.project?.id ?? "none"} project={snapshot?.project ?? null} onOpenModels={() => openPage("settings.model")} />
 					) : page === "mitm" ? (
 						<MitmPage key={snapshot?.project?.id ?? "none"} project={snapshot?.project ?? null} onSendToWebFuzz={(flowId) => {
 							if (!snapshot?.project) return;

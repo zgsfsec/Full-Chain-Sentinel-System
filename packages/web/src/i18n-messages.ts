@@ -810,6 +810,7 @@ export const EN_MESSAGES: Record<string, string> = {
 	"{action}失败：目标已存在": "{action} failed: target already exists",
 	"{api} · {endpoint}": "{api} · {endpoint}",
 	"{api}（当前值）": "{api} (current value)",
+	"{model}（跟随主模型）": "{model} (follows the Main model)",
 	"{assigned} / {total} 已分配 · 点击「更换」选择模型":
 		"{assigned} / {total} assigned · click “Change” to pick a model",
 	"{calls} 次调用 · {episodes} 个 episode": "{calls} calls · {episodes} episodes",
@@ -1798,6 +1799,11 @@ export const EN_MESSAGES: Record<string, string> = {
 		"Approval mode: each command waits for the operator before it runs; AI approval: a gatekeeper model judges each command first and returns its reason to the agent when it blocks one; Auto: no interception at all. Switching affects this session only",
 	审批记录: "approval records",
 	容器: "Container",
+	容器守护模型: "Container guard model",
+	"容器守护模型把输出额度都用在思考上，没有写出结论。给它换一个不思考的模型。":
+		"The container guard model spent its output budget on thinking and wrote no verdict. Give the role a model that does not think.",
+	"容器守护模型没有在规定时间内回答。": "The container guard model did not answer in time.",
+	"容器守护模型没有按要求回答一个 JSON 对象。": "The container guard model did not answer with a JSON object.",
 	"容器创建失败：{error}": "Failed to create container: {error}",
 	容器可启动: "Container starts",
 	"容器可启动，镜像内 shell 可用": "Container starts and the image's shell works",
@@ -3404,6 +3410,7 @@ export const EN_MESSAGES: Record<string, string> = {
 	进度与停止按每个会话的最新状态统计: "Progress and stop reasons are counted from each session's latest status",
 	进度快照: "Progress snapshot",
 	进行中: "In progress",
+	进程判定: "Process verdict",
 	连接: "Connection",
 	"连接 {host} 失败：{error}": "Failed to connect to {host}: {error}",
 	"连接「设置 → MCP」中配置的服务器并使用它们的工具（项目目录与配置目录里的 mcp.json 都不读）":

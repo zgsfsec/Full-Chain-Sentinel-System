@@ -43,6 +43,8 @@ import { CodeMonitorManager } from "./code-monitor.ts";
 import { CodeMonitorStore, codeMonitorDbPath } from "./code-monitor-store.ts";
 import { consoleSessionEvent } from "./console-events.ts";
 import { broadcastConsoleMessage, keepConsoleAlive, sendConsoleMessage } from "./console-socket.ts";
+import { ContainerSecurityManager } from "./container-security.ts";
+import { handleContainerSecurityApi } from "./container-security-api.ts";
 import { Credentials } from "./credentials.ts";
 import { buildImage, containerStates, deleteProjectWorkDir } from "./docker.ts";
 import { deleteDoctrine, listDoctrines, saveDoctrine } from "./doctrines.ts";
@@ -63,7 +65,12 @@ import { handleMitmApi } from "./mitm-api.ts";
 import { readProviderModelConfig } from "./model-config.ts";
 import { handleNetworkSecurityApi } from "./network-security-api.ts";
 import { DEFAULT_TEST_URL } from "./node-test.ts";
-import { buildCodeMonitorNotification, hasEnabledNotifyChannel, sendNotifications } from "./notify.ts";
+import {
+	buildCodeMonitorNotification,
+	buildContainerSecurityNotification,
+	hasEnabledNotifyChannel,
+	sendNotifications,
+} from "./notify.ts";
 import { buildOpenVpnProfile } from "./openvpn.ts";
 import {
 	deletePreset,
@@ -757,6 +764,21 @@ export async function startSentinelServer(
 				})
 			: undefined;
 	codeMonitors?.start();
+	const containerSecurity = agentDir
+		? new ContainerSecurityManager(agentDir, {
+				listProjects: () => listProjects(agentDir).projects,
+				projectTargets: (projectId) =>
+					(engines?.listEngines(projectId) ?? []).flatMap((engine) => engine.targets.map((entry) => entry.target)),
+				notify: async (project, alert) => {
+					const config = runtime.getNotifyConfig();
+					if (!hasEnabledNotifyChannel(config, "containerSecurity")) return false;
+					const { title, markdown } = buildContainerSecurityNotification(alert, project.name, config.summaryLimit);
+					const status = await sendNotifications(config, title, markdown, "containerSecurity");
+					runtime.recordNotifyStatus({ ...status, subject: title });
+					return status.ok;
+				},
+			})
+		: undefined;
 	const intelligenceStore = agentDir ? new IntelligenceStore(join(agentDir, "intelligence.db")) : undefined;
 	const intelligence =
 		intelligenceStore && engines && agentDir
@@ -1872,6 +1894,15 @@ export async function startSentinelServer(
 				void handleMitmApi(request, response, mitm, {
 					project: () => runtime.currentProject,
 					authorized: () => !authEnabled || hasValidSession(currentAuth(), request),
+				});
+				return;
+			}
+			if (path === "/api/container-security" || path.startsWith("/api/container-security/")) {
+				void handleContainerSecurityApi(request, response, containerSecurity, {
+					project: () => runtime.currentProject,
+					authorized: () =>
+						(!authEnabled || hasValidSession(currentAuth(), request)) &&
+						!consentFor(currentAuth()?.username ?? null).required,
 				});
 				return;
 			}
@@ -4862,6 +4893,7 @@ export async function startSentinelServer(
 				environment,
 				close: () => {
 					workProcesses?.close();
+					containerSecurity?.dispose();
 					codeMonitors?.stop();
 					projectStorage?.dispose();
 					if (storageUpdateTimer) clearTimeout(storageUpdateTimer);

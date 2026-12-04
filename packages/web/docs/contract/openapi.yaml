@@ -47,6 +47,7 @@ tags:
   - name: 运行状态
   - name: 上传与下载
   - name: 项目
+  - name: 容器安全
   - name: 模型
   - name: 报告中心
   - name: 资产库
@@ -859,6 +860,238 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/ConsentRequired" }
         "409": { description: 当前项目已变更，或 expectedConfig 与当前配置不一致。 }
+        "413": { description: 请求超过 16 KiB。 }
+        "415": { description: 需要 JSON 请求。 }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+
+  /api/container-security:
+    get:
+      tags: [容器安全]
+      summary: 读取当前项目的容器安全监控配置及运行状态
+      description: 按项目手动开启，默认关闭。开启后控制台为该项目启动一个旁路采集容器（共享宿主机 PID 命名空间、无网络、仅 SYS_PTRACE），周期采样工作容器的进程与关键文件，并与控制台自己执行过的命令对账。读取时顺带处理尚未对账的新样本。`state` 为 `disabled`（未开启）、`stopped`（工作容器未运行）、`starting`（采集器已启动、尚无样本）、`running`、`error`；`detail` 说明原因。告警按项目保存，最多 500 条。`ai` 是 AI 判定的状态：`configured`（模型库的「容器守护」角色后有没有模型）、`model`（该模型的名称）、`enabled`（本项目是否启用）、`pending`（等待判定的告警数）、`lastError`（上次失败的原因）、`pausedUntil`（失败后暂停到何时）。判定模型就是「容器守护」角色指向的模型，所有项目共用，在「设置 → 模型」里分配，不在这里配置；`inspection` 是最近一次结束的 AI 巡检的结果，没巡检过为 `null`，`inspectionRunning` 为 `true` 表示巡检正在进行。
+      parameters:
+        - $ref: "#/components/parameters/projectId"
+      responses:
+        "200":
+          description: 监控配置、采集器状态和未确认告警数量。
+          content:
+            application/json:
+              schema: { x-schema: Http.ContainerSecurityStatus }
+        "400": { description: 项目不存在。 }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/ConsentRequired" }
+        "409": { description: 当前项目已变更。 }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+    post:
+      tags: [容器安全]
+      summary: 保存容器安全监控配置
+      description: 只需带上要改的字段，其余沿用当前配置。`intervalSeconds` 为进程采样间隔（5–86400 秒），`slowIntervalSeconds` 为文件检查间隔（30–604800 秒），`disabledRules` 为本项目关闭的规则，`allowlist` 为操作员确认过的可执行文件、地址和域名，`scopeAddresses` 为目标范围之外的额外允许地址（IP、CIDR 或主机名）。工程的 targets 自动计入目标范围。开启时立即启动采集容器；关闭时停止并删除它，已保存的告警保留。保存后返回与 GET 相同的状态。AI 判定按项目设置：`aiEnabled`（默认开）、`aiAutoKill`（置信度足够时自动结束进程，默认开）、`aiAlertThreshold`（AI 置信度达到多少升为高危并推送，0.05–1，默认 0.4）、`aiKillThreshold`（达到多少自动结束进程，0.05–1，默认 0.8，不能低于告警阈值）、`aiInspectionSeconds`（巡检间隔，0 为关闭，否则 60–86400 秒，默认 900）。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { x-schema: Http.ContainerSecurityConfigInput }
+            example: { projectId: project-1, enabled: true, intervalSeconds: 30, scopeAddresses: ["10.0.0.0/24", "https://app.example.com"] }
+      responses:
+        "200":
+          description: 配置已保存；采集器未能启动时 `state` 为 `error`，`detail` 说明原因，不能当作监控已生效。
+          content:
+            application/json:
+              schema: { x-schema: Http.ContainerSecurityStatus }
+        "400": { description: 项目不存在、配置字段越界或 JSON 格式错误。 }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/ConsentRequired" }
+        "409": { description: 当前项目已变更。 }
+        "413": { description: 请求超过 16 KiB。 }
+        "415": { description: 需要 JSON 请求。 }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+
+  /api/container-security/processes:
+    get:
+      tags: [容器安全]
+      summary: 当前项目工作容器的进程清单及每个进程的判定
+      description: 来自最近一次样本。`status` 为 `expected`（命令解释得通）、`allowed`（白名单）、`baseline`（开启监控前已存在）、`pending`（等控制台确认标记）、`gray`（解释不了，交给模型）、`suspicious`（已告警）、`inherited`（随上级进程的判定）；`reasons` 是判定的依据。`sockets` 里 `state` 为 `01` 表示已建立的 TCP 连接。`evidence` 按进程的 `key` 存放已取到的证据。`ai` 是 AI 对这个进程最近一次判定的结论，没问过不带。
+      parameters:
+        - $ref: "#/components/parameters/projectId"
+      responses:
+        "200":
+          description: 进程清单；没有样本时 `processes` 为空数组、`sampledAt` 为 `null`。
+          content:
+            application/json:
+              schema: { x-schema: Http.ContainerSecurityProcessList }
+        "400": { description: 项目不存在。 }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/ConsentRequired" }
+        "409": { description: 当前项目已变更。 }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+
+  /api/container-security/alerts:
+    get:
+      tags: [容器安全]
+      summary: 当前项目的容器安全告警，新的在前
+      description: 每条告警带 `rule`、`severity`（`high`、`medium`、`low`）、`push`（是否达到推送条件）、`subjectText`（触发告警的进程命令行）、`reasons`（依据）、`connections`（涉及的远端地址）、涉及的进程，以及采集到的 `evidence`。`severity` 为 `high` 的告警表示有进程不在任何已执行命令的解释范围内。AI 判过之后带 `ai`：结论 `kind`（`benign`、`suspicious`、`hackback`）、模型归入的类别 `label`、两个把握度 `hackback`（来源和行为都算）与 `behaviour`（只看行为）、置信度 `score`（两者取小）、一句依据 `reason`、处置建议 `advice`（结论不是 `benign` 时才有）、触发方式 `trigger`，以及没有自动结束进程的原因 `held`；判定失败带 `aiError`；控制台自动结束了进程带 `aiAction`（结束的 pid 和失败原因）。规则 `ai_verdict` 的告警不来自规则引擎，是巡检或手动分析对某个进程的结论。
+      parameters:
+        - $ref: "#/components/parameters/projectId"
+      responses:
+        "200":
+          description: 告警列表。
+          content:
+            application/json:
+              schema: { x-schema: Http.ContainerSecurityAlertList }
+        "400": { description: 项目不存在。 }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/ConsentRequired" }
+        "409": { description: 当前项目已变更。 }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+
+  /api/container-security/alerts/ack:
+    post:
+      tags: [容器安全]
+      summary: 确认容器安全告警
+      description: "带上 `all: true` 确认全部，或带 `alertId` 确认一条。确认只影响未确认计数，不删除记录。返回与 GET alerts 相同的列表。"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { x-schema: Http.ContainerSecurityAckInput }
+            example: { projectId: project-1, all: true }
+      responses:
+        "200":
+          description: 确认后的告警列表。
+          content:
+            application/json:
+              schema: { x-schema: Http.ContainerSecurityAlertList }
+        "400": { description: "既没有 `alertId` 也没有 `all: true`，或 JSON 格式错误。" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/ConsentRequired" }
+        "404": { description: "`alertId` 对应的告警不存在。" }
+        "409": { description: 当前项目已变更。 }
+        "413": { description: 请求超过 16 KiB。 }
+        "415": { description: 需要 JSON 请求。 }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+
+  /api/container-security/scan:
+    post:
+      tags: [容器安全]
+      summary: 立即采样一次
+      description: "让采集器马上取一次进程样本并对账；`slow: true` 时同时检查持久化文件、关键程序和工作区的指令文件。请求要等采集器处理完才返回。"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { x-schema: Http.ContainerSecurityScanInput }
+            example: { projectId: project-1, slow: false }
+      responses:
+        "200":
+          description: "`ok` 为 `true` 表示已采样并对账；采集器未响应时 `ok` 为 `false`，`error` 说明原因。"
+          content:
+            application/json:
+              schema: { x-schema: Http.ContainerSecurityControlResult }
+        "400": { description: "`slow` 不是布尔值，或 JSON 格式错误。" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/ConsentRequired" }
+        "409": { description: 当前项目已变更，或本项目未开启监控。 }
+        "413": { description: 请求超过 16 KiB。 }
+        "415": { description: 需要 JSON 请求。 }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+
+  /api/container-security/evidence:
+    post:
+      tags: [容器安全]
+      summary: 为指定进程补充取证
+      description: 进程用 `hostPid` 和 `start`（进程启动时间，二者合起来唯一确定一个进程）指明，来自进程清单。采集器读取该进程的内存映射、脚本内容和所在仓库的远端，随下一次样本返回；返回后可在进程清单的 `evidence` 里按进程取到，之后产生的告警也带上它。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { x-schema: Http.ContainerSecurityEvidenceInput }
+            example: { projectId: project-1, processes: [{ hostPid: 3336180, start: 123456789 }] }
+      responses:
+        "200":
+          description: 处理结果；采集器未响应时 `ok` 为 `false`。
+          content:
+            application/json:
+              schema: { x-schema: Http.ContainerSecurityControlResult }
+        "400": { description: 进程标识缺失、不是 1–50 个，或 JSON 格式错误。 }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/ConsentRequired" }
+        "409": { description: 当前项目已变更，或本项目未开启监控。 }
+        "413": { description: 请求超过 16 KiB。 }
+        "415": { description: 需要 JSON 请求。 }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+
+  /api/container-security/kill:
+    post:
+      tags: [容器安全]
+      summary: 终止工作容器里的一个进程
+      description: 人工处置。采集器先核对 `hostPid` 与 `start` 仍然对得上、且该进程属于本项目的工作容器，再发信号（默认 `KILL`，可传 `TERM`）；对不上时不动任何进程。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { x-schema: Http.ContainerSecurityKillInput }
+            example: { projectId: project-1, hostPid: 3336180, start: 123456789, signal: KILL }
+      responses:
+        "200":
+          description: "`ok` 为 `true` 表示信号已发出；`false` 时 `error` 说明原因（进程已不在、不属于工作容器或采集器未响应）。"
+          content:
+            application/json:
+              schema: { x-schema: Http.ContainerSecurityControlResult }
+        "400": { description: 进程标识或 `signal` 无效，或 JSON 格式错误。 }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/ConsentRequired" }
+        "409": { description: 当前项目已变更。 }
+        "413": { description: 请求超过 16 KiB。 }
+        "415": { description: 需要 JSON 请求。 }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+
+  /api/container-security/judge:
+    post:
+      tags: [容器安全]
+      summary: 让 AI 现在判定一个告警或一个进程
+      description: 带 `alertId` 或带进程的 `hostPid` 和 `start`（来自进程清单）。这是向容器守护模型的一次新的提问，要等它回答（会思考的模型要半分钟左右），不复用之前的结论；它只记录判定，永远不自动结束进程。规则已经为这个进程报过警的，结论记在那条告警上；否则结论不是 `benign` 时新建一条规则为 `ai_verdict` 的告警。返回判定结果和最新的告警列表。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { x-schema: Http.ContainerSecurityJudgeInput }
+            example: { projectId: project-1, hostPid: 3336180, start: 123456789 }
+      responses:
+        "200":
+          description: "`ok: false` 时 `error` 说明原因（模型没有按要求回答，或进程记录已不在），告警列表照常返回。"
+          content:
+            application/json:
+              schema: { x-schema: Http.ContainerSecurityJudgeResult }
+        "400": { description: 既没有 `alertId` 也没有完整的进程标识，或 JSON 格式错误。 }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/ConsentRequired" }
+        "404": { description: 进程已不在最新采样里。 }
+        "409": { description: 当前项目已变更、未开启监控、没有启用 AI 判定，或「容器守护」角色后没有模型。 }
+        "413": { description: 请求超过 16 KiB。 }
+        "415": { description: 需要 JSON 请求。 }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+
+  /api/container-security/inspect:
+    post:
+      tags: [容器安全]
+      summary: 让 AI 现在巡检一遍进程树
+      description: 与定时巡检相同：先让采集器取一次新样本，再把每个进程过一遍粗筛（每 50 个进程一次提问，给每个进程打 0–1 的分），粗筛挑出的进程逐个详细判定，只有详细判定的结论会产生告警或触发自动结束。一次巡检是一次粗筛提问加上至多 8 次详细提问，要等模型回答一会儿。请求启动巡检后立刻返回与 GET 相同的状态，此时 `inspectionRunning` 为 `true`；巡检结束后下一次读取的 `inspection` 是这次的结果。巡检已经在进行时不会再起一次。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { x-schema: Http.ContainerSecurityProjectInput }
+            example: { projectId: project-1 }
+      responses:
+        "200":
+          description: 启动巡检后的监控状态；结果在巡检结束后的下一次读取里。
+          content:
+            application/json:
+              schema: { x-schema: Http.ContainerSecurityStatus }
+        "400": { description: 项目不存在或 JSON 格式错误。 }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/ConsentRequired" }
+        "409": { description: 当前项目已变更、没有启用 AI 判定，或「容器守护」角色后没有模型。 }
         "413": { description: 请求超过 16 KiB。 }
         "415": { description: 需要 JSON 请求。 }
         "503": { $ref: "#/components/responses/ServiceUnavailable" }

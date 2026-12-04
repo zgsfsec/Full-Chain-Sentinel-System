@@ -1,6 +1,6 @@
 /** Notification settings shared by the server and browser. Groups apply globally. */
 export type SentinelNotifyChannel = "dingtalk" | "feishu" | "wecom";
-export type SentinelNotifyKind = "runs" | "vulns" | "codeIntel" | "goals" | "engines" | "pocs";
+export type SentinelNotifyKind = "runs" | "vulns" | "codeIntel" | "goals" | "engines" | "pocs" | "containerSecurity";
 export type SentinelNotifyKinds = Record<SentinelNotifyKind, boolean>;
 
 export interface SentinelNotifyChannelConfig {

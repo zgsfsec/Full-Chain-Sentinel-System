@@ -1772,7 +1772,15 @@ test("a finished run notifies the DingTalk group, and the composer flag can forc
 					id: "team",
 					name: "安全团队",
 					enabled: true,
-					kinds: { runs: true, vulns: true, codeIntel: false, goals: true, engines: true, pocs: true },
+					kinds: {
+						runs: true,
+						vulns: true,
+						codeIntel: false,
+						goals: true,
+						engines: true,
+						pocs: true,
+						containerSecurity: true,
+					},
 					targets: [
 						{
 							id: "robot",
@@ -1858,7 +1866,15 @@ test("a finished run notifies the DingTalk group, and the composer flag can forc
 					id: "team",
 					name: "安全团队",
 					enabled: true,
-					kinds: { runs: false, vulns: false, codeIntel: true, goals: true, engines: true, pocs: true },
+					kinds: {
+						runs: false,
+						vulns: false,
+						codeIntel: true,
+						goals: true,
+						engines: true,
+						pocs: true,
+						containerSecurity: true,
+					},
 					targets: [
 						{
 							id: "robot",
@@ -1978,7 +1994,15 @@ test("a critical finding reaches DingTalk only after its model review completes"
 					id: "team",
 					name: "安全团队",
 					enabled: true,
-					kinds: { runs: true, vulns: true, codeIntel: true, goals: true, engines: true, pocs: true },
+					kinds: {
+						runs: true,
+						vulns: true,
+						codeIntel: true,
+						goals: true,
+						engines: true,
+						pocs: true,
+						containerSecurity: true,
+					},
 					targets: [
 						{
 							id: "robot",
@@ -2023,7 +2047,15 @@ test("a critical finding reaches DingTalk only after its model review completes"
 					id: "team",
 					name: "安全团队",
 					enabled: false,
-					kinds: { runs: true, vulns: true, codeIntel: true, goals: true, engines: true, pocs: true },
+					kinds: {
+						runs: true,
+						vulns: true,
+						codeIntel: true,
+						goals: true,
+						engines: true,
+						pocs: true,
+						containerSecurity: true,
+					},
 					targets: [
 						{
 							id: "robot",

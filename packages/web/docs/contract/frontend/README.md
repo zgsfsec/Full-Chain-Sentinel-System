@@ -74,6 +74,7 @@ ApiFox：
 | 安全检查 | `/api/security-checks/*` |
 | 凭据 | `/api/credentials/*` |
 | 工作链路 | `/api/work-processes/*` |
+| 容器安全监控 | `/api/container-security*` |
 
 有的路由会顺带向所有 WebSocket 连接广播一条消息（比如导入资产后广播 `assets_changed`、项目改名后广播 `projects`），这样的路由在说明里写了是哪一个。前端收到广播后自己重新拉数据。
 

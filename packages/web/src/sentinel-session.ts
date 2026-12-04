@@ -78,6 +78,7 @@ import { type AssetQueryReport, type AssetToolContext, createAssetTools, writeAs
 import { createCaptureTools, DROID_CAPTURE_TOOL_NAMES, HTTP_EVIDENCE_TOOL_NAMES } from "./capture-tool.ts";
 import { CaptureStore, capturesDbPath } from "./captures.ts";
 import { readContainerNetwork } from "./container-network.ts";
+import { recordConsoleFileWrite } from "./container-security.ts";
 import { CredentialStore } from "./credential-store.ts";
 import { CREDENTIAL_TOOL_NAMES, createCredentialTools, SessionCredentialAccess } from "./credential-tool.ts";
 import { parseCredentialRefs } from "./credentials.ts";
@@ -1284,6 +1285,12 @@ export class SentinelRuntime {
 			// Only the viewed session streams events; background sessions run silently.
 			if (managed.key === this.activeKey) this.hooks.onSessionEvent(event);
 			if (event.type === "tool_execution_start") {
+				if ((event.toolName === "write" || event.toolName === "edit") && managed.projectId) {
+					const path = (event.args as { path?: unknown } | undefined)?.path;
+					if (typeof path === "string") {
+						recordConsoleFileWrite(managed.projectId, toContainerWorkPath(path, managed.cwd));
+					}
+				}
 				if (managed.goal?.running) managed.goal.roundToolCalls += 1;
 				if (!task && !event.parentToolCallId) {
 					managed.toolStarts ??= new Map();
