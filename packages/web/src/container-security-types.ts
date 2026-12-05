@@ -177,6 +177,8 @@ export interface ContainerSecuritySensorStatus {
 	lastTrigger: string | null;
 	processes: number;
 	listing: string;
+	/** Processes of the last sample whose environment the collector was not allowed to read. Without it a console command cannot be recognised, so the watch reports an error. */
+	unreadable: number;
 	error: string;
 }
 

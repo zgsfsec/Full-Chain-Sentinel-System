@@ -2451,6 +2451,10 @@
 				},
 				"state": {
 					"type": "string"
+				},
+				"unreadable": {
+					"type": "number",
+					"description": "Processes of the last sample whose environment the collector was not allowed to read. Without it a console command cannot be recognised, so the watch reports an error."
 				}
 			},
 			"required": [
@@ -2462,6 +2466,7 @@
 				"lastTrigger",
 				"processes",
 				"listing",
+				"unreadable",
 				"error"
 			]
 		},
@@ -26275,7 +26280,7 @@
 		}
 	},
 	"typesSource": {
-		"hash": "80cb7805c8a228519c1d71172099f636223aebdb7ec557d450ebf1b16a228bde",
+		"hash": "b5bc25db499489097e20def7c0c993ae084081b5842d6df4459aa49c41a38f4d",
 		"files": [
 			"packages/agent/src/agent-loop.ts",
 			"packages/agent/src/agent.ts",

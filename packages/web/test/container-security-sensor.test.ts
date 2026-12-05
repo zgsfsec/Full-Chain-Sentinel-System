@@ -577,6 +577,7 @@ describe("container security sensor", () => {
 			state: "ok",
 			processes: 16,
 			target: CONTAINER,
+			unreadable: 0,
 		});
 
 		// Nothing changed: no new journal records, and evidence only for the process the console asked about.
@@ -777,6 +778,34 @@ describe("container security sensor", () => {
 			},
 		});
 	});
+
+	it.skipIf(process.getuid?.() === 0)(
+		"counts the processes whose environment it may not read, and asks again at every sample",
+		() => {
+			const tree = scenario();
+			writeFileSync(
+				join(tree.data, "commands.json"),
+				JSON.stringify({ "exec-1": "cd /work && git clone http://hemi.local/x.git" }),
+			);
+			const environ = join(tree.proc, "604", "environ");
+			const status = () =>
+				JSON.parse(readFileSync(join(tree.data, "status.json"), "utf8")) as { state: string; unreadable: number };
+			// The host's security module refuses the environment: there is no marker, and the console cannot
+			// tell the process from a stranger's. The status says so instead of showing nothing.
+			chmodSync(environ, 0o000);
+			const blind = run(tree, "--once");
+			expect(byPid(blind, 604).origin).toBeUndefined();
+			expect(status()).toMatchObject({ state: "ok", unreadable: 1 });
+			// The record is journaled; the next sample asks again instead of trusting it.
+			run(tree, "--once");
+			expect(status().unreadable).toBe(1);
+			// Readable again: the marker is found and the count drops.
+			chmodSync(environ, 0o644);
+			const seen = run(tree, "--once");
+			expect(byPid(seen, 604).origin).toMatchObject({ kind: "bash", id: "exec-1", issued: true });
+			expect(status().unreadable).toBe(0);
+		},
+	);
 
 	it("idles when no container is targeted", () => {
 		const tree = scenario();

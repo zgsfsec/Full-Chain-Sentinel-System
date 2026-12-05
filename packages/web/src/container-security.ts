@@ -2,7 +2,8 @@
  * Runtime manager for the per-project container security watch.
  *
  * Each opted-in project runs one sidecar collector container (`sentinel-watch-<id>`)
- * sharing the host PID namespace with no network and only SYS_PTRACE. This module
+ * sharing the host PID namespace with no network, holding only what it needs to read the work
+ * container and to end one of its processes (WATCH_PRIVILEGES). This module
  * manages its lifecycle, writes the console's command journal before each exec,
  * polls samples, resolves target scope hostnames, runs the reconciliation engine,
  * stores alerts, dispatches push notifications, and executes control requests
@@ -95,7 +96,39 @@ const DEFAULT_CONFIG: ContainerSecurityConfig = {
 };
 
 const VALID_RULES = new Set<string>(CONTAINER_SECURITY_RULES);
-const SENSOR_HASH = createHash("sha256").update(CONTAINER_SECURITY_SENSOR).digest("hex");
+/**
+ * Privileges of the collector container.
+ *
+ * SYS_PTRACE reads the processes of the work container: without it even a process of the collector's
+ * own user is closed. DAC_READ_SEARCH reads the files and processes of other users inside the work
+ * container. KILL signals a process of another user there: a process may signal one of its own user only,
+ * so an implant started as another user outlived its verdict (seen on the real collector: the root beacon
+ * was ended, the one of uid 1000 stayed with "Operation not permitted"). Docker's default AppArmor profile
+ * admits only processes of its own label, and the ones `docker exec` starts carry a stacked label (Ubuntu
+ * 26.04, Docker 29: `docker-default//&:unconfined`): every console command looked of unknown origin and a
+ * beacon's connection was invisible. Unconfined, the collector reads them; where the host has no AppArmor
+ * the option is ignored. The collector signals a process only after checking that it belongs to the work
+ * container.
+ */
+const WATCH_PRIVILEGES = [
+	"--cap-drop",
+	"ALL",
+	"--cap-add",
+	"SYS_PTRACE",
+	"--cap-add",
+	"DAC_READ_SEARCH",
+	"--cap-add",
+	"KILL",
+	"--security-opt",
+	"no-new-privileges",
+	"--security-opt",
+	"apparmor=unconfined",
+] as const;
+/** Identifies the sensor and the privileges it runs with: a sidecar of another hash is replaced. */
+const SENSOR_HASH = createHash("sha256")
+	.update(CONTAINER_SECURITY_SENSOR)
+	.update(WATCH_PRIVILEGES.join(" "))
+	.digest("hex");
 const MAX_ALERTS = 500;
 const MAX_COMMANDS = 2000;
 const MAX_CONSOLE_WRITES = 500;
@@ -474,13 +507,8 @@ export async function ensureContainerSecurityRuntime(
 			"host",
 			"--network",
 			"none",
-			"--cap-drop",
-			"ALL",
-			"--cap-add",
-			"SYS_PTRACE",
+			...WATCH_PRIVILEGES,
 			"--cgroupns=host",
-			"--security-opt",
-			"no-new-privileges",
 			"--pids-limit",
 			"64",
 			"--log-opt",
@@ -562,6 +590,7 @@ function readSensorStatus(dataDir: string): ContainerSecuritySensorStatus | null
 			lastTrigger: typeof raw.lastTrigger === "string" ? raw.lastTrigger : null,
 			processes: typeof raw.processes === "number" ? raw.processes : 0,
 			listing: typeof raw.listing === "string" ? raw.listing : "scan",
+			unreadable: typeof raw.unreadable === "number" ? raw.unreadable : 0,
 			error: typeof raw.error === "string" ? raw.error : "",
 		};
 	} catch {
@@ -1201,6 +1230,9 @@ export class ContainerSecurityManager {
 		} else if (sensor.state === "error") {
 			state = "error";
 			detail = sensor.error || "采集器上报错误";
+		} else if (sensor.unreadable > 0) {
+			state = "error";
+			detail = `采集器没有权限读取 ${sensor.unreadable} 个进程的环境变量，认不出控制台执行过的命令；检查宿主机 Docker 的安全模块设置`;
 		}
 
 		return {

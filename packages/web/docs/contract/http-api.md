@@ -108,7 +108,7 @@ Agent 工具 `network_allowlist_read` 查询当前会话所属项目，`network_
 
 `GET /api/container-security?projectId=…` 读取当前项目的监控配置和实际状态。监控按项目手动开启，默认关闭；关闭时 `state` 为 `disabled`。
 
-开启后控制台为该项目启动一个旁路采集容器 `sentinel-watch-<项目ID>`：共享宿主机 PID 命名空间、没有网络、只有 `SYS_PTRACE`，读工作容器的 `/proc`。它按 `intervalSeconds` 采样进程，按 `slowIntervalSeconds` 检查持久化文件、核心程序和工作区的指令文件（`/work/AGENTS.md`、`/work/.sentinel/settings.json`、`/work/.git/config` 等）。采集器只读不拦：它只在操作员点「终止」、或控制台按 AI 判定自动处置时，对一个核对过的进程发信号。
+开启后控制台为该项目启动一个旁路采集容器 `sentinel-watch-<项目ID>`：共享宿主机 PID 命名空间、没有网络、只保留 `SYS_PTRACE`、`DAC_READ_SEARCH` 和 `CAP_KILL`（结束以其他用户运行的进程），不受 Docker 默认 AppArmor 配置约束，读工作容器的 `/proc`。采集器读不到进程的环境变量时（`sensor.unreadable` 大于 0，认不出控制台执行过的命令），`state` 为 `error`，`detail` 说明原因。它按 `intervalSeconds` 采样进程，按 `slowIntervalSeconds` 检查持久化文件、核心程序和工作区的指令文件（`/work/AGENTS.md`、`/work/.sentinel/settings.json`、`/work/.git/config` 等）。采集器只读不拦：它只在操作员点「终止」、或控制台按 AI 判定自动处置时，对一个核对过的进程发信号。
 
 控制台把自己执行的每一条命令记进项目的 `commands.json`，再随 `docker exec` 传一个环境标记（bash 工具是 `SENTINEL_BASH_EXEC_ID`，文件面板等其它 exec 是 `SENTINEL_EXEC_ID`，终端是 `SENTINEL_TERMINAL_ID`）。对账时一条命令解释得通的进程是 `expected`，解释不了的是 `gray`（交给模型）或按行为定为 `suspicious`；标记不是控制台签发的进程一律算来源不明。开启监控时已经在运行的进程算基线，只列不判；它们之后启动的子进程同样随它列入清单，除非子进程带载荷特征、改了进程名，或连到了容器以外的地址。父进程已经不在、被过继给 1 号进程的进程查不到来源，仍按来源不明处理。同一棵进程树里解释不了的灰色子进程只记一条低危告警，不按采样重复。所以这个功能只对开启了监控的项目生效，命令日志在监控关闭时不写。
 

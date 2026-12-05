@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
@@ -16,6 +17,7 @@ import {
 } from "../src/container-security.ts";
 import { handleContainerSecurityApi } from "../src/container-security-api.ts";
 import type { ContainerSample, ProcessRecord } from "../src/container-security-reconcile.ts";
+import { CONTAINER_SECURITY_SENSOR } from "../src/container-security-sensor.ts";
 import type { ContainerSecurityAlert } from "../src/container-security-types.ts";
 import { recordConsoleExec } from "../src/docker.ts";
 import { buildContainerSecurityNotification } from "../src/notify.ts";
@@ -169,6 +171,10 @@ describe("sidecar container lifecycle", () => {
 		expect(watchRun).toContain("--network none");
 		expect(watchRun).toContain("--cap-drop ALL");
 		expect(watchRun).toContain("--cap-add SYS_PTRACE");
+		expect(watchRun).toContain("--cap-add DAC_READ_SEARCH");
+		// A process may only signal one of its own user without it: the collector ends an implant started as another user.
+		expect(watchRun).toContain("--cap-add KILL");
+		expect(watchRun).toContain("--security-opt apparmor=unconfined");
 		expect(watchRun).toContain("--cgroupns=host");
 		expect(watchRun).toContain("sentinel.watch.owner=");
 		expect(watchRun).toContain("sentinel.watch.hash=");
@@ -182,16 +188,25 @@ describe("sidecar container lifecycle", () => {
 			slowIntervalSeconds: 300,
 		});
 
+		const runs = () =>
+			readFileSync(dockerLog, "utf8")
+				.split("\n")
+				.filter((line) => line.includes(`--name ${watchContainerName(project.id)}`)).length;
 		// Second call with unchanged hash and running sidecar does not spawn another container.
-		const runCountBefore = readFileSync(dockerLog, "utf8")
-			.split("\n")
-			.filter((line) => line.includes(`--name ${watchContainerName(project.id)}`)).length;
+		const runCountBefore = runs();
 		const second = await ensureContainerSecurityRuntime(agentDir, project);
 		expect(second).toEqual({ running: true });
-		const runCountAfter = readFileSync(dockerLog, "utf8")
-			.split("\n")
-			.filter((line) => line.includes(`--name ${watchContainerName(project.id)}`)).length;
-		expect(runCountAfter).toBe(runCountBefore);
+		expect(runs()).toBe(runCountBefore);
+
+		// The sidecar's identity covers the privileges it runs with, not only the sensor: one started with
+		// other privileges would otherwise outlive the change. A sidecar of another hash is replaced.
+		const hashFile = join(fakeDocker.stateDir, ".meta", `${watchContainerName(project.id)}.watch-hash`);
+		expect(readFileSync(hashFile, "utf8")).not.toBe(
+			createHash("sha256").update(CONTAINER_SECURITY_SENSOR).digest("hex"),
+		);
+		writeFileSync(hashFile, "hash-of-an-earlier-sidecar");
+		expect(await ensureContainerSecurityRuntime(agentDir, project)).toEqual({ running: true });
+		expect(runs()).toBe(runCountBefore + 1);
 
 		// Stopping the project stops the watch sidecar too.
 		await stopProject(agentDir, project.id);
@@ -253,6 +268,18 @@ describe("manager polling, journals, notifications, controls, and HTTP API", () 
 		expect(afterBaseline.state).toBe("running");
 		expect(afterBaseline.processCount).toBe(1);
 		expect(afterBaseline.unacknowledgedAlerts).toBe(0);
+
+		// The collector may not read the environment of a process: the console would take its own commands
+		// for strangers', so the watch reports an error instead of running.
+		const sensorStatus = join(dataDir, "status.json");
+		const readable = JSON.parse(readFileSync(sensorStatus, "utf8")) as Record<string, unknown>;
+		writeFileSync(sensorStatus, JSON.stringify({ ...readable, unreadable: 2 }));
+		const blind = await manager.status(project.id);
+		expect(blind.state).toBe("error");
+		expect(blind.detail).toContain("2 个进程");
+		expect(blind.sensor?.unreadable).toBe(2);
+		writeFileSync(sensorStatus, JSON.stringify(readable));
+		expect((await manager.status(project.id)).state).toBe("running");
 
 		// Sample 2: an unknown-origin process (high, push=true) + a host-side write to /work/AGENTS.md (suppressed!).
 		recordConsoleFileWrite(project.id, "/work/AGENTS.md");

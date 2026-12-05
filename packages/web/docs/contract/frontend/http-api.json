@@ -2153,7 +2153,7 @@
 					"容器安全"
 				],
 				"summary": "读取当前项目的容器安全监控配置及运行状态",
-				"description": "按项目手动开启，默认关闭。开启后控制台为该项目启动一个旁路采集容器（共享宿主机 PID 命名空间、无网络、仅 SYS_PTRACE），周期采样工作容器的进程与关键文件，并与控制台自己执行过的命令对账。读取时顺带处理尚未对账的新样本。`state` 为 `disabled`（未开启）、`stopped`（工作容器未运行）、`starting`（采集器已启动、尚无样本）、`running`、`error`；`detail` 说明原因。告警按项目保存，最多 500 条。`ai` 是 AI 判定的状态：`configured`（模型库的「容器守护」角色后有没有模型）、`model`（该模型的名称）、`enabled`（本项目是否启用）、`pending`（等待判定的告警数）、`lastError`（上次失败的原因）、`pausedUntil`（失败后暂停到何时）。判定模型就是「容器守护」角色指向的模型，所有项目共用，在「设置 → 模型」里分配，不在这里配置；`inspection` 是最近一次结束的 AI 巡检的结果，没巡检过为 `null`，`inspectionRunning` 为 `true` 表示巡检正在进行。",
+				"description": "按项目手动开启，默认关闭。开启后控制台为该项目启动一个旁路采集容器（共享宿主机 PID 命名空间、无网络、仅 `SYS_PTRACE`、`DAC_READ_SEARCH` 与 `CAP_KILL`，不受 Docker 默认 AppArmor 配置约束），周期采样工作容器的进程与关键文件，并与控制台自己执行过的命令对账。读取时顺带处理尚未对账的新样本。`state` 为 `disabled`（未开启）、`stopped`（工作容器未运行）、`starting`（采集器已启动、尚无样本）、`running`、`error`（启动失败、采集容器未运行、采集器报错，或读不到进程的环境变量，此时 `sensor.unreadable` 大于 0）；`detail` 说明原因。告警按项目保存，最多 500 条。`ai` 是 AI 判定的状态：`configured`（模型库的「容器守护」角色后有没有模型）、`model`（该模型的名称）、`enabled`（本项目是否启用）、`pending`（等待判定的告警数）、`lastError`（上次失败的原因）、`pausedUntil`（失败后暂停到何时）。判定模型就是「容器守护」角色指向的模型，所有项目共用，在「设置 → 模型」里分配，不在这里配置；`inspection` 是最近一次结束的 AI 巡检的结果，没巡检过为 `null`，`inspectionRunning` 为 `true` 表示巡检正在进行。",
 				"parameters": [
 					{
 						"$ref": "#/components/parameters/projectId"
@@ -2248,7 +2248,8 @@
 										"listing": "示例listing",
 										"nextSampleAt": 1795507200000,
 										"processes": 1,
-										"state": "示例state"
+										"state": "示例state",
+										"unreadable": 1
 									},
 									"state": "running",
 									"unacknowledgedAlerts": 1
@@ -2387,7 +2388,8 @@
 										"listing": "示例listing",
 										"nextSampleAt": 1795507200000,
 										"processes": 1,
-										"state": "示例state"
+										"state": "示例state",
+										"unreadable": 1
 									},
 									"state": "running",
 									"unacknowledgedAlerts": 1
@@ -3730,7 +3732,8 @@
 										"listing": "示例listing",
 										"nextSampleAt": 1795507200000,
 										"processes": 1,
-										"state": "示例state"
+										"state": "示例state",
+										"unreadable": 1
 									},
 									"state": "running",
 									"unacknowledgedAlerts": 1
@@ -13075,6 +13078,10 @@
 					},
 					"state": {
 						"type": "string"
+					},
+					"unreadable": {
+						"description": "Processes of the last sample whose environment the collector was not allowed to read. Without it a console command cannot be recognised, so the watch reports an error.",
+						"type": "number"
 					}
 				},
 				"required": [
@@ -13086,6 +13093,7 @@
 					"lastTrigger",
 					"processes",
 					"listing",
+					"unreadable",
 					"error"
 				]
 			},

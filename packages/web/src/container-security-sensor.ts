@@ -476,6 +476,7 @@ class Sensor:
         self.tick_times = []
         self.last_status = ""
         self.error = ""
+        self.refused = set()
         self.stopped = False
         self.journal_handle = None
         self.hashes = {}
@@ -705,7 +706,7 @@ class Sensor:
                 cached["cwd"] = cwd
             self.verify_origin(cached, pid, cwd)
             return cached
-        environ = read_bytes(self.proc_path(pid, "environ"), 1 << 20) or b""
+        environ = self.read_environ(pid, key)
         markers, path_dirs = parse_environ(environ)
         status = parse_status(read_bytes(self.proc_path(pid, "status"), 65536) or b"")
         inner = status.get("NSpid") or []
@@ -757,16 +758,31 @@ class Sensor:
             self.evidenced.discard(key)
         return record
 
+    def read_environ(self, pid, key):
+        """The process's environment, or b"" when it cannot be read. A refusal for lack of permission is
+        remembered for the process and counted in the status: without the environment there is no console
+        marker, and the command would pass as one of unknown origin."""
+        try:
+            with open(self.proc_path(pid, "environ"), "rb") as handle:
+                environ = handle.read(1 << 20)
+        except OSError as error:
+            if isinstance(error, PermissionError):
+                self.refused.add(key)
+            return b""
+        self.refused.discard(key)
+        return environ
+
     def verify_origin(self, record, pid, cwd):
-        """Look again at a marker the console had not issued when the process was first seen.
+        """Look again at a process whose origin is not settled, at every sample.
 
         The console records a command just before it starts, but the watch may see the process
-        before the recorded file reaches it. The answer is corrected at every sample.
+        before the recorded file reaches it. A process without a marker is asked again too: its
+        environment may have been refused, and the count in the status must be current.
         """
         origin = record.get("origin")
-        if not origin or (origin["issued"] and (origin["kind"] != "bash" or "typed" in origin)):
+        if origin and origin["issued"] and (origin["kind"] != "bash" or "typed" in origin):
             return
-        environ = read_bytes(self.proc_path(pid, "environ"), 1 << 20) or b""
+        environ = self.read_environ(pid, "%d:%d" % (record["hostPid"], record["start"]))
         markers, path_dirs = parse_environ(environ)
         refreshed = self.process_origin(markers, cwd, path_dirs, self.proc_path(pid, "root"))
         if refreshed:
@@ -1125,6 +1141,7 @@ class Sensor:
         connections, self.pending_connections = self.pending_connections, 0
         tables, listeners = self.load_tables(members)
         processes, evidence, budget = [], {}, int(self.evidence_limit)
+        self.refused.intersection_update("%d:%d" % (pid, info["start"]) for pid, info in members.items())
         for pid in sorted(members):
             record = self.describe(pid, members[pid], now)
             if record is None:
@@ -1167,7 +1184,8 @@ class Sensor:
                     "fastTickMs": self.average_tick(), "lastSampleAt": self.last_sample_at,
                     "nextSampleAt": now_ms() + max(0, int(1000 * (self.next_sample - time.monotonic()))),
                     "lastTrigger": self.last_trigger, "processes": len(self.live),
-                    "listing": "cgroup" if self.cgroup_dir else "scan", "error": self.error}
+                    "listing": "cgroup" if self.cgroup_dir else "scan", "unreadable": len(self.refused),
+                    "error": self.error}
         text = json.dumps(document, separators=(",", ":"))
         if text != self.last_status:
             self.write_json(os.path.join(self.data, "status.json"), document)
