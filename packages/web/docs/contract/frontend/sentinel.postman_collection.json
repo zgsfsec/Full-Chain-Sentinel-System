@@ -5162,6 +5162,203 @@
 					]
 				},
 				{
+					"name": "当前项目的巡检日志，新的在前  GET /api/container-security/inspections",
+					"request": {
+						"method": "GET",
+						"header": [
+							{
+								"key": "Accept",
+								"value": "application/json"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/api/container-security/inspections?projectId=project-1",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"container-security",
+								"inspections"
+							],
+							"query": [
+								{
+									"key": "projectId",
+									"value": "project-1",
+									"disabled": false
+								}
+							]
+						},
+						"description": "每结束一次巡检记一条，按项目最多保留 500 条，关闭监控后保留。每条带开始时间 `at`、`trigger`（`scheduled` 到了巡检间隔，`manual` 操作员点的「立即巡检」）、`state`（`clean`、`suspect`、`error`）、粗筛打分的进程数 `screened`、详细判定的进程数 `judged`、用时 `durationMs`、做这次巡检的容器守护模型 `model`，失败时带 `error`。`findings` 是详细判定过的进程，最严重的在前：`pid` 和 `command` 是当时的进程和命令行，`verdict` 与告警上的 `ai` 相同（含没有自动结束的原因 `held`），`alertId` 是这个结论所在的告警（结论为正常、或已确认的告警早就说了同样的话时为 `null`），`action` 是控制台在那条告警上结束进程的结果。日志在巡检结束时写入，先于状态里的 `inspection` 更新。\n鉴权：需要入口 Cookie（先打开过入口地址）、登录后的会话 Cookie、账号已接受授权承诺。"
+					},
+					"response": [
+						{
+							"name": "200 巡检日志。",
+							"originalRequest": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/container-security/inspections?projectId=project-1",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"container-security",
+										"inspections"
+									],
+									"query": [
+										{
+											"key": "projectId",
+											"value": "project-1",
+											"disabled": false
+										}
+									]
+								}
+							},
+							"status": "OK",
+							"code": 200,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"inspections\": [\n    {\n      \"at\": 1795507200000,\n      \"durationMs\": 120,\n      \"findings\": [\n        {\n          \"action\": {\n            \"at\": 1795507200000,\n            \"killed\": [\n              1,\n              2\n            ]\n          },\n          \"alertId\": \"alert-1\",\n          \"command\": \"ls -la\",\n          \"key\": \"示例键\",\n          \"pid\": 1,\n          \"verdict\": {\n            \"advice\": \"示例advice\",\n            \"at\": 1795507200000,\n            \"behaviour\": 1,\n            \"hackback\": 1,\n            \"held\": \"disabled\",\n            \"kind\": \"suspicious\",\n            \"label\": \"expected\",\n            \"reason\": \"示例原因\",\n            \"score\": 1,\n            \"trigger\": \"manual\"\n          }\n        },\n        {\n          \"action\": {\n            \"at\": 1795512600000,\n            \"killed\": [\n              1,\n              2\n            ]\n          },\n          \"alertId\": \"alert-2\",\n          \"command\": \"ls -la\",\n          \"key\": \"示例键\",\n          \"pid\": 2,\n          \"verdict\": {\n            \"advice\": \"示例advice\",\n            \"at\": 1795512600000,\n            \"behaviour\": 2,\n            \"hackback\": 2,\n            \"held\": \"disabled\",\n            \"kind\": \"suspicious\",\n            \"label\": \"expected\",\n            \"reason\": \"示例原因\",\n            \"score\": 2,\n            \"trigger\": \"manual\"\n          }\n        }\n      ],\n      \"judged\": 1,\n      \"model\": \"示例model\",\n      \"screened\": 1,\n      \"state\": \"clean\",\n      \"trigger\": \"manual\"\n    },\n    {\n      \"at\": 1795512600000,\n      \"durationMs\": 120,\n      \"findings\": [\n        {\n          \"action\": {\n            \"at\": 1795507200000,\n            \"killed\": [\n              1,\n              2\n            ]\n          },\n          \"alertId\": \"alert-1\",\n          \"command\": \"ls -la\",\n          \"key\": \"示例键\",\n          \"pid\": 1,\n          \"verdict\": {\n            \"advice\": \"示例advice\",\n            \"at\": 1795507200000,\n            \"behaviour\": 1,\n            \"hackback\": 1,\n            \"held\": \"disabled\",\n            \"kind\": \"suspicious\",\n            \"label\": \"expected\",\n            \"reason\": \"示例原因\",\n            \"score\": 1,\n            \"trigger\": \"manual\"\n          }\n        },\n        {\n          \"action\": {\n            \"at\": 1795512600000,\n            \"killed\": [\n              1,\n              2\n            ]\n          },\n          \"alertId\": \"alert-2\",\n          \"command\": \"ls -la\",\n          \"key\": \"示例键\",\n          \"pid\": 2,\n          \"verdict\": {\n            \"advice\": \"示例advice\",\n            \"at\": 1795512600000,\n            \"behaviour\": 2,\n            \"hackback\": 2,\n            \"held\": \"disabled\",\n            \"kind\": \"suspicious\",\n            \"label\": \"expected\",\n            \"reason\": \"示例原因\",\n            \"score\": 2,\n            \"trigger\": \"manual\"\n          }\n        }\n      ],\n      \"judged\": 2,\n      \"model\": \"示例model\",\n      \"screened\": 2,\n      \"state\": \"clean\",\n      \"trigger\": \"manual\"\n    }\n  ],\n  \"projectId\": \"project-1\"\n}"
+						},
+						{
+							"name": "401 没有会话 Cookie，或会话已失效。",
+							"originalRequest": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/container-security/inspections?projectId=project-1",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"container-security",
+										"inspections"
+									],
+									"query": [
+										{
+											"key": "projectId",
+											"value": "project-1",
+											"disabled": false
+										}
+									]
+								}
+							},
+							"status": "Unauthorized",
+							"code": 401,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"未登录\"\n}"
+						},
+						{
+							"name": "403 还没接受授权承诺。",
+							"originalRequest": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/container-security/inspections?projectId=project-1",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"container-security",
+										"inspections"
+									],
+									"query": [
+										{
+											"key": "projectId",
+											"value": "project-1",
+											"disabled": false
+										}
+									]
+								}
+							},
+							"status": "Forbidden",
+							"code": 403,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"consent_required\"\n}"
+						},
+						{
+							"name": "503 后端没有配置目录，对应的功能不可用。",
+							"originalRequest": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/container-security/inspections?projectId=project-1",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"container-security",
+										"inspections"
+									],
+									"query": [
+										{
+											"key": "projectId",
+											"value": "project-1",
+											"disabled": false
+										}
+									]
+								}
+							},
+							"status": "Service Unavailable",
+							"code": 503,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"服务不可用。\"\n}"
+						}
+					]
+				},
+				{
 					"name": "确认容器安全告警  POST /api/container-security/alerts/ack",
 					"request": {
 						"method": "POST",

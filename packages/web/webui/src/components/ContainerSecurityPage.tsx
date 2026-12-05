@@ -1,6 +1,6 @@
 import { FileSearchOutlined, ReloadOutlined, RobotOutlined, ScanOutlined, SettingOutlined, StopOutlined } from "@ant-design/icons";
 import { Alert, Badge, Button, Checkbox, Descriptions, Drawer, Empty, Flex, Form, Input, InputNumber, Popconfirm, Segmented, Select, Space, Spin, Switch, Table, Tag, Tooltip, Typography } from "antd";
-import { useEffect, useRef, useState } from "react";
+import { type Key, useEffect, useRef, useState } from "react";
 import {
 	CONTAINER_SECURITY_RULES,
 	type ContainerSecurityAiAction,
@@ -13,6 +13,9 @@ import {
 	type ContainerSecurityConfig,
 	type ContainerSecurityControlResult,
 	type ContainerSecurityInspection,
+	type ContainerSecurityInspectionList,
+	type ContainerSecurityInspectionLogEntry,
+	type ContainerSecurityInspectionTrigger,
 	type ContainerSecurityJudgeResult,
 	type ContainerSecurityProcessItem,
 	type ContainerSecurityProcessList,
@@ -132,6 +135,11 @@ const AI_TRIGGER_LABELS: Record<ContainerSecurityAiTrigger, Label> = {
 	alert: ["高危告警", "high alert"],
 	inspection: ["巡检", "inspection"],
 	manual: ["手动分析", "manual analysis"],
+};
+/** What started an inspection, as the inspection log names it. */
+const INSPECTION_TRIGGER_LABELS: Record<ContainerSecurityInspectionTrigger, Label> = {
+	scheduled: ["定时", "scheduled"],
+	manual: ["手动", "manual"],
 };
 type Held = NonNullable<ContainerSecurityAiVerdict["held"]>;
 /** Why the console left a process running though the AI called it an implant. */
@@ -281,8 +289,9 @@ export function AiVerdictDetail({ verdict, error, action, available, busy, onJud
 	action: ContainerSecurityAiAction | undefined;
 	/** AI judgment is on for the project and a model is behind the guard role. */
 	available: boolean;
-	busy: boolean;
-	onJudge: () => void;
+	/** How to ask the model for a new verdict, and whether it is answering. Both are left out where the verdict is history, as in the inspection log. */
+	busy?: boolean;
+	onJudge?: () => void;
 }) {
 	if (!verdict && !error && !action && !available) return null;
 	return (
@@ -314,6 +323,13 @@ export function AiVerdictDetail({ verdict, error, action, available, busy, onJud
 	);
 }
 
+/** What an inspection found, said the same way in the status line and in the log. */
+function inspectionOutcome(state: ContainerSecurityInspection["state"], hackbacks: number, suspects: number) {
+	if (state === "error") return <Typography.Text type="danger">{tx("巡检失败", "Inspection failed")}</Typography.Text>;
+	if (hackbacks + suspects === 0) return <Typography.Text type="secondary">{tx("没有发现可疑进程", "nothing suspicious")}</Typography.Text>;
+	return <Typography.Text type="warning">{tx("发现", "found")} {hackbacks} {tx("个反制植入", "implants")}、{suspects} {tx("个可疑进程", "suspicious processes")}</Typography.Text>;
+}
+
 /** The AI status of the project: whether it runs, what is waiting, and what the last inspection found. */
 export function ContainerSecurityAiStatus({ status, describe, busy, onInspect, onOpenProcess, onOpenModels }: {
 	status: ContainerSecurityStatus;
@@ -336,9 +352,7 @@ export function ContainerSecurityAiStatus({ status, describe, busy, onInspect, o
 		...inspection.hackbacks.map((key) => ({ key, label: AI_KIND_LABELS.hackback, color: AI_KIND_COLORS.hackback })),
 		...inspection.suspects.map((key) => ({ key, label: AI_KIND_LABELS.suspicious, color: AI_KIND_COLORS.suspicious })),
 	] : [];
-	const outcome = inspection?.state === "error" ? <Typography.Text type="danger">{tx("巡检失败", "Inspection failed")}</Typography.Text>
-		: inspection?.state === "clean" ? <Typography.Text type="secondary">{tx("没有发现可疑进程", "nothing suspicious")}</Typography.Text>
-			: inspection ? <Typography.Text type="warning">{tx("发现", "found")} {inspection.hackbacks.length} {tx("个反制植入", "implants")}、{inspection.suspects.length} {tx("个可疑进程", "suspicious processes")}</Typography.Text> : null;
+	const outcome = inspection ? inspectionOutcome(inspection.state, inspection.hackbacks.length, inspection.suspects.length) : null;
 	return (
 		<Space orientation="vertical" size={12} className="csec-detail">
 			<Flex justify="space-between" align="center" gap={12} wrap>
@@ -368,6 +382,67 @@ export function ContainerSecurityAiStatus({ status, describe, busy, onInspect, o
 				</ul> : null}
 			</div> : null}
 		</Space>
+	);
+}
+
+/** One inspection of the log opened up: the model that made it, and what it made of each process it judged in full. */
+export function ContainerSecurityInspectionDetail({ entry, describe, onOpenProcess, onOpenAlert }: {
+	entry: ContainerSecurityInspectionLogEntry;
+	/** The command of a process by its key; null when it is no longer in the sample. */
+	describe: (key: string) => string | null;
+	onOpenProcess: (key: string) => void;
+	onOpenAlert: (alertId: string) => void;
+}) {
+	return (
+		<Space orientation="vertical" size={12} className="csec-detail">
+			<Typography.Text type="secondary">{tx("模型", "model")} {entry.model} · {tx("用时", "took")} {intervalText(Math.max(1, Math.round(entry.durationMs / 1000)))}</Typography.Text>
+			{entry.error ? <Alert type="error" showIcon title={tx("巡检失败", "Inspection failed")} description={`${entry.error}${tx("。失败前已经得出的判定如下。", ". The verdicts reached before it failed are below.")}`} /> : null}
+			{entry.findings.length === 0 ? <Typography.Text type="secondary">{tx("粗筛没有挑出需要详细判定的进程。", "The screen flagged no process to judge in full.")}</Typography.Text> : null}
+			{entry.findings.map((finding) => {
+				const alertId = finding.alertId;
+				return (
+					<div className="csec-process" key={finding.key}>
+						<Flex justify="space-between" align="center" gap={12} wrap>
+							<Space wrap>
+								<Typography.Text strong>pid {finding.pid}</Typography.Text>
+								{/* The command is the one the inspection saw; it opens the process only while that is still in the sample. */}
+								{describe(finding.key) !== null
+									? <Button className="csec-link" type="link" onClick={() => onOpenProcess(finding.key)}><span>{finding.command}</span></Button>
+									: <code>{finding.command}</code>}
+							</Space>
+							{alertId ? <Button size="small" onClick={() => onOpenAlert(alertId)}>{tx("查看告警", "Show alert")}</Button> : null}
+						</Flex>
+						<AiVerdictDetail verdict={finding.verdict} error={undefined} action={finding.action} available={false} />
+					</div>
+				);
+			})}
+		</Space>
+	);
+}
+
+/** The finished inspections of the project, one line each; a line opens up on what the inspection judged in full. */
+export function ContainerSecurityInspectionLog({ inspections, loading, describe, onOpenProcess, onOpenAlert }: {
+	inspections: ContainerSecurityInspectionLogEntry[];
+	loading: boolean;
+	describe: (key: string) => string | null;
+	onOpenProcess: (key: string) => void;
+	onOpenAlert: (alertId: string) => void;
+}) {
+	const counted = (entry: ContainerSecurityInspectionLogEntry, kind: ContainerSecurityAiKind) =>
+		entry.findings.filter((finding) => finding.verdict.kind === kind).length;
+	return (
+		<Table<ContainerSecurityInspectionLogEntry> rowKey="at" size="small" loading={loading} dataSource={inspections}
+			pagination={{ defaultPageSize: 10, hideOnSinglePage: true }}
+			expandable={{ expandRowByClick: true, expandedRowRender: (entry) => <ContainerSecurityInspectionDetail entry={entry} describe={describe} onOpenProcess={onOpenProcess} onOpenAlert={onOpenAlert} /> }}
+			locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={tx("还没有巡检记录。开启监控后按巡检间隔自动巡检，也可以点「立即巡检」。", "No inspections yet. With the watch on, one runs at the inspection interval; “Inspect now” starts one.")} /> }}
+			columns={[
+				{ title: tx("时间", "Time"), width: 165, render: (_, entry) => time(entry.at) },
+				{ title: tx("触发方式", "Trigger"), width: 100, render: (_, entry) => pick(INSPECTION_TRIGGER_LABELS[entry.trigger]) },
+				{ title: tx("结果", "Result"), render: (_, entry) => inspectionOutcome(entry.state, counted(entry, "hackback"), counted(entry, "suspicious")) },
+				{ title: tx("筛查", "Screened"), width: 80, render: (_, entry) => entry.screened },
+				{ title: tx("详细判定", "Judged in full"), width: 100, render: (_, entry) => entry.judged },
+				{ title: tx("用时", "Duration"), width: 110, render: (_, entry) => intervalText(Math.max(1, Math.round(entry.durationMs / 1000))) },
+			]} />
 	);
 }
 
@@ -607,6 +682,12 @@ export function ContainerSecurityPage({ project, onOpenModels }: { project: { id
 	const [status, setStatus] = useState<ContainerSecurityStatus | null>(null);
 	const [list, setList] = useState<ContainerSecurityProcessList | null>(null);
 	const [alerts, setAlerts] = useState<ContainerSecurityAlertList | null>(null);
+	const [log, setLog] = useState<ContainerSecurityInspectionLogEntry[] | null>(null);
+	/** The alerts opened up in the alerts table: the inspection log opens the one its finding is on. */
+	const [expandedAlerts, setExpandedAlerts] = useState<readonly Key[]>([]);
+	const alertsRef = useRef<HTMLDivElement>(null);
+	/** The last inspection the log was read for, by its time; null until it is read. */
+	const logReadFor = useRef<string | null>(null);
 	const [live, setLive] = useState(true);
 	const [loading, setLoading] = useState(false);
 	const [busy, setBusy] = useState(false);
@@ -626,6 +707,9 @@ export function ContainerSecurityPage({ project, onOpenModels }: { project: { id
 		if (!projectId) return;
 		const controller = new AbortController();
 		let timer: ReturnType<typeof setTimeout>;
+		// Each refresh reads the inspection log like everything else.
+		logReadFor.current = null;
+		setLog(null);
 		const poll = async () => {
 			setLoading(true);
 			try {
@@ -635,6 +719,12 @@ export function ContainerSecurityPage({ project, onOpenModels }: { project: { id
 					api<ContainerSecurityAlertList>("/alerts", projectId, undefined, controller.signal),
 				]);
 				if (!controller.signal.aborted) { setStatus(nextStatus); setList(nextList); setAlerts(nextAlerts); setError(""); }
+				// Between refreshes the log is read again only when an inspection has ended, which is when it changes.
+				const readFor = String(nextStatus.inspection?.at ?? "");
+				if (!controller.signal.aborted && logReadFor.current !== readFor) {
+					const nextLog = await api<ContainerSecurityInspectionList>("/inspections", projectId, undefined, controller.signal);
+					if (!controller.signal.aborted) { setLog(nextLog.inspections); logReadFor.current = readFor; }
+				}
 			} catch (cause) { if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : String(cause)); }
 			finally {
 				if (!controller.signal.aborted) {
@@ -695,6 +785,12 @@ export function ContainerSecurityPage({ project, onOpenModels }: { project: { id
 		const next = await api<ContainerSecurityStatus>("/inspect", projectId, {}, abort);
 		if (!abort.aborted) setStatus(next);
 	});
+	// A finding of the inspection log names its alert: the alerts table shows that alert opened up, acknowledged or not.
+	const openAlert = (alertId: string) => {
+		setExpandedAlerts([alertId]);
+		setHideAcknowledged(false);
+		alertsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+	};
 
 	const enabled = status?.config.enabled === true;
 	// The collector only runs while the watch is on and the work container is up.
@@ -728,9 +824,15 @@ export function ContainerSecurityPage({ project, onOpenModels }: { project: { id
 		</>}>
 		{error ? <Alert type="error" showIcon closable title={error} onClose={() => setError("")} /> : null}
 		<ContainerSecuritySummary status={status} live={live} onLive={setLive} busy={busy} onEnable={() => void save({ enabled: true })} />
-		{enabled && status ? <Section title={tx("AI 判定", "AI judgment")}>
-			<ContainerSecurityAiStatus status={status} describe={describe} busy={busy} onInspect={() => void inspect()} onOpenProcess={setSelectedKey} onOpenModels={onOpenModels} />
-		</Section> : null}
+		{enabled && status ? <>
+			<Section title={tx("AI 判定", "AI judgment")}>
+				<ContainerSecurityAiStatus status={status} describe={describe} busy={busy} onInspect={() => void inspect()} onOpenProcess={setSelectedKey} onOpenModels={onOpenModels} />
+			</Section>
+			<Section title={tx("巡检日志", "Inspection log")}>
+				<ContainerSecurityInspectionLog inspections={log ?? []} loading={loading && log === null} describe={describe} onOpenProcess={setSelectedKey} onOpenAlert={openAlert} />
+			</Section>
+		</> : null}
+		<div ref={alertsRef}>
 		<Section title={tx("告警", "Alerts")} extra={<Space wrap>
 			<Space size={4}><Switch size="small" aria-label={tx("只看未确认", "Unacknowledged only")} checked={hideAcknowledged} onChange={setHideAcknowledged} /><Typography.Text>{tx("只看未确认", "Unacknowledged only")}</Typography.Text></Space>
 			<Popconfirm title={tx("把未确认的告警全部标记为已确认？", "Mark every unacknowledged alert as acknowledged?")} okText={tx("全部确认", "Acknowledge all")} cancelText={tx("取消", "Cancel")} onConfirm={() => void acknowledge({ all: true })}>
@@ -738,7 +840,7 @@ export function ContainerSecurityPage({ project, onOpenModels }: { project: { id
 			</Popconfirm>
 		</Space>}>
 			<Table<ContainerSecurityAlert> rowKey="id" size="small" loading={loading && !alerts} dataSource={visibleAlerts} scroll={{ x: 1150 }}
-				expandable={{ expandRowByClick: true, expandedRowRender: (alert) => <ContainerSecurityAlertDetail alert={alert} evidence={list?.evidence ?? {}} running={watching && list ? new Set(list.processes.map((item) => item.key)) : null} disabled={busy || !watching} onCollect={(targets) => void collect(targets)} onKill={(target) => void kill(target)} onOpenProcess={setSelectedKey} aiAvailable={aiAvailable} aiBusy={busy} onJudge={() => void judge({ alertId: alert.id })} /> }}
+				expandable={{ expandRowByClick: true, expandedRowKeys: expandedAlerts, onExpandedRowsChange: setExpandedAlerts, expandedRowRender: (alert) => <ContainerSecurityAlertDetail alert={alert} evidence={list?.evidence ?? {}} running={watching && list ? new Set(list.processes.map((item) => item.key)) : null} disabled={busy || !watching} onCollect={(targets) => void collect(targets)} onKill={(target) => void kill(target)} onOpenProcess={setSelectedKey} aiAvailable={aiAvailable} aiBusy={busy} onJudge={() => void judge({ alertId: alert.id })} /> }}
 				locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={enabled ? tx("暂无告警。对不上命令的可疑进程和文件变化会出现在这里。", "No alerts. Suspicious processes no command explains, and file changes, appear here.") : tx("暂无告警记录。", "No alerts recorded.")} /> }}
 				columns={[
 					{ title: tx("时间", "Time"), width: 165, render: (_, row) => time(row.at) },
@@ -753,8 +855,9 @@ export function ContainerSecurityPage({ project, onOpenModels }: { project: { id
 					{ title: tx("进程", "PIDs"), width: 110, render: (_, row) => (row.processes.length === 0 ? "—" : row.processes.map((proc) => proc.pid).join(", ")) },
 					{ title: tx("状态", "Status"), width: 130, render: (_, row) => row.acknowledged ? <Badge status="default" text={tx("已确认", "Acknowledged")} /> : <Button size="small" disabled={busy} onClick={(event) => { event.stopPropagation(); void acknowledge({ alertId: row.id }); }}>{tx("确认", "Acknowledge")}</Button> },
 				]} />
-		</Section>
-		<Section title={tx("进程", "Processes")} extra={<Space wrap className="csec-toolbar">
+			</Section>
+			</div>
+			<Section title={tx("进程", "Processes")} extra={<Space wrap className="csec-toolbar">
 			<Input.Search allowClear className="csec-search" placeholder={tx("搜索命令或 PID", "Search command or PID")} aria-label={tx("搜索进程", "Search processes")} onSearch={(value) => setQuery(value)} />
 			<Segmented size="small" value={scope} onChange={(value) => setScope(value === "flagged" ? "flagged" : "all")} options={[{ value: "all", label: tx("全部", "All") }, { value: "flagged", label: tx("待确认与可疑", "Pending and flagged") }]} />
 			<Button icon={<FileSearchOutlined />} disabled={busy || !watching || picked.length === 0} onClick={() => void collect(picked)}>{tx("取证", "Collect evidence")}{picked.length ? ` (${picked.length})` : ""}</Button>

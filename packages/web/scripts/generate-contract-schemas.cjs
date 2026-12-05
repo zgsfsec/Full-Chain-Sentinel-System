@@ -165,6 +165,7 @@ const HTTP_ROOTS = [
 	["Http.ContainerSecurityConfigInput", "ContainerSecurityConfigInput"],
 	["Http.ContainerSecurityProcessList", "ContainerSecurityProcessList"],
 	["Http.ContainerSecurityAlertList", "ContainerSecurityAlertList"],
+	["Http.ContainerSecurityInspectionList", "ContainerSecurityInspectionList"],
 	// The control and acknowledgement routes take the project in the body too.
 	["Http.ContainerSecurityAckInput", "{ projectId: string; alertId?: string; all?: boolean }"],
 	["Http.ContainerSecurityScanInput", "{ projectId: string; slow?: boolean }"],
@@ -184,7 +185,7 @@ function importsFor(fromDir) {
 		["AssetLibraryStore", src("asset-library.ts")],
 		["ConsentStatus, ConsentText", src("consent.ts")],
 		[
-			"ContainerSecurityAlertList, ContainerSecurityConfigInput, ContainerSecurityControlResult, ContainerSecurityJudgeInput, ContainerSecurityJudgeResult, ContainerSecurityProcessList, ContainerSecurityStatus",
+			"ContainerSecurityAlertList, ContainerSecurityConfigInput, ContainerSecurityControlResult, ContainerSecurityInspectionList, ContainerSecurityJudgeInput, ContainerSecurityJudgeResult, ContainerSecurityProcessList, ContainerSecurityStatus",
 			src("container-security-types.ts"),
 		],
 		["CredentialInput, CredentialView", src("credential-types.ts")],

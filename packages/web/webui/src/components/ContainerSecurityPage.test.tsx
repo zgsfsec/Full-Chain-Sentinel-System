@@ -4,6 +4,8 @@ import type {
 	ContainerSecurityAlert,
 	ContainerSecurityConfig,
 	ContainerSecurityInspection,
+	ContainerSecurityInspectionFinding,
+	ContainerSecurityInspectionLogEntry,
 	ContainerSecurityProcessItem,
 	ContainerSecurityStatus,
 	ContainerSecurityAiVerdict,
@@ -12,6 +14,8 @@ import {
 	AiVerdictDetail,
 	ContainerSecurityAiStatus,
 	ContainerSecurityAlertDetail,
+	ContainerSecurityInspectionDetail,
+	ContainerSecurityInspectionLog,
 	ContainerSecurityPage,
 	ContainerSecurityProcessDetail,
 	ContainerSecuritySettings,
@@ -145,6 +149,59 @@ test("AI status asks for a guard model until one is assigned, then shows the que
 	const runningInspection = renderToStaticMarkup(<ContainerSecurityAiStatus status={status({ inspectionRunning: true })} describe={() => null} busy={false} onInspect={noop} onOpenProcess={noop} onOpenModels={noop} />);
 	expect(runningInspection).toContain("巡检中");
 	expect(runningInspection.match(/<button[^>]*disabled=""[^>]*>/g)).toHaveLength(1);
+});
+
+test("the inspection log lists every finished inspection, and one opened up says what the model made of each process it judged in full", () => {
+	const cleared: ContainerSecurityAiVerdict = {
+		...verdict, label: "expected", hackback: 0.02, behaviour: 0.02, score: 0.02, kind: "benign",
+		reason: "nmap 是控制台命令启动的测试工具", advice: undefined,
+	};
+	const implant: ContainerSecurityInspectionFinding = {
+		key: "412:345", pid: 12, command: "python3 -c import socket,time", verdict, alertId: "one", action: { at: 1_700_000_001_000, killed: [12] },
+	};
+	const entry: ContainerSecurityInspectionLogEntry = {
+		at: 1_700_000_000_000, trigger: "manual", state: "suspect", screened: 38, judged: 2, durationMs: 6_000, model: "Qwen qwen3.7-flash",
+		findings: [implant, { key: "413:346", pid: 13, command: "nmap -sV 10.0.0.5", verdict: cleared, alertId: null }],
+	};
+	const scheduled: ContainerSecurityInspectionLogEntry = {
+		at: 1_699_999_100_000, trigger: "scheduled", state: "clean", screened: 38, judged: 0, durationMs: 20_000, model: "Qwen qwen3.7-flash", findings: [],
+	};
+	const props = {
+		describe: (key: string) => (key === "412:345" ? "python3 -c import socket,time" : null),
+		onOpenProcess: noop,
+		onOpenAlert: noop,
+	};
+
+	// One line for each, the newest first: what started it, what it found, and how long it took. A process the
+	// model cleared counts as found by nobody.
+	const list = renderToStaticMarkup(<ContainerSecurityInspectionLog inspections={[entry, scheduled]} loading={false} {...props} />);
+	expect(list).toContain("手动"); expect(list).toContain("定时");
+	expect(list).toContain("发现 1 个反制植入、0 个可疑进程"); expect(list).toContain("没有发现可疑进程");
+	expect(list).toContain("6 秒"); expect(list).toContain("20 秒");
+	expect(list).not.toContain("巡检失败");
+	const failed: ContainerSecurityInspectionLogEntry = { ...entry, state: "error", error: "容器守护模型没有在规定时间内回答。" };
+	expect(renderToStaticMarkup(<ContainerSecurityInspectionLog inspections={[failed]} loading={false} {...props} />)).toContain("巡检失败");
+	// Nothing recorded yet: where inspections come from.
+	expect(renderToStaticMarkup(<ContainerSecurityInspectionLog inspections={[]} loading={false} {...props} />)).toContain("还没有巡检记录");
+
+	// Opened up: the model, each process judged in full with the verdict and its reason, and what the console did about it.
+	const detail = renderToStaticMarkup(<ContainerSecurityInspectionDetail entry={entry} {...props} />);
+	expect(detail).toContain("Qwen qwen3.7-flash"); expect(detail).toContain("6 秒");
+	expect(detail).toContain("pid 12"); expect(detail).toContain("pid 13");
+	expect(detail).toContain("AI 反制植入 0.95"); expect(detail).toContain("控制台已结束进程 pid 12");
+	expect(detail).toContain("AI 正常 0.02"); expect(detail).toContain("nmap 是控制台命令启动的测试工具");
+	// The verdicts of a log are history: the model is not asked again from here.
+	expect(detail).not.toContain("AI 分析");
+	// A process still in the sample opens from its command; one that is gone is only named. A finding on an alert leads to it.
+	expect(detail.match(/csec-link/g)).toHaveLength(1);
+	expect(detail.match(/查看告警/g)).toHaveLength(1);
+	const gone = renderToStaticMarkup(<ContainerSecurityInspectionDetail entry={entry} describe={() => null} onOpenProcess={noop} onOpenAlert={noop} />);
+	expect(gone).toContain("python3 -c import socket,time"); expect(gone).not.toContain("csec-link");
+
+	// A failed inspection keeps its cause and the verdicts reached before it failed; one that flagged nothing says so.
+	const partial = renderToStaticMarkup(<ContainerSecurityInspectionDetail entry={{ ...failed, judged: 1, findings: [implant] }} {...props} />);
+	expect(partial).toContain("巡检失败"); expect(partial).toContain("容器守护模型没有在规定时间内回答。"); expect(partial).toContain("pid 12");
+	expect(renderToStaticMarkup(<ContainerSecurityInspectionDetail entry={scheduled} {...props} />)).toContain("粗筛没有挑出需要详细判定的进程");
 });
 
 test("alert detail explains the reasons and never executes what a process ran", () => {

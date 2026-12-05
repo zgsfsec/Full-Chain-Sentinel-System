@@ -136,6 +136,50 @@ export interface ContainerSecurityInspection {
 	error?: string;
 }
 
+/** What started an inspection: the interval being due, or the operator asking for one. */
+export type ContainerSecurityInspectionTrigger = "scheduled" | "manual";
+
+/** One process an inspection judged in full, as the inspection log keeps it. */
+export interface ContainerSecurityInspectionFinding {
+	/** The process key, `<hostPid>:<start>`, as the process list gives it. */
+	key: string;
+	/** Its PID inside the container when it was judged. */
+	pid: number;
+	/** Its command line when it was judged. */
+	command: string;
+	/** The verdict as the alert carries it, with what held the response back; the model's own when no alert does. */
+	verdict: ContainerSecurityAiVerdict;
+	/** The alert the verdict is on: one raised for it, or one that was open for the process. Null for a benign verdict, or when an acknowledged alert already says the same. */
+	alertId: string | null;
+	/** The console ending the process on that alert, if it did. */
+	action?: ContainerSecurityAiAction;
+}
+
+/** One finished AI inspection, as the log keeps it. */
+export interface ContainerSecurityInspectionLogEntry {
+	/** When the inspection started. */
+	at: number;
+	trigger: ContainerSecurityInspectionTrigger;
+	state: ContainerSecurityInspectionState;
+	/** Live processes the screen scored. */
+	screened: number;
+	/** Processes the screen flagged that were then judged in full. */
+	judged: number;
+	/** How long the inspection took. */
+	durationMs: number;
+	/** The guard model that made it, as the status names it. */
+	model: string;
+	/** The processes judged in full, the worst first: implants, then suspects, then the rest. */
+	findings: ContainerSecurityInspectionFinding[];
+	error?: string;
+}
+
+/** The finished inspections of a project, newest first. */
+export interface ContainerSecurityInspectionList {
+	projectId: string;
+	inspections: ContainerSecurityInspectionLogEntry[];
+}
+
 export interface ContainerSecurityAiStatus {
 	/** A model resolves behind the model library's `guard` role. */
 	configured: boolean;

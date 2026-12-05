@@ -60,6 +60,7 @@ import { CONTAINER_SECURITY_SENSOR } from "./container-security-sensor.ts";
 import {
 	CONTAINER_SECURITY_RULES,
 	type ContainerSecurityAiAction,
+	type ContainerSecurityAiKind,
 	type ContainerSecurityAiStatus,
 	type ContainerSecurityAiTrigger,
 	type ContainerSecurityAiVerdict,
@@ -68,6 +69,10 @@ import {
 	type ContainerSecurityConfig,
 	type ContainerSecurityControlResult,
 	type ContainerSecurityInspection,
+	type ContainerSecurityInspectionFinding,
+	type ContainerSecurityInspectionList,
+	type ContainerSecurityInspectionLogEntry,
+	type ContainerSecurityInspectionTrigger,
 	type ContainerSecurityJudgeInput,
 	type ContainerSecurityJudgeResult,
 	type ContainerSecurityProcessItem,
@@ -130,6 +135,10 @@ const SENSOR_HASH = createHash("sha256")
 	.update(WATCH_PRIVILEGES.join(" "))
 	.digest("hex");
 const MAX_ALERTS = 500;
+/** Finished inspections kept per project: about five days at the default interval. */
+const MAX_INSPECTIONS = 500;
+/** The order the inspection log lists what it judged in full: implants first, then suspects, then the rest. */
+const FINDING_RANK: Record<ContainerSecurityAiKind, number> = { hackback: 0, suspicious: 1, benign: 2 };
 const MAX_COMMANDS = 2000;
 const MAX_CONSOLE_WRITES = 500;
 /** Longer than the longest slow interval, so a console write is still on record when the next scan sees the file. */
@@ -378,6 +387,28 @@ function writeAlertsFile(agentDir: string, projectId: string, alerts: ContainerS
 	const dir = containerSecurityDir(agentDir, projectId);
 	mkdirSync(dir, { recursive: true, mode: 0o700 });
 	writeJsonAtomic(join(dir, "alerts.json"), alerts.slice(-MAX_ALERTS));
+}
+
+/** The finished inspections of a project, oldest first, as the log file keeps them. */
+function readInspectionsFile(agentDir: string, projectId: string): ContainerSecurityInspectionLogEntry[] {
+	const path = join(containerSecurityDir(agentDir, projectId), "inspections.json");
+	if (!existsSync(path)) return [];
+	try {
+		const parsed: unknown = JSON.parse(readFileSync(path, "utf8"));
+		return Array.isArray(parsed) ? (parsed as ContainerSecurityInspectionLogEntry[]) : [];
+	} catch {
+		return [];
+	}
+}
+
+/** One finished inspection joins the log of its project; the oldest beyond the limit are dropped. */
+function appendInspection(agentDir: string, projectId: string, entry: ContainerSecurityInspectionLogEntry): void {
+	const dir = containerSecurityDir(agentDir, projectId);
+	mkdirSync(dir, { recursive: true, mode: 0o700 });
+	writeJsonAtomic(
+		join(dir, "inspections.json"),
+		[...readInspectionsFile(agentDir, projectId), entry].slice(-MAX_INSPECTIONS),
+	);
 }
 
 function ensureSensorLayout(
@@ -677,6 +708,13 @@ interface JudgmentJob {
 	projectId: string;
 	alertId: string;
 	trigger: ContainerSecurityAiTrigger;
+}
+
+/** A verdict as recorded on an alert: the alert, the verdict with what held the response back, and what was done to the process. */
+interface RecordedVerdict {
+	alertId: string;
+	verdict: ContainerSecurityAiVerdict;
+	action?: ContainerSecurityAiAction;
 }
 
 export interface ContainerSecurityProjectRef {
@@ -1295,6 +1333,15 @@ export class ContainerSecurityManager {
 		};
 	}
 
+	/** The finished inspections of a project, newest first. The log stays when the watch is turned off. */
+	async listInspections(projectId: string): Promise<ContainerSecurityInspectionList> {
+		const project = this.projectById(projectId);
+		return {
+			projectId: project.id,
+			inspections: [...readInspectionsFile(this.agentDir, project.id)].reverse(),
+		};
+	}
+
 	acknowledgeAlerts(projectId: string, input: { alertId?: string; all?: boolean }): ContainerSecurityAlertList {
 		const project = this.projectById(projectId);
 		const alerts = readAlertsFile(this.agentDir, project.id);
@@ -1400,7 +1447,7 @@ export class ContainerSecurityManager {
 				const recorded = existing
 					? await this.respond(project, config, existing, subject, verdict)
 					: await this.raiseInspectionAlert(project, config, subject, fingerprint, verdict);
-				const shown = recorded ?? verdict;
+				const shown = recorded?.verdict ?? verdict;
 				mem.verdicts[key] = { fingerprint, verdict: shown };
 				return { ok: true, key, verdict: shown, alerts: this.alertsOf(project.id) };
 			});
@@ -1423,7 +1470,7 @@ export class ContainerSecurityManager {
 			throw new ContainerSecurityError("AI 判定没有启用，或没有给容器守护分配模型。", 409);
 		}
 		await this.pollProject(project, config);
-		this.runInspection(project, config).catch((error: unknown) => {
+		this.runInspection(project, config, "manual").catch((error: unknown) => {
 			console.error("[container-security] inspection failed:", error);
 		});
 		return this.status(project.id);
@@ -1527,8 +1574,8 @@ export class ContainerSecurityManager {
 			return await this.judged(project.id, async () => {
 				const { fingerprint, verdict } = await this.verdictFor(project, config, guard, input, job.trigger, mem);
 				const recorded = await this.respond(project, config, alert, input, verdict);
-				mem.verdicts[input.key] = { fingerprint, verdict: recorded };
-				return { ok: true, key: input.key, verdict: recorded, alerts: this.alertsOf(project.id) };
+				mem.verdicts[input.key] = { fingerprint, verdict: recorded.verdict };
+				return { ok: true, key: input.key, verdict: recorded.verdict, alerts: this.alertsOf(project.id) };
 			});
 		} catch (error) {
 			const message = error instanceof Error ? error.message : String(error);
@@ -1676,8 +1723,9 @@ export class ContainerSecurityManager {
 	/**
 	 * Record a verdict on an alert. A hackback makes the alert high and pushes it, and ends the process when
 	 * nothing holds that back. A high alert whose rule went out before the model's word is pushed again with the
-	 * hackback verdict, once: it carries the reason and the advice. Returns the verdict as recorded, with what
-	 * held the response back, if anything. `announce` pushes a new alert that needs no raising.
+	 * hackback verdict, once: it carries the reason and the advice. Returns the verdict as recorded on the alert,
+	 * with what held the response back and what was done to the process. `announce` pushes a new alert that
+	 * needs no raising.
 	 */
 	private async respond(
 		project: ContainerSecurityProjectRef,
@@ -1686,7 +1734,7 @@ export class ContainerSecurityManager {
 		input: JudgeInput,
 		verdict: ContainerSecurityAiVerdict,
 		announce = false,
-	): Promise<ContainerSecurityAiVerdict> {
+	): Promise<RecordedVerdict> {
 		// Read again: another judgment may have acted on the alert while this one waited for its turn.
 		const current = readAlertsFile(this.agentDir, project.id).find((item) => item.id === alert.id) ?? alert;
 		const mem = this.getMemory(project.id);
@@ -1727,7 +1775,7 @@ export class ContainerSecurityManager {
 				this.push(project, current);
 			}
 		}
-		return recorded;
+		return { alertId: current.id, verdict: recorded, ...(current.aiAction ? { action: current.aiAction } : {}) };
 	}
 
 	/** Why the console does not end the process itself, or undefined when it does. */
@@ -1810,7 +1858,8 @@ export class ContainerSecurityManager {
 	 * What an inspection or a manual analysis makes of a process. One process is reported once: an alert the
 	 * rules raised for it, or the inspection's own, carries the verdict as long as the operator has not
 	 * acknowledged it; one they have is left alone until the account changes, when a new alert is raised.
-	 * Returns the verdict as recorded, or null when nothing was.
+	 * Returns the verdict as recorded, or null when nothing was: a benign verdict, or one an acknowledged
+	 * alert says already.
 	 */
 	private async raiseInspectionAlert(
 		project: ContainerSecurityProjectRef,
@@ -1818,7 +1867,7 @@ export class ContainerSecurityManager {
 		input: JudgeInput,
 		fingerprint: string,
 		verdict: ContainerSecurityAiVerdict,
-	): Promise<ContainerSecurityAiVerdict | null> {
+	): Promise<RecordedVerdict | null> {
 		if (verdict.kind === "benign") return null;
 		const mem = this.getMemory(project.id);
 		const known = mem.inspectionAlerts[input.key];
@@ -1865,10 +1914,14 @@ export class ContainerSecurityManager {
 		return this.respond(project, config, alert, input, verdict, true);
 	}
 
-	private runInspection(project: ContainerSecurityProjectRef, config: ContainerSecurityConfig): Promise<void> {
+	private runInspection(
+		project: ContainerSecurityProjectRef,
+		config: ContainerSecurityConfig,
+		trigger: ContainerSecurityInspectionTrigger,
+	): Promise<void> {
 		const mem = this.getMemory(project.id);
 		if (mem.inspectionRun) return mem.inspectionRun;
-		const run = this.inspect(project, config).finally(() => {
+		const run = this.inspect(project, config, trigger).finally(() => {
 			mem.inspectionRun = null;
 		});
 		mem.inspectionRun = run;
@@ -1885,7 +1938,7 @@ export class ContainerSecurityManager {
 		) {
 			return;
 		}
-		void this.runInspection(project, config).catch((error: unknown) => {
+		void this.runInspection(project, config, "scheduled").catch((error: unknown) => {
 			console.error("[container-security] inspection failed:", error);
 		});
 	}
@@ -1894,9 +1947,14 @@ export class ContainerSecurityManager {
 	 * One inspection. The collector samples first: a process started since the last sample is otherwise not
 	 * in the list, and the inspection reports clean while it runs. Every process of that sample is then
 	 * screened, fifty to a call; the ones the screen flags are judged in full, and only those verdicts
-	 * raise an alert or end a process.
+	 * raise an alert or end a process. What was judged in full goes into the inspection log with what became
+	 * of it, the processes it cleared included.
 	 */
-	private async inspect(project: ContainerSecurityProjectRef, config: ContainerSecurityConfig): Promise<void> {
+	private async inspect(
+		project: ContainerSecurityProjectRef,
+		config: ContainerSecurityConfig,
+		trigger: ContainerSecurityInspectionTrigger,
+	): Promise<void> {
 		const guard = this.guard(config);
 		if (!guard) return;
 		// A collector that does not answer leaves the last sample: it is what there is.
@@ -1914,6 +1972,7 @@ export class ContainerSecurityManager {
 			hackbacks: [],
 			suspects: [],
 		};
+		const findings: ContainerSecurityInspectionFinding[] = [];
 		try {
 			const inputs = mem.processes.flatMap((view) => {
 				const input = this.judgeInput(view.key, mem);
@@ -1943,7 +2002,15 @@ export class ContainerSecurityManager {
 					if (verdict.kind === "hackback") inspection.hackbacks.push(input.key);
 					else if (verdict.kind === "suspicious") inspection.suspects.push(input.key);
 					const recorded = await this.raiseInspectionAlert(project, config, input, fingerprint, verdict);
-					mem.verdicts[input.key] = { fingerprint, verdict: recorded ?? verdict };
+					mem.verdicts[input.key] = { fingerprint, verdict: recorded?.verdict ?? verdict };
+					findings.push({
+						key: input.key,
+						pid: input.record.pid,
+						command: describeProcess(input.record, input.key),
+						alertId: recorded?.alertId ?? null,
+						verdict: recorded?.verdict ?? verdict,
+						...(recorded?.action ? { action: recorded.action } : {}),
+					});
 				});
 			}
 			inspection.state = inspection.hackbacks.length + inspection.suspects.length > 0 ? "suspect" : "clean";
@@ -1952,6 +2019,27 @@ export class ContainerSecurityManager {
 			this.noteAiFailure(mem, error);
 			inspection.state = "error";
 			inspection.error = error instanceof Error ? error.message : String(error);
+		}
+		// The log is written before the status reports the inspection, so a page that sees the one finds the other.
+		try {
+			appendInspection(this.agentDir, project.id, {
+				at,
+				trigger,
+				state: inspection.state,
+				screened: inspection.screened,
+				judged: inspection.judged,
+				durationMs: Date.now() - at,
+				model: guard.label,
+				findings: findings.sort(
+					(left, right) =>
+						FINDING_RANK[left.verdict.kind] - FINDING_RANK[right.verdict.kind] ||
+						right.verdict.score - left.verdict.score,
+				),
+				...(inspection.error ? { error: inspection.error } : {}),
+			});
+		} catch (error) {
+			// The verdicts were given and acted on: a log that cannot be written must not hide them.
+			console.error("[container-security] inspection log failed:", error);
 		}
 		mem.inspection = inspection;
 	}

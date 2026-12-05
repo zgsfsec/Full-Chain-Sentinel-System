@@ -2128,11 +2128,129 @@
 				"suspects"
 			]
 		},
+		"ContainerSecurityInspectionFinding": {
+			"type": "object",
+			"description": "One process an inspection judged in full, as the inspection log keeps it.",
+			"properties": {
+				"action": {
+					"$ref": "#/$defs/ContainerSecurityAiAction",
+					"description": "The console ending the process on that alert, if it did."
+				},
+				"alertId": {
+					"type": [
+						"string",
+						"null"
+					],
+					"description": "The alert the verdict is on: one raised for it, or one that was open for the process. Null for a benign verdict, or when an acknowledged alert already says the same."
+				},
+				"command": {
+					"type": "string",
+					"description": "Its command line when it was judged."
+				},
+				"key": {
+					"type": "string",
+					"description": "The process key, `<hostPid>:<start>`, as the process list gives it."
+				},
+				"pid": {
+					"type": "number",
+					"description": "Its PID inside the container when it was judged."
+				},
+				"verdict": {
+					"$ref": "#/$defs/ContainerSecurityAiVerdict",
+					"description": "The verdict as the alert carries it, with what held the response back; the model's own when no alert does."
+				}
+			},
+			"required": [
+				"key",
+				"pid",
+				"command",
+				"verdict",
+				"alertId"
+			]
+		},
+		"ContainerSecurityInspectionList": {
+			"type": "object",
+			"description": "The finished inspections of a project, newest first.",
+			"properties": {
+				"inspections": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/ContainerSecurityInspectionLogEntry"
+					}
+				},
+				"projectId": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"projectId",
+				"inspections"
+			]
+		},
+		"ContainerSecurityInspectionLogEntry": {
+			"type": "object",
+			"description": "One finished AI inspection, as the log keeps it.",
+			"properties": {
+				"at": {
+					"type": "number",
+					"description": "When the inspection started."
+				},
+				"durationMs": {
+					"type": "number",
+					"description": "How long the inspection took."
+				},
+				"error": {
+					"type": "string"
+				},
+				"findings": {
+					"type": "array",
+					"description": "The processes judged in full, the worst first: implants, then suspects, then the rest.",
+					"items": {
+						"$ref": "#/$defs/ContainerSecurityInspectionFinding"
+					}
+				},
+				"judged": {
+					"type": "number",
+					"description": "Processes the screen flagged that were then judged in full."
+				},
+				"model": {
+					"type": "string",
+					"description": "The guard model that made it, as the status names it."
+				},
+				"screened": {
+					"type": "number",
+					"description": "Live processes the screen scored."
+				},
+				"state": {
+					"$ref": "#/$defs/ContainerSecurityInspectionState"
+				},
+				"trigger": {
+					"$ref": "#/$defs/ContainerSecurityInspectionTrigger"
+				}
+			},
+			"required": [
+				"at",
+				"trigger",
+				"state",
+				"screened",
+				"judged",
+				"durationMs",
+				"model",
+				"findings"
+			]
+		},
 		"ContainerSecurityInspectionState": {
 			"enum": [
 				"error",
 				"clean",
 				"suspect"
+			]
+		},
+		"ContainerSecurityInspectionTrigger": {
+			"description": "What started an inspection: the interval being due, or the operator asking for one.",
+			"enum": [
+				"manual",
+				"scheduled"
 			]
 		},
 		"ContainerSecurityJudgeInput": {
@@ -25018,6 +25136,9 @@
 		"Http.ContainerSecurityEvidenceInput": {
 			"$ref": "#/$defs/Http.ContainerSecurityEvidenceInput"
 		},
+		"Http.ContainerSecurityInspectionList": {
+			"$ref": "#/$defs/ContainerSecurityInspectionList"
+		},
 		"Http.ContainerSecurityJudgeInput": {
 			"$ref": "#/$defs/ContainerSecurityJudgeInput"
 		},
@@ -26280,7 +26401,7 @@
 		}
 	},
 	"typesSource": {
-		"hash": "b5bc25db499489097e20def7c0c993ae084081b5842d6df4459aa49c41a38f4d",
+		"hash": "3977e66685fd43a1e3c400ce47be519731d10c969ac882c2a979d0ac89f302c0",
 		"files": [
 			"packages/agent/src/agent-loop.ts",
 			"packages/agent/src/agent.ts",

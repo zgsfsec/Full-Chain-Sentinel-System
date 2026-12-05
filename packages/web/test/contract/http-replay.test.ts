@@ -219,6 +219,7 @@ const STEPS: Step[] = [
 	},
 	{ method: "GET", path: "/api/container-security/processes", status: 200 },
 	{ method: "GET", path: "/api/container-security/alerts", status: 200 },
+	{ method: "GET", path: "/api/container-security/inspections", status: 200 },
 	// The model is a role of the model library, which these steps cannot assign:
 	// 409 until the backend's guard role has one, 200 once it has.
 	{

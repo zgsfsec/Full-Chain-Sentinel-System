@@ -944,6 +944,25 @@ paths:
         "409": { description: 当前项目已变更。 }
         "503": { $ref: "#/components/responses/ServiceUnavailable" }
 
+  /api/container-security/inspections:
+    get:
+      tags: [容器安全]
+      summary: 当前项目的巡检日志，新的在前
+      description: 每结束一次巡检记一条，按项目最多保留 500 条，关闭监控后保留。每条带开始时间 `at`、`trigger`（`scheduled` 到了巡检间隔，`manual` 操作员点的「立即巡检」）、`state`（`clean`、`suspect`、`error`）、粗筛打分的进程数 `screened`、详细判定的进程数 `judged`、用时 `durationMs`、做这次巡检的容器守护模型 `model`，失败时带 `error`。`findings` 是详细判定过的进程，最严重的在前：`pid` 和 `command` 是当时的进程和命令行，`verdict` 与告警上的 `ai` 相同（含没有自动结束的原因 `held`），`alertId` 是这个结论所在的告警（结论为正常、或已确认的告警早就说了同样的话时为 `null`），`action` 是控制台在那条告警上结束进程的结果。日志在巡检结束时写入，先于状态里的 `inspection` 更新。
+      parameters:
+        - $ref: "#/components/parameters/projectId"
+      responses:
+        "200":
+          description: 巡检日志。
+          content:
+            application/json:
+              schema: { x-schema: Http.ContainerSecurityInspectionList }
+        "400": { description: 项目不存在。 }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/ConsentRequired" }
+        "409": { description: 当前项目已变更。 }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+
   /api/container-security/alerts/ack:
     post:
       tags: [容器安全]

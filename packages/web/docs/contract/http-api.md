@@ -135,12 +135,13 @@ Agent 工具 `network_allowlist_read` 查询当前会话所属项目，`network_
 
 每条关于进程的告警产生后自动排进队列，逐个判定。叙述里没有进程号和时间，所以同样的处境得到同一段叙述，半小时内只问一次：巡检每轮遇到的同一个进程、规则先后为同一处境报的告警，都沿用上次的结论。一次提问最多等 90 秒；会思考的模型要半分钟才回答，它把输出额度都用在思考上、没写出结论，也算失败。判定失败时告警上记 `aiError`，这个项目的判定暂停两分钟（`ai.pausedUntil`），队列里排着的数量是 `ai.pending`。「容器守护」角色换了模型时立即解除暂停，排着的告警用新模型接着判，旧模型的结论不再沿用。手动分析失败只返回错误，不暂停队列。
 
-巡检按 `aiInspectionSeconds`（默认 900 秒，0 为关闭）进行：先让采集器采一次样，再把这份新样本里的全部存活进程过一遍，包括监控开启前就在运行的基线进程。粗筛一次最多列 50 个进程，模型给每个进程打 0–1 的分；有一个没打分算巡检失败，不下结论。分数不低于 0.3 的进程里分数最高的 8 个逐个详细判定，只有详细判定的结论会产生告警（规则 `ai_verdict`）或触发自动结束；粗筛的分数只决定问谁，留在 `inspection.candidates` 里。开启监控后第一次巡检在第一份采样之后 30 秒，结果在 `inspection` 里。
+巡检按 `aiInspectionSeconds`（默认 900 秒，0 为关闭）进行：先让采集器采一次样，再把这份新样本里的全部存活进程过一遍，包括监控开启前就在运行的基线进程。粗筛一次最多列 50 个进程，模型给每个进程打 0–1 的分；有一个没打分算巡检失败，不下结论。分数不低于 0.3 的进程里分数最高的 8 个逐个详细判定，只有详细判定的结论会产生告警（规则 `ai_verdict`）或触发自动结束；粗筛的分数只决定问谁，留在 `inspection.candidates` 里。开启监控后第一次巡检在第一份采样之后 30 秒，最近一次的结果在 `inspection` 里，每次结束的巡检记进巡检日志。
 
 一个进程只挂一条未确认的告警：规则已经为它报过警的，巡检或手动分析的结论记在那条告警上，不另起一条。告警队列和巡检可能同时判到同一个进程，判定和处置按项目依次执行：进程只结束一次，同一进程的 AI 升级一分钟内只推送一次（规则产生告警时的那次推送不算在内）。已确认的告警在叙述变化之前不再报，变化时新建一条。
 
 - `POST /api/container-security` 保存 `{projectId, enabled?, intervalSeconds?, slowIntervalSeconds?, disabledRules?, allowlist?, scopeAddresses?, aiEnabled?, aiAutoKill?, aiAlertThreshold?, aiKillThreshold?, aiInspectionSeconds?}`，没带的字段沿用当前配置。开启时立即启动采集容器，关闭时停止并删除它。
 - `GET /api/container-security/processes` 是最近一次样本的进程清单和每个进程的判定，带 AI 最近一次结论 `ai`；`GET /api/container-security/alerts` 是告警，新的在前，按项目最多保留 500 条，带 `ai`、`aiError`、`aiAction`。
+- `GET /api/container-security/inspections` 是巡检日志，新的在前，按项目最多保留 500 条，关闭监控后保留。每条是一次结束的巡检：开始时间 `at`、`trigger`（`scheduled` 到了巡检间隔，`manual` 操作员点的「立即巡检」）、`state`（`clean`、`suspect`、`error`）、`screened`、`judged`、用时 `durationMs`、做这次巡检的 `model`，失败时带 `error`。`findings` 是详细判定过的进程，最严重的在前，判为正常的也在里面；每个带当时的 `pid` 和命令行 `command`、与告警上 `ai` 相同的 `verdict`、结论所在的 `alertId`（结论为正常、或已确认的告警早就说了同样的话时为 `null`），以及控制台在那条告警上结束进程的 `action`。日志在巡检结束时写入，先于状态里的 `inspection` 更新。
 - `POST /api/container-security/alerts/ack` 带 `{projectId, all: true}` 或 `{projectId, alertId}` 确认告警。确认只影响未确认计数。
 - `POST /api/container-security/scan` 让采集器立刻采样，`slow: true` 时连同文件检查；`POST /api/container-security/evidence` 为 1–50 个进程补取证，结果随进程清单的 `evidence` 返回；`POST /api/container-security/kill` 终止一个进程。
 - `POST /api/container-security/judge` 带 `{projectId, alertId}` 或 `{projectId, hostPid, start}` 让 AI 现在判定一次，要等模型回答，不沿用之前的结论。结论照常记在告警上，可能把它升为高危并推送，但手动分析永远不自动结束进程（`held: "manual"`）。按进程判定时，这个进程有没确认的告警就记在那条上面，否则新建一条 `ai_verdict` 告警（结论为正常时不新建）。

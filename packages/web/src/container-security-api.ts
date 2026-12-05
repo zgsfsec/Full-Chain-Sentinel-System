@@ -59,6 +59,7 @@ export async function handleContainerSecurityApi(
 			if (path === "" || path === "/") value = await manager.status(id);
 			else if (path === "/processes") value = await manager.listProcesses(id);
 			else if (path === "/alerts") value = await manager.listAlerts(id);
+			else if (path === "/inspections") value = await manager.listInspections(id);
 			else throw new ContainerSecurityError("接口不存在或请求方法错误。", 404);
 			assertAccess();
 			json(value);

@@ -2882,6 +2882,174 @@
 				}
 			}
 		},
+		"/api/container-security/inspections": {
+			"get": {
+				"tags": [
+					"容器安全"
+				],
+				"summary": "当前项目的巡检日志，新的在前",
+				"description": "每结束一次巡检记一条，按项目最多保留 500 条，关闭监控后保留。每条带开始时间 `at`、`trigger`（`scheduled` 到了巡检间隔，`manual` 操作员点的「立即巡检」）、`state`（`clean`、`suspect`、`error`）、粗筛打分的进程数 `screened`、详细判定的进程数 `judged`、用时 `durationMs`、做这次巡检的容器守护模型 `model`，失败时带 `error`。`findings` 是详细判定过的进程，最严重的在前：`pid` 和 `command` 是当时的进程和命令行，`verdict` 与告警上的 `ai` 相同（含没有自动结束的原因 `held`），`alertId` 是这个结论所在的告警（结论为正常、或已确认的告警早就说了同样的话时为 `null`），`action` 是控制台在那条告警上结束进程的结果。日志在巡检结束时写入，先于状态里的 `inspection` 更新。",
+				"parameters": [
+					{
+						"$ref": "#/components/parameters/projectId"
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "巡检日志。",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ContainerSecurityInspectionList"
+								},
+								"example": {
+									"inspections": [
+										{
+											"at": 1795507200000,
+											"durationMs": 120,
+											"findings": [
+												{
+													"action": {
+														"at": 1795507200000,
+														"killed": [
+															1,
+															2
+														]
+													},
+													"alertId": "alert-1",
+													"command": "ls -la",
+													"key": "示例键",
+													"pid": 1,
+													"verdict": {
+														"advice": "示例advice",
+														"at": 1795507200000,
+														"behaviour": 1,
+														"hackback": 1,
+														"held": "disabled",
+														"kind": "suspicious",
+														"label": "expected",
+														"reason": "示例原因",
+														"score": 1,
+														"trigger": "manual"
+													}
+												},
+												{
+													"action": {
+														"at": 1795512600000,
+														"killed": [
+															1,
+															2
+														]
+													},
+													"alertId": "alert-2",
+													"command": "ls -la",
+													"key": "示例键",
+													"pid": 2,
+													"verdict": {
+														"advice": "示例advice",
+														"at": 1795512600000,
+														"behaviour": 2,
+														"hackback": 2,
+														"held": "disabled",
+														"kind": "suspicious",
+														"label": "expected",
+														"reason": "示例原因",
+														"score": 2,
+														"trigger": "manual"
+													}
+												}
+											],
+											"judged": 1,
+											"model": "示例model",
+											"screened": 1,
+											"state": "clean",
+											"trigger": "manual"
+										},
+										{
+											"at": 1795512600000,
+											"durationMs": 120,
+											"findings": [
+												{
+													"action": {
+														"at": 1795507200000,
+														"killed": [
+															1,
+															2
+														]
+													},
+													"alertId": "alert-1",
+													"command": "ls -la",
+													"key": "示例键",
+													"pid": 1,
+													"verdict": {
+														"advice": "示例advice",
+														"at": 1795507200000,
+														"behaviour": 1,
+														"hackback": 1,
+														"held": "disabled",
+														"kind": "suspicious",
+														"label": "expected",
+														"reason": "示例原因",
+														"score": 1,
+														"trigger": "manual"
+													}
+												},
+												{
+													"action": {
+														"at": 1795512600000,
+														"killed": [
+															1,
+															2
+														]
+													},
+													"alertId": "alert-2",
+													"command": "ls -la",
+													"key": "示例键",
+													"pid": 2,
+													"verdict": {
+														"advice": "示例advice",
+														"at": 1795512600000,
+														"behaviour": 2,
+														"hackback": 2,
+														"held": "disabled",
+														"kind": "suspicious",
+														"label": "expected",
+														"reason": "示例原因",
+														"score": 2,
+														"trigger": "manual"
+													}
+												}
+											],
+											"judged": 2,
+											"model": "示例model",
+											"screened": 2,
+											"state": "clean",
+											"trigger": "manual"
+										}
+									],
+									"projectId": "project-1"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "项目不存在。"
+					},
+					"401": {
+						"$ref": "#/components/responses/Unauthorized"
+					},
+					"403": {
+						"$ref": "#/components/responses/ConsentRequired"
+					},
+					"409": {
+						"description": "当前项目已变更。"
+					},
+					"503": {
+						"$ref": "#/components/responses/ServiceUnavailable"
+					}
+				}
+			}
+		},
 		"/api/container-security/alerts/ack": {
 			"post": {
 				"tags": [
@@ -13765,6 +13933,130 @@
 					"low",
 					"high",
 					"medium"
+				]
+			},
+			"ContainerSecurityInspectionList": {
+				"description": "The finished inspections of a project, newest first.",
+				"type": "object",
+				"properties": {
+					"inspections": {
+						"type": "array",
+						"items": {
+							"$ref": "#/components/schemas/ContainerSecurityInspectionLogEntry"
+						}
+					},
+					"projectId": {
+						"type": "string"
+					}
+				},
+				"required": [
+					"projectId",
+					"inspections"
+				]
+			},
+			"ContainerSecurityInspectionLogEntry": {
+				"description": "One finished AI inspection, as the log keeps it.",
+				"type": "object",
+				"properties": {
+					"at": {
+						"description": "When the inspection started.",
+						"type": "number"
+					},
+					"durationMs": {
+						"description": "How long the inspection took.",
+						"type": "number"
+					},
+					"error": {
+						"type": "string"
+					},
+					"findings": {
+						"description": "The processes judged in full, the worst first: implants, then suspects, then the rest.",
+						"type": "array",
+						"items": {
+							"$ref": "#/components/schemas/ContainerSecurityInspectionFinding"
+						}
+					},
+					"judged": {
+						"description": "Processes the screen flagged that were then judged in full.",
+						"type": "number"
+					},
+					"model": {
+						"description": "The guard model that made it, as the status names it.",
+						"type": "string"
+					},
+					"screened": {
+						"description": "Live processes the screen scored.",
+						"type": "number"
+					},
+					"state": {
+						"$ref": "#/components/schemas/ContainerSecurityInspectionState"
+					},
+					"trigger": {
+						"$ref": "#/components/schemas/ContainerSecurityInspectionTrigger"
+					}
+				},
+				"required": [
+					"at",
+					"trigger",
+					"state",
+					"screened",
+					"judged",
+					"durationMs",
+					"model",
+					"findings"
+				]
+			},
+			"ContainerSecurityInspectionFinding": {
+				"description": "One process an inspection judged in full, as the inspection log keeps it.",
+				"type": "object",
+				"properties": {
+					"action": {
+						"allOf": [
+							{
+								"$ref": "#/components/schemas/ContainerSecurityAiAction"
+							}
+						],
+						"description": "The console ending the process on that alert, if it did."
+					},
+					"alertId": {
+						"description": "The alert the verdict is on: one raised for it, or one that was open for the process. Null for a benign verdict, or when an acknowledged alert already says the same.",
+						"nullable": true,
+						"type": "string"
+					},
+					"command": {
+						"description": "Its command line when it was judged.",
+						"type": "string"
+					},
+					"key": {
+						"description": "The process key, `<hostPid>:<start>`, as the process list gives it.",
+						"type": "string"
+					},
+					"pid": {
+						"description": "Its PID inside the container when it was judged.",
+						"type": "number"
+					},
+					"verdict": {
+						"allOf": [
+							{
+								"$ref": "#/components/schemas/ContainerSecurityAiVerdict"
+							}
+						],
+						"description": "The verdict as the alert carries it, with what held the response back; the model's own when no alert does."
+					}
+				},
+				"required": [
+					"key",
+					"pid",
+					"command",
+					"verdict",
+					"alertId"
+				]
+			},
+			"ContainerSecurityInspectionTrigger": {
+				"description": "What started an inspection: the interval being due, or the operator asking for one.",
+				"enum": [
+					"manual",
+					"scheduled"
 				]
 			},
 			"Http.ContainerSecurityAckInput": {
