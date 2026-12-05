@@ -20,14 +20,32 @@ import type {
 	SentinelEngineLimits,
 	SentinelEngineSchedule,
 	SentinelEngineStatus,
+	SentinelEngineSupervision,
+	SentinelEngineSupervisionAdvice,
+	SentinelEngineSupervisionState,
 	SentinelEngineTarget,
 	SentinelEngineTask,
 	SentinelEngineTaskContinue,
 	SentinelEngineTaskStatus,
 	SentinelGoalUsage,
+	SentinelSupervisorStrategy,
+	SentinelSupervisorStrategyRef,
+	SentinelSupervisorUsage,
 } from "./protocol.ts";
 import type { AnyReportTemplateSnapshot } from "./report-types.ts";
 import { openSqliteDatabase, type SqliteDatabase } from "./sqlite.ts";
+
+/**
+ * What the cross-task observer keeps between analyses. Advice rows live in
+ * their own table; this is the rolling conclusion plus its counters.
+ */
+export interface EngineSupervisionRecord {
+	state: SentinelEngineSupervisionState;
+	analysisCount: number;
+	usage: SentinelSupervisorUsage;
+	lastAnalysisAt: number | null;
+	lastError: string | null;
+}
 
 const MAX_EVENT_BYTES = 64 * 1024;
 const MAX_TASKS_KEPT = 500;
@@ -46,6 +64,7 @@ CREATE TABLE IF NOT EXISTS engines (
   preset_optional INTEGER NOT NULL DEFAULT 1,
   limits TEXT NOT NULL,
   gate_mode TEXT NOT NULL DEFAULT 'auto',
+  supervision TEXT,
   schedule TEXT,
   created_at INTEGER NOT NULL,
   started_at INTEGER,
@@ -95,6 +114,18 @@ CREATE TABLE IF NOT EXISTS engine_reports (
  engine_id TEXT NOT NULL, version INTEGER NOT NULL, created_at INTEGER NOT NULL,
  markdown TEXT NOT NULL, reproduction TEXT, PRIMARY KEY(engine_id, version)
 );
+CREATE TABLE IF NOT EXISTS engine_supervision_state (
+  engine_id TEXT PRIMARY KEY,
+  updated_at INTEGER NOT NULL,
+  payload TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS engine_supervision_advice (
+  id TEXT PRIMARY KEY,
+  engine_id TEXT NOT NULL,
+  at INTEGER NOT NULL,
+  payload TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_engine_supervision_advice ON engine_supervision_advice(engine_id, at DESC);
 `;
 
 interface EngineRow {
@@ -113,6 +144,7 @@ interface EngineRow {
 	preset_optional: number;
 	limits: string;
 	gate_mode: string;
+	supervision: string | null;
 	schedule: string | null;
 	created_at: number;
 	started_at: number | null;
@@ -161,6 +193,7 @@ export class EngineStore {
 		this.addPresetColumns();
 		this.addContinuationColumn();
 		this.addScheduleColumns();
+		this.addSupervisionColumn();
 		const columns = this.db.prepare("PRAGMA table_info(engines)").all() as Array<{ name: string }>;
 		if (!columns.some((column) => column.name === "report_template")) {
 			this.db.exec("ALTER TABLE engines ADD COLUMN report_template TEXT");
@@ -243,6 +276,16 @@ export class EngineStore {
 		}
 	}
 
+	/**
+	 * Databases created before engineering supervision have no column for it. A
+	 * missing value reads as "off", which is how every earlier engine ran.
+	 */
+	private addSupervisionColumn(): void {
+		const columns = this.db.prepare("PRAGMA table_info(engines)").all() as unknown as Array<{ name: string }>;
+		if (columns.some((column) => column.name === "supervision")) return;
+		this.db.exec("ALTER TABLE engines ADD COLUMN supervision TEXT");
+	}
+
 	createEngine(input: {
 		reportTemplate?: AnyReportTemplateSnapshot | null;
 		projectId: string;
@@ -260,6 +303,8 @@ export class EngineStore {
 		status?: SentinelEngineStatus;
 		startedAt?: number | null;
 		schedule?: SentinelEngineSchedule | null;
+		/** Supervision chosen at creation; omitted or switched off reads as none. */
+		supervision?: SentinelEngineSupervision | null;
 		submission?: EngineSubmission;
 	}): SentinelEngine {
 		if (input.submission) {
@@ -284,6 +329,7 @@ export class EngineStore {
 			presetOptional: input.presetOptional ?? true,
 			limits: input.limits,
 			gateMode: input.gateMode,
+			supervision: normalizeEngineSupervision(input.supervision),
 			createdAt: Date.now(),
 			startedAt: input.startedAt ?? (input.status === "scheduled" ? null : Date.now()),
 			endedAt: null,
@@ -297,8 +343,8 @@ export class EngineStore {
 		try {
 			this.db
 				.prepare(
-					`INSERT INTO engines (id, project_id, project_name, name, status, targets, doctrines, preset_ids, preset_optional, limits, gate_mode, schedule, created_at, started_at)
-				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+					`INSERT INTO engines (id, project_id, project_name, name, status, targets, doctrines, preset_ids, preset_optional, limits, gate_mode, supervision, schedule, created_at, started_at)
+				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 				)
 				.run(
 					engine.id,
@@ -312,6 +358,7 @@ export class EngineStore {
 					engine.presetOptional ? 1 : 0,
 					JSON.stringify(engine.limits),
 					engine.gateMode,
+					engine.supervision ? JSON.stringify(engine.supervision) : null,
 					engine.schedule ? JSON.stringify(engine.schedule) : null,
 					engine.createdAt,
 					engine.startedAt,
@@ -451,10 +498,77 @@ export class EngineStore {
 		this.db.prepare("UPDATE engines SET report_template = ? WHERE id = ?").run(JSON.stringify(template), id);
 	}
 
+	/** Replace this engine's supervision settings; null turns supervision off. */
+	setEngineSupervision(id: string, supervision: SentinelEngineSupervision | null): void {
+		this.db
+			.prepare("UPDATE engines SET supervision = ? WHERE id = ?")
+			.run(supervision ? JSON.stringify(supervision) : null, id);
+	}
+
+	/** The cross-task observer's rolling conclusion, or undefined before its first analysis. */
+	getEngineSupervisionRecord(engineId: string): EngineSupervisionRecord | undefined {
+		const row = this.db.prepare("SELECT payload FROM engine_supervision_state WHERE engine_id = ?").get(engineId) as
+			| { payload: string }
+			| undefined;
+		return row ? parseJson<EngineSupervisionRecord | undefined>(row.payload, undefined) : undefined;
+	}
+
+	setEngineSupervisionRecord(engineId: string, record: EngineSupervisionRecord): void {
+		this.db
+			.prepare(
+				`INSERT INTO engine_supervision_state (engine_id, updated_at, payload) VALUES (?, ?, ?)
+				 ON CONFLICT(engine_id) DO UPDATE SET updated_at = excluded.updated_at, payload = excluded.payload`,
+			)
+			.run(engineId, Date.now(), JSON.stringify(record));
+	}
+
+	insertEngineSupervisionAdvice(advice: SentinelEngineSupervisionAdvice): void {
+		this.db
+			.prepare("INSERT OR REPLACE INTO engine_supervision_advice (id, engine_id, at, payload) VALUES (?, ?, ?, ?)")
+			.run(advice.id, advice.engineId, advice.at, JSON.stringify(advice));
+		// The panel shows the newest few; keep the table bounded per engine.
+		this.db
+			.prepare(
+				`DELETE FROM engine_supervision_advice WHERE engine_id = ? AND id NOT IN (
+					SELECT id FROM engine_supervision_advice WHERE engine_id = ? ORDER BY at DESC LIMIT 200
+				)`,
+			)
+			.run(advice.engineId, advice.engineId);
+	}
+
+	listEngineSupervisionAdvice(engineId: string, limit = 20): SentinelEngineSupervisionAdvice[] {
+		const rows = this.db
+			.prepare("SELECT payload FROM engine_supervision_advice WHERE engine_id = ? ORDER BY at DESC LIMIT ?")
+			.all(engineId, limit) as unknown as { payload: string }[];
+		const result: SentinelEngineSupervisionAdvice[] = [];
+		for (const row of rows) {
+			const advice = parseJson<SentinelEngineSupervisionAdvice | null>(row.payload, null);
+			if (advice) result.push(advice);
+		}
+		return result;
+	}
+
+	setEngineSupervisionAdviceStatus(
+		id: string,
+		status: SentinelEngineSupervisionAdvice["status"],
+		sentAt: number | null,
+	): SentinelEngineSupervisionAdvice | null {
+		const row = this.db.prepare("SELECT payload FROM engine_supervision_advice WHERE id = ?").get(id) as
+			| { payload: string }
+			| undefined;
+		const advice = row ? parseJson<SentinelEngineSupervisionAdvice | null>(row.payload, null) : null;
+		if (!advice) return null;
+		const next: SentinelEngineSupervisionAdvice = { ...advice, status, sentAt };
+		this.db.prepare("UPDATE engine_supervision_advice SET payload = ? WHERE id = ?").run(JSON.stringify(next), id);
+		return next;
+	}
+
 	/** Delete an engine with its tasks and event logs. The manager ensures it is not running. */
 	deleteEngine(id: string): void {
 		this.db.prepare("DELETE FROM engine_reports WHERE engine_id = ?").run(id);
 		this.db.prepare("DELETE FROM engine_events WHERE owner_id = ?").run(id);
+		this.db.prepare("DELETE FROM engine_supervision_state WHERE engine_id = ?").run(id);
+		this.db.prepare("DELETE FROM engine_supervision_advice WHERE engine_id = ?").run(id);
 		const tasks = this.db.prepare("SELECT id FROM engine_tasks WHERE engine_id = ?").all(id) as unknown as {
 			id: string;
 		}[];
@@ -651,6 +765,7 @@ function engineFromRow(row: EngineRow, tasks: SentinelEngineTask[]): SentinelEng
 		limits: parseJson(row.limits, null) as unknown as SentinelEngineLimits,
 		// A row written before the column existed reads as `auto`, which is how it ran.
 		gateMode: row.gate_mode === "ai" ? "ai" : "auto",
+		supervision: supervisionFromRow(row.supervision),
 		createdAt: row.created_at,
 		startedAt: row.started_at,
 		endedAt: row.ended_at,
@@ -687,6 +802,45 @@ function taskFromRow(row: TaskRow): SentinelEngineTask {
 		autoResume: row.auto_resume === 1,
 	};
 }
+
+/**
+ * Supervision settings from an operator's input or a stored row. Anything that
+ * is not an enabled setting with known strategies reads as "no supervision",
+ * which is how an engine ran before the switch.
+ */
+export function normalizeEngineSupervision(value: unknown): SentinelEngineSupervision | null {
+	if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+	const record = value as Partial<SentinelEngineSupervision>;
+	if (record.enabled !== true) return null;
+	const strategies: SentinelSupervisorStrategyRef[] = [];
+	if (Array.isArray(record.strategies)) {
+		for (const entry of record.strategies) {
+			if (!entry || typeof entry !== "object") continue;
+			const strategy = (entry as { strategy?: unknown }).strategy;
+			if (typeof strategy !== "string" || !KNOWN_STRATEGIES.has(strategy)) continue;
+			const customStrategyId = (entry as { customStrategyId?: unknown }).customStrategyId;
+			strategies.push({
+				strategy: strategy as SentinelSupervisorStrategy,
+				customStrategyId: typeof customStrategyId === "string" ? customStrategyId : null,
+			});
+		}
+	}
+	return {
+		enabled: true,
+		mode: record.mode === "observe" ? "observe" : "intervene",
+		delivery: record.delivery === "confirm" ? "confirm" : "auto",
+		strategies,
+		note: typeof record.note === "string" ? record.note.slice(0, 200) : "",
+	};
+}
+
+/** Supervision settings read back from a row. */
+function supervisionFromRow(raw: string | null): SentinelEngineSupervision | null {
+	if (!raw) return null;
+	return normalizeEngineSupervision(parseJson<unknown>(raw, null));
+}
+
+const KNOWN_STRATEGIES = new Set(["steady", "validation", "offensive", "stealth", "guarded"]);
 
 /** Corrupt schedule JSON must not leave a row looking scheduled with no plan. */
 function scheduleFromRow(raw: string | null): SentinelEngineSchedule | null {

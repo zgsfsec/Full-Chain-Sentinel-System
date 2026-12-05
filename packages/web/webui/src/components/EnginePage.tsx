@@ -47,10 +47,12 @@ import { type ReportTemplateChoice, ReportTemplatePicker, reportKindLabel, repor
 import { EngineTabs, SecurityCheckRules } from "./SecurityChecksPage.tsx";
 import { SecurityCheckCredentials } from "./SecurityCheckCredentials.tsx";
 import { engineTargetText } from "../engine-targets.ts";
+import { initialSupervisionStrategies, supervisionLaunchSettings } from "../engine-supervision.ts";
 import { getLanguage, t } from "../i18n.ts";
 import type { UploadedFile } from "../uploads.ts";
 import { Page } from "../ui/Page.tsx";
 import { EngineTargetFiles } from "./EngineTargetFiles.tsx";
+import { EngineSupervisionFields, type EngineSupervisionDraft } from "./EngineSupervisionFields.tsx";
 import { CommanderFeed } from "./EngineCommander.tsx";
 import { MarkdownText } from "./MessageView.tsx";
 import { TaskExecution } from "./TaskExecution.tsx";
@@ -62,12 +64,16 @@ import type {
 	SentinelEngineSchedule,
 	SentinelEngineScheduleAction,
 	SentinelEngineScheduleInput,
+	SentinelEngineSupervision,
+	SentinelEngineSupervisionView,
 	SentinelEngineTask,
 	SentinelEngineTaskStatus,
 	SentinelPresetView,
 	SentinelProjectInfo,
 	SentinelSubagentEvent,
+	SentinelSupervisorStrategyRef,
 } from "../types.ts";
+import { EngineSupervisionPanel } from "./EngineSupervisionPanel.tsx";
 import "./doctrine-manager.css";
 import "./engine-workspace.css";
 
@@ -314,6 +320,12 @@ export interface EnginePageProps {
 	onSaveDoctrine(input: { name: string; text: string }): Promise<string | null>;
 	/** Whether a judge endpoint resolves, so the create form can offer AI 裁判. */
 	judgeAvailable: boolean;
+	/** Engineering supervision, by engine id; the server pushes the whole map. */
+	supervisionViews: Record<string, SentinelEngineSupervisionView>;
+	/** The global default strategies a new supervision starts from. */
+	supervisorDefaultStrategies: SentinelSupervisorStrategyRef[];
+	/** Whether supervision is allowed at all; turned off in Settings → Models. */
+	supervisorAvailable: boolean;
 }
 
 type View = "list" | "board" | "create" | "doctrines" | "rules";
@@ -327,6 +339,7 @@ export function EnginePage(props: EnginePageProps) {
 	const [workspaceTab, setWorkspaceTab] = useState("commander");
 	const [report, setReport] = useState<{ markdown: string; filename: string } | null>(null);
 	const [editingSchedule, setEditingSchedule] = useState(false);
+	const [supervisionOpen, setSupervisionOpen] = useState(false);
 	const [page, setPage] = useState(1);
 	const [pageSize, setPageSize] = useState(20);
 	const checksList = listTab === "checks";
@@ -377,6 +390,8 @@ export function EnginePage(props: EnginePageProps) {
 					hasProject={props.hasProject}
 					project={props.project}
 					judgeAvailable={props.judgeAvailable}
+					supervisorDefaultStrategies={props.supervisorDefaultStrategies}
+					supervisorAvailable={props.supervisorAvailable}
 					securityCheck={securityCheck}
 					onSecurityCreated={openBoard}
 					onCancel={() => setView("list")}
@@ -448,6 +463,13 @@ export function EnginePage(props: EnginePageProps) {
 								{t("修改计划")}
 							</Button>
 						) : null}
+						<Button
+							size="small"
+							type={props.supervisionViews[board.id] ? "primary" : "default"}
+							onClick={() => setSupervisionOpen(true)}
+						>
+							{t("工程监督")}
+						</Button>
 						{scheduled ? (
 							<Popconfirm
 								title={t("取消计划")}
@@ -572,6 +594,21 @@ export function EnginePage(props: EnginePageProps) {
 						}}
 					/>
 				) : null}
+				<Drawer
+					title={t("工程监督")}
+					size={480}
+					open={supervisionOpen}
+					onClose={() => setSupervisionOpen(false)}
+					styles={{ wrapper: { maxWidth: "100vw" } }}
+				>
+					<EngineSupervisionPanel
+						engineId={board.id}
+						view={props.supervisionViews[board.id] ?? null}
+						defaultStrategies={props.supervisorDefaultStrategies}
+						tasks={board.tasks}
+						onSend={send}
+					/>
+				</Drawer>
 
 				<Modal open={report !== null} title={report?.filename} width={880} onCancel={() => setReport(null)} footer={<Space size={8}><Button onClick={() => void navigator.clipboard.writeText(report?.markdown ?? "")}>{t("复制")}</Button><Button type="primary" onClick={() => setReport(null)}>{t("关闭")}</Button></Space>}>
 					<div className="engine-report-preview"><MarkdownText text={report?.markdown ?? ""} /></div>
@@ -1324,6 +1361,10 @@ function CreateEngineForm(props: {
 	project: SentinelProjectInfo | null;
 	/** Whether a judge endpoint resolves; `ai` is only offered when it does. */
 	judgeAvailable: boolean;
+	/** The global default strategies a new supervision starts from. */
+	supervisorDefaultStrategies: SentinelSupervisorStrategyRef[];
+	/** Whether supervision is allowed at all; turned off in Settings → Models. */
+	supervisorAvailable: boolean;
 	onCancel(): void;
 	onSubmit(input: {
 		recordWorkLinks: boolean;
@@ -1337,6 +1378,8 @@ function CreateEngineForm(props: {
 		limits: SentinelEngineLimits;
 		gateMode: SentinelEngineGateMode;
 		schedule?: SentinelEngineScheduleInput;
+		/** Supervision chosen while creating the run; null leaves it off. */
+		supervision?: SentinelEngineSupervision | null;
 	}): void;
 	}) {
 	type WizardStep = 1 | 2 | 3 | 4;
@@ -1365,6 +1408,13 @@ function CreateEngineForm(props: {
 	/** The kind of report the run writes and the template it follows. Nothing is chosen by default. */
 	const [reportChoice, setReportChoice] = useState<ReportTemplateChoice | undefined>();
 	const [recordWorkLinks, setRecordWorkLinks] = useState(false);
+	/** Supervision for the new run; off until the operator turns it on here. */
+	const [supervision, setSupervision] = useState<EngineSupervisionDraft>(() => ({
+		enabled: false,
+		mode: "auto",
+		strategies: initialSupervisionStrategies(props.supervisorDefaultStrategies),
+		note: "",
+	}));
 	const [concurrency, setConcurrency] = useState(3);
 	const [roundLimit, setRoundLimit] = useState(5);
 	const [maxRetries, setMaxRetries] = useState(1);
@@ -1478,6 +1528,14 @@ function CreateEngineForm(props: {
 			},
 			gateMode,
 			schedule: parsed.schedule,
+			supervision: supervision.enabled
+				? {
+						enabled: true,
+						...supervisionLaunchSettings(supervision.mode),
+						strategies: supervision.strategies,
+						note: supervision.note.trim(),
+					}
+				: null,
 		};
 		if (!props.securityCheck) { props.onSubmit(input); return; }
 		const body = { projectId: props.project?.id, input, requirements,
@@ -1760,6 +1818,16 @@ function CreateEngineForm(props: {
 									</Space>
 								</Radio.Group>
 
+								<Text strong className="enginewiz-section">
+									{t("工程监督")}
+								</Text>
+								<EngineSupervisionFields
+									value={supervision}
+									available={props.supervisorAvailable}
+									disabled={submitting}
+									onChange={setSupervision}
+								/>
+
 								<Card size="small" className="enginewiz-review" title={t("确认")}>
 									{props.securityCheck && <Typography.Paragraph>项目：{props.project?.name} · 规则 {securityRules.length} 条 · 凭据目标 {credentialTargets.length} 条。工程可按需访问当前项目全部凭据。<br />{[targets, ...credentialTargets.map((r) => `${r.host} (${r.type})`)].filter(Boolean).join("；") || requirements}</Typography.Paragraph>}
 									<Space size={24} wrap>
@@ -1784,6 +1852,10 @@ function CreateEngineForm(props: {
 														: t("待填写")
 													: t("立即")}
 											</Text>
+										</Text>
+										<Text type="secondary">
+											{t("工程监督")}{" "}
+											<Text strong>{supervision.enabled ? t("已开启") : t("未开启")}</Text>
 										</Text>
 									</Space>
 								</Card>

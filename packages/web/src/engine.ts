@@ -43,8 +43,9 @@ import {
 	normalizeSchedule,
 	SCHEDULE_START_GRACE_MS,
 } from "./engine-schedule.ts";
-import { EngineStore } from "./engine-store.ts";
+import { EngineStore, normalizeEngineSupervision } from "./engine-store.ts";
 import { type EngineSubmission, prepareSubmissionInput, submissionBrief } from "./engine-submission.ts";
+import { EngineSupervisor } from "./engine-supervisor.ts";
 import { resolveJudgeEndpoint } from "./gatekeeper.ts";
 import { clampRoundLimit } from "./goal.ts";
 import { t } from "./i18n.ts";
@@ -64,16 +65,21 @@ import type {
 	SentinelEngineGateMode,
 	SentinelEngineScheduleFinishReason,
 	SentinelEngineScheduleInput,
+	SentinelEngineSupervision,
+	SentinelEngineSupervisionAdvice,
+	SentinelEngineSupervisionView,
 	SentinelEngineTask,
 	SentinelGoalUsage,
 	SentinelNotifyStatus,
 	SentinelPreset,
 	SentinelProjectInfo,
+	SentinelSupervisorView,
 } from "./protocol.ts";
 import { reportTemplatePrompt, resolveReportTemplate } from "./report-templates.ts";
 import type { AnyReportTemplateSnapshot } from "./report-types.ts";
 import type { TaskSessionOptions } from "./sentinel-session.ts";
 import { createConsoleSessionResources } from "./session-resources.ts";
+import { readSupervisorConfig } from "./supervisor-config.ts";
 import {
 	EngineWorker,
 	errorText,
@@ -174,6 +180,18 @@ export interface EngineHooks {
 	 * commander whose workers cannot execute.
 	 */
 	beforeStart?(engine: SentinelEngine): Promise<{ ok: boolean; error?: string }>;
+	/**
+	 * Live task-level supervision of an engine's worker sessions, read by the
+	 * cross-task observer. Absent in a host without supervision.
+	 */
+	taskSupervisorStates?(engineId: string): SentinelSupervisorView[];
+	/**
+	 * Apply an engine's supervision switch to its live worker sessions: on arms
+	 * them (running tasks included), off stops them.
+	 */
+	setTaskSupervision?(engineId: string, supervision: SentinelEngineSupervision | null): void;
+	/** One engine's supervision view changed; null means the run has none. */
+	onSupervisionChange?(engineId: string, view: SentinelEngineSupervisionView | null): void;
 }
 
 /**
@@ -224,6 +242,7 @@ export class EngineManager {
 	private readonly agentDir: string;
 	private readonly store: EngineStore;
 	private readonly hooks: EngineHooks;
+	private readonly supervisor: EngineSupervisor;
 	private readonly acquireTaskSession: RuntimeAcquireTaskSession;
 	private readonly live = new Map<string, EngineLive>();
 	private modelRuntime: ModelRuntime | undefined;
@@ -244,6 +263,31 @@ export class EngineManager {
 		this.store = new EngineStore(`${agentDir}/engines.db`);
 		this.hooks = hooks;
 		this.acquireTaskSession = acquireTaskSession;
+		this.supervisor = new EngineSupervisor({
+			agentDir,
+			store: this.store,
+			hooks: {
+				engine: (engineId) => (this.disposed ? undefined : this.store.getEngine(engineId)),
+				board: (engineId) => this.store.getEngine(engineId)?.tasks ?? [],
+				taskStates: (engineId) => this.hooks.taskSupervisorStates?.(engineId) ?? [],
+				promptCommander: (engineId, text) => {
+					const entry = this.live.get(engineId);
+					if (!entry || entry.deleting) return;
+					if (entry.engine.status !== "running" && entry.engine.status !== "completed") return;
+					void this.promptCommander(entry, text);
+				},
+				steerTask: async (engineId, taskId, text) => {
+					const worker = this.live.get(engineId)?.workers.get(taskId);
+					if (!worker || !worker.isRunning) return false;
+					try {
+						return await worker.steer(text);
+					} catch {
+						return false;
+					}
+				},
+				onChange: (engineId, view) => this.hooks.onSupervisionChange?.(engineId, view),
+			},
+		});
 		// A previous process left running tasks behind: nothing of them is live any
 		// more, so they come back paused. Safe restart policy A is deliberate here:
 		// a plan that was already running is stopped, never auto-resumed; only a
@@ -281,6 +325,8 @@ export class EngineManager {
 			// which is what the guards on resume and on a scheduled start say.
 			this.live.set(engine.id, this.emptyLive(engine));
 		}
+		// Supervision settings survive a restart, so the observer picks them up again.
+		for (const engine of this.store.listEngines()) this.supervisor.sync(engine);
 		this.armScheduler();
 	}
 
@@ -392,6 +438,13 @@ export class EngineManager {
 		}
 		// A report template is never taken by default: whoever creates the engine names one.
 		if (!input.reportTemplateId) throw new Error(t("请选择报告类型和模板"));
+		// Supervision chosen while creating the run follows the same rule as
+		// switching it on later: asking for it while the feature is off fails now,
+		// instead of leaving a run that looks supervised and is not.
+		const supervision = normalizeEngineSupervision(input.supervision);
+		if (supervision && !readSupervisorConfig(this.agentDir).enabled) {
+			throw new Error(t("监督功能已在 设置 → 模型 中关闭"));
+		}
 		const schedule = input.schedule ? normalizeSchedule(input.schedule, Date.now()) : null;
 		const stored = this.store.createEngine({
 			reportTemplate: resolveReportTemplate(this.agentDir, input.reportTemplateId),
@@ -404,6 +457,7 @@ export class EngineManager {
 			presetOptional: input.presetOptional,
 			limits,
 			gateMode,
+			supervision,
 			status: schedule ? "scheduled" : "running",
 			startedAt: schedule ? null : Date.now(),
 			schedule,
@@ -882,9 +936,57 @@ export class EngineManager {
 		entry.commander?.dispose();
 		if (entry.commanderStarting) await Promise.allSettled([entry.commanderStarting]);
 		rmSync(resolvePath(this.agentDir, "engine-commanders", id), { recursive: true, force: true });
+		this.supervisor.forget(id);
 		this.live.delete(id);
 		this.store.deleteEngine(id);
 		this.armScheduler();
+	}
+
+	/**
+	 * Turn engineering supervision on, off, or change its settings. Running tasks
+	 * are armed (or stopped) at once; tasks dispatched later read the stored
+	 * settings when their session is created.
+	 */
+	setSupervision(engineId: string, supervision: SentinelEngineSupervision | null): void {
+		const engine = this.store.getEngine(engineId);
+		if (!engine) throw new Error(t("工程不存在"));
+		const next = normalizeEngineSupervision(supervision);
+		// Refused before anything is stored: a switch that silently did nothing
+		// would look like supervision was on.
+		if (next && !readSupervisorConfig(this.agentDir).enabled) {
+			throw new Error(t("监督功能已在 设置 → 模型 中关闭"));
+		}
+		this.store.setEngineSupervision(engineId, next);
+		const entry = this.live.get(engineId);
+		const updated = this.store.getEngine(engineId) ?? engine;
+		if (entry) entry.engine = updated;
+		this.hooks.setTaskSupervision?.(engineId, next);
+		this.supervisor.sync(updated);
+		this.hooks.onChange(updated);
+	}
+
+	supervisionView(engineId: string): SentinelEngineSupervisionView | null {
+		if (this.disposed) return null;
+		return this.supervisor.view(engineId);
+	}
+
+	supervisionViews(): SentinelEngineSupervisionView[] {
+		if (this.disposed) return [];
+		return this.supervisor.views();
+	}
+
+	/** Analyze the whole run now, regardless of the timer and the hourly budget. */
+	runSupervisionNow(engineId: string): void {
+		if (this.disposed) return;
+		this.supervisor.runNow(engineId);
+	}
+
+	actOnSupervisionAdvice(
+		engineId: string,
+		adviceId: string,
+		action: "send" | "ignore",
+	): Promise<SentinelEngineSupervisionAdvice> {
+		return this.supervisor.actOnAdvice(engineId, adviceId, action);
 	}
 
 	/**
@@ -1185,6 +1287,7 @@ export class EngineManager {
 			entry.commander?.dispose();
 		}
 		this.live.clear();
+		this.supervisor.close();
 		this.disposed = true;
 		this.store.close();
 	}
@@ -1741,6 +1844,9 @@ export class EngineManager {
 				// Read from the engine per task, so a mode changed while the engine was
 				// paused applies to the tasks started after it resumes.
 				gateMode: entry.engine.gateMode,
+				// Read per task, so a switch flipped while tasks were running applies
+				// to the ones dispatched after it.
+				supervision: entry.engine.supervision,
 				...input,
 				credentials: submission?.credentials,
 				// The hub counter is persisted here, not in the worker: a finding is
@@ -1852,6 +1958,7 @@ export class EngineManager {
 	/** A task reached a terminal state: tell the commander and fill the freed slot. */
 	private onTaskTerminal(entry: EngineLive, taskId: string, outcome: WorkerOutcome): void {
 		if (entry.engine.status !== "running") return;
+		this.supervisor.onTaskTerminal(entry.engine.id);
 		const task = this.store.getTask(taskId);
 		const label =
 			outcome.status === "done"
@@ -1985,6 +2092,8 @@ export class EngineManager {
 			presetOptional: engine.presetOptional,
 			limits: engine.limits,
 			gateMode: engine.gateMode,
+			// A daily recurrence is the same run again: it keeps the supervision it had.
+			supervision: engine.supervision,
 			status: "scheduled",
 			startedAt: null,
 			schedule,

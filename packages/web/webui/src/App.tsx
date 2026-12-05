@@ -100,6 +100,7 @@ import type {
 	SentinelCodeMonitorInput,
 	SentinelDoctrineView,
 	SentinelEngine,
+	SentinelEngineSupervisionView,
 	SentinelEnvReport,
 	SentinelFileEntry,
 	SentinelFilePreview,
@@ -643,12 +644,16 @@ export function App() {
 		longToolCallMs: 120000,
 		timeoutMs: 180000,
 		redactSecrets: true,
+		engineTaskEpisodesPerHour: 60,
+		engineAnalysesPerHour: 6,
 		defaultStrategy: "steady",
 		defaultStrategies: [{ strategy: "steady", customStrategyId: null }],
 		customStrategies: [],
 		defaultCustomStrategyId: null,
 	});
 	const [supervisorWindowOpen, setSupervisorWindowOpen] = useState(false);
+	/** Engineering supervision, by engine id; the server pushes the whole map on connect. */
+	const [engineSupervisions, setEngineSupervisions] = useState<Record<string, SentinelEngineSupervisionView>>({});
 	/** Episodes since this console opened the conversation; the view carries the state, not the history. */
 	const [supervisorEpisodes, setSupervisorEpisodes] = useState<SentinelSupervisorEpisode[]>([]);
 	const [supervisorLogs, setSupervisorLogs] = useState<SentinelSupervisorLog[]>([]);
@@ -999,6 +1004,9 @@ export function App() {
 					break;
 				}
 				case "supervisor_state":
+					// An engineering run's worker sessions push their own supervisor
+					// state; only the viewed conversation's belongs to the chat page.
+					if (message.supervisor && message.supervisor.sessionId !== snapshotRef.current?.activeSessionId) break;
 					setSupervisor(message.supervisor);
 					if (message.supervisor) {
 						if (supervisorSessionRef.current !== message.supervisor.sessionId) {
@@ -1032,7 +1040,7 @@ export function App() {
 						if (prev.pendingAdvice?.id === message.advice.id) return { ...prev, pendingAdvice: null };
 						return prev;
 					});
-					if (message.advice.status === "pending") {
+					if (message.advice.status === "pending" && message.advice.sessionId === snapshotRef.current?.activeSessionId) {
 						pushError(t("监督有一条待确认的建议，请打开监督悬浮窗查看"));
 					}
 					break;
@@ -1062,6 +1070,17 @@ export function App() {
 						supervisorTestResolverRef.current = null;
 						resolve({ result: message.result, ...(message.raw ? { raw: message.raw } : {}) });
 					}
+					break;
+				case "engine_supervision":
+					setEngineSupervisions((prev) => {
+						const next = { ...prev };
+						if (message.view) next[message.engineId] = message.view;
+						else delete next[message.engineId];
+						return next;
+					});
+					break;
+				case "engine_supervision_list":
+					setEngineSupervisions(Object.fromEntries(message.views.map((view) => [view.engineId, view])));
 					break;
 				case "environment": {
 					setEnvReport(message.report);
@@ -3765,6 +3784,18 @@ export function App() {
 							onOpenCommanderEvents={(engineId) => send({ type: "engine_commander_events", id: engineId })}
 							hasProject={snapshot?.project !== null && snapshot?.project !== undefined}
 							judgeAvailable={modelLibrary?.resolved.judge != null}
+						supervisionViews={engineSupervisions}
+						supervisorAvailable={supervisorConfig.enabled}
+						supervisorDefaultStrategies={
+							supervisorConfig.defaultStrategies?.length
+								? supervisorConfig.defaultStrategies
+								: [
+										{
+											strategy: supervisorConfig.defaultStrategy,
+											customStrategyId: supervisorConfig.defaultCustomStrategyId,
+										},
+									]
+						}
 						/>
 	) : page === "supervisor" ? (
 					<SupervisorAuditPage
@@ -3774,6 +3805,7 @@ export function App() {
 						onRetryDetail={() => supervisorRequest.retry()}
 						projects={projects}
 						customStrategies={supervisorConfig.customStrategies}
+						engines={engines}
 						onQuery={(query) => {
 							send({ type: "supervisor_audit", ...query });
 						}}

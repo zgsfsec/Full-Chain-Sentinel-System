@@ -5894,6 +5894,17 @@
 				"schedule": {
 					"$ref": "#/$defs/SentinelEngineScheduleInput",
 					"description": "When set, the engine is saved as scheduled instead of starting immediately."
+				},
+				"supervision": {
+					"description": "Supervision for this run, chosen while it is created. Omitted or null leaves it off; the run's page can turn it on or change it at any time.",
+					"anyOf": [
+						{
+							"$ref": "#/$defs/SentinelEngineSupervision"
+						},
+						{
+							"type": "null"
+						}
+					]
 				}
 			},
 			"required": [
@@ -10494,6 +10505,17 @@
 				"submissionSource": {
 					"type": "string"
 				},
+				"supervision": {
+					"description": "Supervision of this run: task-level observation of every worker session plus the cross-task observer. null means supervision is off, which is how every engine created before this switch behaved.",
+					"anyOf": [
+						{
+							"$ref": "#/$defs/SentinelEngineSupervision"
+						},
+						{
+							"type": "null"
+						}
+					]
+				},
 				"targets": {
 					"type": "array",
 					"items": {
@@ -10520,6 +10542,7 @@
 				"presetOptional",
 				"limits",
 				"gateMode",
+				"supervision",
 				"createdAt",
 				"startedAt",
 				"endedAt",
@@ -10574,6 +10597,17 @@
 				"schedule": {
 					"$ref": "#/$defs/SentinelEngineScheduleInput",
 					"description": "When set, the engine is saved as scheduled instead of starting immediately."
+				},
+				"supervision": {
+					"description": "Supervision for this run, chosen while it is created. Omitted or null leaves it off; the run's page can turn it on or change it at any time.",
+					"anyOf": [
+						{
+							"$ref": "#/$defs/SentinelEngineSupervision"
+						},
+						{
+							"type": "null"
+						}
+					]
 				},
 				"targets": {
 					"type": "string",
@@ -10771,6 +10805,260 @@
 				"running",
 				"paused",
 				"stopped"
+			]
+		},
+		"SentinelEngineSupervision": {
+			"type": "object",
+			"description": "Supervision settings of one engineering run. Turning it on arms task-level supervision for every worker session of the engine — running ones included — and starts the cross-task observer. Task sessions are unattended, so the delivery default is `auto`.",
+			"properties": {
+				"delivery": {
+					"$ref": "#/$defs/SentinelSupervisorDelivery"
+				},
+				"enabled": {
+					"type": "boolean"
+				},
+				"mode": {
+					"$ref": "#/$defs/SentinelSupervisorMode"
+				},
+				"note": {
+					"type": "string",
+					"description": "Operator note, capped at 200 characters."
+				},
+				"strategies": {
+					"type": "array",
+					"description": "Strategies applied to every task session and to the cross-task observer.",
+					"items": {
+						"$ref": "#/$defs/SentinelSupervisorStrategyRef"
+					}
+				}
+			},
+			"required": [
+				"enabled",
+				"mode",
+				"delivery",
+				"strategies",
+				"note"
+			]
+		},
+		"SentinelEngineSupervisionAdvice": {
+			"type": "object",
+			"properties": {
+				"at": {
+					"type": "number"
+				},
+				"engineId": {
+					"type": "string"
+				},
+				"id": {
+					"type": "string"
+				},
+				"kind": {
+					"$ref": "#/$defs/SentinelEngineSupervisionKind"
+				},
+				"sentAt": {
+					"type": [
+						"number",
+						"null"
+					]
+				},
+				"status": {
+					"$ref": "#/$defs/SentinelSupervisorAdviceStatus"
+				},
+				"target": {
+					"$ref": "#/$defs/SentinelEngineSupervisionTarget"
+				},
+				"taskId": {
+					"type": [
+						"string",
+						"null"
+					],
+					"description": "The task the advice is about; null for the commander."
+				},
+				"text": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"id",
+				"engineId",
+				"at",
+				"target",
+				"taskId",
+				"kind",
+				"text",
+				"status",
+				"sentAt"
+			]
+		},
+		"SentinelEngineSupervisionKind": {
+			"description": "Why the observer spoke up.",
+			"enum": [
+				"other",
+				"duplicate",
+				"off-track",
+				"rethink",
+				"wrap-up"
+			]
+		},
+		"SentinelEngineSupervisionState": {
+			"type": "object",
+			"description": "What the cross-task observer concluded about the whole run.",
+			"properties": {
+				"duplicateWork": {
+					"type": "array",
+					"description": "Work the observer believes is being repeated across tasks.",
+					"items": {
+						"type": "string"
+					}
+				},
+				"findings": {
+					"type": "array",
+					"description": "Cross-task observations, e.g. two tasks testing the same endpoint.",
+					"items": {
+						"type": "string"
+					}
+				},
+				"nextActions": {
+					"type": "array",
+					"description": "What the commander should consider next.",
+					"items": {
+						"type": "string"
+					}
+				},
+				"progress": {
+					"$ref": "#/$defs/SentinelSupervisorProgress"
+				},
+				"summary": {
+					"type": "string",
+					"description": "One sentence on how the run as a whole is going."
+				}
+			},
+			"required": [
+				"progress",
+				"summary",
+				"findings",
+				"duplicateWork",
+				"nextActions"
+			]
+		},
+		"SentinelEngineSupervisionStatus": {
+			"enum": [
+				"error",
+				"idle",
+				"running"
+			]
+		},
+		"SentinelEngineSupervisionTarget": {
+			"description": "Who an engine-level piece of advice is for.",
+			"enum": [
+				"commander",
+				"task"
+			]
+		},
+		"SentinelEngineSupervisionView": {
+			"type": "object",
+			"description": "Live view of one engine's supervision, pushed on every change.",
+			"properties": {
+				"advice": {
+					"type": "array",
+					"description": "Newest first, bounded.",
+					"items": {
+						"$ref": "#/$defs/SentinelEngineSupervisionAdvice"
+					}
+				},
+				"analysisCount": {
+					"type": "number"
+				},
+				"budget": {
+					"type": "object",
+					"description": "Analyses spent in the current hour, against the hourly limit.",
+					"properties": {
+						"limit": {
+							"type": "number"
+						},
+						"used": {
+							"type": "number"
+						}
+					},
+					"required": [
+						"used",
+						"limit"
+					]
+				},
+				"delivery": {
+					"$ref": "#/$defs/SentinelSupervisorDelivery"
+				},
+				"enabled": {
+					"type": "boolean"
+				},
+				"engineId": {
+					"type": "string"
+				},
+				"lastAnalysisAt": {
+					"type": [
+						"number",
+						"null"
+					]
+				},
+				"lastError": {
+					"type": [
+						"string",
+						"null"
+					]
+				},
+				"mode": {
+					"$ref": "#/$defs/SentinelSupervisorMode"
+				},
+				"model": {
+					"anyOf": [
+						{
+							"$ref": "#/$defs/SentinelResolvedModelView"
+						},
+						{
+							"type": "null"
+						}
+					]
+				},
+				"note": {
+					"type": "string"
+				},
+				"running": {
+					"type": "boolean",
+					"description": "An analysis is in flight."
+				},
+				"state": {
+					"$ref": "#/$defs/SentinelEngineSupervisionState"
+				},
+				"status": {
+					"$ref": "#/$defs/SentinelEngineSupervisionStatus"
+				},
+				"strategies": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/SentinelSupervisorStrategyRef"
+					}
+				},
+				"usage": {
+					"$ref": "#/$defs/SentinelSupervisorUsage"
+				}
+			},
+			"required": [
+				"engineId",
+				"enabled",
+				"mode",
+				"delivery",
+				"strategies",
+				"note",
+				"status",
+				"running",
+				"lastAnalysisAt",
+				"analysisCount",
+				"usage",
+				"state",
+				"advice",
+				"lastError",
+				"budget",
+				"model"
 			]
 		},
 		"SentinelEngineTarget": {
@@ -15120,6 +15408,13 @@
 						"null"
 					]
 				},
+				"engineId": {
+					"type": [
+						"string",
+						"null"
+					],
+					"description": "Engineering provenance; null for an ordinary conversation."
+				},
 				"episodeCount": {
 					"type": "number"
 				},
@@ -15199,6 +15494,12 @@
 				"strategyNote": {
 					"type": "string"
 				},
+				"taskId": {
+					"type": [
+						"string",
+						"null"
+					]
+				},
 				"updatedAt": {
 					"type": "number"
 				},
@@ -15212,6 +15513,8 @@
 				"sessionName",
 				"projectId",
 				"projectName",
+				"engineId",
+				"taskId",
 				"mode",
 				"delivery",
 				"strategy",
@@ -15423,6 +15726,14 @@
 					"type": "boolean",
 					"description": "Master switch; the per-conversation arm remains the actual gate."
 				},
+				"engineAnalysesPerHour": {
+					"type": "number",
+					"description": "Cross-task analyses one engine may spend per hour."
+				},
+				"engineTaskEpisodesPerHour": {
+					"type": "number",
+					"description": "Task-level analyses one engine may spend per hour, across all of its workers. Reaching it downgrades the rest of the hour to observation."
+				},
 				"errorStreak": {
 					"type": "number"
 				},
@@ -15448,6 +15759,8 @@
 				"longToolCallMs",
 				"timeoutMs",
 				"redactSecrets",
+				"engineTaskEpisodesPerHour",
+				"engineAnalysesPerHour",
 				"defaultStrategy",
 				"customStrategies",
 				"defaultCustomStrategyId"
@@ -15900,6 +16213,13 @@
 						"null"
 					]
 				},
+				"engineId": {
+					"type": [
+						"string",
+						"null"
+					],
+					"description": "Set when this conversation is an engineering task's worker session."
+				},
 				"episodeCount": {
 					"type": "number"
 				},
@@ -16021,6 +16341,12 @@
 				"strategyNote": {
 					"type": "string"
 				},
+				"taskId": {
+					"type": [
+						"string",
+						"null"
+					]
+				},
 				"usage": {
 					"$ref": "#/$defs/SentinelSupervisorUsage"
 				}
@@ -16031,6 +16357,8 @@
 				"sessionName",
 				"projectId",
 				"projectName",
+				"engineId",
+				"taskId",
 				"mode",
 				"delivery",
 				"strategy",
@@ -19361,6 +19689,84 @@
 				"text"
 			]
 		},
+		"Ws.client.engine_supervision_advice_action": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "engine_supervision_advice_action"
+				},
+				"action": {
+					"enum": [
+						"ignore",
+						"send"
+					]
+				},
+				"engineId": {
+					"type": "string"
+				},
+				"id": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"type",
+				"engineId",
+				"id",
+				"action"
+			]
+		},
+		"Ws.client.engine_supervision_run_now": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "engine_supervision_run_now"
+				},
+				"engineId": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"type",
+				"engineId"
+			]
+		},
+		"Ws.client.engine_supervision_set": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "engine_supervision_set"
+				},
+				"engineId": {
+					"type": "string"
+				},
+				"supervision": {
+					"anyOf": [
+						{
+							"$ref": "#/$defs/SentinelEngineSupervision"
+						},
+						{
+							"type": "null"
+						}
+					]
+				}
+			},
+			"required": [
+				"type",
+				"engineId",
+				"supervision"
+			]
+		},
+		"Ws.client.engine_supervision_state": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "engine_supervision_state"
+				}
+			},
+			"required": [
+				"type"
+			]
+		},
 		"Ws.client.engine_task_events": {
 			"type": "object",
 			"properties": {
@@ -21862,6 +22268,10 @@
 				"customStrategyId": {
 					"type": "string"
 				},
+				"engineId": {
+					"type": "string",
+					"description": "Keep only the worker sessions of this engineering run."
+				},
 				"mode": {
 					"enum": [
 						"observe",
@@ -21896,6 +22306,9 @@
 						"stealth",
 						"guarded"
 					]
+				},
+				"taskId": {
+					"type": "string"
 				}
 			},
 			"required": [
@@ -23104,6 +23517,50 @@
 				"id",
 				"markdown",
 				"filename"
+			]
+		},
+		"Ws.server.engine_supervision": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "engine_supervision"
+				},
+				"engineId": {
+					"type": "string"
+				},
+				"view": {
+					"anyOf": [
+						{
+							"$ref": "#/$defs/SentinelEngineSupervisionView"
+						},
+						{
+							"type": "null"
+						}
+					]
+				}
+			},
+			"required": [
+				"type",
+				"engineId",
+				"view"
+			]
+		},
+		"Ws.server.engine_supervision_list": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "engine_supervision_list"
+				},
+				"views": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/SentinelEngineSupervisionView"
+					}
+				}
+			},
+			"required": [
+				"type",
+				"views"
 			]
 		},
 		"Ws.server.engine_task_event": {
@@ -25529,6 +25986,18 @@
 		"Ws.client.engine_steer_commander": {
 			"$ref": "#/$defs/Ws.client.engine_steer_commander"
 		},
+		"Ws.client.engine_supervision_advice_action": {
+			"$ref": "#/$defs/Ws.client.engine_supervision_advice_action"
+		},
+		"Ws.client.engine_supervision_run_now": {
+			"$ref": "#/$defs/Ws.client.engine_supervision_run_now"
+		},
+		"Ws.client.engine_supervision_set": {
+			"$ref": "#/$defs/Ws.client.engine_supervision_set"
+		},
+		"Ws.client.engine_supervision_state": {
+			"$ref": "#/$defs/Ws.client.engine_supervision_state"
+		},
 		"Ws.client.engine_task_events": {
 			"$ref": "#/$defs/Ws.client.engine_task_events"
 		},
@@ -26120,6 +26589,12 @@
 		"Ws.server.engine_report": {
 			"$ref": "#/$defs/Ws.server.engine_report"
 		},
+		"Ws.server.engine_supervision": {
+			"$ref": "#/$defs/Ws.server.engine_supervision"
+		},
+		"Ws.server.engine_supervision_list": {
+			"$ref": "#/$defs/Ws.server.engine_supervision_list"
+		},
 		"Ws.server.engine_task_event": {
 			"$ref": "#/$defs/Ws.server.engine_task_event"
 		},
@@ -26401,7 +26876,7 @@
 		}
 	},
 	"typesSource": {
-		"hash": "3977e66685fd43a1e3c400ce47be519731d10c969ac882c2a979d0ac89f302c0",
+		"hash": "3930144ed08d2454f33aacba19042bd9dd252bcd943f1dbe2a99845220158280",
 		"files": [
 			"packages/agent/src/agent-loop.ts",
 			"packages/agent/src/agent.ts",
@@ -26992,6 +27467,7 @@
 			"packages/web/src/engine-schedule.ts",
 			"packages/web/src/engine-store.ts",
 			"packages/web/src/engine-submission.ts",
+			"packages/web/src/engine-supervisor.ts",
 			"packages/web/src/engine.ts",
 			"packages/web/src/files.ts",
 			"packages/web/src/frida-scripts-ios.ts",

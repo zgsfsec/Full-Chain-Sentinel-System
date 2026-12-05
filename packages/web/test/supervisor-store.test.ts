@@ -32,6 +32,8 @@ function session(overrides: Partial<SentinelSupervisorAuditItem> = {}): Sentinel
 		sessionName: "测试会话",
 		projectId: "p1",
 		projectName: "项目一",
+		engineId: null,
+		taskId: null,
 		mode: "observe",
 		delivery: "confirm",
 		strategy: "steady",
@@ -150,6 +152,21 @@ describe("SupervisorStore", () => {
 		expect(store.getAdvice("adv1")?.status).toBe("sent");
 	});
 
+	test("filters the audit by the engineering provenance", () => {
+		store.upsertSession(session({ sessionId: "s1", engineId: "eng-1", taskId: "task-1" }));
+		store.upsertSession(session({ sessionId: "s2", engineId: "eng-1", taskId: "task-2", updatedAt: 3000 }));
+		store.upsertSession(session({ sessionId: "s3", engineId: "eng-2", taskId: "task-1", updatedAt: 4000 }));
+
+		expect(store.listSessions({ engineId: "eng-1" }).items.map((item) => item.sessionId)).toEqual(["s2", "s1"]);
+		expect(store.listSessions({ taskId: "task-1" }).items.map((item) => item.sessionId)).toEqual(["s3", "s1"]);
+		expect(store.listSessions({ engineId: "eng-1", taskId: "task-1" }).items.map((item) => item.sessionId)).toEqual([
+			"s1",
+		]);
+		expect(store.listSessions({ engineId: "eng-2" }).items.map((item) => item.sessionId)).toEqual(["s3"]);
+		expect(store.getDetail("s1")?.session.engineId).toBe("eng-1");
+		expect(store.getDetail("s1")?.session.taskId).toBe("task-1");
+	});
+
 	test("migrates a supervisor.db created before strategy columns existed", () => {
 		const legacyPath = join(root, "legacy.db");
 		const legacy = openSqliteDatabase(legacyPath);
@@ -181,6 +198,53 @@ describe("SupervisorStore", () => {
 		const migrated = new SupervisorStore(legacyPath);
 		migrated.upsertSession(session({ sessionId: "legacy" }));
 		expect(migrated.getDetail("legacy")?.session.strategy).toBe("steady");
+		migrated.close();
+	});
+
+	test("migrates a supervisor.db created before the engineering provenance existed", () => {
+		const legacyPath = join(root, "legacy-provenance.db");
+		const legacy = openSqliteDatabase(legacyPath);
+		// The schema as it looked after the strategy columns but before the
+		// engine and task provenance.
+		legacy.exec(`CREATE TABLE supervisor_sessions (
+			session_id TEXT PRIMARY KEY,
+			session_path TEXT,
+			session_name TEXT NOT NULL,
+			project_id TEXT,
+			project_name TEXT,
+			mode TEXT NOT NULL,
+			delivery TEXT NOT NULL,
+			strategy TEXT NOT NULL DEFAULT 'steady',
+			strategy_custom_id TEXT,
+			strategy_name TEXT NOT NULL DEFAULT '',
+			strategy_instructions TEXT NOT NULL DEFAULT '',
+			strategies TEXT NOT NULL DEFAULT '[]',
+			strategy_note TEXT NOT NULL DEFAULT '',
+			status TEXT NOT NULL,
+			armed_at INTEGER NOT NULL,
+			started_at INTEGER,
+			ended_at INTEGER,
+			phase TEXT NOT NULL DEFAULT 'unknown',
+			intent TEXT NOT NULL DEFAULT '',
+			progress TEXT NOT NULL DEFAULT 'unknown',
+			episode_count INTEGER NOT NULL DEFAULT 0,
+			call_count INTEGER NOT NULL DEFAULT 0,
+			advice_count INTEGER NOT NULL DEFAULT 0,
+			tokens_input INTEGER NOT NULL DEFAULT 0,
+			tokens_output INTEGER NOT NULL DEFAULT 0,
+			tokens_total INTEGER NOT NULL DEFAULT 0,
+			last_error TEXT,
+			updated_at INTEGER NOT NULL
+		)`);
+		legacy.close();
+
+		const migrated = new SupervisorStore(legacyPath);
+		migrated.upsertSession(session({ sessionId: "legacy", engineId: "eng-1", taskId: "task-1" }));
+		const detail = migrated.getDetail("legacy");
+		expect(detail?.session.engineId).toBe("eng-1");
+		expect(detail?.session.taskId).toBe("task-1");
+		expect(migrated.listSessions({ engineId: "eng-1" }).items.map((item) => item.sessionId)).toEqual(["legacy"]);
+		expect(migrated.listSessions({ taskId: "task-1" }).items.map((item) => item.sessionId)).toEqual(["legacy"]);
 		migrated.close();
 	});
 

@@ -32,6 +32,18 @@ export const client = {
 				deadlineAt: 1763973000000,
 				repeatDaily: false,
 			},
+			supervision: {
+				enabled: true,
+				mode: "intervene",
+				delivery: "auto",
+				strategies: [
+					{
+						strategy: "steady",
+						customStrategyId: null,
+					},
+				],
+				note: "示例文本",
+			},
 		},
 	},
 	engine_set_gate_mode: {
@@ -153,6 +165,18 @@ export const server = {
 				maxRetries: 100,
 			},
 			gateMode: "ai",
+			supervision: {
+				enabled: true,
+				mode: "intervene",
+				delivery: "auto",
+				strategies: [
+					{
+						strategy: "steady",
+						customStrategyId: null,
+					},
+				],
+				note: "示例文本",
+			},
 			createdAt: 1763973000000,
 			startedAt: 1763973000000,
 			endedAt: 1763973000000,
@@ -285,6 +309,7 @@ export const server = {
 					maxRetries: 100,
 				},
 				gateMode: "ai",
+				supervision: null,
 				createdAt: 1763973000000,
 				startedAt: 1763973000000,
 				endedAt: 1763973000000,

@@ -653,6 +653,13 @@ export async function startSentinelServer(
 						broadcastEnvironment();
 						return report.ok ? { ok: true } : { ok: false, error: blockedReason(report) };
 					},
+					// Engineering supervision: the runtime owns the worker sessions, the
+					// engine manager owns the cross-task observer.
+					taskSupervisorStates: (engineId) => runtime.engineTaskSupervisorStates(engineId),
+					setTaskSupervision: (engineId, supervision) => {
+						runtime.setEngineTaskSupervision(engineId, supervision);
+					},
+					onSupervisionChange: (engineId, view) => broadcast({ type: "engine_supervision", engineId, view }),
 				},
 				// Task sessions are created by the runtime in the project's normal
 				// session directory, so they are first-class conversations.
@@ -2168,6 +2175,7 @@ export async function startSentinelServer(
 		});
 		// Engineering mode: the board and doctrine list are pushed per connect.
 		broadcastEngines(socket);
+		sendTo(socket, { type: "engine_supervision_list", views: engines?.supervisionViews() ?? [] });
 		if (agentDir) sendTo(socket, { type: "doctrines", doctrines: listDoctrines(agentDir) });
 		if (agentDir) sendTo(socket, { type: "gatekeeper_config", config: runtime.getGatekeeperConfig() });
 		if (agentDir) sendTo(socket, { type: "model_library", library: runtime.getModelLibrary() });
@@ -4811,6 +4819,8 @@ export async function startSentinelServer(
 							page: message.page,
 							pageSize: message.pageSize,
 							projectId: message.projectId,
+							engineId: message.engineId,
+							taskId: message.taskId,
 							search: message.search,
 							mode: message.mode,
 							progress: message.progress,
@@ -4848,6 +4858,37 @@ export async function startSentinelServer(
 						type: "supervisor_test_result",
 						...outcome,
 					} satisfies SentinelServerMessage);
+					return;
+				}
+				case "engine_supervision_set": {
+					if (!engines) {
+						sendError(socket, t("未配置配置目录，无法使用工程模式"));
+						return;
+					}
+					engines.setSupervision(message.engineId, message.supervision);
+					broadcastEngines();
+					return;
+				}
+				case "engine_supervision_run_now": {
+					if (!engines) return;
+					engines.runSupervisionNow(message.engineId);
+					return;
+				}
+				case "engine_supervision_state":
+					sendTo(socket, {
+						type: "engine_supervision_list",
+						views: engines?.supervisionViews() ?? [],
+					} satisfies SentinelServerMessage);
+					return;
+				case "engine_supervision_advice_action": {
+					if (!engines) return;
+					const advice = await engines.actOnSupervisionAdvice(message.engineId, message.id, message.action);
+					broadcast({
+						type: "engine_supervision",
+						engineId: message.engineId,
+						view: engines.supervisionView(message.engineId),
+					});
+					if (advice.status === "sent") broadcastEngines();
 					return;
 				}
 				default:

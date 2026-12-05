@@ -235,6 +235,7 @@ import type {
 	SentinelBuiltinModelDefaults,
 	SentinelBuiltinModelPreset,
 	SentinelEngine,
+	SentinelEngineSupervision,
 	SentinelFileEntry,
 	SentinelFilePreview,
 	SentinelForkPoint,
@@ -523,6 +524,9 @@ interface ManagedSession {
 	 * engine's worker — not by the console's goal bar.
 	 */
 	taskSession?: boolean;
+	/** Engineering provenance of a task session; absent for a conversation. */
+	engineId?: string;
+	taskId?: string;
 	/** The worker finished; retain only while the operator is viewing it. */
 	taskReleased?: boolean;
 	taskReleasePending?: boolean;
@@ -577,6 +581,12 @@ export interface TaskSessionOptions {
 	 * human, so `ai` routes its commands through the gatekeeper instead.
 	 */
 	gateMode: "auto" | "ai";
+	/**
+	 * The engine's supervision settings at the moment this task starts. When
+	 * enabled, the worker session is armed right away: engineering mode has no
+	 * "before the first message" moment for an operator to arm it.
+	 */
+	supervision?: SentinelEngineSupervision | null;
 	/** pi session id to reopen; null for a fresh task. */
 	taskSessionId: string | null;
 	/**
@@ -1247,6 +1257,10 @@ export class SentinelRuntime {
 		});
 		managed.session = created.session;
 		managed.taskSession = task !== undefined;
+		if (task) {
+			managed.engineId = task.engineId;
+			managed.taskId = task.taskId;
+		}
 		// Emits session_start, which connects MCP servers and lets extensions
 		// contribute skills and prompt templates.
 		try {
@@ -1256,14 +1270,17 @@ export class SentinelRuntime {
 			throw error;
 		}
 		managed.key = manager.getSessionId();
-		if (!task) {
-			this.supervisor.attach({
-				sessionId: managed.key,
-				manager,
-				projectId: managed.projectId,
-				projectName: managed.projectName,
-			});
-		}
+		// A worker session is supervised too: the engine switch, not the composer,
+		// decides whether it collects, and the audit keeps its 工程/任务 provenance.
+		this.supervisor.attach({
+			sessionId: managed.key,
+			manager,
+			projectId: managed.projectId,
+			projectName: managed.projectName,
+			engineId: task?.engineId ?? null,
+			taskId: task?.taskId ?? null,
+		});
+		if (task?.supervision?.enabled) this.armTaskSession(managed.key, task.supervision);
 		// The modeling tools are active by default; this only adds them back to a
 		// loadout restored from a transcript written before they existed.
 		this.applyModelingTools(managed);
@@ -1298,6 +1315,10 @@ export class SentinelRuntime {
 			if (event.type === "agent_start") managed.modelingHalted = false;
 			// Only the viewed session streams events; background sessions run silently.
 			if (managed.key === this.activeKey) this.hooks.onSessionEvent(event);
+			// Supervision follows an ordinary conversation on screen only, so a
+			// background chat spends no supervisor calls. A worker session is
+			// unattended by design: it collects whether or not anyone is looking.
+			const supervised = managed.key === this.activeKey || managed.taskSession === true;
 			if (event.type === "tool_execution_start") {
 				if ((event.toolName === "write" || event.toolName === "edit") && managed.projectId) {
 					const path = (event.args as { path?: unknown } | undefined)?.path;
@@ -1306,7 +1327,7 @@ export class SentinelRuntime {
 					}
 				}
 				if (managed.goal?.running) managed.goal.roundToolCalls += 1;
-				if (!task && !event.parentToolCallId) {
+				if (!event.parentToolCallId) {
 					managed.toolStarts ??= new Map();
 					const at = Date.now();
 					managed.toolStarts.set(event.toolCallId, {
@@ -1315,7 +1336,7 @@ export class SentinelRuntime {
 						at,
 						...(event.parentToolCallId ? { parentToolCallId: event.parentToolCallId } : {}),
 					});
-					if (managed.key === this.activeKey && this.supervisor.statusOf(managed.key) === "running") {
+					if (supervised && this.supervisor.statusOf(managed.key) === "running") {
 						this.supervisor.observeToolStart(managed.key, {
 							callId: event.toolCallId,
 							toolName: event.toolName,
@@ -1328,27 +1349,19 @@ export class SentinelRuntime {
 			if (event.type === "tool_execution_end") {
 				const start = managed.toolStarts?.get(event.toolCallId);
 				managed.toolStarts?.delete(event.toolCallId);
-				if (!task && start && !event.parentToolCallId) {
+				if (start && !event.parentToolCallId) {
 					this.supervisor.finishToolCall(managed.key, event.toolCallId);
-				}
-				// Supervision follows the conversation on screen only. A background
-				// session keeps its state, but it does not spend supervisor calls.
-				if (
-					!task &&
-					start &&
-					!event.parentToolCallId &&
-					managed.key === this.activeKey &&
-					this.supervisor.statusOf(managed.key) === "running"
-				) {
-					this.supervisor.observeToolCall(managed.key, {
-						callId: event.toolCallId,
-						toolName: start.toolName,
-						args: start.args,
-						result: event.result,
-						isError: event.isError,
-						durationMs: event.durationMs,
-						at: start.at,
-					});
+					if (supervised && this.supervisor.statusOf(managed.key) === "running") {
+						this.supervisor.observeToolCall(managed.key, {
+							callId: event.toolCallId,
+							toolName: start.toolName,
+							args: start.args,
+							result: event.result,
+							isError: event.isError,
+							durationMs: event.durationMs,
+							at: start.at,
+						});
+					}
 				}
 			}
 			if (event.type === "agent_settled") {
@@ -4297,6 +4310,51 @@ export class SentinelRuntime {
 		return result;
 	}
 
+	/**
+	 * Arm one worker session from an engine's supervision settings. Unlike the
+	 * composer path this needs no "before the first message" moment: the worker
+	 * already has its objective.
+	 */
+	private armTaskSession(sessionId: string, supervision: SentinelEngineSupervision): void {
+		if (!readSupervisorConfig(this.agentDir).enabled) return;
+		const selected = this.resolveSupervisorStrategies(supervision.strategies, undefined, undefined);
+		this.supervisor.armTask(sessionId, supervision.mode, supervision.delivery, selected, supervision.note);
+	}
+
+	/**
+	 * Apply an engine's supervision switch to every live worker session of that
+	 * run: on arms them, running tasks included; off stops them. Returns how many
+	 * sessions changed.
+	 */
+	setEngineTaskSupervision(engineId: string, supervision: SentinelEngineSupervision | null): number {
+		if (supervision?.enabled && !readSupervisorConfig(this.agentDir).enabled) {
+			throw new Error(t("监督功能已在 设置 → 模型 中关闭"));
+		}
+		let changed = 0;
+		for (const managed of this.sessions.values()) {
+			if (managed.engineId !== engineId) continue;
+			if (supervision?.enabled) {
+				this.armTaskSession(managed.key, supervision);
+				changed += 1;
+			} else if (this.supervisor.statusOf(managed.key) !== null) {
+				this.supervisor.stop(managed.key);
+				changed += 1;
+			}
+		}
+		return changed;
+	}
+
+	/** Rolling supervision state of an engine's live worker sessions. */
+	engineTaskSupervisorStates(engineId: string): SentinelSupervisorView[] {
+		const views: SentinelSupervisorView[] = [];
+		for (const managed of this.sessions.values()) {
+			if (managed.engineId !== engineId) continue;
+			const view = this.supervisor.view(managed.key);
+			if (view) views.push(view);
+		}
+		return views;
+	}
+
 	/** Arm supervision for the viewed conversation; only before its first message. */
 	armSupervisor(
 		mode: SentinelSupervisorMode,
@@ -4357,6 +4415,8 @@ export class SentinelRuntime {
 		page?: number;
 		pageSize?: number;
 		projectId?: string;
+		engineId?: string;
+		taskId?: string;
 		search?: string;
 		mode?: "observe" | "intervene";
 		progress?: SentinelSupervisorProgress;

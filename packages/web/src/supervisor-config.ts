@@ -27,6 +27,11 @@ export const SUPERVISOR_DEFAULTS: SentinelSupervisorConfig = {
 	// the first attempt and the 8192-token retry without a bare abort.
 	timeoutMs: 180_000,
 	redactSecrets: true,
+	// An engine runs up to eight workers at once, each spending an analysis per
+	// batch of calls. The hourly caps keep a stalled run from turning the
+	// supervisor into the main cost of the engagement.
+	engineTaskEpisodesPerHour: 60,
+	engineAnalysesPerHour: 6,
 	defaultStrategy: "steady",
 	defaultStrategies: [{ strategy: "steady", customStrategyId: null }],
 	customStrategies: [],
@@ -45,6 +50,9 @@ const MAX_CUSTOM_STRATEGIES = 12;
 const MAX_CUSTOM_NAME = 30;
 const MAX_CUSTOM_DESCRIPTION = 80;
 const MAX_CUSTOM_INSTRUCTIONS = 500;
+const MIN_ENGINE_BUDGET = 1;
+const MAX_ENGINE_TASK_BUDGET = 600;
+const MAX_ENGINE_ANALYSES = 60;
 
 export function isSupervisorStrategy(value: unknown): value is SentinelSupervisorStrategy {
 	return (
@@ -169,6 +177,18 @@ export function normalizeSupervisorConfig(raw: unknown): SentinelSupervisorConfi
 		timeoutMs: clamp(record.timeoutMs, SUPERVISOR_DEFAULTS.timeoutMs, MIN_TIMEOUT, MAX_TIMEOUT),
 		redactSecrets:
 			typeof record.redactSecrets === "boolean" ? record.redactSecrets : SUPERVISOR_DEFAULTS.redactSecrets,
+		engineTaskEpisodesPerHour: clamp(
+			record.engineTaskEpisodesPerHour,
+			SUPERVISOR_DEFAULTS.engineTaskEpisodesPerHour,
+			MIN_ENGINE_BUDGET,
+			MAX_ENGINE_TASK_BUDGET,
+		),
+		engineAnalysesPerHour: clamp(
+			record.engineAnalysesPerHour,
+			SUPERVISOR_DEFAULTS.engineAnalysesPerHour,
+			MIN_ENGINE_BUDGET,
+			MAX_ENGINE_ANALYSES,
+		),
 		defaultStrategy: primary.strategy,
 		defaultStrategies,
 		customStrategies,

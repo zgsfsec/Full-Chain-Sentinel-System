@@ -4,6 +4,7 @@ import type { CredentialStore } from "./credential-store.ts";
 import { parseCredentialRefs } from "./credentials.ts";
 import { listDoctrines } from "./doctrines.ts";
 import type { EngineManager } from "./engine.ts";
+import { normalizeEngineSupervision } from "./engine-store.ts";
 import type { SentinelEngineCreateInput, SentinelProjectInfo } from "./protocol.ts";
 import { checkObject, checkString } from "./security-check-input.ts";
 import { SecurityCheckStore } from "./security-check-store.ts";
@@ -54,6 +55,9 @@ function engineInput(value: unknown): SentinelEngineCreateInput {
 		presetIds: stringList(input.presetIds, "预设 Agent"),
 		presetOptional: input.presetOptional,
 		gateMode: input.gateMode,
+		// Supervision is optional and normalised by the engine store; a value that
+		// is not an enabled setting reads as "off", like an engine created without it.
+		supervision: normalizeEngineSupervision(input.supervision),
 		schedule,
 		limits: {
 			concurrency: limits.concurrency as number,

@@ -419,6 +419,10 @@ export const DOMAINS = {
 			"supervisor_advice_action",
 			"save_supervisor_config",
 			"test_supervisor",
+			"engine_supervision_set",
+			"engine_supervision_run_now",
+			"engine_supervision_state",
+			"engine_supervision_advice_action",
 		],
 		[
 			"supervisor_state",
@@ -430,6 +434,8 @@ export const DOMAINS = {
 			"supervisor_detail",
 			"supervisor_config",
 			"supervisor_test_result",
+			"engine_supervision",
+			"engine_supervision_list",
 		],
 	),
 } satisfies Record<string, Domain>;

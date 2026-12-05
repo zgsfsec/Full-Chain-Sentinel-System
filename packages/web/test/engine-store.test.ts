@@ -12,7 +12,11 @@ import { afterAll, beforeAll, expect, test } from "vitest";
 import { containerWorkPath } from "../src/docker.ts";
 import { normalizeSchedule } from "../src/engine-schedule.ts";
 import { EngineStore } from "../src/engine-store.ts";
-import type { SentinelEngineLimits } from "../src/protocol.ts";
+import type {
+	SentinelEngineLimits,
+	SentinelEngineSupervision,
+	SentinelEngineSupervisionAdvice,
+} from "../src/protocol.ts";
 import { openSqliteDatabase } from "../src/sqlite.ts";
 import { parseTargetLines } from "../src/worker.ts";
 
@@ -409,6 +413,121 @@ test("a database written before preset columns existed is migrated to no restric
 	migrated.setEnginePresets("engine-old", ["web-recon"]);
 	expect(migrated.getEngine("engine-old")?.presetIds).toEqual(["web-recon"]);
 	migrated.close();
+});
+
+test("the supervision settings round-trip and can be turned off", () => {
+	const engine = store.createEngine({
+		projectId: "p-supervision",
+		projectName: "监督项目",
+		name: "受监督的工程",
+		targets: [{ target: "t" }],
+		doctrines: ["standard"],
+		limits,
+		gateMode: "auto",
+	});
+	// An engine created before the switch has no supervision, which is how it ran.
+	expect(store.getEngine(engine.id)?.supervision).toBeNull();
+
+	store.setEngineSupervision(engine.id, {
+		enabled: true,
+		mode: "intervene",
+		delivery: "auto",
+		strategies: [{ strategy: "steady", customStrategyId: null }],
+		note: "关注重复劳动",
+	});
+	const loaded = store.getEngine(engine.id);
+	expect(loaded?.supervision?.enabled).toBe(true);
+	expect(loaded?.supervision?.mode).toBe("intervene");
+	expect(loaded?.supervision?.delivery).toBe("auto");
+	expect(loaded?.supervision?.strategies).toEqual([{ strategy: "steady", customStrategyId: null }]);
+	expect(loaded?.supervision?.note).toBe("关注重复劳动");
+
+	store.setEngineSupervision(engine.id, null);
+	expect(store.getEngine(engine.id)?.supervision).toBeNull();
+});
+
+test("supervision chosen at creation is normalised before it is stored", () => {
+	const engine = store.createEngine({
+		projectId: "p-create-supervision",
+		projectName: "创建监督项目",
+		name: "创建时选了监督的工程",
+		targets: [{ target: "t" }],
+		doctrines: ["standard"],
+		limits,
+		gateMode: "auto",
+		// An unknown strategy and a note past the cap are what an older console
+		// could send; neither may reach a worker session.
+		supervision: {
+			enabled: true,
+			mode: "observe",
+			delivery: "confirm",
+			strategies: [
+				{ strategy: "steady", customStrategyId: null },
+				{ strategy: "not-a-strategy", customStrategyId: null },
+			],
+			note: "x".repeat(300),
+		} as unknown as SentinelEngineSupervision,
+	});
+	const stored = store.getEngine(engine.id)?.supervision;
+	expect(stored?.enabled).toBe(true);
+	expect(stored?.mode).toBe("observe");
+	expect(stored?.delivery).toBe("confirm");
+	expect(stored?.strategies).toEqual([{ strategy: "steady", customStrategyId: null }]);
+	expect(stored?.note).toHaveLength(200);
+});
+
+test("the supervision record and its advice rows are stored", () => {
+	const engine = store.createEngine({
+		projectId: "p-advice",
+		projectName: "建议项目",
+		name: "有建议的工程",
+		targets: [{ target: "t" }],
+		doctrines: ["standard"],
+		limits,
+		gateMode: "auto",
+	});
+	store.setEngineSupervisionRecord(engine.id, {
+		state: {
+			progress: "advancing",
+			summary: "整体在推进",
+			findings: ["都在推进"],
+			duplicateWork: [],
+			nextActions: [],
+		},
+		analysisCount: 2,
+		usage: { input: 10, output: 5, total: 15 },
+		lastAnalysisAt: 1234,
+		lastError: null,
+	});
+	const record = store.getEngineSupervisionRecord(engine.id);
+	expect(record?.analysisCount).toBe(2);
+	expect(record?.state.progress).toBe("advancing");
+	expect(record?.state.summary).toBe("整体在推进");
+	expect(record?.lastAnalysisAt).toBe(1234);
+
+	const advice: SentinelEngineSupervisionAdvice = {
+		id: "adv-1",
+		engineId: engine.id,
+		at: 1500,
+		target: "commander",
+		taskId: null,
+		kind: "duplicate",
+		text: "两个任务在测同一处",
+		status: "pending",
+		sentAt: null,
+	};
+	store.insertEngineSupervisionAdvice(advice);
+	const listed = store.listEngineSupervisionAdvice(engine.id);
+	expect(listed).toHaveLength(1);
+	expect(listed[0]?.text).toBe("两个任务在测同一处");
+	expect(listed[0]?.status).toBe("pending");
+
+	const sent = store.setEngineSupervisionAdviceStatus("adv-1", "sent", 1600);
+	expect(sent?.status).toBe("sent");
+	expect(sent?.sentAt).toBe(1600);
+	expect(store.listEngineSupervisionAdvice(engine.id)[0]?.status).toBe("sent");
+	// Another run's advice never shows up here.
+	expect(store.listEngineSupervisionAdvice("engine-other")).toHaveLength(0);
 });
 
 test("parseTargetLines splits target and note, drops blanks", () => {

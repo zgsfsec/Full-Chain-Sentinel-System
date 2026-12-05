@@ -266,7 +266,8 @@ function balancedObject(text: string): string | null {
 	return null;
 }
 
-function extractJson(raw: string): unknown {
+/** The first balanced JSON object in a model reply; shared with the engine observer. */
+export function extractJson(raw: string): unknown {
 	const cleaned = raw
 		.replace(/^```(?:json)?\s*/i, "")
 		.replace(/\s*```$/i, "")

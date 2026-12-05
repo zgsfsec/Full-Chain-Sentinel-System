@@ -1,0 +1,40 @@
+.engine-supervision {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+}
+
+.engine-supervision__switch {
+	align-items: center;
+}
+
+.engine-supervision__section {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+
+.engine-supervision__list {
+	margin: 0;
+	padding-left: 18px;
+	font-size: 12px;
+	line-height: 1.7;
+	overflow-wrap: anywhere;
+}
+
+.engine-supervision__advice {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	padding: 8px 10px;
+	border: 1px solid var(--ant-color-border-secondary, #f0f0f0);
+	border-radius: 6px;
+}
+
+.engine-supervision__text {
+	margin: 0;
+	font-size: 12px;
+	line-height: 1.6;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}

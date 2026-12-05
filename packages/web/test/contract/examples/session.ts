@@ -303,6 +303,8 @@ export const server = {
 				sessionName: "示例文本",
 				projectId: "project-1",
 				projectName: "示例文本",
+				engineId: "engine-1",
+				taskId: "task-1",
 				mode: "observe",
 				delivery: "confirm",
 				strategy: "steady",
@@ -402,6 +404,8 @@ export const server = {
 				longToolCallMs: 1250,
 				timeoutMs: 1250,
 				redactSecrets: true,
+				engineTaskEpisodesPerHour: 60,
+				engineAnalysesPerHour: 6,
 				defaultStrategy: "steady",
 				defaultStrategies: [
 					{

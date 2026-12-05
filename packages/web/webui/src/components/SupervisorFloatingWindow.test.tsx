@@ -16,6 +16,8 @@ function view(overrides: Partial<SentinelSupervisorView> = {}): SentinelSupervis
 		sessionName: "测试会话",
 		projectId: "p1",
 		projectName: "项目一",
+		engineId: null,
+		taskId: null,
 		mode: "intervene",
 		delivery: "confirm",
 		strategy: "offensive",

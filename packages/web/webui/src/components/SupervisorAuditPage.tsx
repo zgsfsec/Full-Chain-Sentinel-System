@@ -38,6 +38,7 @@ import type { DetailLoadState } from "../detail-request.ts";
 import { DetailLoading } from "../ui/DetailLoading.tsx";
 import { SUPERVISOR_STRATEGY_OPTIONS, supervisorStrategyLabel } from "../supervisor-strategy.ts";
 import type {
+	SentinelEngine,
 	SentinelProjectInfo,
 	SentinelSupervisorAuditItem,
 	SentinelSupervisorAuditPage,
@@ -221,6 +222,7 @@ function LogBlock({ logs }: { logs: SentinelSupervisorLog[] }) {
 /** The filter controls the page owns; the query itself is sent by App. */
 interface FilterState {
 	projectId: string;
+	engineId: string;
 	mode: "" | SentinelSupervisorMode;
 	progress: "" | SentinelSupervisorProgress;
 	strategy: "" | SentinelSupervisorStrategy;
@@ -230,6 +232,7 @@ interface FilterState {
 
 const EMPTY_FILTER: FilterState = {
 	projectId: "",
+	engineId: "",
 	mode: "",
 	progress: "",
 	strategy: "",
@@ -243,6 +246,7 @@ export function SupervisorAuditPage({
 	detailState,
 	onRetryDetail,
 	projects,
+	engines,
 	customStrategies,
 	onQuery,
 	onSelect,
@@ -254,10 +258,13 @@ export function SupervisorAuditPage({
 	detailState?: DetailLoadState | null;
 	onRetryDetail?: () => void;
 	projects: SentinelProjectInfo[];
+	/** The engineering runs the 工程 filter offers. */
+	engines: SentinelEngine[];
 	customStrategies: SentinelSupervisorCustomStrategy[];
 	onQuery: (query: {
 		page?: number;
 		projectId?: string;
+		engineId?: string;
 		search?: string;
 		mode?: SentinelSupervisorMode;
 		progress?: SentinelSupervisorProgress;
@@ -295,6 +302,7 @@ export function SupervisorAuditPage({
 	const toQuery = (state: FilterState, nextPage: number) => ({
 		page: nextPage,
 		projectId: state.projectId || undefined,
+		engineId: state.engineId || undefined,
 		search: state.search.trim() || undefined,
 		mode: state.mode || undefined,
 		progress: state.progress || undefined,
@@ -317,6 +325,7 @@ export function SupervisorAuditPage({
 
 	const filtered = Boolean(
 		applied.projectId ||
+			applied.engineId ||
 			applied.mode ||
 			applied.progress ||
 			applied.strategy ||
@@ -350,6 +359,25 @@ export function SupervisorAuditPage({
 					<Text type="secondary">{item.projectName ?? "—"}</Text>
 				</div>
 			),
+		},
+		{
+			title: t("工程 / 任务"),
+			key: "engine",
+			width: 150,
+			ellipsis: true,
+			render: (_, item) => {
+				if (!item.engineId) return <Text type="secondary">—</Text>;
+				const engine = engines.find((candidate) => candidate.id === item.engineId);
+				const task = engine?.tasks.find((candidate) => candidate.id === item.taskId);
+				return (
+					<div className="sva-session">
+						<Text strong ellipsis title={item.engineId}>
+							{engine?.name ?? item.engineId}
+						</Text>
+						<Text type="secondary">{task?.title ?? item.taskId ?? "—"}</Text>
+					</div>
+				);
+			},
 		},
 		{
 			title: t("阶段"),
@@ -477,6 +505,15 @@ export function SupervisorAuditPage({
 								options={[
 									{ value: "", label: t("全部项目") },
 									...projects.map((project) => ({ value: project.id, label: project.name })),
+								]}
+							/>
+							<Select
+								value={filter.engineId}
+								style={{ width: 150 }}
+								onChange={(value) => apply({ engineId: value })}
+								options={[
+									{ value: "", label: t("全部工程") },
+									...engines.map((engine) => ({ value: engine.id, label: engine.name })),
 								]}
 							/>
 							<Select

@@ -33,14 +33,14 @@
 
 ### `engine_create`
 
-新建一个工程。每份总报告都按一个模板撰写，没有「不用模板」的取值，也没有默认模板：`input.reportTemplateId` 必填，指定总报告所用的模板，可以是 `/api/reports/templates` 里的 Markdown 模板，也可以是 `/api/reports/html-templates` 里的 HTML 模板。模板属于哪一类，总报告就是哪一类：Markdown 文档，或由 HTML 模板排版的网页。工程创建时把这份模板冻结在自己身上。不传 `reportTemplateId` 回 `请选择报告类型和模板`。
+新建一个工程。每份总报告都按一个模板撰写，没有「不用模板」的取值，也没有默认模板：`input.reportTemplateId` 必填，指定总报告所用的模板，可以是 `/api/reports/templates` 里的 Markdown 模板，也可以是 `/api/reports/html-templates` 里的 HTML 模板。模板属于哪一类，总报告就是哪一类：Markdown 文档，或由 HTML 模板排版的网页。工程创建时把这份模板冻结在自己身上。不传 `reportTemplateId` 回 `请选择报告类型和模板`。`input.supervision` 是创建时选的工程监督：省略或 `null` 表示不开启，开启时该工程的任务会话和跨任务观察器从一开始就按它工作；之后用 `engine_supervision_set` 随时改。监督功能在「设置 → 模型」里被关闭时，带开启的 `supervision` 创建会被拒绝。
 
 | 项目 | 内容 |
 | --- | --- |
 | 字段 | `input`：SentinelEngineCreateInput |
 | 回复请求方 | `error` |
 | 广播 | `environment`、`engines` |
-| 失败文案 | `未配置配置目录，无法使用工程模式`、`请先创建或选择一个项目，工程属于项目`、`环境检查未通过`、`Docker 环境不可用（{detail}）。请在「设置 → 环境」中修复后复检。` |
+| 失败文案 | `未配置配置目录，无法使用工程模式`、`请先创建或选择一个项目，工程属于项目`、`环境检查未通过`、`Docker 环境不可用（{detail}）。请在「设置 → 环境」中修复后复检。`、`监督功能已在 设置 → 模型 中关闭` |
 
 这条消息没有成功时的直接回复。同时向所有控制台广播 `environment`、`engines`。处理中抛出的其它异常，原文作为 `error` 的文案返回。
 
@@ -74,6 +74,18 @@
 			"resumeAt": 1763973000000,
 			"deadlineAt": 1763973000000,
 			"repeatDaily": false
+		},
+		"supervision": {
+			"enabled": true,
+			"mode": "intervene",
+			"delivery": "auto",
+			"strategies": [
+				{
+					"strategy": "steady",
+					"customStrategyId": null
+				}
+			],
+			"note": "示例文本"
 		}
 	}
 }
@@ -508,6 +520,18 @@
 			"maxRetries": 100
 		},
 		"gateMode": "ai",
+		"supervision": {
+			"enabled": true,
+			"mode": "intervene",
+			"delivery": "auto",
+			"strategies": [
+				{
+					"strategy": "steady",
+					"customStrategyId": null
+				}
+			],
+			"note": "示例文本"
+		},
 		"createdAt": 1763973000000,
 		"startedAt": 1763973000000,
 		"endedAt": 1763973000000,
@@ -691,6 +715,7 @@
 				"maxRetries": 100
 			},
 			"gateMode": "ai",
+			"supervision": null,
 			"createdAt": 1763973000000,
 			"startedAt": 1763973000000,
 			"endedAt": 1763973000000,

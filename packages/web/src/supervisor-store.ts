@@ -38,6 +38,8 @@ CREATE TABLE IF NOT EXISTS supervisor_sessions (
   session_name TEXT NOT NULL,
   project_id TEXT,
   project_name TEXT,
+  engine_id TEXT,
+  task_id TEXT,
   mode TEXT NOT NULL,
   delivery TEXT NOT NULL,
   strategy TEXT NOT NULL DEFAULT 'steady',
@@ -112,6 +114,8 @@ interface SessionRow {
 	session_name: string;
 	project_id: string | null;
 	project_name: string | null;
+	engine_id: string | null;
+	task_id: string | null;
 	mode: string;
 	delivery: string;
 	strategy: string;
@@ -207,6 +211,8 @@ function auditItem(row: SessionRow): SentinelSupervisorAuditItem {
 		sessionName: row.session_name,
 		projectId: row.project_id,
 		projectName: row.project_name,
+		engineId: row.engine_id ?? null,
+		taskId: row.task_id ?? null,
 		mode: row.mode === "intervene" ? "intervene" : "observe",
 		delivery: row.delivery === "auto" ? "auto" : "confirm",
 		strategy: assertStrategy(row.strategy),
@@ -270,6 +276,9 @@ export interface SupervisorAuditQuery {
 	page?: number;
 	pageSize?: number;
 	projectId?: string;
+	/** Only the worker sessions of this engineering run. */
+	engineId?: string;
+	taskId?: string;
 	search?: string;
 	mode?: SentinelSupervisorMode;
 	progress?: SentinelSupervisorProgress;
@@ -297,22 +306,32 @@ export class SupervisorStore {
 		ensureColumn(this.db, "supervisor_sessions", "strategy_instructions", "TEXT NOT NULL DEFAULT ''");
 		ensureColumn(this.db, "supervisor_sessions", "strategies", "TEXT NOT NULL DEFAULT '[]'");
 		ensureColumn(this.db, "supervisor_sessions", "strategy_note", "TEXT NOT NULL DEFAULT ''");
+		// Engineering provenance postdates the first supervisor.db files.
+		ensureColumn(this.db, "supervisor_sessions", "engine_id", "TEXT");
+		ensureColumn(this.db, "supervisor_sessions", "task_id", "TEXT");
+		// Kept out of SCHEMA: an older supervisor.db has no engine_id column yet,
+		// so the index can only be created after the migration above.
+		this.db.exec(
+			"CREATE INDEX IF NOT EXISTS idx_supervisor_engine ON supervisor_sessions(engine_id, updated_at DESC)",
+		);
 	}
 
 	upsertSession(item: SentinelSupervisorAuditItem): void {
 		this.db
 			.prepare(
 				`INSERT INTO supervisor_sessions (
-					session_id, session_path, session_name, project_id, project_name, mode, delivery, strategy,
+					session_id, session_path, session_name, project_id, project_name, engine_id, task_id, mode, delivery, strategy,
 					strategy_custom_id, strategy_name, strategy_instructions, strategies, strategy_note, status, armed_at,
 					started_at, ended_at, phase, intent, progress, episode_count, call_count, advice_count,
 					tokens_input, tokens_output, tokens_total, last_error, updated_at
-				) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+				) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 				ON CONFLICT(session_id) DO UPDATE SET
 					session_path=excluded.session_path,
 					session_name=excluded.session_name,
 					project_id=excluded.project_id,
 					project_name=excluded.project_name,
+					engine_id=excluded.engine_id,
+					task_id=excluded.task_id,
 					mode=excluded.mode,
 					delivery=excluded.delivery,
 					strategy=excluded.strategy,
@@ -343,6 +362,8 @@ export class SupervisorStore {
 				item.sessionName,
 				item.projectId,
 				item.projectName,
+				item.engineId ?? null,
+				item.taskId ?? null,
 				item.mode,
 				item.delivery,
 				item.strategy,
@@ -463,6 +484,14 @@ export class SupervisorStore {
 		if (query.projectId) {
 			clauses.push("project_id = ?");
 			values.push(query.projectId);
+		}
+		if (query.engineId) {
+			clauses.push("engine_id = ?");
+			values.push(query.engineId);
+		}
+		if (query.taskId) {
+			clauses.push("task_id = ?");
+			values.push(query.taskId);
 		}
 		if (query.search?.trim()) {
 			clauses.push("(session_name LIKE ? OR project_name LIKE ? OR intent LIKE ? OR strategy_name LIKE ?)");

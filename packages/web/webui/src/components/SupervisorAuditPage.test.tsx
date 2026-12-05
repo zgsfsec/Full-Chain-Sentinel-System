@@ -17,6 +17,8 @@ function item(overrides: Partial<SentinelSupervisorAuditItem> = {}): SentinelSup
 		sessionName: "支付接口复测",
 		projectId: "p1",
 		projectName: "支付网关",
+		engineId: null,
+		taskId: null,
 		mode: "observe",
 		delivery: "confirm",
 		strategy: "steady",
@@ -55,6 +57,7 @@ function render(withDetail = false, data: SentinelSupervisorAuditPage | null = p
 			page={data}
 			detail={withDetail ? { session: item(), episodes: [], logs: [], advice: [] } : null}
 			projects={[{ id: "p1", name: "支付网关", cwd: "/tmp" }]}
+			engines={[]}
 			customStrategies={[]}
 			onQuery={() => {}}
 			onSelect={() => {}}
@@ -102,5 +105,11 @@ describe("SupervisorAuditPage", () => {
 		const html = render(true);
 		expect(html).toContain("支付接口复测");
 		expect(html).toContain("监督");
+	});
+
+	test("an engineering run can be filtered for, and its rows name the run", () => {
+		const html = render();
+		expect(html).toContain("全部工程");
+		expect(html).toContain("工程 / 任务");
 	});
 });

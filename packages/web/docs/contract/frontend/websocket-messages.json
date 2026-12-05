@@ -2,7 +2,7 @@
 	"$schema": "https://json-schema.org/draft/2020-12/schema",
 	"$comment": "由 scripts/generate-contract-api.mjs 生成，不要手改。WebSocket `/ws` 上每一种消息的结构、样例和服务端的回应。",
 	"title": "全链哨兵 WebSocket 消息",
-	"description": "一帧一条 JSON 对象，`type` 是消息名，其余字段平铺在同一层。`messages.client` 是浏览器发给服务端的 231 种，`messages.server` 是服务端发给浏览端的 123 种。\n每条的 `schema` 指向 `$defs` 里的 JSON Schema（draft 2020-12），`example` 是一个符合它的样例。\n上行消息另有 `replies`（只回给发出消息的连接的消息）、`broadcasts`（发给所有连接的消息）、`failures`（处理失败时回的 `error` 文案）；\n下行消息另有 `sentWhen`（什么情况下发出）。`domain` 是功能域，完整说明在 docs/contract/websocket/<domain>.md。\n每种消息的完整说明在 docs/contract/websocket/ 下，先读 connection.md。",
+	"description": "一帧一条 JSON 对象，`type` 是消息名，其余字段平铺在同一层。`messages.client` 是浏览器发给服务端的 235 种，`messages.server` 是服务端发给浏览端的 125 种。\n每条的 `schema` 指向 `$defs` 里的 JSON Schema（draft 2020-12），`example` 是一个符合它的样例。\n上行消息另有 `replies`（只回给发出消息的连接的消息）、`broadcasts`（发给所有连接的消息）、`failures`（处理失败时回的 `error` 文案）；\n下行消息另有 `sentWhen`（什么情况下发出）。`domain` 是功能域，完整说明在 docs/contract/websocket/<domain>.md。\n每种消息的完整说明在 docs/contract/websocket/ 下，先读 connection.md。",
 	"connection": {
 		"path": "/ws",
 		"url": "{{wsHost}}/ws",
@@ -136,8 +136,8 @@
 		"supervisor": {
 			"title": "监督",
 			"document": "../websocket/supervisor.md",
-			"client": 11,
-			"server": 9
+			"client": 15,
+			"server": 11
 		}
 	},
 	"messages": {
@@ -3933,7 +3933,7 @@
 			},
 			"engine_create": {
 				"domain": "engine",
-				"description": "新建一个工程。每份总报告都按一个模板撰写，没有「不用模板」的取值，也没有默认模板：`input.reportTemplateId` 必填，指定总报告所用的模板，可以是 `/api/reports/templates` 里的 Markdown 模板，也可以是 `/api/reports/html-templates` 里的 HTML 模板。模板属于哪一类，总报告就是哪一类：Markdown 文档，或由 HTML 模板排版的网页。工程创建时把这份模板冻结在自己身上。不传 `reportTemplateId` 回 `请选择报告类型和模板`。",
+				"description": "新建一个工程。每份总报告都按一个模板撰写，没有「不用模板」的取值，也没有默认模板：`input.reportTemplateId` 必填，指定总报告所用的模板，可以是 `/api/reports/templates` 里的 Markdown 模板，也可以是 `/api/reports/html-templates` 里的 HTML 模板。模板属于哪一类，总报告就是哪一类：Markdown 文档，或由 HTML 模板排版的网页。工程创建时把这份模板冻结在自己身上。不传 `reportTemplateId` 回 `请选择报告类型和模板`。`input.supervision` 是创建时选的工程监督：省略或 `null` 表示不开启，开启时该工程的任务会话和跨任务观察器从一开始就按它工作；之后用 `engine_supervision_set` 随时改。监督功能在「设置 → 模型」里被关闭时，带开启的 `supervision` 创建会被拒绝。",
 				"fields": "`input`：SentinelEngineCreateInput",
 				"replies": [
 					"error"
@@ -3942,7 +3942,7 @@
 					"environment",
 					"engines"
 				],
-				"failures": "`未配置配置目录，无法使用工程模式`、`请先创建或选择一个项目，工程属于项目`、`环境检查未通过`、`Docker 环境不可用（{detail}）。请在「设置 → 环境」中修复后复检。`",
+				"failures": "`未配置配置目录，无法使用工程模式`、`请先创建或选择一个项目，工程属于项目`、`环境检查未通过`、`Docker 环境不可用（{detail}）。请在「设置 → 环境」中修复后复检。`、`监督功能已在 设置 → 模型 中关闭`",
 				"schema": {
 					"$ref": "#/$defs/Ws.client.engine_create"
 				},
@@ -3975,6 +3975,18 @@
 							"resumeAt": 1763973000000,
 							"deadlineAt": 1763973000000,
 							"repeatDaily": false
+						},
+						"supervision": {
+							"enabled": true,
+							"mode": "intervene",
+							"delivery": "auto",
+							"strategies": [
+								{
+									"strategy": "steady",
+									"customStrategyId": null
+								}
+							],
+							"note": "示例文本"
 						}
 					}
 				}
@@ -4933,7 +4945,7 @@
 			"supervisor_audit": {
 				"domain": "supervisor",
 				"description": "分页查询监督审计。",
-				"fields": "`page`（可选）：number；`pageSize`（可选）：number；`projectId`（可选）：string；`search`（可选）：string；`mode`（可选）：SentinelSupervisorMode；`progress`（可选）：SentinelSupervisorProgress；`strategy`（可选）：SentinelSupervisorStrategy；`customStrategyId`（可选）：string",
+				"fields": "`page`（可选）：number；`pageSize`（可选）：number；`projectId`（可选）：string；`engineId`（可选）：string。Keep only the worker sessions of this engineering run.；`taskId`（可选）：string；`search`（可选）：string；`mode`（可选）：SentinelSupervisorMode；`progress`（可选）：SentinelSupervisorProgress；`strategy`（可选）：SentinelSupervisorStrategy；`customStrategyId`（可选）：string",
 				"replies": [
 					"supervisor_audit"
 				],
@@ -4946,6 +4958,8 @@
 					"type": "supervisor_audit",
 					"page": 1,
 					"pageSize": 50,
+					"engineId": "engine-1",
+					"taskId": "task-1",
 					"search": "text",
 					"mode": "observe",
 					"progress": "advancing",
@@ -5012,6 +5026,8 @@
 						"longToolCallMs": 1250,
 						"timeoutMs": 1250,
 						"redactSecrets": true,
+						"engineTaskEpisodesPerHour": 60,
+						"engineAnalysesPerHour": 6,
 						"defaultStrategy": "steady",
 						"defaultStrategies": [
 							{
@@ -5048,6 +5064,90 @@
 				},
 				"example": {
 					"type": "test_supervisor"
+				}
+			},
+			"engine_supervision_set": {
+				"domain": "supervisor",
+				"description": "开启、关闭或修改一个工程的监督。开启时该工程所有正在运行的任务会话立即开始采集，之后派发的任务自动挂上；关闭时它们停止采集，跨任务观察器进入空闲。`supervision` 为 null 表示关闭。",
+				"fields": "`engineId`：string；`supervision`：SentinelEngineSupervision | null。null turns it off: every worker session of the engine stops collecting and the cross-task observer goes idle.",
+				"replies": [
+					"error"
+				],
+				"broadcasts": [
+					"engines",
+					"engine_supervision"
+				],
+				"failures": "`工程不存在`、`监督功能已在 设置 → 模型 中关闭`、`未配置配置目录，无法使用工程模式`",
+				"schema": {
+					"$ref": "#/$defs/Ws.client.engine_supervision_set"
+				},
+				"example": {
+					"type": "engine_supervision_set",
+					"engineId": "engine-1",
+					"supervision": {
+						"enabled": true,
+						"mode": "intervene",
+						"delivery": "auto",
+						"strategies": [
+							{
+								"strategy": "steady",
+								"customStrategyId": null
+							}
+						],
+						"note": "示例文本"
+					}
+				}
+			},
+			"engine_supervision_run_now": {
+				"domain": "supervisor",
+				"description": "立即对整个工程做一次跨任务分析，不受定时器与每小时预算限制。",
+				"fields": "`engineId`：string",
+				"replies": [],
+				"broadcasts": [
+					"engine_supervision"
+				],
+				"failures": "`这个工程没有开启监督`",
+				"schema": {
+					"$ref": "#/$defs/Ws.client.engine_supervision_run_now"
+				},
+				"example": {
+					"type": "engine_supervision_run_now",
+					"engineId": "engine-1"
+				}
+			},
+			"engine_supervision_state": {
+				"domain": "supervisor",
+				"description": "取所有工程的监督视图。",
+				"fields": "无",
+				"replies": [
+					"engine_supervision_list"
+				],
+				"broadcasts": [],
+				"failures": "无",
+				"schema": {
+					"$ref": "#/$defs/Ws.client.engine_supervision_state"
+				},
+				"example": {
+					"type": "engine_supervision_state"
+				}
+			},
+			"engine_supervision_advice_action": {
+				"domain": "supervisor",
+				"description": "处理一条等待确认的工程级建议：发给指挥官或任务，或者忽略。",
+				"fields": "`engineId`：string；`id`：string；`action`：\"send\" | \"ignore\"",
+				"replies": [],
+				"broadcasts": [
+					"engine_supervision"
+				],
+				"failures": "`监督建议不存在`、`这条建议已处理`",
+				"schema": {
+					"$ref": "#/$defs/Ws.client.engine_supervision_advice_action"
+				},
+				"example": {
+					"type": "engine_supervision_advice_action",
+					"engineId": "engine-1",
+					"id": "id-1",
+					"action": "send"
 				}
 			}
 		},
@@ -5280,6 +5380,8 @@
 							"sessionName": "示例文本",
 							"projectId": "project-1",
 							"projectName": "示例文本",
+							"engineId": "engine-1",
+							"taskId": "task-1",
 							"mode": "observe",
 							"delivery": "confirm",
 							"strategy": "steady",
@@ -5395,6 +5497,8 @@
 							"longToolCallMs": 1250,
 							"timeoutMs": 1250,
 							"redactSecrets": true,
+							"engineTaskEpisodesPerHour": 60,
+							"engineAnalysesPerHour": 6,
 							"defaultStrategy": "steady",
 							"defaultStrategies": [
 								{
@@ -9621,6 +9725,18 @@
 							"maxRetries": 100
 						},
 						"gateMode": "ai",
+						"supervision": {
+							"enabled": true,
+							"mode": "intervene",
+							"delivery": "auto",
+							"strategies": [
+								{
+									"strategy": "steady",
+									"customStrategyId": null
+								}
+							],
+							"note": "示例文本"
+						},
 						"createdAt": 1763973000000,
 						"startedAt": 1763973000000,
 						"endedAt": 1763973000000,
@@ -9795,6 +9911,7 @@
 								"maxRetries": 100
 							},
 							"gateMode": "ai",
+							"supervision": null,
 							"createdAt": 1763973000000,
 							"startedAt": 1763973000000,
 							"endedAt": 1763973000000,
@@ -10474,6 +10591,8 @@
 						"sessionName": "示例文本",
 						"projectId": "project-1",
 						"projectName": "示例文本",
+						"engineId": "engine-1",
+						"taskId": "task-1",
 						"mode": "observe",
 						"delivery": "confirm",
 						"strategy": "steady",
@@ -10750,6 +10869,8 @@
 								"sessionName": "示例文本",
 								"projectId": "project-1",
 								"projectName": "示例文本",
+								"engineId": "engine-1",
+								"taskId": "task-1",
 								"mode": "observe",
 								"delivery": "confirm",
 								"strategy": "steady",
@@ -10807,6 +10928,8 @@
 							"sessionName": "示例文本",
 							"projectId": "project-1",
 							"projectName": "示例文本",
+							"engineId": "engine-1",
+							"taskId": "task-1",
 							"mode": "observe",
 							"delivery": "confirm",
 							"strategy": "steady",
@@ -10940,6 +11063,8 @@
 						"longToolCallMs": 1250,
 						"timeoutMs": 1250,
 						"redactSecrets": true,
+						"engineTaskEpisodesPerHour": 60,
+						"engineAnalysesPerHour": 6,
 						"defaultStrategy": "steady",
 						"defaultStrategies": [
 							{
@@ -10978,6 +11103,91 @@
 						"detail": "示例文本"
 					},
 					"raw": "text"
+				}
+			},
+			"engine_supervision": {
+				"domain": "supervisor",
+				"description": "一个工程的监督视图发生变化。`view` 为 null 表示该工程没有开启监督。",
+				"fields": "`engineId`：string；`view`：SentinelEngineSupervisionView | null",
+				"sentWhen": "处理 `engine_supervision_set`、`engine_supervision_advice_action` 时广播；跨任务观察器每次状态变化时广播",
+				"schema": {
+					"$ref": "#/$defs/Ws.server.engine_supervision"
+				},
+				"example": {
+					"type": "engine_supervision",
+					"engineId": "engine-1",
+					"view": {
+						"engineId": "engine-1",
+						"enabled": true,
+						"mode": "intervene",
+						"delivery": "auto",
+						"strategies": [
+							{
+								"strategy": "steady",
+								"customStrategyId": null
+							}
+						],
+						"note": "示例文本",
+						"status": "idle",
+						"running": false,
+						"lastAnalysisAt": 1763973000000,
+						"analysisCount": 2,
+						"usage": {
+							"input": 2,
+							"output": 2,
+							"total": 2
+						},
+						"state": {
+							"progress": "advancing",
+							"summary": "示例文本",
+							"findings": [
+								"text"
+							],
+							"duplicateWork": [
+								"text"
+							],
+							"nextActions": [
+								"text"
+							]
+						},
+						"advice": [
+							{
+								"id": "id-1",
+								"engineId": "engine-1",
+								"at": 1763973000000,
+								"target": "task",
+								"taskId": "task-1",
+								"kind": "duplicate",
+								"text": "示例文本",
+								"status": "sent",
+								"sentAt": 1763973000000
+							}
+						],
+						"lastError": "示例错误信息",
+						"budget": {
+							"used": 2,
+							"limit": 6
+						},
+						"model": {
+							"entryId": "entry-1",
+							"entryName": "示例文本",
+							"modelId": "model-1",
+							"followedMain": true
+						}
+					}
+				}
+			},
+			"engine_supervision_list": {
+				"domain": "supervisor",
+				"description": "所有工程的监督视图。",
+				"fields": "`views`：SentinelEngineSupervisionView[]",
+				"sentWhen": "连接建立时；回复 `engine_supervision_state` 时，只发给发出消息的连接",
+				"schema": {
+					"$ref": "#/$defs/Ws.server.engine_supervision_list"
+				},
+				"example": {
+					"type": "engine_supervision_list",
+					"views": []
 				}
 			}
 		}
@@ -12578,6 +12788,13 @@
 						"null"
 					]
 				},
+				"engineId": {
+					"type": [
+						"string",
+						"null"
+					],
+					"description": "Set when this conversation is an engineering task's worker session."
+				},
 				"episodeCount": {
 					"type": "number"
 				},
@@ -12699,6 +12916,12 @@
 				"strategyNote": {
 					"type": "string"
 				},
+				"taskId": {
+					"type": [
+						"string",
+						"null"
+					]
+				},
 				"usage": {
 					"$ref": "#/$defs/SentinelSupervisorUsage"
 				}
@@ -12709,6 +12932,8 @@
 				"sessionName",
 				"projectId",
 				"projectName",
+				"engineId",
+				"taskId",
 				"mode",
 				"delivery",
 				"strategy",
@@ -13099,6 +13324,14 @@
 					"type": "boolean",
 					"description": "Master switch; the per-conversation arm remains the actual gate."
 				},
+				"engineAnalysesPerHour": {
+					"type": "number",
+					"description": "Cross-task analyses one engine may spend per hour."
+				},
+				"engineTaskEpisodesPerHour": {
+					"type": "number",
+					"description": "Task-level analyses one engine may spend per hour, across all of its workers. Reaching it downgrades the rest of the hour to observation."
+				},
 				"errorStreak": {
 					"type": "number"
 				},
@@ -13124,6 +13357,8 @@
 				"longToolCallMs",
 				"timeoutMs",
 				"redactSecrets",
+				"engineTaskEpisodesPerHour",
+				"engineAnalysesPerHour",
 				"defaultStrategy",
 				"customStrategies",
 				"defaultCustomStrategyId"
@@ -27592,6 +27827,17 @@
 					"$ref": "#/$defs/SentinelEngineScheduleInput",
 					"description": "When set, the engine is saved as scheduled instead of starting immediately."
 				},
+				"supervision": {
+					"description": "Supervision for this run, chosen while it is created. Omitted or null leaves it off; the run's page can turn it on or change it at any time.",
+					"anyOf": [
+						{
+							"$ref": "#/$defs/SentinelEngineSupervision"
+						},
+						{
+							"type": "null"
+						}
+					]
+				},
 				"targets": {
 					"type": "string",
 					"description": "One target per line, `target [note]`; blank lines dropped."
@@ -27679,6 +27925,39 @@
 			"required": [
 				"timezone",
 				"startAt"
+			]
+		},
+		"SentinelEngineSupervision": {
+			"type": "object",
+			"description": "Supervision settings of one engineering run. Turning it on arms task-level supervision for every worker session of the engine — running ones included — and starts the cross-task observer. Task sessions are unattended, so the delivery default is `auto`.",
+			"properties": {
+				"delivery": {
+					"$ref": "#/$defs/SentinelSupervisorDelivery"
+				},
+				"enabled": {
+					"type": "boolean"
+				},
+				"mode": {
+					"$ref": "#/$defs/SentinelSupervisorMode"
+				},
+				"note": {
+					"type": "string",
+					"description": "Operator note, capped at 200 characters."
+				},
+				"strategies": {
+					"type": "array",
+					"description": "Strategies applied to every task session and to the cross-task observer.",
+					"items": {
+						"$ref": "#/$defs/SentinelSupervisorStrategyRef"
+					}
+				}
+			},
+			"required": [
+				"enabled",
+				"mode",
+				"delivery",
+				"strategies",
+				"note"
 			]
 		},
 		"Ws.client.engine_set_gate_mode": {
@@ -28126,6 +28405,17 @@
 				"submissionSource": {
 					"type": "string"
 				},
+				"supervision": {
+					"description": "Supervision of this run: task-level observation of every worker session plus the cross-task observer. null means supervision is off, which is how every engine created before this switch behaved.",
+					"anyOf": [
+						{
+							"$ref": "#/$defs/SentinelEngineSupervision"
+						},
+						{
+							"type": "null"
+						}
+					]
+				},
 				"targets": {
 					"type": "array",
 					"items": {
@@ -28152,6 +28442,7 @@
 				"presetOptional",
 				"limits",
 				"gateMode",
+				"supervision",
 				"createdAt",
 				"startedAt",
 				"endedAt",
@@ -30104,6 +30395,10 @@
 				"customStrategyId": {
 					"type": "string"
 				},
+				"engineId": {
+					"type": "string",
+					"description": "Keep only the worker sessions of this engineering run."
+				},
 				"mode": {
 					"enum": [
 						"observe",
@@ -30138,6 +30433,9 @@
 						"stealth",
 						"guarded"
 					]
+				},
+				"taskId": {
+					"type": "string"
 				}
 			},
 			"required": [
@@ -30205,6 +30503,84 @@
 			},
 			"required": [
 				"type"
+			]
+		},
+		"Ws.client.engine_supervision_set": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "engine_supervision_set"
+				},
+				"engineId": {
+					"type": "string"
+				},
+				"supervision": {
+					"anyOf": [
+						{
+							"$ref": "#/$defs/SentinelEngineSupervision"
+						},
+						{
+							"type": "null"
+						}
+					]
+				}
+			},
+			"required": [
+				"type",
+				"engineId",
+				"supervision"
+			]
+		},
+		"Ws.client.engine_supervision_run_now": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "engine_supervision_run_now"
+				},
+				"engineId": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"type",
+				"engineId"
+			]
+		},
+		"Ws.client.engine_supervision_state": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "engine_supervision_state"
+				}
+			},
+			"required": [
+				"type"
+			]
+		},
+		"Ws.client.engine_supervision_advice_action": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "engine_supervision_advice_action"
+				},
+				"action": {
+					"enum": [
+						"ignore",
+						"send"
+					]
+				},
+				"engineId": {
+					"type": "string"
+				},
+				"id": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"type",
+				"engineId",
+				"id",
+				"action"
 			]
 		},
 		"Ws.server.supervisor_state": {
@@ -30559,6 +30935,13 @@
 						"null"
 					]
 				},
+				"engineId": {
+					"type": [
+						"string",
+						"null"
+					],
+					"description": "Engineering provenance; null for an ordinary conversation."
+				},
 				"episodeCount": {
 					"type": "number"
 				},
@@ -30638,6 +31021,12 @@
 				"strategyNote": {
 					"type": "string"
 				},
+				"taskId": {
+					"type": [
+						"string",
+						"null"
+					]
+				},
 				"updatedAt": {
 					"type": "number"
 				},
@@ -30651,6 +31040,8 @@
 				"sessionName",
 				"projectId",
 				"projectName",
+				"engineId",
+				"taskId",
 				"mode",
 				"delivery",
 				"strategy",
@@ -30783,6 +31174,271 @@
 			"required": [
 				"type",
 				"result"
+			]
+		},
+		"Ws.server.engine_supervision": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "engine_supervision"
+				},
+				"engineId": {
+					"type": "string"
+				},
+				"view": {
+					"anyOf": [
+						{
+							"$ref": "#/$defs/SentinelEngineSupervisionView"
+						},
+						{
+							"type": "null"
+						}
+					]
+				}
+			},
+			"required": [
+				"type",
+				"engineId",
+				"view"
+			]
+		},
+		"SentinelEngineSupervisionView": {
+			"type": "object",
+			"description": "Live view of one engine's supervision, pushed on every change.",
+			"properties": {
+				"advice": {
+					"type": "array",
+					"description": "Newest first, bounded.",
+					"items": {
+						"$ref": "#/$defs/SentinelEngineSupervisionAdvice"
+					}
+				},
+				"analysisCount": {
+					"type": "number"
+				},
+				"budget": {
+					"type": "object",
+					"description": "Analyses spent in the current hour, against the hourly limit.",
+					"properties": {
+						"limit": {
+							"type": "number"
+						},
+						"used": {
+							"type": "number"
+						}
+					},
+					"required": [
+						"used",
+						"limit"
+					]
+				},
+				"delivery": {
+					"$ref": "#/$defs/SentinelSupervisorDelivery"
+				},
+				"enabled": {
+					"type": "boolean"
+				},
+				"engineId": {
+					"type": "string"
+				},
+				"lastAnalysisAt": {
+					"type": [
+						"number",
+						"null"
+					]
+				},
+				"lastError": {
+					"type": [
+						"string",
+						"null"
+					]
+				},
+				"mode": {
+					"$ref": "#/$defs/SentinelSupervisorMode"
+				},
+				"model": {
+					"anyOf": [
+						{
+							"$ref": "#/$defs/SentinelResolvedModelView"
+						},
+						{
+							"type": "null"
+						}
+					]
+				},
+				"note": {
+					"type": "string"
+				},
+				"running": {
+					"type": "boolean",
+					"description": "An analysis is in flight."
+				},
+				"state": {
+					"$ref": "#/$defs/SentinelEngineSupervisionState"
+				},
+				"status": {
+					"$ref": "#/$defs/SentinelEngineSupervisionStatus"
+				},
+				"strategies": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/SentinelSupervisorStrategyRef"
+					}
+				},
+				"usage": {
+					"$ref": "#/$defs/SentinelSupervisorUsage"
+				}
+			},
+			"required": [
+				"engineId",
+				"enabled",
+				"mode",
+				"delivery",
+				"strategies",
+				"note",
+				"status",
+				"running",
+				"lastAnalysisAt",
+				"analysisCount",
+				"usage",
+				"state",
+				"advice",
+				"lastError",
+				"budget",
+				"model"
+			]
+		},
+		"SentinelEngineSupervisionAdvice": {
+			"type": "object",
+			"properties": {
+				"at": {
+					"type": "number"
+				},
+				"engineId": {
+					"type": "string"
+				},
+				"id": {
+					"type": "string"
+				},
+				"kind": {
+					"$ref": "#/$defs/SentinelEngineSupervisionKind"
+				},
+				"sentAt": {
+					"type": [
+						"number",
+						"null"
+					]
+				},
+				"status": {
+					"$ref": "#/$defs/SentinelSupervisorAdviceStatus"
+				},
+				"target": {
+					"$ref": "#/$defs/SentinelEngineSupervisionTarget"
+				},
+				"taskId": {
+					"type": [
+						"string",
+						"null"
+					],
+					"description": "The task the advice is about; null for the commander."
+				},
+				"text": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"id",
+				"engineId",
+				"at",
+				"target",
+				"taskId",
+				"kind",
+				"text",
+				"status",
+				"sentAt"
+			]
+		},
+		"SentinelEngineSupervisionKind": {
+			"description": "Why the observer spoke up.",
+			"enum": [
+				"other",
+				"duplicate",
+				"off-track",
+				"rethink",
+				"wrap-up"
+			]
+		},
+		"SentinelEngineSupervisionTarget": {
+			"description": "Who an engine-level piece of advice is for.",
+			"enum": [
+				"commander",
+				"task"
+			]
+		},
+		"SentinelEngineSupervisionState": {
+			"type": "object",
+			"description": "What the cross-task observer concluded about the whole run.",
+			"properties": {
+				"duplicateWork": {
+					"type": "array",
+					"description": "Work the observer believes is being repeated across tasks.",
+					"items": {
+						"type": "string"
+					}
+				},
+				"findings": {
+					"type": "array",
+					"description": "Cross-task observations, e.g. two tasks testing the same endpoint.",
+					"items": {
+						"type": "string"
+					}
+				},
+				"nextActions": {
+					"type": "array",
+					"description": "What the commander should consider next.",
+					"items": {
+						"type": "string"
+					}
+				},
+				"progress": {
+					"$ref": "#/$defs/SentinelSupervisorProgress"
+				},
+				"summary": {
+					"type": "string",
+					"description": "One sentence on how the run as a whole is going."
+				}
+			},
+			"required": [
+				"progress",
+				"summary",
+				"findings",
+				"duplicateWork",
+				"nextActions"
+			]
+		},
+		"SentinelEngineSupervisionStatus": {
+			"enum": [
+				"error",
+				"idle",
+				"running"
+			]
+		},
+		"Ws.server.engine_supervision_list": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "engine_supervision_list"
+				},
+				"views": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/SentinelEngineSupervisionView"
+					}
+				}
+			},
+			"required": [
+				"type",
+				"views"
 			]
 		}
 	}

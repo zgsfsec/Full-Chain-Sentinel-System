@@ -14,6 +14,8 @@ const config: SentinelSupervisorConfig = {
 	longToolCallMs: 120_000,
 	timeoutMs: 180_000,
 	redactSecrets: true,
+	engineTaskEpisodesPerHour: 60,
+	engineAnalysesPerHour: 6,
 	defaultStrategy: "steady",
 	defaultStrategies: [
 		{ strategy: "steady", customStrategyId: null },
