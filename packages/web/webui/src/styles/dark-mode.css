@@ -56,7 +56,7 @@
 
 :root[data-theme="dark"]
 	:is(
-		.ui-page:not(.dashboard),
+		.ui-page,
 		.page-card,
 		.composer,
 		.composerbox__box,

@@ -174,6 +174,9 @@ import { VulnDetailRequest, type VulnDetailView } from "./vuln-detail-request.ts
 import { useDetailRequest } from "./detail-request.ts";
 import { getLanguage, storeLanguage, t } from "./i18n.ts";
 
+/** How many judgments the landing page's command stream asks for. */
+const DASHBOARD_GATE_LIMIT = 10;
+
 /**
  * Start a browser download from the authenticated archive route. The server
  * sets Content-Disposition; `download` keeps the filename when the browser
@@ -600,6 +603,16 @@ export function App() {
 		mcpTools: { enabled: true, includePlugins: false },
 	});
 	const [gateItems, setGateItems] = useState<SentinelGateDecision[]>([]);
+	/**
+	 * The landing page's command stream: the active project's ten latest
+	 * judgments, AI and automatic together. It has its own list so reading it
+	 * never disturbs the audit page's filter, page or page size.
+	 */
+	const [dashboardGates, setDashboardGates] = useState<SentinelGateDecision[]>([]);
+	/** True while the landing page's query is the one a `gate_audit` reply answers. */
+	const dashboardGateQueryRef = useRef(false);
+	/** Which project the stream on screen belongs to, so a switch clears it first. */
+	const dashboardGateProjectRef = useRef<string | null>(null);
 	const [gateStats, setGateStats] = useState<SentinelGateStats | null>(null);
 	const [gateTabCounts, setGateTabCounts] = useState<Record<SentinelGateApproval, number> | null>(null);
 	const [gateTotal, setGateTotal] = useState(0);
@@ -981,6 +994,11 @@ export function App() {
 					}
 					break;
 				case "gate_audit":
+					if (dashboardGateQueryRef.current) {
+						dashboardGateQueryRef.current = false;
+						setDashboardGates(message.page.items);
+						break;
+					}
 					setGateItems(message.page.items);
 					setGateTotal(message.page.total);
 					setGatePage(message.page.page);
@@ -992,6 +1010,19 @@ export function App() {
 				case "gate_decision": {
 					// A judgment landed. Re-reading the visible query keeps the page
 					// honest under a filter: an allow must not appear in a block-only list.
+					const projectId = snapshotRef.current?.project?.id;
+					if (pageRef.current === "dashboard") {
+						if (projectId) {
+							dashboardGateQueryRef.current = true;
+							connectionRef.current?.send({
+								type: "gate_audit_query",
+								filter: { projectId },
+								page: 1,
+								pageSize: DASHBOARD_GATE_LIMIT,
+							});
+						}
+						break;
+					}
 					const query = gateQueryRef.current;
 					if (!query) break;
 					connectionRef.current?.send({
@@ -1420,6 +1451,9 @@ export function App() {
 							page: vulnPageRef.current,
 							pageSize: vulnPageSizeRef.current,
 						});
+					} else if (pageRef.current === "dashboard") {
+						// The landing page shows the newest ten of the same list.
+						send({ type: "list_vulns" });
 					}
 					break;
 				}
@@ -2428,6 +2462,15 @@ export function App() {
 		send({ type: "list_sessions" });
 		send({ type: "list_engines" });
 		send({ type: "list_vulns" });
+		const projectId = snapshot?.project?.id;
+		if (dashboardGateProjectRef.current !== (projectId ?? null)) {
+			dashboardGateProjectRef.current = projectId ?? null;
+			setDashboardGates([]);
+		}
+		if (projectId) {
+			dashboardGateQueryRef.current = true;
+			send({ type: "gate_audit_query", filter: { projectId }, page: 1, pageSize: DASHBOARD_GATE_LIMIT });
+		}
 	}, [page, connected, snapshot?.project?.id, send]);
 
 	/**
@@ -3131,6 +3174,8 @@ export function App() {
 							engines={engines}
 							pendingApprovals={pendingApprovals.length}
 							vulnStats={vulnStats}
+							vulns={vulnItems}
+							gateDecisions={dashboardGates}
 							loading={!connected || snapshot === null}
 							onNavigate={openPage}
 							onOpenSession={(path) => {

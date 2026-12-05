@@ -73,7 +73,8 @@ import "./vulnerability-assets.css";
 
 const { Text } = Typography;
 
-const SEVERITY_COLORS: Record<SentinelVulnSeverity, string> = {
+/** Tag colours per level; the landing page's severity column uses the same map. */
+export const SEVERITY_COLORS: Record<SentinelVulnSeverity, string> = {
 	critical: "red",
 	high: "volcano",
 	medium: "gold",
@@ -113,7 +114,7 @@ function formatWhen(value: string): string {
 }
 
 /** Small state chip next to the severity: the reviewer's calibration status. */
-function ReviewChip({ review }: { review?: SentinelVulnReview }) {
+export function ReviewChip({ review }: { review?: SentinelVulnReview }) {
 	if (!review || review.state === "skipped") return <Tag variant="filled">{t("未评审")}</Tag>;
 	if (review.state === "running") return <Tag color="processing" variant="filled">{t("评审中")}</Tag>;
 	if (review.state === "queued") {

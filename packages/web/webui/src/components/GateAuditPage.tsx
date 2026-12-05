@@ -46,7 +46,8 @@ const WINDOWS: Array<{ label: string; ms: number }> = [
 	{ label: t("最近 7 天"), ms: 7 * 24 * 60 * 60 * 1000 },
 ];
 
-const DECISION_COLORS: Record<string, string> = {
+/** Tag colours per verdict; the landing page's command stream uses the same map. */
+export const DECISION_COLORS: Record<string, string> = {
 	allow: "green",
 	block: "red",
 	failed: "orange",
