@@ -2,7 +2,7 @@
 	"$schema": "https://json-schema.org/draft/2020-12/schema",
 	"$comment": "由 scripts/generate-contract-api.mjs 生成，不要手改。WebSocket `/ws` 上每一种消息的结构、样例和服务端的回应。",
 	"title": "全链哨兵 WebSocket 消息",
-	"description": "一帧一条 JSON 对象，`type` 是消息名，其余字段平铺在同一层。`messages.client` 是浏览器发给服务端的 230 种，`messages.server` 是服务端发给浏览端的 122 种。\n每条的 `schema` 指向 `$defs` 里的 JSON Schema（draft 2020-12），`example` 是一个符合它的样例。\n上行消息另有 `replies`（只回给发出消息的连接的消息）、`broadcasts`（发给所有连接的消息）、`failures`（处理失败时回的 `error` 文案）；\n下行消息另有 `sentWhen`（什么情况下发出）。`domain` 是功能域，完整说明在 docs/contract/websocket/<domain>.md。\n每种消息的完整说明在 docs/contract/websocket/ 下，先读 connection.md。",
+	"description": "一帧一条 JSON 对象，`type` 是消息名，其余字段平铺在同一层。`messages.client` 是浏览器发给服务端的 231 种，`messages.server` 是服务端发给浏览端的 123 种。\n每条的 `schema` 指向 `$defs` 里的 JSON Schema（draft 2020-12），`example` 是一个符合它的样例。\n上行消息另有 `replies`（只回给发出消息的连接的消息）、`broadcasts`（发给所有连接的消息）、`failures`（处理失败时回的 `error` 文案）；\n下行消息另有 `sentWhen`（什么情况下发出）。`domain` 是功能域，完整说明在 docs/contract/websocket/<domain>.md。\n每种消息的完整说明在 docs/contract/websocket/ 下，先读 connection.md。",
 	"connection": {
 		"path": "/ws",
 		"url": "{{wsHost}}/ws",
@@ -76,8 +76,8 @@
 		"vulns": {
 			"title": "漏洞",
 			"document": "../websocket/vulns.md",
-			"client": 10,
-			"server": 10
+			"client": 11,
+			"server": 11
 		},
 		"assets": {
 			"title": "资产库",
@@ -2265,6 +2265,28 @@
 				},
 				"example": {
 					"type": "review_confirmed_vulns"
+				}
+			},
+			"retest_vulns": {
+				"domain": "vulns",
+				"description": "对选中的漏洞发起复测：服务端在当前项目下开启一个新对话，把这些漏洞交给 Agent 逐条复测。",
+				"fields": "`ids`：string[]",
+				"replies": [
+					"error",
+					"vuln_retest_started"
+				],
+				"broadcasts": [
+					"vulns_changed"
+				],
+				"failures": "`请先创建或选择一个项目`、`没有可以复测的漏洞记录（可能已被删除、移入回收站，或属于其他项目）`、`复测对话创建失败`",
+				"schema": {
+					"$ref": "#/$defs/Ws.client.retest_vulns"
+				},
+				"example": {
+					"type": "retest_vulns",
+					"ids": [
+						"id-1"
+					]
 				}
 			},
 			"preview_vuln_delete": {
@@ -7318,7 +7340,7 @@
 				"domain": "vulns",
 				"description": "漏洞发生了变化。列表是分页的，所以变化时只发通知和最新的计数，不发列表：漏洞页收到后按自己的筛选条件和页码重新请求 `list_vulns`。计数随通知一起发，是因为侧栏角标和项目概览要显示它们，而漏洞页不一定开着。",
 				"fields": "`stats`：SentinelVulnStats",
-				"sentWhen": "有漏洞被提交、修改、评审、移入回收站、从回收站恢复或彻底删除后，由 `broadcastVulns` 发给所有连接",
+				"sentWhen": "有漏洞被提交、修改、评审、发起复测、移入回收站、从回收站恢复或彻底删除后，由 `broadcastVulns` 发给所有连接",
 				"schema": {
 					"$ref": "#/$defs/Ws.server.vulns_changed"
 				},
@@ -7447,6 +7469,24 @@
 					"id": "id-1",
 					"ok": true,
 					"error": "示例错误信息"
+				}
+			},
+			"vuln_retest_started": {
+				"domain": "vulns",
+				"description": "一次复测已经开始：复测对话已经创建并命名，Agent 正在其中逐条复测这些漏洞。漏洞页收到后留在本页，提示复测已启动，并给出打开这个对话的入口。",
+				"fields": "`sessionId`：string；`sessionPath`：string；`ids`：string[]；`count`：number",
+				"sentWhen": "回复 `retest_vulns` 时，只发给发出消息的连接",
+				"schema": {
+					"$ref": "#/$defs/Ws.server.vuln_retest_started"
+				},
+				"example": {
+					"type": "vuln_retest_started",
+					"sessionId": "session-1",
+					"sessionPath": "/sessions/session-1.jsonl",
+					"ids": [
+						"id-1"
+					],
+					"count": 2
 				}
 			},
 			"vuln_delete_preview": {
@@ -21171,6 +21211,24 @@
 				"type"
 			]
 		},
+		"Ws.client.retest_vulns": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "retest_vulns"
+				},
+				"ids": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				}
+			},
+			"required": [
+				"type",
+				"ids"
+			]
+		},
 		"Ws.client.preview_vuln_delete": {
 			"type": "object",
 			"properties": {
@@ -21941,6 +21999,36 @@
 				"type",
 				"id",
 				"ok"
+			]
+		},
+		"Ws.server.vuln_retest_started": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "vuln_retest_started"
+				},
+				"count": {
+					"type": "number"
+				},
+				"ids": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"sessionId": {
+					"type": "string"
+				},
+				"sessionPath": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"type",
+				"sessionId",
+				"sessionPath",
+				"ids",
+				"count"
 			]
 		},
 		"Ws.server.vuln_delete_preview": {

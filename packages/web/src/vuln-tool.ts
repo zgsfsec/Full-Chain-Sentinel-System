@@ -12,6 +12,11 @@
  * the operator has already ruled on: from there only the operator changes it. A
  * deletion is never final on its own — it moves the record to the project's
  * recycle bin, where the operator puts it back or erases it for good.
+ *
+ * `vuln_retest_report` belongs to a retest conversation alone: it appends what
+ * re-running a finding's POC showed, and changes nothing else. The status is the
+ * operator's to set afterwards, so a retest conversation mounts this tool with
+ * the two read tools instead of the four writing ones.
  */
 
 import type { AgentToolResult, ToolDefinition } from "@earendil-works/pi-coding-agent";
@@ -28,6 +33,7 @@ import type {
 	SentinelVulnUpdate,
 } from "./protocol.ts";
 import { normalizeVulnPoc, vulnPocSchema } from "./vuln-poc.ts";
+import { RETEST_RESULT_LABELS, type RetestResult, retestConclusionText } from "./vuln-retest.ts";
 import {
 	isSeverityMismatch,
 	SENTINEL_VULN_SEVERITY_LABELS,
@@ -200,6 +206,14 @@ interface GetDetails {
 	error?: string;
 }
 
+interface RetestDetails {
+	ok: boolean;
+	id?: string;
+	label?: string;
+	result?: RetestResult;
+	error?: string;
+}
+
 /** What a review changed, in the words the timeline uses. */
 function describeChanges(before: SentinelVulnerability, after: SentinelVulnerability): string {
 	const changes: string[] = [];
@@ -250,6 +264,12 @@ export interface VulnerabilityToolOptions {
 	resolveAsset?: (ref: string) => { id: string; label: string } | undefined;
 	/** Append the hub link to the asset timeline, after the finding is stored. */
 	linkAsset?: (assetId: string, vuln: SentinelVulnerability) => void;
+	/**
+	 * The findings this conversation was opened to retest. When set, the caller
+	 * gets the two read tools and `vuln_retest_report`, and the report tool
+	 * accepts these findings only.
+	 */
+	retestIds?: readonly string[];
 }
 
 const evidenceSchema = Type.Object({
@@ -379,6 +399,25 @@ const deleteSchema = Type.Object({
 		description:
 			"Why the record should not stay: a duplicate, a mistaken submission, a target that turned out to be out of scope",
 	}),
+});
+
+const retestSchema = Type.Object({
+	id: Type.String({ minLength: 1, description: "Finding id or label, e.g. 'E2E-PROJECT-0003'" }),
+	result: Type.Union([Type.Literal("still_present"), Type.Literal("fixed"), Type.Literal("inconclusive")], {
+		description:
+			"still_present: the flaw is still there; fixed: the target no longer shows it; inconclusive: it could not be settled, e.g. the target is unreachable",
+	}),
+	command: Type.String({
+		minLength: 1,
+		description: "The exact command or request you ran to retest this finding",
+	}),
+	output: Type.String({
+		minLength: 1,
+		description: "Its actual output, verbatim. Never invent output to fill this field",
+	}),
+	note: Type.Optional(
+		Type.String({ description: "One or two sentences: what you observed and why it supports the result" }),
+	),
 });
 
 export function createVulnerabilityTools(options: VulnerabilityToolOptions): ToolDefinition[] {
@@ -774,5 +813,71 @@ export function createVulnerabilityTools(options: VulnerabilityToolOptions): Too
 		},
 	});
 
+	const retest = defineTool({
+		name: "vuln_retest_report",
+		label: "Report retest result",
+		description:
+			"Record what retesting one finding showed: whether the flaw is still present, fixed, or could not be settled, with the command you ran and its real output. It only appends to the finding's timeline. Status, severity and CVSS are left for the operator to change.",
+		promptSnippet:
+			"Record the result of retesting one finding (still present, fixed, inconclusive) with its command and output",
+		promptGuidelines: [
+			"Call vuln_retest_report once per retested finding, right after you ran its POC or reproduction steps",
+			"Pass the command you actually ran and the output it really produced; never invent output to fill the fields",
+			"Use inconclusive when the target is unreachable or the evidence does not settle it, and say why in note",
+		],
+		parameters: retestSchema,
+		async execute(_toolCallId, params): Promise<AgentToolResult<RetestDetails>> {
+			const project = requireProject();
+			const located = locate(project.id, params.id);
+			if (!located.found) {
+				return {
+					content: [{ type: "text", text: located.text }],
+					details: { ok: false, error: "not-found" },
+					isError: true,
+				};
+			}
+			const vuln = located.vuln;
+			const scope = options.retestIds ?? [];
+			if (!scope.includes(vuln.id)) {
+				return {
+					content: [
+						{
+							type: "text",
+							text: `本次复测不包含 ${vuln.label}，不能为它记录结论。只能报告这次复测选中的漏洞。`,
+						},
+					],
+					details: { ok: false, id: vuln.id, label: vuln.label, error: "out-of-scope" },
+					isError: true,
+				};
+			}
+			const result = params.result as RetestResult;
+			const updated = options.store.update(
+				vuln.id,
+				{ note: retestConclusionText(result, params.command, params.output, params.note) },
+				"agent",
+			);
+			if (!updated) {
+				return {
+					content: [{ type: "text", text: `${vuln.label} 刚刚被移入回收站，没有记录结论。` }],
+					details: { ok: false, id: vuln.id, label: vuln.label, error: "not-found" },
+					isError: true,
+				};
+			}
+			options.onChange?.();
+			return {
+				content: [
+					{
+						type: "text",
+						text: `已把复测结论记入 ${updated.label} 的时间线：${RETEST_RESULT_LABELS[result]}。漏洞状态没有改动，由操作员决定是否更改。`,
+					},
+				],
+				details: { ok: true, id: updated.id, label: updated.label, result },
+			};
+		},
+	});
+
+	// A retest conversation reports on the findings it was opened for and reads
+	// the hub, and gets nothing that writes a record.
+	if (options.retestIds) return [list, get, retest];
 	return [submit, list, get, update, remove];
 }

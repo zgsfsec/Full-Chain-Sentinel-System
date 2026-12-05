@@ -3662,6 +3662,22 @@ export async function startSentinelServer(
 					broadcastVulns();
 					return;
 				}
+				case "retest_vulns": {
+					// A retest runs the agent in a new conversation, so it needs the same
+					// container backend as a prompt.
+					const report = await ensureEnvironment();
+					if (!report.ok) {
+						sendError(socket, blockedReason(report));
+						broadcastEnvironment();
+						return;
+					}
+					// What the retest may do is decided by the conversation it opens: it
+					// reads these findings and reports on them, and changes nothing. The
+					// hub-change hook broadcasts the timeline entries it leaves.
+					const started = await runtime.startVulnRetest(message.ids);
+					sendTo(socket, { type: "vuln_retest_started", ...started });
+					return;
+				}
 				case "preview_vuln_delete": {
 					// The dialog shows what goes with the records: to the recycle bin, or
 					// out of it for good. Nothing happens until the operator confirms.

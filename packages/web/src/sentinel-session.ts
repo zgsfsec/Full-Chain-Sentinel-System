@@ -322,6 +322,7 @@ import {
 	SESSION_REPORTS_CUSTOM_TYPE,
 } from "./session-reports.ts";
 import { createConsoleSessionResources } from "./session-resources.ts";
+import { readSessionRetest, SESSION_RETEST_CUSTOM_TYPE } from "./session-retest.ts";
 import {
 	readSessionStatus,
 	SESSION_STATUS_CUSTOM_TYPE,
@@ -343,6 +344,7 @@ import { createToolAuditExtension } from "./tool-audit.ts";
 import { createToolGateExtension, type ToolGateContext } from "./tool-gate.ts";
 import { createToolWorkflowExtension } from "./tool-workflow.ts";
 import { branchTranscript, branchUserMessages, messageText, withSystemPrompt } from "./transcript.ts";
+import { buildRetestPrompt, retestSessionName, retestStartedText } from "./vuln-retest.ts";
 import { createVulnerabilityTools, evidencePathsToContainer } from "./vuln-tool.ts";
 import { DEFAULT_VULN_PAGE_SIZE, emptyVulnStats, VulnerabilityStore, vulnerabilityDbPath } from "./vulnerabilities.ts";
 import { buildVulnReport } from "./vulnerability-markdown.ts";
@@ -920,6 +922,10 @@ export class SentinelRuntime {
 		// edited preset apply to the next build while this one keeps its own.
 		const presetId = readSessionPreset(manager.getBranch());
 		const presetText = presetId ? readPresetText(this.agentDir, presetId) : null;
+		// A retest conversation carries the findings it was opened for on its
+		// branch, so a reopened one is still limited to reading those records and
+		// reporting on them.
+		const retestIds = task ? null : readSessionRetest(manager.getBranch());
 		const managed: ManagedSession = {
 			key: "",
 			session: undefined as unknown as ManagedSession["session"],
@@ -1089,6 +1095,7 @@ export class SentinelRuntime {
 				// A finding counts towards the goal's hub statement whether the main
 				// agent or one of its sub-agents submitted it.
 				onSubmit: task ? task.onFinding : () => this.noteGoalFinding(managed),
+				...(retestIds ? { retestIds } : {}),
 			}),
 			...this.createAssetTools({
 				project: sessionProject,
@@ -1186,6 +1193,9 @@ export class SentinelRuntime {
 									// A task session's goal is the worker's, not managed.goal:
 									// route it to the same counter the main agent uses.
 									onSubmit: task ? task.onFinding : () => this.noteGoalFinding(managed),
+									// A sub-agent of a retest reports on the same findings and
+									// changes nothing, like the session it works for.
+									...(retestIds ? { retestIds } : {}),
 								}),
 							createAssetTools: (getSource) =>
 								this.createAssetTools({
@@ -1229,7 +1239,11 @@ export class SentinelRuntime {
 			settingsManager,
 			baseToolsOverride,
 			customTools,
-			excludeTools: excludeToolsFor(permissions),
+			// A retest reads the records it was opened for whatever the read switch
+			// says, so the denylist must not take those two tools back out.
+			excludeTools: excludeToolsFor(permissions).filter(
+				(name) => !retestIds || (name !== "vuln_list" && name !== "vuln_get"),
+			),
 		});
 		managed.session = created.session;
 		managed.taskSession = task !== undefined;
@@ -1592,9 +1606,16 @@ export class SentinelRuntime {
 		scopeFilters?: () => SentinelVulnFilters;
 		/** A record was created, so a running goal can count it as its own finding. */
 		onSubmit: () => void;
+		/** The findings this conversation was opened to retest; absent for every other conversation. */
+		retestIds?: readonly string[] | null;
 	}): ToolDefinition[] {
-		// Nothing of the hub is allowed: no tool is built, so none is declared.
+		const retest = options.retestIds?.length ? options.retestIds : undefined;
+		// Nothing of the hub is allowed: no tool is built, so none is declared. A
+		// retest conversation is the exception: the operator asked for these
+		// records to be checked, so it reads them and reports on them whatever the
+		// switches say — and gets no tool that changes one.
 		if (
+			!retest &&
 			!options.permissions.vuln_submit &&
 			!options.permissions.vuln_read &&
 			!options.permissions.vuln_update &&
@@ -1609,6 +1630,7 @@ export class SentinelRuntime {
 			getSessionName: options.getSessionName,
 			...(options.getEngineRef ? { getEngineRef: options.getEngineRef } : {}),
 			...(options.scopeFilters ? { scopeFilters: options.scopeFilters } : {}),
+			...(retest ? { retestIds: retest } : {}),
 			getSource: options.getSource,
 			getWorkDir: () => options.workDir,
 			...(options.permissions.asset_library_write && project
@@ -1651,6 +1673,9 @@ export class SentinelRuntime {
 			vuln_update: options.permissions.vuln_update,
 			vuln_delete: options.permissions.vuln_delete,
 		};
+		// The factory already returned the two read tools and the report tool for
+		// a retest, and nothing that writes a record.
+		if (retest) return tools;
 		return tools.filter((tool) => allowed[tool.name] === true);
 	}
 
@@ -3957,11 +3982,19 @@ export class SentinelRuntime {
 		return this.modelRuntime.getModel(resolved.entryId, resolved.config.modelId);
 	}
 
+	/**
+	 * Send a prompt to the viewed session. It settles when the run is over.
+	 * `onStarted` is called once the prompt has been accepted and the run is
+	 * about to begin, which is where a caller that must not wait for the whole
+	 * run — a retest — learns that it is under way. A prompt refused before it
+	 * starts (no model, no credentials) throws and never calls it.
+	 */
 	async prompt(
 		text: string,
 		streamingBehavior?: "steer" | "followUp",
 		images?: ImageContent[],
 		notify?: boolean,
+		onStarted?: () => void,
 	): Promise<void> {
 		if (!this.activeProjectId) throw new Error(t("请先创建或选择一个项目"));
 		const active = this.active;
@@ -3998,6 +4031,13 @@ export class SentinelRuntime {
 		await active.session.prompt(text, {
 			...(streamingBehavior ? { streamingBehavior } : {}),
 			...(images && images.length > 0 ? { images } : {}),
+			...(onStarted
+				? {
+						preflightResult: (disposition) => {
+							if (disposition === "started") onStarted();
+						},
+					}
+				: {}),
 		});
 	}
 
@@ -4512,6 +4552,62 @@ export class SentinelRuntime {
 		this.activeKey = await this.createSessionInto(manager);
 		this.evictReleasedTaskSessions();
 		this.hooks.onStateChange();
+	}
+
+	/**
+	 * Open a new conversation that retests the given findings, and start it.
+	 *
+	 * The conversation is marked on its branch (`zg-retest`), so its hub tools
+	 * stay limited to reading those records and reporting what re-running them
+	 * showed — now and after a restart. This resolves once the agent has started
+	 * running; the run itself goes on in the background and is reported like any
+	 * other. Each finding gets a timeline entry saying the retest started.
+	 *
+	 * Ids that name nothing in the active project, and records in its recycle
+	 * bin, are left out: a retest cannot touch those.
+	 */
+	async startVulnRetest(ids: readonly string[]): Promise<{
+		sessionId: string;
+		sessionPath: string;
+		ids: string[];
+		count: number;
+	}> {
+		const projectId = this.activeProjectId;
+		if (!projectId) throw new Error(t("请先创建或选择一个项目"));
+		// `find` falls back to a plain id lookup, which is not scoped to a project,
+		// so the project is checked here: a retest reads and reports on this
+		// project's records only.
+		const vulns = [...new Set(ids)]
+			.map((id) => this.vulnerabilities.find(projectId, id))
+			.filter(
+				(vuln): vuln is SentinelVulnerability =>
+					vuln !== undefined && vuln.projectId === projectId && !vuln.deletedAt,
+			);
+		if (vulns.length === 0) throw new Error(t("没有可以复测的漏洞记录（可能已被删除、移入回收站，或属于其他项目）"));
+
+		const name = retestSessionName(vulns);
+		const manager = SessionManager.create(this.cwd, this.sessionDir || undefined);
+		manager.appendCustomEntry(SESSION_RETEST_CUSTOM_TYPE, { ids: vulns.map((vuln) => vuln.id), at: Date.now() });
+		manager.appendSessionInfo(name);
+		this.activeKey = await this.createSessionInto(manager);
+		this.evictReleasedTaskSessions();
+		this.hooks.onStateChange();
+		// The name is how the operator finds the conversation, so every console
+		// gets the session list again instead of waiting for a refresh.
+		this.hooks.onSessionRenamed();
+		const active = this.active;
+		const sessionPath = active?.manager.getSessionFile();
+		if (!active || !sessionPath) throw new Error(t("复测对话创建失败"));
+
+		// The prompt settles when the run is over; a refusal (no model, no
+		// credentials) comes before it starts and leaves the conversation empty.
+		await new Promise<void>((resolve, reject) => {
+			void this.prompt(buildRetestPrompt(vulns), undefined, undefined, undefined, resolve).catch(reject);
+		});
+		// Only now is the retest really under way, so only now does each record say so.
+		for (const vuln of vulns) this.vulnerabilities.update(vuln.id, { note: retestStartedText(name) }, "system");
+		this.hooks.onVulnChange();
+		return { sessionId: active.key, sessionPath, ids: vulns.map((vuln) => vuln.id), count: vulns.length };
 	}
 
 	/**

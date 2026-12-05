@@ -39,6 +39,10 @@ export const client = {
 	review_confirmed_vulns: {
 		type: "review_confirmed_vulns",
 	},
+	retest_vulns: {
+		type: "retest_vulns",
+		ids: ["id-1"],
+	},
 	preview_vuln_delete: {
 		type: "preview_vuln_delete",
 		ids: ["id-1"],
@@ -224,6 +228,13 @@ export const server = {
 		id: "id-1",
 		ok: true,
 		error: "示例错误信息",
+	},
+	vuln_retest_started: {
+		type: "vuln_retest_started",
+		sessionId: "session-1",
+		sessionPath: "/sessions/session-1.jsonl",
+		ids: ["id-1"],
+		count: 2,
 	},
 	vuln_delete_preview: {
 		type: "vuln_delete_preview",

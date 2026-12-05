@@ -20718,6 +20718,24 @@
 				"type"
 			]
 		},
+		"Ws.client.retest_vulns": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "retest_vulns"
+				},
+				"ids": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				}
+			},
+			"required": [
+				"type",
+				"ids"
+			]
+		},
 		"Ws.client.retry_vuln_review": {
 			"type": "object",
 			"properties": {
@@ -24760,6 +24778,36 @@
 				"ok"
 			]
 		},
+		"Ws.server.vuln_retest_started": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "vuln_retest_started"
+				},
+				"count": {
+					"type": "number"
+				},
+				"ids": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"sessionId": {
+					"type": "string"
+				},
+				"sessionPath": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"type",
+				"sessionId",
+				"sessionPath",
+				"ids",
+				"count"
+			]
+		},
 		"Ws.server.vuln_review_result": {
 			"type": "object",
 			"properties": {
@@ -25616,6 +25664,9 @@
 		"Ws.client.resume_goal": {
 			"$ref": "#/$defs/Ws.client.resume_goal"
 		},
+		"Ws.client.retest_vulns": {
+			"$ref": "#/$defs/Ws.client.retest_vulns"
+		},
 		"Ws.client.retry_vuln_review": {
 			"$ref": "#/$defs/Ws.client.retry_vuln_review"
 		},
@@ -26192,6 +26243,9 @@
 		"Ws.server.vuln_result": {
 			"$ref": "#/$defs/Ws.server.vuln_result"
 		},
+		"Ws.server.vuln_retest_started": {
+			"$ref": "#/$defs/Ws.server.vuln_retest_started"
+		},
 		"Ws.server.vuln_review_result": {
 			"$ref": "#/$defs/Ws.server.vuln_review_result"
 		},
@@ -26221,7 +26275,7 @@
 		}
 	},
 	"typesSource": {
-		"hash": "34dddde9a0265c69fc8cfb7caf4852200339ef353c070c792b7e66f0b6b82001",
+		"hash": "80cb7805c8a228519c1d71172099f636223aebdb7ec557d450ebf1b16a228bde",
 		"files": [
 			"packages/agent/src/agent-loop.ts",
 			"packages/agent/src/agent.ts",
@@ -26914,6 +26968,7 @@
 			"packages/web/src/session-preset.ts",
 			"packages/web/src/session-reports.ts",
 			"packages/web/src/session-resources.ts",
+			"packages/web/src/session-retest.ts",
 			"packages/web/src/session-status.ts",
 			"packages/web/src/session-title-tool.ts",
 			"packages/web/src/session-usage-store.ts",
@@ -26941,6 +26996,7 @@
 			"packages/web/src/transcript.ts",
 			"packages/web/src/upload.ts",
 			"packages/web/src/vuln-poc.ts",
+			"packages/web/src/vuln-retest.ts",
 			"packages/web/src/vuln-tool.ts",
 			"packages/web/src/vulnerabilities.ts",
 			"packages/web/src/vulnerability-markdown.ts",

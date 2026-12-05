@@ -48,6 +48,21 @@ export const EN_MESSAGES: Record<string, string> = {
 	"按 CVSS 3.1 指标重新计算等级与分数。这条如果已被手动改过等级，也会覆盖等级；状态保留，时间线里会记录":
 		"Recalculate the rating using CVSS 3.1, replacing manual ratings while preserving status and recording the change",
 	"漏洞状态无效。": "Invalid finding status.",
+	复测: "Retest",
+	复测选中: "Retest selected",
+	复测漏洞: "Retest findings",
+	开始复测: "Start retest",
+	"将开启一个新对话，自动复测 {count} 条漏洞。":
+		"A new conversation will be opened to retest {count} findings automatically.",
+	"复测结论会写入每条漏洞的时间线；漏洞状态由你在复测完成后手动更改。":
+		"The retest result is written to each finding's timeline; you change the finding's status yourself once it is done.",
+	"复测已启动：{count} 条漏洞正在新对话里自动复测。":
+		"Retest started: {count} findings are being retested in a new conversation.",
+	打开复测对话: "Open retest conversation",
+	知道了: "Got it",
+	"没有可以复测的漏洞记录（可能已被删除、移入回收站，或属于其他项目）":
+		"No finding can be retested (it may have been deleted, moved to the recycle bin, or belong to another project)",
+	复测对话创建失败: "The retest conversation could not be created",
 	"历史待确认状态已迁移为已确认；评审进度独立显示。":
 		"Migrated the historical pending status to confirmed; review progress is shown separately.",
 	获取远端模型列表: "Fetch remote models",

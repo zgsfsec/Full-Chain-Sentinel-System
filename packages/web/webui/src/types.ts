@@ -1959,6 +1959,12 @@ export type SentinelClientMessage =
 	| { type: "export_vulns"; filters?: SentinelVulnFilters }
 	| { type: "retry_vuln_review"; id: string; force?: boolean }
 	| { type: "review_confirmed_vulns" }
+	/**
+	 * Open a new conversation that retests these findings: the agent re-runs each
+	 * record's POC and reports what it found on the record's timeline. Status,
+	 * severity and CVSS are left for the operator to change afterwards.
+	 */
+	| { type: "retest_vulns"; ids: string[] }
 	| { type: "list_pocs"; filters?: SentinelPocFilters; page?: number; pageSize?: number }
 	| { type: "get_poc"; id: string }
 	| { type: "delete_poc"; id: string }
@@ -2318,6 +2324,8 @@ export type SentinelServerMessage =
 	| { type: "vulns_purged"; count: number }
 	| { type: "vulns_export"; filename: string; markdown: string }
 	| { type: "vuln_review_result"; id: string; ok: boolean; error?: string }
+	/** A retest conversation was opened for these findings and its run has started. */
+	| { type: "vuln_retest_started"; sessionId: string; sessionPath: string; ids: string[]; count: number }
 	| {
 			type: "assets";
 			items: SentinelAssetSummary[];

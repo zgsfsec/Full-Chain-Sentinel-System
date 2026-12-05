@@ -2280,6 +2280,12 @@ export type SentinelClientMessage =
 	/** `force` is the hub's manual re-review: it overwrites an already-settled verdict. */
 	| { type: "retry_vuln_review"; id: string; force?: boolean }
 	| { type: "review_confirmed_vulns" }
+	/**
+	 * Open a new conversation that retests these findings: the agent re-runs each
+	 * record's POC and reports what it found on the record's timeline. Status,
+	 * severity and CVSS are left for the operator to change afterwards.
+	 */
+	| { type: "retest_vulns"; ids: string[] }
 	| { type: "list_assets"; filters?: SentinelAssetFilters; page?: number; pageSize?: number }
 	| { type: "get_asset"; id: string }
 	| { type: "update_asset"; id: string; patch: SentinelAssetUpdate }
@@ -2724,6 +2730,8 @@ export type SentinelServerMessage =
 	| { type: "vulns_purged"; count: number }
 	| { type: "vulns_export"; filename: string; markdown: string }
 	| { type: "vuln_review_result"; id: string; ok: boolean; error?: string }
+	/** A retest conversation was opened for these findings and its run has started. */
+	| { type: "vuln_retest_started"; sessionId: string; sessionPath: string; ids: string[]; count: number }
 	| {
 			type: "assets";
 			items: SentinelAssetSummary[];

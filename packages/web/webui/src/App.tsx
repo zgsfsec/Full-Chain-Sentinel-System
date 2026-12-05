@@ -60,7 +60,7 @@ import { SupervisorSettingsPanel } from "./components/SupervisorSettingsPanel.ts
 import { SupervisorFloatingWindow } from "./components/SupervisorFloatingWindow.tsx";
 import { AssetLibraryPage } from "./components/AssetLibraryPage.tsx";
 import { OutputViewer, ToolCard } from "./components/ToolCard.tsx";
-import { VulnDetail, VulnPage } from "./components/VulnPage.tsx";
+import { VulnDetail, VulnPage, VulnRetestConfirm } from "./components/VulnPage.tsx";
 import { groupRuns, isInSnapshot, messageKey, runFoldState, textFromContent } from "./transcript.ts";
 import type {
 	AgentMessageView,
@@ -466,6 +466,9 @@ export function App() {
 	} | null>(null);
 	/** Whether the open confirmation moves the records to the recycle bin, or erases recycled ones for good. */
 	const [vulnDeletePurge, setVulnDeletePurge] = useState(false);
+	/** Ids awaiting the retest confirmation, and the retest conversation that was started. */
+	const [vulnRetestPending, setVulnRetestPending] = useState<string[] | null>(null);
+	const [vulnRetest, setVulnRetest] = useState<{ sessionPath: string; count: number } | null>(null);
 	/** Asset inventory: paged list, project-wide counts, filters and open detail. */
 	const [assetItems, setAssetItems] = useState<SentinelAssetSummary[]>([]);
 	const [assetStats, setAssetStats] = useState<SentinelAssetStats>({
@@ -1430,6 +1433,11 @@ export function App() {
 				}
 				case "vuln_review_result":
 					if (!message.ok) pushError(t("重新评审失败：{error}", { error: message.error ?? t("未知错误") }));
+					break;
+				case "vuln_retest_started":
+					// The operator stays on the hub: the alert there says the retest is
+					// running and offers the conversation that is doing it.
+					setVulnRetest({ sessionPath: message.sessionPath, count: message.count });
 					break;
 				case "vulns_export": {
 					// Markdown is text, so the download is built directly instead of
@@ -2480,6 +2488,10 @@ export function App() {
 		vulnDetailRequest.close();
 		setVulnPreview(null);
 		vulnPreviewPathRef.current = null;
+		// A retest conversation belongs to the project it was started in, and so
+		// does the confirmation that would start one.
+		setVulnRetestPending(null);
+		setVulnRetest(null);
 	}, [snapshot?.project?.id, vulnDetailRequest]);
 
 	useEffect(() => {
@@ -3515,6 +3527,13 @@ export function App() {
 								send({ type: "retry_vuln_review", id, ...(force ? { force: true } : {}) })
 							}
 							onReviewAllConfirmed={() => send({ type: "review_confirmed_vulns" })}
+							onRequestRetest={(ids) => setVulnRetestPending(ids)}
+							retest={vulnRetest}
+							onOpenRetestSession={(path) => {
+								openPage("chat");
+								send({ type: "switch_session", path });
+							}}
+							onDismissRetest={() => setVulnRetest(null)}
 						/>
 					) : page === "assets" ? (
 						<AssetLibraryPage
@@ -4391,8 +4410,17 @@ export function App() {
 					onOpenAsset={openAssetFromVuln}
 					onRestore={(id) => restoreVulns([id])}
 					onRequestPurge={(id) => requestVulnDelete([id], true)}
+					onRequestRetest={(id) => setVulnRetestPending([id])}
 				/>
 			) : null}
+			<VulnRetestConfirm
+				pending={vulnRetestPending}
+				onConfirm={(ids) => {
+					setVulnRetestPending(null);
+					send({ type: "retest_vulns", ids });
+				}}
+				onCancel={() => setVulnRetestPending(null)}
+			/>
 			{branchOpen && page === "chat" ? (
 				<BranchModal
 					tree={tree}
