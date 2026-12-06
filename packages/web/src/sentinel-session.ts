@@ -235,6 +235,7 @@ import type {
 	SentinelBuiltinModelDefaults,
 	SentinelBuiltinModelPreset,
 	SentinelEngine,
+	SentinelEngineCapabilities,
 	SentinelEngineSupervision,
 	SentinelFileEntry,
 	SentinelFilePreview,
@@ -560,6 +561,11 @@ interface ManagedSession {
 export interface TaskSessionOptions {
 	/** Granted by persisted engine submission, never by a model tool argument. */
 	credentials?: { scope: "project" };
+	/**
+	 * What the run's workers may mount, chosen when the engine was created. A
+	 * worker cannot change these: the conversation switches refuse a task session.
+	 */
+	capabilities?: SentinelEngineCapabilities;
 	/** The engine's project, which may differ from the viewed one. */
 	project: { id: string; name: string; container: string; cwd: string };
 	/** Extra system-prompt text: the worker's engineering identity note. */
@@ -950,9 +956,13 @@ export class SentinelRuntime {
 			modeOf: task ? () => (task.gateMode === "ai" ? "ai" : "auto") : () => this.effectiveMode(managed),
 			// A reopened conversation keeps the mode it was left in.
 			modeOverride: readSessionMode(manager.getBranch()),
-			droidOn: task ? false : readSessionDroid(manager.getBranch()),
-			iosOn: task ? false : readSessionIos(manager.getBranch()),
-			credentialsOn: task ? task.credentials?.scope === "project" : readSessionCredentials(manager.getBranch()),
+			// A worker gets what its engine was created with, never what a
+			// conversation on screen happens to have switched on.
+			droidOn: task ? task.capabilities?.droid === true : readSessionDroid(manager.getBranch()),
+			iosOn: task ? task.capabilities?.ios === true : readSessionIos(manager.getBranch()),
+			credentialsOn: task
+				? task.credentials?.scope === "project" || task.capabilities?.credentials === true
+				: readSessionCredentials(manager.getBranch()),
 			reportsOn: task ? false : readSessionReports(manager.getBranch()),
 			credentialAccess: new SessionCredentialAccess({
 				enabled: () => managed.credentialsOn,
@@ -1136,15 +1146,18 @@ export class SentinelRuntime {
 			...createApiModelReadTools(this.modelingReadPort(managed.projectId, managed.projectName)),
 			// The Android toolset is opt-in per conversation; off means unmounted,
 			// which keeps an Android toolset out of a Web-pentest session's prompt.
-			...(task ? [] : createDroidTools(this.createDroidToolContext(managed))),
-			...(task ? [] : createApkTools(this.createDroidToolContext(managed))),
+			// A worker mounts it only when its engine was created with that capability.
+			...(task && !managed.droidOn ? [] : createDroidTools(this.createDroidToolContext(managed))),
+			...(task && !managed.droidOn ? [] : createApkTools(this.createDroidToolContext(managed))),
 			// The iOS toolset is opt-in per conversation, independent of Android.
-			...(task ? [] : createIosTools(this.createIosToolContext(managed))),
-			...(!task || task.credentials?.scope === "project" ? createCredentialTools(managed.credentialAccess) : []),
-			...(task ? [] : createIosFridaTools(this.createIosToolContext(managed))),
-			...(task ? [] : createIosCaptureTools(this.createIosToolContext(managed))),
-			...(task ? [] : createIosDecryptTools(this.createIosToolContext(managed))),
-			...(task ? [] : createFridaTools(this.createDroidToolContext(managed))),
+			...(task && !managed.iosOn ? [] : createIosTools(this.createIosToolContext(managed))),
+			...(!task || task.credentials?.scope === "project" || managed.credentialsOn
+				? createCredentialTools(managed.credentialAccess)
+				: []),
+			...(task && !managed.iosOn ? [] : createIosFridaTools(this.createIosToolContext(managed))),
+			...(task && !managed.iosOn ? [] : createIosCaptureTools(this.createIosToolContext(managed))),
+			...(task && !managed.iosOn ? [] : createIosDecryptTools(this.createIosToolContext(managed))),
+			...(task && !managed.droidOn ? [] : createFridaTools(this.createDroidToolContext(managed))),
 			// Report screenshots and replay history follow the conversation's report
 			// switch; engineering workers do not receive these tools.
 			...(task ? [] : createReplayTools(this.createReplayToolContext(managed))),
@@ -3139,7 +3152,8 @@ export class SentinelRuntime {
 	 * authority — the authority control is the command gate above.
 	 */
 	private applyDroidTools(managed: ManagedSession): void {
-		if (managed.taskSession) return;
+		// A worker without the capability has no Android tools to mount.
+		if (managed.taskSession && !managed.droidOn) return;
 		const active = managed.session.getActiveToolNames();
 		const droidNames = [...DROID_TOOL_NAMES, ...FRIDA_TOOL_NAMES, ...DROID_CAPTURE_TOOL_NAMES];
 		const wanted = managed.droidOn
@@ -3490,7 +3504,8 @@ export class SentinelRuntime {
 
 	/** Mount the iOS toolset for this conversation. */
 	private applyIosTools(managed: ManagedSession): void {
-		if (managed.taskSession) return;
+		// A worker without the capability has no iOS tools to mount.
+		if (managed.taskSession && !managed.iosOn) return;
 		const active = managed.session.getActiveToolNames();
 		const mounted = [
 			...IOS_TOOL_NAMES,

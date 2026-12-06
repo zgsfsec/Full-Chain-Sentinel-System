@@ -2218,7 +2218,7 @@ export type SentinelClientMessage =
 	| { type: "engine_commander_events"; id: string }
 	| { type: "engine_report_snapshot"; id: string; version?: number }
 	| { type: "list_doctrines" }
-	| { type: "save_doctrine"; input: { id?: string; name: string; text: string } }
+	| { type: "save_doctrine"; input: { id?: string; name: string; text: string; nameHint?: string; targetsHint?: string; defaultCapabilities?: Partial<SentinelEngineCapabilities> } }
 	| { type: "delete_doctrine"; id: string }
 	| { type: "list_presets" }
 	/**
@@ -3334,6 +3334,19 @@ export interface SentinelEngineTask {
 	autoResume: boolean;
 }
 
+/**
+ * What an engineering run's worker sessions may mount, chosen when the run is
+ * created and fixed for its tasks. A worker never toggles these itself.
+ */
+export interface SentinelEngineCapabilities {
+	/** Worker sessions mount the Android toolset (device, apk, frida, capture). */
+	droid: boolean;
+	/** Worker sessions mount the iOS toolset; independent of Android. */
+	ios: boolean;
+	/** Worker sessions may read the project's credentials through the credential tools. */
+	credentials: boolean;
+}
+
 export interface SentinelEngine {
 	/**
 	 * The template the final report is written against, frozen when the engine was
@@ -3367,6 +3380,8 @@ export interface SentinelEngine {
 	limits: SentinelEngineLimits;
 	/** How this engine's worker commands are gated; see SentinelEngineGateMode. */
 	gateMode: SentinelEngineGateMode;
+	/** What this run's worker sessions may mount; all off before these switches existed. */
+	capabilities: SentinelEngineCapabilities;
 	/**
 	 * Supervision of this run: task-level observation of every worker session
 	 * plus the cross-task observer. null means supervision is off, which is how
@@ -3389,6 +3404,12 @@ export interface SentinelDoctrineView {
 	name: string;
 	text: string;
 	builtin: boolean;
+	/** Placeholder of the 工程名称 field when this doctrine is picked; absent means the generic one. */
+	nameHint?: string;
+	/** Placeholder of the 目标清单 field; absent means the generic one. */
+	targetsHint?: string;
+	/** Capabilities a new run starts with when this doctrine is picked; absent means none. */
+	defaultCapabilities?: Partial<SentinelEngineCapabilities>;
 }
 
 /**
@@ -3449,6 +3470,8 @@ export interface SentinelEngineCreateInput {
 	presetOptional?: boolean;
 	limits: SentinelEngineLimits;
 	gateMode?: SentinelEngineGateMode;
+	/** What the run's worker sessions may mount; every omitted switch is off. */
+	capabilities?: Partial<SentinelEngineCapabilities>;
 	schedule?: SentinelEngineScheduleInput;
 	/**
 	 * Supervision for this run, chosen while it is created. Omitted or null

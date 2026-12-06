@@ -149,3 +149,24 @@
 	justify-content: space-between;
 	gap: 12px;
 }
+
+.enginewiz-capabilities {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	margin-top: 16px;
+	padding-top: 12px;
+	border-top: 1px solid var(--console-border);
+}
+
+.enginewiz-capabilities__head {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: 4px 12px;
+	min-width: 0;
+}
+
+.enginewiz-capabilities__head > .ant-typography-secondary {
+	font-size: 12px;
+}

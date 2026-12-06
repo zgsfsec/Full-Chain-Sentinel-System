@@ -357,9 +357,11 @@
 
 新建或修改一条指挥思路。
 
+`input.nameHint` 和 `input.targetsHint` 是选中这条思路时新建工程向导里「工程名称」和「目标清单」两个输入框的提示字，可省略；省略或写成空串表示用通用提示。`input.defaultCapabilities` 是选中这条思路时新建工程默认开启的工具能力，可省略，省略表示一项都不开；操作员在向导里可以改。
+
 | 项目 | 内容 |
 | --- | --- |
-| 字段 | `input`（可选）：{ id?: string；`name`：string；`text`：string } |
+| 字段 | `input`（可选）：{ id?: string；`name`：string；`text`：string；`nameHint`?: string；`targetsHint`?: string；`defaultCapabilities`?: Partial<SentinelEngineCapabilities> } |
 | 回复请求方 | `error`、`doctrine_saved` |
 | 广播 | 无 |
 | 失败文案 | `未配置配置目录，无法保存指挥思路` |
@@ -371,7 +373,14 @@
 	"type": "save_doctrine",
 	"input": {
 		"name": "示例文本",
-		"text": "示例文本"
+		"text": "示例文本",
+		"nameHint": "示例文本",
+		"targetsHint": "示例文本",
+		"defaultCapabilities": {
+			"droid": false,
+			"ios": false,
+			"credentials": true
+		}
 	}
 }
 ```
@@ -770,6 +779,8 @@
 
 指挥思路列表。
 
+每条思路可以带 `nameHint`、`targetsHint`（新建工程向导里两个输入框的提示字）和 `defaultCapabilities`（新建工程默认开启的工具能力），都是可选的：没有提示字时前端用通用提示，没有默认能力时一项都不开。内置思路也带这些字段。
+
 | 项目 | 内容 |
 | --- | --- |
 | 字段 | `doctrines`：SentinelDoctrineView[] |
@@ -783,7 +794,14 @@
 			"id": "id-1",
 			"name": "示例文本",
 			"text": "示例文本",
-			"builtin": true
+			"builtin": true,
+			"nameHint": "示例文本",
+			"targetsHint": "示例文本",
+			"defaultCapabilities": {
+				"droid": false,
+				"ios": false,
+				"credentials": true
+			}
 		}
 	]
 }
@@ -792,6 +810,8 @@
 ### `doctrine_saved`
 
 一条指挥思路保存后的结果。
+
+保存下来的思路带 `nameHint`、`targetsHint`、`defaultCapabilities` 这三个可选字段，含义同 `doctrines`；没填的字段不出现在结果里。
 
 | 项目 | 内容 |
 | --- | --- |
@@ -805,7 +825,14 @@
 		"id": "id-1",
 		"name": "示例文本",
 		"text": "示例文本",
-		"builtin": true
+		"builtin": true,
+		"nameHint": "示例文本",
+		"targetsHint": "示例文本",
+		"defaultCapabilities": {
+			"droid": false,
+			"ios": false,
+			"credentials": true
+		}
 	},
 	"error": "示例错误信息"
 }

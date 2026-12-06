@@ -203,6 +203,7 @@ describe("buildCommanderBrief", () => {
 		presetOptional,
 		limits: { concurrency: 1, roundLimit: 3, tokenLimit: null, timeLimitMin: null, maxRetries: 1 },
 		gateMode: "auto",
+		capabilities: { droid: false, ios: false, credentials: false },
 		supervision: null,
 		createdAt: 1,
 		startedAt: 1,

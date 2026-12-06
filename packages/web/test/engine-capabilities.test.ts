@@ -1,0 +1,428 @@
+/**
+ * Tool capabilities chosen when an engineering run is created.
+ *
+ * A worker mounts the Android toolset, the iOS toolset and the credential tools
+ * only when its run was created with them. The switches are fixed for the run:
+ * a row written before they existed reads as all off, a value that is not a
+ * boolean is refused at creation, and a doctrine may suggest the defaults a new
+ * run starts with.
+ */
+
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { AgentSessionEvent, SessionManager } from "@earendil-works/pi-coding-agent";
+import { afterEach, expect, test, vi } from "vitest";
+import { CREDENTIAL_TOOL_NAMES } from "../src/credential-tool.ts";
+import { listDoctrines, saveDoctrine } from "../src/doctrines.ts";
+import { DROID_TOOL_NAMES } from "../src/droid-tool.ts";
+import { type EngineHooks, EngineManager, type RuntimeAcquireTaskSession } from "../src/engine.ts";
+import { EngineStore, normalizeCapabilities } from "../src/engine-store.ts";
+import { IOS_TOOL_NAMES } from "../src/ios-tool.ts";
+import type {
+	SentinelEngine,
+	SentinelEngineCapabilities,
+	SentinelEngineCreateInput,
+	SentinelEngineLimits,
+	SentinelProjectInfo,
+} from "../src/protocol.ts";
+import { SentinelRuntime, type TaskSessionOptions } from "../src/sentinel-session.ts";
+import { openSqliteDatabase } from "../src/sqlite.ts";
+import type { EngineWorker, WorkerSession } from "../src/worker.ts";
+import { writeTestModel } from "./model-fixtures.ts";
+
+const limits: SentinelEngineLimits = {
+	concurrency: 1,
+	roundLimit: 3,
+	tokenLimit: null,
+	timeLimitMin: null,
+	maxRetries: 0,
+};
+const ALL_OFF: SentinelEngineCapabilities = { droid: false, ios: false, credentials: false };
+const cleanups: (() => void)[] = [];
+
+afterEach(() => {
+	vi.restoreAllMocks();
+	for (const cleanup of cleanups.splice(0).reverse()) cleanup();
+});
+
+function tempDir(prefix: string): string {
+	const dir = mkdtempSync(join(tmpdir(), prefix));
+	cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+	return dir;
+}
+
+// ---------------------------------------------------------------------------
+// Storage
+
+test("capabilities round-trip through the store, and an omitted value is all off", () => {
+	const dir = tempDir("sentinel-capabilities-store-");
+	const store = new EngineStore(join(dir, "engines.db"));
+	cleanups.push(() => store.close());
+	const base = {
+		projectId: "p1",
+		projectName: "P",
+		targets: [{ target: "t" }],
+		doctrines: [] as string[],
+		limits,
+		gateMode: "auto" as const,
+	};
+
+	const on = store.createEngine({
+		...base,
+		name: "开了两项",
+		capabilities: { droid: true, ios: false, credentials: true },
+	});
+	expect(store.getEngine(on.id)?.capabilities).toEqual({ droid: true, ios: false, credentials: true });
+
+	const off = store.createEngine({ ...base, name: "什么都没开" });
+	expect(store.getEngine(off.id)?.capabilities).toEqual(ALL_OFF);
+});
+
+test("a database written before capabilities existed reads as all off", () => {
+	const dir = tempDir("sentinel-capabilities-legacy-");
+	const path = join(dir, "legacy.db");
+	const legacy = openSqliteDatabase(path);
+	legacy.exec(`CREATE TABLE engines (
+		id TEXT PRIMARY KEY,
+		project_id TEXT NOT NULL,
+		project_name TEXT NOT NULL,
+		name TEXT NOT NULL,
+		status TEXT NOT NULL,
+		pause_note TEXT,
+		targets TEXT NOT NULL,
+		doctrines TEXT NOT NULL,
+		limits TEXT NOT NULL,
+		gate_mode TEXT NOT NULL DEFAULT 'auto',
+		created_at INTEGER NOT NULL,
+		ended_at INTEGER,
+		report TEXT
+	)`);
+	legacy
+		.prepare(
+			"INSERT INTO engines (id, project_id, project_name, name, status, targets, doctrines, limits, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+		)
+		.run("engine-legacy", "p1", "旧项目", "旧工程", "paused", '[{"target":"t"}]', "[]", JSON.stringify(limits), 1);
+	legacy.close();
+
+	const migrated = new EngineStore(path);
+	cleanups.push(() => migrated.close());
+	// No device toolset and no credential tools is how every earlier run behaved.
+	expect(migrated.getEngine("engine-legacy")?.capabilities).toEqual(ALL_OFF);
+});
+
+test("only a real boolean true turns a switch on", () => {
+	const junk = { droid: "true", ios: 1, credentials: true } as unknown as Partial<SentinelEngineCapabilities>;
+	expect(normalizeCapabilities(junk)).toEqual({ droid: false, ios: false, credentials: true });
+	expect(normalizeCapabilities(null)).toEqual(ALL_OFF);
+	expect(normalizeCapabilities(undefined)).toEqual(ALL_OFF);
+});
+
+// ---------------------------------------------------------------------------
+// Creation
+
+const START = Date.now() + 60_000;
+
+function project(dir: string): SentinelProjectInfo {
+	return { id: "p-capabilities", name: "能力项目", cwd: dir };
+}
+
+function createInput(capabilities?: SentinelEngineCreateInput["capabilities"]): SentinelEngineCreateInput {
+	return {
+		name: "带能力的工程",
+		targets: "10.0.0.1",
+		reportTemplateId: "builtin-pentest",
+		doctrines: ["attack-defense-web"],
+		presetIds: [],
+		presetOptional: true,
+		limits,
+		gateMode: "auto",
+		// Scheduled, so no commander and no environment check are needed here.
+		schedule: { timezone: "Asia/Shanghai", startAt: START + 60_000 },
+		capabilities,
+	};
+}
+
+function manager(dir: string): EngineManager {
+	const hooks: EngineHooks = { onChange: () => {}, onCommanderEvent: () => {}, onTaskEvent: () => {} };
+	return new EngineManager(dir, hooks, async () => {
+		throw new Error("no session expected");
+	});
+}
+
+test("a run keeps the capabilities it was created with, and a non-boolean switch is refused", async () => {
+	const dir = tempDir("sentinel-capabilities-create-");
+	const engines = manager(dir);
+	cleanups.push(() => engines.dispose());
+
+	const engine = await engines.createEngine(project(dir), createInput({ droid: true, ios: true, credentials: false }));
+	expect(engines.getEngine(engine.id)?.capabilities).toEqual({ droid: true, ios: true, credentials: false });
+
+	const plain = await engines.createEngine(project(dir), createInput());
+	expect(engines.getEngine(plain.id)?.capabilities).toEqual(ALL_OFF);
+
+	// A switch that is not a boolean is a malformed producer input, not "off".
+	const malformed = { droid: "yes" } as unknown as SentinelEngineCreateInput["capabilities"];
+	await expect(engines.createEngine(project(dir), createInput(malformed))).rejects.toThrow("工程能力开关格式错误");
+	expect(engines.listEngines()).toHaveLength(2);
+});
+
+// ---------------------------------------------------------------------------
+// The worker session
+
+interface LiveEntry {
+	engine: SentinelEngine;
+	workers: Map<string, EngineWorker>;
+}
+
+interface ManagerInternals {
+	store: EngineStore;
+	live: Map<string, LiveEntry>;
+	startTask(entry: LiveEntry, taskId: string): Promise<void>;
+	promptCommander(entry: LiveEntry, text: string): Promise<void>;
+}
+
+function fakeSession() {
+	const listeners = new Set<(event: AgentSessionEvent) => void>();
+	const emit = (event: AgentSessionEvent) => {
+		for (const listener of listeners) listener(event);
+	};
+	const session: WorkerSession = {
+		isStreaming: false,
+		isIdle: true,
+		messages: [],
+		prompt: vi.fn(async () => {
+			session.isStreaming = true;
+			session.isIdle = false;
+		}),
+		sendCustomMessage: vi.fn(async () => {}),
+		abort: vi.fn(async () => {
+			session.isStreaming = false;
+			session.isIdle = true;
+			emit({ type: "agent_settled", aborted: true });
+		}),
+		subscribe: (listener) => {
+			listeners.add(listener);
+			return () => {
+				listeners.delete(listener);
+			};
+		},
+		getSessionStats: () => ({ tokens: { input: 1, output: 2, total: 3 } }),
+	};
+	const sessionManager = {
+		getSessionId: () => "fake-session",
+		getBranch: () => [],
+		appendCustomEntry: () => {},
+	} as unknown as SessionManager;
+	return { session, manager: sessionManager, release: vi.fn() };
+}
+
+test("a worker is acquired with the capabilities its run was created with", async () => {
+	const dir = tempDir("sentinel-capabilities-worker-");
+	writeFileSync(
+		join(dir, "projects.json"),
+		JSON.stringify({
+			projects: [{ id: "p1", name: "Test", container: "fake-container", workDir: dir, createdAt: "" }],
+		}),
+	);
+	const seed = new EngineStore(join(dir, "engines.db"));
+	const engine = seed.createEngine({
+		projectId: "p1",
+		projectName: "Test",
+		name: "Capabilities",
+		targets: [{ target: "example.test" }],
+		doctrines: [],
+		gateMode: "auto",
+		limits,
+		capabilities: { droid: true, ios: false, credentials: true },
+	});
+	seed.close();
+
+	const fake = fakeSession();
+	const acquire = vi.fn<RuntimeAcquireTaskSession>().mockResolvedValue(fake);
+	const hooks: EngineHooks = { onChange: vi.fn(), onCommanderEvent: vi.fn(), onTaskEvent: vi.fn() };
+	const engines = new EngineManager(dir, hooks, acquire);
+	cleanups.push(() => engines.dispose());
+	const internals = engines as unknown as ManagerInternals;
+	vi.spyOn(internals, "promptCommander").mockResolvedValue();
+	const entry = internals.live.get(engine.id);
+	if (!entry) throw new Error("Missing live engine");
+	internals.store.setEngineStatus(engine.id, "running", null, null);
+	entry.engine = internals.store.getEngine(engine.id) ?? engine;
+
+	const task = internals.store.createTask({
+		engineId: engine.id,
+		title: "Task",
+		objective: "Inspect example.test",
+		target: null,
+		workspace: "test",
+		roundLimit: 3,
+		attempt: 1,
+	});
+	await internals.startTask(entry, task.id);
+
+	expect(acquire).toHaveBeenCalledOnce();
+	expect(acquire.mock.calls[0]?.[0].capabilities).toEqual({ droid: true, ios: false, credentials: true });
+});
+
+function setupRuntime(): { runtime: SentinelRuntime; options: TaskSessionOptions } {
+	const dir = tempDir("sentinel-capabilities-session-");
+	const cwd = join(dir, "work");
+	mkdirSync(cwd);
+	writeTestModel(dir, { baseUrl: "http://127.0.0.1:1/v1", apiKey: "test", modelId: "test" });
+	const runtime = new SentinelRuntime({
+		cwd,
+		agentDir: dir,
+		activeProject: { id: "p1", name: "Project", container: "test", cwd },
+		hooks: {
+			onSessionEvent: () => {},
+			onStateChange: () => {},
+			onSubagentEvent: () => {},
+			onNotifyStatus: () => {},
+			onVulnChange: () => {},
+			onAssetChange: () => {},
+			onSessionRenamed: () => {},
+			onVulnSubmitted: () => {},
+			onGateDecision: () => {},
+			onPocChange: () => {},
+			onPocSourceChange: () => {},
+			onApiModelChange: () => {},
+			onDroidChange: () => {},
+			onIosChange: () => {},
+			onSupervisorState: () => {},
+			onSupervisorEpisode: () => {},
+			onSupervisorLog: () => {},
+			onSupervisorAdvice: () => {},
+		},
+	});
+	cleanups.push(() => runtime.dispose());
+	return {
+		runtime,
+		options: {
+			project: { id: "p1", name: "Project", container: "test", cwd },
+			appendPrompt: "Worker capabilities test role.",
+			presetId: null,
+			taskTitle: "Task",
+			engineId: "e1",
+			taskId: "t1",
+			gateMode: "auto",
+			taskSessionId: null,
+			reopen: false,
+			goalPort: {
+				current: () => undefined,
+				submitted: () => 0,
+				progress: () => {},
+				complete: () => {},
+				blocked: () => ({ streak: 0, accepted: false }),
+			},
+			onFinding: () => {},
+		},
+	};
+}
+
+test("a task session mounts only the toolsets its run's capabilities allow", async () => {
+	const { runtime, options } = setupRuntime();
+	const mount = (names: readonly string[], active: string[]) => names.filter((name) => active.includes(name));
+
+	const plain = await runtime.acquireTaskSession(options);
+	const plainTools = plain.session.getActiveToolNames();
+	expect(mount(DROID_TOOL_NAMES, plainTools)).toEqual([]);
+	expect(mount(IOS_TOOL_NAMES, plainTools)).toEqual([]);
+	expect(mount(CREDENTIAL_TOOL_NAMES, plainTools)).toEqual([]);
+	plain.release();
+
+	const vault = await runtime.acquireTaskSession({
+		...options,
+		taskId: "t-vault",
+		capabilities: { droid: false, ios: false, credentials: true },
+	});
+	expect(vault.session.getActiveToolNames()).toEqual(expect.arrayContaining([...CREDENTIAL_TOOL_NAMES]));
+	expect(mount(DROID_TOOL_NAMES, vault.session.getActiveToolNames())).toEqual([]);
+	expect(mount(IOS_TOOL_NAMES, vault.session.getActiveToolNames())).toEqual([]);
+	vault.release();
+
+	const mobile = await runtime.acquireTaskSession({
+		...options,
+		taskId: "t-mobile",
+		capabilities: { droid: true, ios: true, credentials: false },
+	});
+	const mobileTools = mobile.session.getActiveToolNames();
+	expect(mobileTools).toEqual(expect.arrayContaining([...DROID_TOOL_NAMES, ...IOS_TOOL_NAMES]));
+	expect(mount(CREDENTIAL_TOOL_NAMES, mobileTools)).toEqual([]);
+	mobile.release();
+});
+
+// ---------------------------------------------------------------------------
+// Doctrines: the hints and the defaults a new run starts with
+
+test("every built-in doctrine carries both hints, and only the web playbook suggests a capability", () => {
+	const dir = tempDir("sentinel-capabilities-doctrines-");
+	const builtins = listDoctrines(dir).filter((doctrine) => doctrine.builtin);
+	expect(builtins.length).toBeGreaterThan(0);
+	for (const doctrine of builtins) {
+		expect(doctrine.nameHint?.trim()).toBeTruthy();
+		expect(doctrine.targetsHint?.trim()).toBeTruthy();
+	}
+	expect(builtins.find((doctrine) => doctrine.id === "attack-defense-web")?.defaultCapabilities).toEqual({
+		credentials: true,
+	});
+	for (const doctrine of builtins.filter((item) => item.id !== "attack-defense-web"))
+		expect(doctrine.defaultCapabilities).toBeUndefined();
+});
+
+test("a custom doctrine keeps its hints and defaults, and clearing a hint removes it", () => {
+	const dir = tempDir("sentinel-capabilities-custom-");
+	const saved = saveDoctrine(dir, {
+		name: "内网打点",
+		text: "先打点，再横向。",
+		nameHint: "如：内网一批 Web 目标",
+		targetsHint: "10.0.0.1 这台是 Web 服务器",
+		defaultCapabilities: { droid: true },
+	});
+	expect(saved.error).toBeUndefined();
+	const id = saved.doctrine?.id ?? "";
+	const stored = listDoctrines(dir).find((doctrine) => doctrine.id === id);
+	expect(stored?.nameHint).toBe("如：内网一批 Web 目标");
+	expect(stored?.targetsHint).toBe("10.0.0.1 这台是 Web 服务器");
+	expect(stored?.defaultCapabilities).toEqual({ droid: true, ios: false, credentials: false });
+
+	const cleared = saveDoctrine(dir, {
+		id,
+		name: "内网打点",
+		text: "先打点，再横向。",
+		nameHint: "  ",
+		targetsHint: "",
+		defaultCapabilities: { credentials: true },
+	});
+	expect(cleared.doctrine?.nameHint).toBeUndefined();
+	expect(cleared.doctrine?.targetsHint).toBeUndefined();
+	expect(cleared.doctrine?.defaultCapabilities).toEqual({ droid: false, ios: false, credentials: true });
+	const reread = listDoctrines(dir).find((doctrine) => doctrine.id === id);
+	expect(reread?.nameHint).toBeUndefined();
+	expect(reread?.targetsHint).toBeUndefined();
+	expect(reread?.defaultCapabilities).toEqual({ droid: false, ios: false, credentials: true });
+});
+
+test("a hand-edited doctrines file keeps only string hints and boolean switches", () => {
+	const dir = tempDir("sentinel-capabilities-handwritten-");
+	writeFileSync(
+		join(dir, "doctrines.json"),
+		JSON.stringify({
+			doctrines: [
+				{
+					id: "custom-1",
+					name: "手改的思路",
+					text: "内容",
+					builtin: false,
+					nameHint: 42,
+					targetsHint: "   ",
+					defaultCapabilities: { droid: "yes", ios: true, credentials: null },
+				},
+			],
+		}),
+	);
+	const custom = listDoctrines(dir).find((doctrine) => doctrine.id === "custom-1");
+	expect(custom?.nameHint).toBeUndefined();
+	expect(custom?.targetsHint).toBeUndefined();
+	expect(custom?.defaultCapabilities).toEqual({ droid: false, ios: true, credentials: false });
+});

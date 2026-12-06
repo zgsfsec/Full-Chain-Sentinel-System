@@ -4382,6 +4382,9 @@ export const EN_MESSAGES: Record<string, string> = {
 	"结束这次建模（{title}），Agent 回到普通工作": "End this modeling run ({title}); the agent returns to normal work",
 	"{title} · {paths} 路径 / {apis} 条源码映射": "{title} · {paths} paths / {apis} source mappings",
 	结束这条对话正在写的那条记录: "Close the record this conversation is writing",
+	工具能力: "Tool capabilities",
+	凭据中心: "Credential vault",
+	工程能力开关格式错误: "Invalid engineering capability switch",
 };
 
 export function translate(language: UiLanguage, source: string, vars?: Record<string, string | number>): string {

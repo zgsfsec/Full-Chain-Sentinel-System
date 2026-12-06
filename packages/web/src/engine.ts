@@ -43,7 +43,7 @@ import {
 	normalizeSchedule,
 	SCHEDULE_START_GRACE_MS,
 } from "./engine-schedule.ts";
-import { EngineStore, normalizeEngineSupervision } from "./engine-store.ts";
+import { EngineStore, normalizeCapabilities, normalizeEngineSupervision } from "./engine-store.ts";
 import { type EngineSubmission, prepareSubmissionInput, submissionBrief } from "./engine-submission.ts";
 import { EngineSupervisor } from "./engine-supervisor.ts";
 import { resolveJudgeEndpoint } from "./gatekeeper.ts";
@@ -414,6 +414,12 @@ export class EngineManager {
 		if (input.recordWorkLinks !== undefined && typeof input.recordWorkLinks !== "boolean") {
 			throw new Error("记录工作链路选项必须为布尔值");
 		}
+		// A capability is a boolean switch: anything else is refused here rather
+		// than quietly read as off, so a malformed producer input is visible.
+		for (const key of ["droid", "ios", "credentials"] as const) {
+			const value = input.capabilities?.[key];
+			if (value !== undefined && typeof value !== "boolean") throw new Error(t("工程能力开关格式错误"));
+		}
 		if (submission) {
 			const existing = this.store.findSubmittedEngine(submission.source, submission.key);
 			if (existing) {
@@ -457,6 +463,7 @@ export class EngineManager {
 			presetOptional: input.presetOptional,
 			limits,
 			gateMode,
+			capabilities: normalizeCapabilities(input.capabilities),
 			supervision,
 			status: schedule ? "scheduled" : "running",
 			startedAt: schedule ? null : Date.now(),
@@ -1663,7 +1670,8 @@ export class EngineManager {
 				// what is mapped and to dispatch the rest — and has no way to write one.
 				...createApiModelReadTools(modeling),
 				...(this.hooks.commanderVulnTools?.(entry.engine) ?? []),
-				...(submission?.credentials?.scope === "project" && this.hooks.credentialStore
+				...((submission?.credentials?.scope === "project" || entry.engine.capabilities.credentials) &&
+				this.hooks.credentialStore
 					? createCredentialTools(
 							new SessionCredentialAccess({
 								enabled: () => !this.disposed && entry.engine.status === "running",
@@ -1847,6 +1855,8 @@ export class EngineManager {
 				// Read per task, so a switch flipped while tasks were running applies
 				// to the ones dispatched after it.
 				supervision: entry.engine.supervision,
+				// Chosen once for the run, so every task of it mounts the same tools.
+				capabilities: entry.engine.capabilities,
 				...input,
 				credentials: submission?.credentials,
 				// The hub counter is persisted here, not in the worker: a finding is

@@ -24,6 +24,11 @@ export const client = {
 				maxRetries: 100,
 			},
 			gateMode: "ai",
+			capabilities: {
+				droid: false,
+				ios: false,
+				credentials: true,
+			},
 			schedule: {
 				timezone: "text",
 				startAt: 1763973000000,
@@ -165,6 +170,11 @@ export const server = {
 				maxRetries: 100,
 			},
 			gateMode: "ai",
+			capabilities: {
+				droid: false,
+				ios: false,
+				credentials: true,
+			},
 			supervision: {
 				enabled: true,
 				mode: "intervene",
@@ -309,6 +319,11 @@ export const server = {
 					maxRetries: 100,
 				},
 				gateMode: "ai",
+				capabilities: {
+					droid: false,
+					ios: false,
+					credentials: true,
+				},
 				supervision: null,
 				createdAt: 1763973000000,
 				startedAt: 1763973000000,

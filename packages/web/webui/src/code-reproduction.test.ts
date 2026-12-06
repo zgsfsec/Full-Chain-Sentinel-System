@@ -6,7 +6,7 @@ const commit: SentinelCodeCommit = {
 	id: "c", monitorId: "m", projectId: "p", branch: "main", sha: "abcdef0", shortSha: "abcdef0", title: "fix", message: "fix", author: "dev", authoredAt: 1, url: "https://github.com/example/repo/commit/abcdef0", verdict: "security", confidence: 1, cve: null, severity: "high", vulnType: "SSRF", vulnCategory: "web", vulnTags: [], reason: "fix", status: "dispatched", reproductionStage: "completed", engineId: "e", duplicateOf: null, error: null, additions: 1, deletions: 1, files: 1, diff: null, createdAt: 1, judgedAt: 1,
 };
 const engine: SentinelEngine = {
-	id: "e", projectId: "p", projectName: "P", name: "reproduction", status: "completed", pauseNote: null, targets: [], doctrines: ["oss-1day-repro"], presetIds: [], presetOptional: true, limits: { concurrency: 1, roundLimit: 2, tokenLimit: null, timeLimitMin: null, maxRetries: 1 }, gateMode: "auto", supervision: null, createdAt: 1, startedAt: 1, endedAt: 2, schedule: null, report: "复现成功 confirmed", reportVersions: [], tasks: [],
+	id: "e", projectId: "p", projectName: "P", name: "reproduction", status: "completed", pauseNote: null, targets: [], doctrines: ["oss-1day-repro"], presetIds: [], presetOptional: true, limits: { concurrency: 1, roundLimit: 2, tokenLimit: null, timeLimitMin: null, maxRetries: 1 }, gateMode: "auto", capabilities: { droid: false, ios: false, credentials: false }, supervision: null, createdAt: 1, startedAt: 1, endedAt: 2, schedule: null, report: "复现成功 confirmed", reportVersions: [], tasks: [],
 };
 
 test("completed reports, keywords and a missing engine never imply a reproduced vulnerability", () => {

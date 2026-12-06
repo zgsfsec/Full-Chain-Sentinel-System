@@ -33,6 +33,7 @@ import {
 	Segmented,
 	Space,
 	Steps,
+	Switch,
 	Table,
 	Tabs,
 	Tag,
@@ -59,6 +60,7 @@ import { TaskExecution } from "./TaskExecution.tsx";
 import type {
 	SentinelDoctrineView,
 	SentinelEngine,
+	SentinelEngineCapabilities,
 	SentinelEngineGateMode,
 	SentinelEngineLimits,
 	SentinelEngineSchedule,
@@ -302,6 +304,27 @@ function formatRemaining(at: number, now: number): string {
 		: t("{hours} 小时后", { hours });
 }
 
+/** What the doctrine editor sends; the hints and defaults are optional. */
+interface DoctrineInput {
+	name: string;
+	text: string;
+	/** Placeholder of the 工程名称 field when this doctrine is picked. */
+	nameHint?: string;
+	/** Placeholder of the 目标清单 field. */
+	targetsHint?: string;
+	/** Capabilities a new run starts with when this doctrine is picked. */
+	defaultCapabilities?: Partial<SentinelEngineCapabilities>;
+}
+
+/** What a new run starts with when this doctrine is picked; a doctrine without defaults starts with nothing. */
+function doctrineCapabilities(doctrine: SentinelDoctrineView | undefined): SentinelEngineCapabilities {
+	return {
+		droid: doctrine?.defaultCapabilities?.droid === true,
+		ios: doctrine?.defaultCapabilities?.ios === true,
+		credentials: doctrine?.defaultCapabilities?.credentials === true,
+	};
+}
+
 export interface EnginePageProps {
 	initialBoardId?: string | null;
 	engines: SentinelEngine[];
@@ -317,7 +340,7 @@ export interface EnginePageProps {
 	onOpenCommanderEvents: (engineId: string) => void;
 	hasProject: boolean;
 	project: SentinelProjectInfo | null;
-	onSaveDoctrine(input: { name: string; text: string }): Promise<string | null>;
+	onSaveDoctrine(input: DoctrineInput): Promise<string | null>;
 	/** Whether a judge endpoint resolves, so the create form can offer AI 裁判. */
 	judgeAvailable: boolean;
 	/** Engineering supervision, by engine id; the server pushes the whole map. */
@@ -1377,6 +1400,8 @@ function CreateEngineForm(props: {
 		presetOptional: boolean;
 		limits: SentinelEngineLimits;
 		gateMode: SentinelEngineGateMode;
+		/** What this run's worker sessions may mount. */
+		capabilities: SentinelEngineCapabilities;
 		schedule?: SentinelEngineScheduleInput;
 		/** Supervision chosen while creating the run; null leaves it off. */
 		supervision?: SentinelEngineSupervision | null;
@@ -1399,6 +1424,8 @@ function CreateEngineForm(props: {
 	const [files, setFiles] = useState<UploadFile<UploadedFile>[]>([]);
 	const [selectedDoctrineId, setSelectedDoctrineId] = useState<string | null>(props.securityCheck ? "security-check" : props.doctrines.some((doctrine) => doctrine.id === "attack-defense-web") ? "attack-defense-web" : null);
 	const selectedDoctrine = props.doctrines.find((doctrine) => doctrine.id === selectedDoctrineId);
+	/** What the run's workers may mount; the picked doctrine decides the starting point. */
+	const [capabilities, setCapabilities] = useState<SentinelEngineCapabilities>(() => doctrineCapabilities(props.doctrines.find((doctrine) => doctrine.id === (props.securityCheck ? "security-check" : props.doctrines.some((item) => item.id === "attack-defense-web") ? "attack-defense-web" : null))));
 	/** Preset whitelist; empty means "no restriction" and is the default. */
 	const [selectedPresets, setSelectedPresets] = useState<string[]>([]);
 	const [presetsOpen, setPresetsOpen] = useState(false);
@@ -1527,6 +1554,9 @@ function CreateEngineForm(props: {
 				timeLimitMin: timeLimitMin.trim() ? Number.parseInt(timeLimitMin, 10) : null,
 			},
 			gateMode,
+			// A security check mounts its own credential scope through its submission;
+			// it is not created from these switches.
+			capabilities: props.securityCheck ? { droid: false, ios: false, credentials: false } : capabilities,
 			schedule: parsed.schedule,
 			supervision: supervision.enabled
 				? {
@@ -1631,7 +1661,11 @@ function CreateEngineForm(props: {
 									/>
 								) : (
 									<Radio.Group value={selectedDoctrineId} onChange={(event) => {
-										setSelectedDoctrineId(event.target.value as string);
+										const id = event.target.value as string;
+										setSelectedDoctrineId(id);
+										// Each doctrine brings its own starting point; the operator
+										// adjusts the switches after picking it.
+										setCapabilities(doctrineCapabilities(props.doctrines.find((doctrine) => doctrine.id === id)));
 										setFormError(null);
 									}} style={{ width: "100%" }} aria-label={t("指挥思路")}>
 									<Space orientation="vertical" size={8} className="enginewiz-list">
@@ -1659,6 +1693,40 @@ function CreateEngineForm(props: {
 									</Radio.Group>
 								)}
 
+								<div className="enginewiz-capabilities">
+									<div className="enginewiz-capabilities__head">
+										<Text strong>{t("工具能力")}</Text>
+										<Text type="secondary">
+											{getLanguage() === "en"
+												? "Every worker session of this run mounts what is switched on here. Picking another doctrine restores that doctrine's own defaults."
+												: "本工程每个执行 Agent 的会话都会挂载这里打开的能力；换一条指挥思路会恢复成它自己的默认选择。"}
+										</Text>
+									</div>
+									<Space size={24} wrap className="enginewiz-capabilities__switches">
+										<Space size={8}>
+											<Switch
+												checked={capabilities.droid}
+												onChange={(checked) => setCapabilities((previous) => ({ ...previous, droid: checked }))}
+											/>
+											<Text>{t("安卓")}</Text>
+										</Space>
+										<Space size={8}>
+											<Switch
+												checked={capabilities.ios}
+												onChange={(checked) => setCapabilities((previous) => ({ ...previous, ios: checked }))}
+											/>
+											<Text>{t("iOS")}</Text>
+										</Space>
+										<Space size={8}>
+											<Switch
+												checked={capabilities.credentials}
+												onChange={(checked) => setCapabilities((previous) => ({ ...previous, credentials: checked }))}
+											/>
+											<Text>{t("凭据中心")}</Text>
+										</Space>
+									</Space>
+								</div>
+
 								{agentSettings}
 							</>
 						) : null}
@@ -1673,7 +1741,7 @@ function CreateEngineForm(props: {
 											setName(event.target.value);
 											setFormError(null);
 										}}
-										placeholder={t("如：内网一批 Web 目标")}
+										placeholder={selectedDoctrine?.nameHint ?? t("如：内网一批 Web 目标")}
 									/>
 								</Form.Item>
 								<Form.Item
@@ -1688,9 +1756,10 @@ function CreateEngineForm(props: {
 											setFormError(null);
 										}}
 										autoSize={{ minRows: 8, maxRows: 18 }}
-										placeholder={t(
-											"10.0.0.1 这台是 Web 服务器\n10.0.0.2\nhttp://target.example.com 只测登录功能",
-										)}
+										placeholder={
+											selectedDoctrine?.targetsHint ??
+											t("10.0.0.1 这台是 Web 服务器\n10.0.0.2\nhttp://target.example.com 只测登录功能")
+										}
 									/>
 									<EngineTargetFiles project={props.project} files={files} onChange={setFiles} />
 								</Form.Item>
@@ -1857,6 +1926,20 @@ function CreateEngineForm(props: {
 											{t("工程监督")}{" "}
 											<Text strong>{supervision.enabled ? t("已开启") : t("未开启")}</Text>
 										</Text>
+										{!props.securityCheck && (
+											<Text type="secondary">
+												{t("工具能力")}{" "}
+												<Text strong>
+													{[
+														capabilities.droid ? t("安卓") : null,
+														capabilities.ios ? t("iOS") : null,
+														capabilities.credentials ? t("凭据中心") : null,
+													]
+														.filter(Boolean)
+														.join(" · ") || t("未开启")}
+												</Text>
+											</Text>
+										)}
 									</Space>
 								</Card>
 								<Text type="secondary">
@@ -1972,11 +2055,14 @@ function CreateEngineForm(props: {
 function DoctrineManager(props: {
 	doctrines: SentinelDoctrineView[];
 	onClose(): void;
-	onSave(input: { name: string; text: string }): Promise<string | null>;
+	onSave(input: DoctrineInput): Promise<string | null>;
 	onDelete(id: string): void;
 }) {
 	const [name, setName] = useState("");
 	const [text, setText] = useState("");
+	const [nameHint, setNameHint] = useState("");
+	const [targetsHint, setTargetsHint] = useState("");
+	const [defaultCapabilities, setDefaultCapabilities] = useState<SentinelEngineCapabilities>({ droid: false, ios: false, credentials: false });
 	const [creating, setCreating] = useState(false);
 	const [saving, setSaving] = useState(false);
 	const [error, setError] = useState<string | null>(null);
@@ -1988,7 +2074,13 @@ function DoctrineManager(props: {
 		setSaving(true);
 		setError(null);
 		try {
-			const message = await props.onSave({ name: name.trim(), text: text.trim() });
+			const message = await props.onSave({
+				name: name.trim(),
+				text: text.trim(),
+				...(nameHint.trim() ? { nameHint: nameHint.trim() } : {}),
+				...(targetsHint.trim() ? { targetsHint: targetsHint.trim() } : {}),
+				defaultCapabilities,
+			});
 			if (message) {
 				setError(message);
 				return;
@@ -1996,6 +2088,9 @@ function DoctrineManager(props: {
 			setCreating(false);
 			setName("");
 			setText("");
+			setNameHint("");
+			setTargetsHint("");
+			setDefaultCapabilities({ droid: false, ios: false, credentials: false });
 		} catch (cause) {
 			setError(cause instanceof Error ? cause.message : String(cause));
 		} finally {
@@ -2082,6 +2177,43 @@ function DoctrineManager(props: {
 						</Form.Item>
 						<Form.Item label={t("思路内容（纯文本，注入指挥官系统指令）")} required>
 							<Input.TextArea autoSize={{ minRows: 10, maxRows: 18 }} value={text} onChange={(event) => setText(event.target.value)} />
+						</Form.Item>
+						<Form.Item
+							label={getLanguage() === "en" ? "Name hint (optional)" : "工程名称提示（可选）"}
+							extra={getLanguage() === "en" ? "Placeholder of the name field when this doctrine is picked." : "选中这条思路时，「工程名称」输入框里显示的提示字。"}
+						>
+							<Input value={nameHint} onChange={(event) => setNameHint(event.target.value)} />
+						</Form.Item>
+						<Form.Item
+							label={getLanguage() === "en" ? "Target list hint (optional)" : "目标清单提示（可选）"}
+							extra={getLanguage() === "en" ? "Placeholder of the target list; one example target per line." : "选中这条思路时，「目标清单」输入框里显示的示例，每行一个目标。"}
+						>
+							<Input.TextArea autoSize={{ minRows: 3, maxRows: 8 }} value={targetsHint} onChange={(event) => setTargetsHint(event.target.value)} />
+						</Form.Item>
+						<Form.Item
+							label={getLanguage() === "en" ? "Default capabilities (optional)" : "默认工具能力（可选）"}
+							extra={getLanguage() === "en" ? "What a new run starts with when this doctrine is picked; the operator can still change it." : "选中这条思路时，新工程默认打开的能力；操作员仍可改。"}
+						>
+							<Space size={16} wrap>
+								<Checkbox
+									checked={defaultCapabilities.droid}
+									onChange={(event) => setDefaultCapabilities((previous) => ({ ...previous, droid: event.target.checked }))}
+								>
+									{t("安卓")}
+								</Checkbox>
+								<Checkbox
+									checked={defaultCapabilities.ios}
+									onChange={(event) => setDefaultCapabilities((previous) => ({ ...previous, ios: event.target.checked }))}
+								>
+									{t("iOS")}
+								</Checkbox>
+								<Checkbox
+									checked={defaultCapabilities.credentials}
+									onChange={(event) => setDefaultCapabilities((previous) => ({ ...previous, credentials: event.target.checked }))}
+								>
+									{t("凭据中心")}
+								</Checkbox>
+							</Space>
 						</Form.Item>
 					</Form>
 			</Modal>

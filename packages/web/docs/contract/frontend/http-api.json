@@ -8855,14 +8855,28 @@
 								"example": [
 									{
 										"builtin": true,
+										"defaultCapabilities": {
+											"credentials": true,
+											"droid": true,
+											"ios": true
+										},
 										"id": "item-1",
 										"name": "示例名称",
+										"nameHint": "示例nameHint",
+										"targetsHint": "https://example.com/",
 										"text": "示例文字"
 									},
 									{
 										"builtin": true,
+										"defaultCapabilities": {
+											"credentials": true,
+											"droid": true,
+											"ios": true
+										},
 										"id": "item-2",
 										"name": "示例名称",
+										"nameHint": "示例nameHint",
+										"targetsHint": "https://example.com/",
 										"text": "示例文字"
 									}
 								]
@@ -16550,10 +16564,26 @@
 					"builtin": {
 						"type": "boolean"
 					},
+					"defaultCapabilities": {
+						"allOf": [
+							{
+								"$ref": "#/components/schemas/Partial__SentinelEngineCapabilities"
+							}
+						],
+						"description": "Capabilities a new run starts with when this doctrine is picked; absent means none."
+					},
 					"id": {
 						"type": "string"
 					},
 					"name": {
+						"type": "string"
+					},
+					"nameHint": {
+						"description": "Placeholder of the 工程名称 field when this doctrine is picked; absent means the generic one.",
+						"type": "string"
+					},
+					"targetsHint": {
+						"description": "Placeholder of the 目标清单 field; absent means the generic one.",
 						"type": "string"
 					},
 					"text": {
@@ -16567,6 +16597,23 @@
 					"text",
 					"builtin"
 				]
+			},
+			"Partial__SentinelEngineCapabilities": {
+				"type": "object",
+				"properties": {
+					"credentials": {
+						"description": "Worker sessions may read the project's credentials through the credential tools.",
+						"type": "boolean"
+					},
+					"droid": {
+						"description": "Worker sessions mount the Android toolset (device, apk, frida, capture).",
+						"type": "boolean"
+					},
+					"ios": {
+						"description": "Worker sessions mount the iOS toolset; independent of Android.",
+						"type": "boolean"
+					}
+				}
 			},
 			"IntelligencePage__IntelligenceIndicator": {
 				"type": "object",
@@ -17283,6 +17330,14 @@
 			"Omit__SentinelEngineCreateInput__targets_doctrines": {
 				"type": "object",
 				"properties": {
+					"capabilities": {
+						"allOf": [
+							{
+								"$ref": "#/components/schemas/Partial__SentinelEngineCapabilities"
+							}
+						],
+						"description": "What the run's worker sessions may mount; every omitted switch is off, which is how engines predating these switches ran."
+					},
 					"gateMode": {
 						"description": "Defaults to `auto` when omitted, which is what engines predating it used.",
 						"enum": [

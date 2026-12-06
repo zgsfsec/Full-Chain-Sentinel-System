@@ -15,6 +15,7 @@ import { type CodeReproductionResult, parseCodeReproductionResult } from "./code
 import type { EngineSubmission } from "./engine-submission.ts";
 import type {
 	SentinelEngine,
+	SentinelEngineCapabilities,
 	SentinelEngineEvent,
 	SentinelEngineGateMode,
 	SentinelEngineLimits,
@@ -64,6 +65,7 @@ CREATE TABLE IF NOT EXISTS engines (
   preset_optional INTEGER NOT NULL DEFAULT 1,
   limits TEXT NOT NULL,
   gate_mode TEXT NOT NULL DEFAULT 'auto',
+  capabilities TEXT,
   supervision TEXT,
   schedule TEXT,
   created_at INTEGER NOT NULL,
@@ -144,6 +146,7 @@ interface EngineRow {
 	preset_optional: number;
 	limits: string;
 	gate_mode: string;
+	capabilities: string | null;
 	supervision: string | null;
 	schedule: string | null;
 	created_at: number;
@@ -194,6 +197,7 @@ export class EngineStore {
 		this.addContinuationColumn();
 		this.addScheduleColumns();
 		this.addSupervisionColumn();
+		this.addCapabilitiesColumn();
 		const columns = this.db.prepare("PRAGMA table_info(engines)").all() as Array<{ name: string }>;
 		if (!columns.some((column) => column.name === "report_template")) {
 			this.db.exec("ALTER TABLE engines ADD COLUMN report_template TEXT");
@@ -286,6 +290,17 @@ export class EngineStore {
 		this.db.exec("ALTER TABLE engines ADD COLUMN supervision TEXT");
 	}
 
+	/**
+	 * The worker capabilities chosen at creation. A missing value reads as all
+	 * off, which is exactly how every earlier engine ran: its workers mounted
+	 * neither device toolset and had no credential tools.
+	 */
+	private addCapabilitiesColumn(): void {
+		const columns = this.db.prepare("PRAGMA table_info(engines)").all() as unknown as Array<{ name: string }>;
+		if (columns.some((column) => column.name === "capabilities")) return;
+		this.db.exec("ALTER TABLE engines ADD COLUMN capabilities TEXT");
+	}
+
 	createEngine(input: {
 		reportTemplate?: AnyReportTemplateSnapshot | null;
 		projectId: string;
@@ -299,6 +314,8 @@ export class EngineStore {
 		presetOptional?: boolean;
 		limits: SentinelEngineLimits;
 		gateMode: SentinelEngineGateMode;
+		/** What the run's workers may mount; omitted means all off. */
+		capabilities?: SentinelEngineCapabilities;
 		/** Scheduled engines are saved without a commander; defaults to running. */
 		status?: SentinelEngineStatus;
 		startedAt?: number | null;
@@ -329,6 +346,7 @@ export class EngineStore {
 			presetOptional: input.presetOptional ?? true,
 			limits: input.limits,
 			gateMode: input.gateMode,
+			capabilities: normalizeCapabilities(input.capabilities),
 			supervision: normalizeEngineSupervision(input.supervision),
 			createdAt: Date.now(),
 			startedAt: input.startedAt ?? (input.status === "scheduled" ? null : Date.now()),
@@ -343,8 +361,8 @@ export class EngineStore {
 		try {
 			this.db
 				.prepare(
-					`INSERT INTO engines (id, project_id, project_name, name, status, targets, doctrines, preset_ids, preset_optional, limits, gate_mode, supervision, schedule, created_at, started_at)
-				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+					`INSERT INTO engines (id, project_id, project_name, name, status, targets, doctrines, preset_ids, preset_optional, limits, gate_mode, capabilities, supervision, schedule, created_at, started_at)
+				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 				)
 				.run(
 					engine.id,
@@ -358,6 +376,7 @@ export class EngineStore {
 					engine.presetOptional ? 1 : 0,
 					JSON.stringify(engine.limits),
 					engine.gateMode,
+					JSON.stringify(engine.capabilities),
 					engine.supervision ? JSON.stringify(engine.supervision) : null,
 					engine.schedule ? JSON.stringify(engine.schedule) : null,
 					engine.createdAt,
@@ -765,6 +784,7 @@ function engineFromRow(row: EngineRow, tasks: SentinelEngineTask[]): SentinelEng
 		limits: parseJson(row.limits, null) as unknown as SentinelEngineLimits,
 		// A row written before the column existed reads as `auto`, which is how it ran.
 		gateMode: row.gate_mode === "ai" ? "ai" : "auto",
+		capabilities: capabilitiesFromRow(row.capabilities),
 		supervision: supervisionFromRow(row.supervision),
 		createdAt: row.created_at,
 		startedAt: row.started_at,
@@ -838,6 +858,27 @@ export function normalizeEngineSupervision(value: unknown): SentinelEngineSuperv
 function supervisionFromRow(raw: string | null): SentinelEngineSupervision | null {
 	if (!raw) return null;
 	return normalizeEngineSupervision(parseJson<unknown>(raw, null));
+}
+
+/**
+ * Worker capabilities, from a create input or a stored row. Only a real boolean
+ * `true` turns a switch on, so a hand-edited row or an older client cannot
+ * widen what a worker may mount by accident.
+ */
+export function normalizeCapabilities(
+	value: Partial<SentinelEngineCapabilities> | null | undefined,
+): SentinelEngineCapabilities {
+	return {
+		droid: value?.droid === true,
+		ios: value?.ios === true,
+		credentials: value?.credentials === true,
+	};
+}
+
+/** Worker capabilities read back from a row; a row without the column has none. */
+function capabilitiesFromRow(raw: string | null): SentinelEngineCapabilities {
+	if (!raw) return normalizeCapabilities(null);
+	return normalizeCapabilities(parseJson<Partial<SentinelEngineCapabilities> | null>(raw, null));
 }
 
 const KNOWN_STRATEGIES = new Set(["steady", "validation", "offensive", "stealth", "guarded"]);

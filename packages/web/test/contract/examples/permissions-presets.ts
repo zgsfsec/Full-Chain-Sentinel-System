@@ -152,6 +152,13 @@ export const client = {
 		input: {
 			name: "示例文本",
 			text: "示例文本",
+			nameHint: "示例文本",
+			targetsHint: "示例文本",
+			defaultCapabilities: {
+				droid: false,
+				ios: false,
+				credentials: true,
+			},
 		},
 	},
 	delete_doctrine: {
@@ -435,6 +442,13 @@ export const server = {
 				name: "示例文本",
 				text: "示例文本",
 				builtin: true,
+				nameHint: "示例文本",
+				targetsHint: "示例文本",
+				defaultCapabilities: {
+					droid: false,
+					ios: false,
+					credentials: true,
+				},
 			},
 		],
 	},
@@ -445,6 +459,13 @@ export const server = {
 			name: "示例文本",
 			text: "示例文本",
 			builtin: true,
+			nameHint: "示例文本",
+			targetsHint: "示例文本",
+			defaultCapabilities: {
+				droid: false,
+				ios: false,
+				credentials: true,
+			},
 		},
 		error: "示例错误信息",
 	},

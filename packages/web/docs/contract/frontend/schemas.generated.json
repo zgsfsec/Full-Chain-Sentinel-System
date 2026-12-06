@@ -5859,6 +5859,10 @@
 		"Omit__SentinelEngineCreateInput__targets_doctrines": {
 			"type": "object",
 			"properties": {
+				"capabilities": {
+					"$ref": "#/$defs/Partial__SentinelEngineCapabilities",
+					"description": "What the run's worker sessions may mount; every omitted switch is off, which is how engines predating these switches ran."
+				},
 				"gateMode": {
 					"description": "Defaults to `auto` when omitted, which is what engines predating it used.",
 					"enum": [
@@ -6499,6 +6503,23 @@
 				},
 				"openai_regex": {
 					"type": "string"
+				}
+			}
+		},
+		"Partial__SentinelEngineCapabilities": {
+			"type": "object",
+			"properties": {
+				"credentials": {
+					"type": "boolean",
+					"description": "Worker sessions may read the project's credentials through the credential tools."
+				},
+				"droid": {
+					"type": "boolean",
+					"description": "Worker sessions mount the Android toolset (device, apk, frida, capture)."
+				},
+				"ios": {
+					"type": "boolean",
+					"description": "Worker sessions mount the iOS toolset; independent of Android."
 				}
 			}
 		},
@@ -10329,11 +10350,23 @@
 				"builtin": {
 					"type": "boolean"
 				},
+				"defaultCapabilities": {
+					"$ref": "#/$defs/Partial__SentinelEngineCapabilities",
+					"description": "Capabilities a new run starts with when this doctrine is picked; absent means none."
+				},
 				"id": {
 					"type": "string"
 				},
 				"name": {
 					"type": "string"
+				},
+				"nameHint": {
+					"type": "string",
+					"description": "Placeholder of the 工程名称 field when this doctrine is picked; absent means the generic one."
+				},
+				"targetsHint": {
+					"type": "string",
+					"description": "Placeholder of the 目标清单 field; absent means the generic one."
 				},
 				"text": {
 					"type": "string",
@@ -10354,11 +10387,23 @@
 				"builtin": {
 					"type": "boolean"
 				},
+				"defaultCapabilities": {
+					"$ref": "#/$defs/Partial__SentinelEngineCapabilities",
+					"description": "Capabilities a new run starts with when this doctrine is picked; absent means none."
+				},
 				"id": {
 					"type": "string"
 				},
 				"name": {
 					"type": "string"
+				},
+				"nameHint": {
+					"type": "string",
+					"description": "Placeholder of the 工程名称 field when this doctrine is picked; absent means the generic one."
+				},
+				"targetsHint": {
+					"type": "string",
+					"description": "Placeholder of the 目标清单 field; absent means the generic one."
 				},
 				"text": {
 					"type": "string"
@@ -10375,6 +10420,10 @@
 			"type": "object",
 			"description": "An engineering run: a commander plus its targets, tasks, and report.",
 			"properties": {
+				"capabilities": {
+					"$ref": "#/$defs/SentinelEngineCapabilities",
+					"description": "What this run's worker sessions may mount. All three off is how every engine created before these switches behaved."
+				},
 				"createdAt": {
 					"type": "number"
 				},
@@ -10542,6 +10591,7 @@
 				"presetOptional",
 				"limits",
 				"gateMode",
+				"capabilities",
 				"supervision",
 				"createdAt",
 				"startedAt",
@@ -10552,10 +10602,37 @@
 				"tasks"
 			]
 		},
+		"SentinelEngineCapabilities": {
+			"type": "object",
+			"description": "What an engineering run's worker sessions may mount, chosen when the run is created and fixed for its tasks. A worker never toggles these itself: the conversation switches only apply to an ordinary chat.",
+			"properties": {
+				"credentials": {
+					"type": "boolean",
+					"description": "Worker sessions may read the project's credentials through the credential tools."
+				},
+				"droid": {
+					"type": "boolean",
+					"description": "Worker sessions mount the Android toolset (device, apk, frida, capture)."
+				},
+				"ios": {
+					"type": "boolean",
+					"description": "Worker sessions mount the iOS toolset; independent of Android."
+				}
+			},
+			"required": [
+				"droid",
+				"ios",
+				"credentials"
+			]
+		},
 		"SentinelEngineCreateInput": {
 			"type": "object",
 			"description": "Operator input when creating an engineering run.",
 			"properties": {
+				"capabilities": {
+					"$ref": "#/$defs/Partial__SentinelEngineCapabilities",
+					"description": "What the run's worker sessions may mount; every omitted switch is off, which is how engines predating these switches ran."
+				},
 				"doctrines": {
 					"type": "array",
 					"items": {
@@ -21318,10 +21395,19 @@
 				"input": {
 					"type": "object",
 					"properties": {
+						"defaultCapabilities": {
+							"$ref": "#/$defs/Partial__SentinelEngineCapabilities"
+						},
 						"id": {
 							"type": "string"
 						},
 						"name": {
+							"type": "string"
+						},
+						"nameHint": {
+							"type": "string"
+						},
+						"targetsHint": {
 							"type": "string"
 						},
 						"text": {
@@ -26876,7 +26962,7 @@
 		}
 	},
 	"typesSource": {
-		"hash": "3930144ed08d2454f33aacba19042bd9dd252bcd943f1dbe2a99845220158280",
+		"hash": "d6de7f0c9339e3faf5717a17904a04be40f37793e15a24858af54b2885b571d3",
 		"files": [
 			"packages/agent/src/agent-loop.ts",
 			"packages/agent/src/agent.ts",
