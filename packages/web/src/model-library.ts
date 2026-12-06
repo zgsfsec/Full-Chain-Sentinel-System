@@ -356,6 +356,9 @@ export function libraryView(agentDir: string): SentinelModelLibraryView {
 			reasoning: capabilities?.reasoning === true,
 			...(capabilities?.thinkingLevelMap ? { thinkingLevelMap: capabilities.thinkingLevelMap } : {}),
 			...(capabilities?.compat ? { compat: capabilities.compat } : {}),
+			...(capabilities?.requestOverridesByThinkingLevel
+				? { requestOverridesByThinkingLevel: capabilities.requestOverridesByThinkingLevel }
+				: {}),
 			...(capabilities?.headers ? { customHeaders: Object.keys(capabilities.headers) } : {}),
 			...(config
 				? readProviderThinkingSettings(agentDir, entry.id)

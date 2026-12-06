@@ -119,6 +119,10 @@ function readCapabilities(
 		capabilities.thinkingLevelMap = model.thinkingLevelMap as SentinelModelCapabilities["thinkingLevelMap"];
 	}
 	if (model.compat !== undefined) capabilities.compat = model.compat as SentinelModelCapabilities["compat"];
+	if (model.requestOverridesByThinkingLevel !== undefined) {
+		capabilities.requestOverridesByThinkingLevel =
+			model.requestOverridesByThinkingLevel as SentinelModelCapabilities["requestOverridesByThinkingLevel"];
+	}
 	if (model.headers !== undefined) capabilities.headers = model.headers as Record<string, string>;
 	const input = readInput(model.input);
 	if (input) capabilities.input = input;
@@ -234,7 +238,7 @@ export function writeProviderModelConfig(
 	}
 	if (capabilities) {
 		const advanced = cleanModelAdvancedSettings(capabilities);
-		for (const field of ["thinkingLevelMap", "compat"] as const) {
+		for (const field of ["thinkingLevelMap", "compat", "requestOverridesByThinkingLevel"] as const) {
 			if (advanced[field] === null) delete nextModel[field];
 			else if (advanced[field] !== undefined) nextModel[field] = advanced[field];
 		}

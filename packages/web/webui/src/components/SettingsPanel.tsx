@@ -46,7 +46,7 @@ import { ModelRolePicker } from "./ModelRolePicker.tsx";
 import { GatekeeperPanel } from "./GatekeeperPanel.tsx";
 import { RemoteModelPicker } from "./RemoteModelPicker.tsx";
 import { ThinkingLevelEditor } from "./ThinkingLevelEditor.tsx";
-import { catalogThinkingSettings, EMPTY_MODEL_THINKING, type ModelThinkingDraft } from "./model-thinking-draft.ts";
+import { catalogThinkingSettings, EMPTY_MODEL_THINKING, type ModelThinkingDraft, offRequestFieldsError, offRequestFieldsText, parseOffRequestFields, requestOverridesOf } from "./model-thinking-draft.ts";
 import {
 	capabilityChips,
 	hostOf,
@@ -129,6 +129,8 @@ function draftOf(entry: SentinelModelEntryView): Draft {
 			: EMPTY_DRAFT.availableThinkingLevels,
 		thinkingLevelMap: entry.thinkingLevelMap,
 		compat: entry.compat,
+		requestOverridesByThinkingLevel: entry.requestOverridesByThinkingLevel ?? null,
+		offRequestFields: offRequestFieldsText(entry.requestOverridesByThinkingLevel),
 		imageInput: entry.input.includes("image"),
 		costInput: entry.cost === null ? "" : rateText(entry.cost.input),
 		costOutput: entry.cost === null ? "" : rateText(entry.cost.output),
@@ -266,6 +268,8 @@ function capabilitiesOf(draft: Draft): {
 				? (getLanguage() === "en" ? "Request values cannot be blank." : "思考等级的请求值不能为空。")
 				: null
 		: null;
+	const offFields = parseOffRequestFields(draft.offRequestFields);
+	const offFieldsError = offRequestFieldsError(offFields);
 	const requestHeaders: Record<string, string> = {};
 	let headerError: string | null = null;
 	const seenHeaders = new Set<string>();
@@ -289,7 +293,7 @@ function capabilitiesOf(draft: Draft): {
 		}
 		requestHeaders[name] = value;
 	}
-	const error = headerError ?? sizeError ?? thinkingError ?? costError ?? short.error ?? long.error ?? null;
+	const error = headerError ?? sizeError ?? thinkingError ?? offFieldsError ?? costError ?? short.error ?? long.error ?? null;
 	return {
 		capabilities: {
 			api: draft.api,
@@ -300,12 +304,13 @@ function capabilitiesOf(draft: Draft): {
 			...(draft.reasoning ? { defaultThinkingLevel: draft.defaultThinkingLevel } : {}),
 			...(draft.thinkingLevelMap !== undefined ? { thinkingLevelMap: draft.thinkingLevelMap } : {}),
 			...(draft.compat !== undefined ? { compat: draft.compat } : {}),
+			requestOverridesByThinkingLevel: requestOverridesOf(draft, offFields.fields),
 			input: draft.imageInput ? ["text", "image"] : ["text"],
 			...(cost ? { cost } : {}),
 			...(promptCache ? { promptCache } : {}),
 		},
 		error,
-		errorTab: headerError ? "connection" : sizeError || thinkingError ? "capabilities" : "pricing",
+		errorTab: headerError ? "connection" : sizeError || thinkingError || offFieldsError ? "capabilities" : "pricing",
 	};
 }
 

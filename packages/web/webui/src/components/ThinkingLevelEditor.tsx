@@ -1,7 +1,15 @@
-import { Checkbox, Collapse, Form, Input, Select, Space, Typography } from "antd";
+import { Button, Checkbox, Collapse, Form, Input, Select, Space, Typography } from "antd";
 import { getLanguage, t } from "../i18n.ts";
 import type { SentinelThinkingLevel } from "../types.ts";
-import { ALL_THINKING_LEVELS, customThinkingSettings, type ModelThinkingDraft, setThinkingDisabled } from "./model-thinking-draft.ts";
+import {
+	ALL_THINKING_LEVELS,
+	customThinkingSettings,
+	type ModelThinkingDraft,
+	OFF_REQUEST_FIELD_EXAMPLES,
+	offRequestFieldsError,
+	parseOffRequestFields,
+	setThinkingDisabled,
+} from "./model-thinking-draft.ts";
 
 /** Catalog values are starting points; relays can declare a different set and wire values. */
 export function ThinkingLevelEditor({
@@ -15,6 +23,7 @@ export function ThinkingLevelEditor({
 	const disabled = value.defaultThinkingLevel === "off";
 	const supportsOff = value.availableThinkingLevels.includes("off");
 	const labels = { off: "关闭", minimal: "最低", low: "低", medium: "中", high: "高", xhigh: "极高", max: "最大" };
+	const fieldsError = offRequestFieldsError(parseOffRequestFields(value.offRequestFields));
 	return (
 		<>
 			<Form.Item extra={!supportsOff
@@ -77,6 +86,49 @@ export function ThinkingLevelEditor({
 									</Space>
 								);
 							})}
+						</Space>
+					),
+				}, {
+					key: "off-fields",
+					label: english ? "Extra request fields when reasoning is off (JSON)" : "关闭思考时的额外请求字段（JSON）",
+					// Rendered while collapsed so a typed value survives a collapse and keeps its error visible.
+					forceRender: true,
+					children: (
+						<Space orientation="vertical" style={{ width: "100%" }}>
+							<Typography.Text type="secondary">
+								{english
+									? "Sent with every request that asks this model for no reasoning, whatever the protocol. Google merges them into config, Bedrock into additionalModelRequestFields, every other protocol into the request body. Fields pi builds itself (messages, tools, model, stream) cannot be overridden."
+									: "只要本次请求要求该模型不思考，这些字段就会一起发出，与协议无关。Google 并入 config，Bedrock 并入 additionalModelRequestFields，其余协议并入请求体。pi 自己生成的字段（messages、tools、model、stream 等）不能覆盖。"}
+							</Typography.Text>
+							<Form.Item
+								style={{ marginBottom: 0 }}
+								validateStatus={fieldsError ? "error" : undefined}
+								help={fieldsError ?? undefined}
+							>
+								<Input.TextArea
+									aria-label={english ? "Extra request fields when reasoning is off" : "关闭思考时的额外请求字段"}
+									value={value.offRequestFields}
+									rows={5}
+									placeholder={'{\n  "enable_thinking": false\n}'}
+									style={{ fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace" }}
+									onChange={(event) => onChange({ ...value, offRequestFields: event.target.value })}
+									spellCheck={false}
+								/>
+							</Form.Item>
+							<Typography.Text type="secondary">
+								{english ? "Examples; fill one in and adjust it to your endpoint's documentation." : "示例：点一下填入，再按你的端点文档调整。"}
+							</Typography.Text>
+							{OFF_REQUEST_FIELD_EXAMPLES.map((example) => (
+								<Space key={example.en} wrap>
+									<Button
+										size="small"
+										onClick={() => onChange({ ...value, offRequestFields: JSON.stringify(example.fields, null, 2) })}
+									>
+										{english ? example.en : example.zh}
+									</Button>
+									<Typography.Text code>{JSON.stringify(example.fields)}</Typography.Text>
+								</Space>
+							))}
 						</Space>
 					),
 				}]}

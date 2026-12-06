@@ -4,6 +4,7 @@
 
 ### Added
 
+- Added `Model.requestOverridesByThinkingLevel`: extra request fields a model declares per pi thinking level, for endpoints that need a field pi does not know about (for example a vendor-specific switch that turns reasoning off). Simple requests merge the fields for the requested level into the provider payload after the caller's `onPayload` hook, so they always reach the wire; the level is the requested one, not the clamped one, so a model that declares no `off` level still receives the `off` fields. Google merges them into `config`, Bedrock into `additionalModelRequestFields`, every other protocol into the request body; keys that carry the conversation or the transport (`messages`, `tools`, `model`, `stream` and similar) are never replaced
 - Added GPT-6.1 Terra and GPT-6.2 Astra/Sol to OpenAI, Azure, and Codex with upstream thinking-level mappings and context limits.
 
 ### Fixed

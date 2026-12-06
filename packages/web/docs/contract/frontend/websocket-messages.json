@@ -791,7 +791,7 @@
 			"save_model_entry": {
 				"domain": "models",
 				"description": "新增一条模型，或按 `id` 修改已有的一条。带 `id` 修改一条不存在的模型时，服务端回 `error`。每次改动后都把完整的库视图回给浏览器，页面不需要猜测服务端做了什么（分配的 `id`、角色占用、解析结果都在视图里）。",
-				"fields": "`id` 可选，有值是修改，没有是新增；`name`、`baseUrl`、`modelId` 必填；`apiKey` 为 `null` 表示保留已保存的密钥（修改时），新增时写成空串；`capabilities` 可选，声明上下文窗口、最大输出、推理开关、输入类型、价格等",
+				"fields": "`id` 可选，有值是修改，没有是新增；`name`、`baseUrl`、`modelId` 必填；`apiKey` 为 `null` 表示保留已保存的密钥（修改时），新增时写成空串；`capabilities` 可选，声明上下文窗口、最大输出、推理开关、输入类型、价格，以及 `thinkingLevelMap`、`compat`、`requestOverridesByThinkingLevel`",
 				"replies": [
 					"error",
 					"model_library"
@@ -799,7 +799,7 @@
 				"broadcasts": [
 					"snapshot"
 				],
-				"failures": "`模型不存在，可能已被删除`",
+				"failures": "`模型不存在，可能已被删除`、`Invalid thinking level map`、`Invalid model compatibility settings`、`Invalid request overrides`、`Unknown thinking level: {level}`、`Request overrides for {level} must be an object`、`Request field is set by pi and cannot be overridden: {key}`",
 				"schema": {
 					"$ref": "#/$defs/Ws.client.save_model_entry"
 				},
@@ -808,7 +808,15 @@
 					"name": "DeepSeek",
 					"baseUrl": "https://api.deepseek.com/v1",
 					"apiKey": "sk-example",
-					"modelId": "deepseek-chat"
+					"modelId": "deepseek-chat",
+					"capabilities": {
+						"reasoning": true,
+						"requestOverridesByThinkingLevel": {
+							"off": {
+								"enable_thinking": false
+							}
+						}
+					}
 				}
 			},
 			"remove_model_entry": {
@@ -5970,7 +5978,7 @@
 			},
 			"model_library": {
 				"domain": "models",
-				"description": "完整的模型库视图。`entries` 是全部条目；`entries[].hasKey` 只说明是否存了密钥，密钥本身永远不发给浏览器；`entries[].customHeaders` 只有请求头的名称，没有值。",
+				"description": "完整的模型库视图。`entries` 是全部条目；`entries[].hasKey` 只说明是否存了密钥，密钥本身永远不发给浏览器；`entries[].customHeaders` 只有请求头的名称，没有值；`entries[].requestOverridesByThinkingLevel` 是这条模型已保存的按等级额外请求字段，没有保存过时没有这个键。",
 				"sentWhen": "回复 `get_model_library`、`save_model_entry`、`remove_model_entry`、`duplicate_model_entry`、`set_reviewer_auto`；广播 `set_model_role` 的结果",
 				"schema": {
 					"$ref": "#/$defs/Ws.server.model_library"
@@ -5992,6 +6000,11 @@
 								"contextWindow": 128000,
 								"maxTokens": 8192,
 								"reasoning": false,
+								"requestOverridesByThinkingLevel": {
+									"off": {
+										"enable_thinking": false
+									}
+								},
 								"input": [
 									"text"
 								],
@@ -16639,6 +16652,17 @@
 				"reasoning": {
 					"type": "boolean"
 				},
+				"requestOverridesByThinkingLevel": {
+					"description": "Omitted preserves advanced settings; null clears a previous model's fields.",
+					"anyOf": [
+						{
+							"$ref": "#/$defs/Partial__Record__low_high_off_minimal_medium_xhigh_max__Record__string__unknown"
+						},
+						{
+							"type": "null"
+						}
+					]
+				},
 				"thinkingLevelMap": {
 					"type": [
 						"object",
@@ -17247,6 +17271,37 @@
 				}
 			}
 		},
+		"Partial__Record__low_high_off_minimal_medium_xhigh_max__Record__string__unknown": {
+			"type": "object",
+			"properties": {
+				"high": {
+					"$ref": "#/$defs/Record__string__unknown"
+				},
+				"low": {
+					"$ref": "#/$defs/Record__string__unknown"
+				},
+				"max": {
+					"$ref": "#/$defs/Record__string__unknown"
+				},
+				"medium": {
+					"$ref": "#/$defs/Record__string__unknown"
+				},
+				"minimal": {
+					"$ref": "#/$defs/Record__string__unknown"
+				},
+				"off": {
+					"$ref": "#/$defs/Record__string__unknown"
+				},
+				"xhigh": {
+					"$ref": "#/$defs/Record__string__unknown"
+				}
+			}
+		},
+		"Record__string__unknown": {
+			"type": "object",
+			"properties": {},
+			"additionalProperties": {}
+		},
 		"Ws.client.remove_model_entry": {
 			"type": "object",
 			"properties": {
@@ -17623,6 +17678,9 @@
 				},
 				"reasoning": {
 					"type": "boolean"
+				},
+				"requestOverridesByThinkingLevel": {
+					"$ref": "#/$defs/Partial__Record__low_high_off_minimal_medium_xhigh_max__Record__string__unknown"
 				},
 				"roles": {
 					"type": "array",
@@ -20003,11 +20061,6 @@
 				"outbound"
 			]
 		},
-		"Record__string__unknown": {
-			"type": "object",
-			"properties": {},
-			"additionalProperties": {}
-		},
 		"SentinelOpenVpn": {
 			"type": "object",
 			"description": "One OpenVPN tunnel. The configuration is pasted whole — a provider hands out a single `.ovpn` with the certificates inlined, and that file already carries the cipher, the remote and the routes. The console adds what a file cannot say: the credentials for `auth-user-pass` (kept out of the pasted text and mounted as their own file), the resolver the container should use when the pasted file names none, and whether to drop the direct default route once the tunnel is up.",
@@ -21805,8 +21858,8 @@
 				"status",
 				"source",
 				"id",
-				"projectId",
 				"target",
+				"projectId",
 				"title",
 				"label",
 				"createdAt",
@@ -24392,8 +24445,8 @@
 				"source",
 				"id",
 				"sessionId",
-				"projectId",
 				"target",
+				"projectId",
 				"title",
 				"createdAt",
 				"sessionPath",

@@ -11,6 +11,7 @@ import type {
 	TranscriptContext,
 } from "../types.ts";
 import { estimateContextTokens } from "../utils/estimate.ts";
+import { resolveRequestOverrides, withRequestOverrides } from "./request-overrides.ts";
 
 const CONTEXT_SAFETY_TOKENS = 4096;
 const MIN_MAX_TOKENS = 1;
@@ -40,6 +41,9 @@ export function buildBaseOptions(
 	apiKey?: string,
 ): StreamOptions {
 	const samplingParams = resolveSamplingParams(model, options?.reasoning ?? "off", options?.samplingParams);
+	// The level the caller asked for, not the clamped one: an endpoint that declares no
+	// `off` level still receives the fields a model declared for turning reasoning off.
+	const requestOverrides = resolveRequestOverrides(model, options?.reasoning ?? "off");
 	return {
 		temperature: options?.temperature,
 		samplingParams,
@@ -52,7 +56,9 @@ export function buildBaseOptions(
 		cacheRetention: options?.cacheRetention,
 		sessionId: options?.sessionId,
 		headers: options?.headers,
-		onPayload: options?.onPayload,
+		onPayload: requestOverrides
+			? withRequestOverrides(options?.onPayload, model, requestOverrides)
+			: options?.onPayload,
 		onResponse: options?.onResponse,
 		onProviderStreamEvent: options?.onProviderStreamEvent,
 		timeoutMs: options?.timeoutMs,

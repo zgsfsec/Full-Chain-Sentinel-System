@@ -132,6 +132,9 @@ export type ProviderId = KnownProvider | string;
 export type ToolChoice = "auto" | "none";
 export type SamplingParams = Record<string, unknown>;
 export type SamplingParamsByThinkingLevel = Partial<Record<ModelThinkingLevel, SamplingParams>>;
+/** Extra request fields merged into the provider payload for one pi thinking level. */
+export type RequestOverrides = Record<string, unknown>;
+export type RequestOverridesByThinkingLevel = Partial<Record<ModelThinkingLevel, RequestOverrides>>;
 /** Token budgets for each thinking level (token-based providers only) */
 export interface ThinkingBudgets {
 	minimal?: number;
@@ -852,6 +855,15 @@ export interface Model<TApi extends Api> extends BaseModel<TApi> {
 	samplingParams?: SamplingParams;
 	/** Sampling parameter overrides selected by the effective pi thinking level. */
 	samplingParamsByThinkingLevel?: SamplingParamsByThinkingLevel;
+	/**
+	 * Extra request fields sent for one pi thinking level, merged into the provider
+	 * payload last so they win over what the adapter builds. Applied by the simple
+	 * requests (`streamSimple` / `completeSimple`), where the level is the one the
+	 * caller asked for and "no reasoning" is an omitted `reasoning` option: an
+	 * endpoint that declares no `off` level still receives the `off` fields. Keys
+	 * that carry the conversation or the transport are never overridden.
+	 */
+	requestOverridesByThinkingLevel?: RequestOverridesByThinkingLevel;
 	/** Compatibility overrides for OpenAI-compatible APIs. If not set, auto-detected from baseUrl. */
 	compat?: TApi extends "openai-completions"
 		? OpenAICompletionsCompat

@@ -5844,8 +5844,8 @@
 				"source",
 				"id",
 				"sessionId",
-				"projectId",
 				"target",
+				"projectId",
 				"title",
 				"createdAt",
 				"sessionPath",
@@ -6503,6 +6503,32 @@
 				},
 				"openai_regex": {
 					"type": "string"
+				}
+			}
+		},
+		"Partial__Record__low_high_off_minimal_medium_xhigh_max__Record__string__unknown": {
+			"type": "object",
+			"properties": {
+				"high": {
+					"$ref": "#/$defs/Record__string__unknown"
+				},
+				"low": {
+					"$ref": "#/$defs/Record__string__unknown"
+				},
+				"max": {
+					"$ref": "#/$defs/Record__string__unknown"
+				},
+				"medium": {
+					"$ref": "#/$defs/Record__string__unknown"
+				},
+				"minimal": {
+					"$ref": "#/$defs/Record__string__unknown"
+				},
+				"off": {
+					"$ref": "#/$defs/Record__string__unknown"
+				},
+				"xhigh": {
+					"$ref": "#/$defs/Record__string__unknown"
 				}
 			}
 		},
@@ -12622,6 +12648,17 @@
 				"reasoning": {
 					"type": "boolean"
 				},
+				"requestOverridesByThinkingLevel": {
+					"description": "Omitted preserves advanced settings; null clears a previous model's fields.",
+					"anyOf": [
+						{
+							"$ref": "#/$defs/Partial__Record__low_high_off_minimal_medium_xhigh_max__Record__string__unknown"
+						},
+						{
+							"type": "null"
+						}
+					]
+				},
 				"thinkingLevelMap": {
 					"type": [
 						"object",
@@ -12807,6 +12844,9 @@
 				},
 				"reasoning": {
 					"type": "boolean"
+				},
+				"requestOverridesByThinkingLevel": {
+					"$ref": "#/$defs/Partial__Record__low_high_off_minimal_medium_xhigh_max__Record__string__unknown"
 				},
 				"roles": {
 					"type": "array",
@@ -17169,8 +17209,8 @@
 				"status",
 				"source",
 				"id",
-				"projectId",
 				"target",
+				"projectId",
 				"title",
 				"label",
 				"createdAt",
@@ -26962,7 +27002,7 @@
 		}
 	},
 	"typesSource": {
-		"hash": "d6de7f0c9339e3faf5717a17904a04be40f37793e15a24858af54b2885b571d3",
+		"hash": "d8e6adacfdcbd483964cfff280535f90937e062d38808430b2ac3ab43cf2749a",
 		"files": [
 			"packages/agent/src/agent-loop.ts",
 			"packages/agent/src/agent.ts",
@@ -27006,6 +27046,7 @@
 			"packages/ai/src/api/openrouter-images.ts",
 			"packages/ai/src/api/pi-messages.lazy.ts",
 			"packages/ai/src/api/pi-messages.ts",
+			"packages/ai/src/api/request-overrides.ts",
 			"packages/ai/src/api/simple-options.ts",
 			"packages/ai/src/api/system-one-shared.ts",
 			"packages/ai/src/api/transform-messages.ts",

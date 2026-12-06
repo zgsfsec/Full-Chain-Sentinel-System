@@ -21,4 +21,21 @@ describe("explicit reasoning control", () => {
 		expect(html).toContain("此模型未声明支持关闭推理");
 		expect(html).toContain("ant-checkbox-disabled");
 	});
+	test("offers a JSON box for the off fields with one example per protocol", () => {
+		const html = renderToStaticMarkup(
+			<ThinkingLevelEditor value={{ ...EMPTY_MODEL_THINKING, offRequestFields: '{"enable_thinking": false}' }} onChange={() => {}} />,
+		);
+		expect(html).toContain("关闭思考时的额外请求字段");
+		expect(html).toContain("enable_thinking");
+		expect(html).toContain("通义千问");
+		expect(html).toContain("Gemini");
+		expect(html).toContain("Bedrock");
+	});
+	test("flags typed fields that pi builds itself", () => {
+		const html = renderToStaticMarkup(
+			<ThinkingLevelEditor value={{ ...EMPTY_MODEL_THINKING, offRequestFields: '{"messages": []}' }} onChange={() => {}} />,
+		);
+		expect(html).toContain("不能覆盖");
+		expect(html).toContain("ant-form-item-has-error");
+	});
 });

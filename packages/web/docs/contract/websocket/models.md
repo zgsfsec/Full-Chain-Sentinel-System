@@ -12,7 +12,7 @@
 
 字段形状以两份类型文件为准，本域涉及的类型在两边结构一致：
 
-- 服务端视角：`packages/web/src/protocol.ts` 的 `SentinelModelLibraryView`、`SentinelModelEntryView`、`SentinelBuiltinModelDefaults`、`SentinelBuiltinChannel`、`SentinelBuiltinModelPreset`、`SentinelTestResult`（第 224–361行）。
+- 服务端视角：`packages/web/src/protocol.ts` 的 `SentinelModelLibraryView`、`SentinelModelEntryView`、`SentinelBuiltinModelDefaults`、`SentinelBuiltinChannel`、`SentinelBuiltinModelPreset`、`SentinelTestResult`（第 225–366行）。
 - 浏览器视角：`packages/web/webui/src/types.ts` 里的同名类型。
 
 通用约定见 [README](README.md)。每个上行消息下面的表里：
@@ -115,10 +115,12 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 字段 | `id` 可选，有值是修改，没有是新增；`name`、`baseUrl`、`modelId` 必填；`apiKey` 为 `null` 表示保留已保存的密钥（修改时），新增时写成空串；`capabilities` 可选，声明上下文窗口、最大输出、推理开关、输入类型、价格等 |
+| 字段 | `id` 可选，有值是修改，没有是新增；`name`、`baseUrl`、`modelId` 必填；`apiKey` 为 `null` 表示保留已保存的密钥（修改时），新增时写成空串；`capabilities` 可选，声明上下文窗口、最大输出、推理开关、输入类型、价格，以及 `thinkingLevelMap`、`compat`、`requestOverridesByThinkingLevel` |
 | 回复请求方 | `error`、`model_library` |
 | 广播 | `snapshot` |
-| 失败文案 | `模型不存在，可能已被删除` |
+| 失败文案 | `模型不存在，可能已被删除`、`Invalid thinking level map`、`Invalid model compatibility settings`、`Invalid request overrides`、`Unknown thinking level: {level}`、`Request overrides for {level} must be an object`、`Request field is set by pi and cannot be overridden: {key}` |
+
+`capabilities.requestOverridesByThinkingLevel` 按思考等级声明要额外发给服务商的请求字段，例如 `{"off": {"enable_thinking": false}}`。等级只接受 `off`、`minimal`、`low`、`medium`、`high`、`xhigh`、`max`，每个等级的值必须是对象；`model`、`modelId`、`messages`、`input`、`contents`、`stream`、`tools`、`tool_choice`、`toolChoice`、`system`、`systemInstruction`、`config`、`additionalModelRequestFields`、`betas` 由 Pi 自己生成，写进来会被拒绝。给 `null` 表示清掉这条模型已保存的字段，不给这个键表示保留原值。
 
 ```json
 {
@@ -126,7 +128,15 @@
 	"name": "DeepSeek",
 	"baseUrl": "https://api.deepseek.com/v1",
 	"apiKey": "sk-example",
-	"modelId": "deepseek-chat"
+	"modelId": "deepseek-chat",
+	"capabilities": {
+		"reasoning": true,
+		"requestOverridesByThinkingLevel": {
+			"off": {
+				"enable_thinking": false
+			}
+		}
+	}
 }
 ```
 
@@ -236,7 +246,7 @@
 
 ### `model_library`
 
-完整的模型库视图。`entries` 是全部条目；`entries[].hasKey` 只说明是否存了密钥，密钥本身永远不发给浏览器；`entries[].customHeaders` 只有请求头的名称，没有值。
+完整的模型库视图。`entries` 是全部条目；`entries[].hasKey` 只说明是否存了密钥，密钥本身永远不发给浏览器；`entries[].customHeaders` 只有请求头的名称，没有值；`entries[].requestOverridesByThinkingLevel` 是这条模型已保存的按等级额外请求字段，没有保存过时没有这个键。
 
 | 项目 | 内容 |
 | --- | --- |
@@ -260,6 +270,11 @@
 				"contextWindow": 128000,
 				"maxTokens": 8192,
 				"reasoning": false,
+				"requestOverridesByThinkingLevel": {
+					"off": {
+						"enable_thinking": false
+					}
+				},
 				"input": [
 					"text"
 				],

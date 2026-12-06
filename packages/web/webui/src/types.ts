@@ -67,6 +67,11 @@ export type SentinelPageId =
 /** Reasoning effort levels pi accepts, ascending. */
 export type SentinelThinkingLevel = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
 
+/** Extra request fields sent for one thinking level; the console edits the `off` entry. */
+export type SentinelRequestOverridesByThinkingLevel = Partial<
+	Record<SentinelThinkingLevel, Record<string, unknown>>
+>;
+
 /** Image attachment carried with a prompt (base64 payload, no data-URL prefix). */
 export interface SentinelImageAttachment {
 	type: "image";
@@ -168,6 +173,7 @@ export interface SentinelModelCapabilities {
 	defaultThinkingLevel?: SentinelThinkingLevel;
 	thinkingLevelMap?: ThinkingLevelMap | null;
 	compat?: Model<Api>["compat"] | null;
+	requestOverridesByThinkingLevel?: SentinelRequestOverridesByThinkingLevel | null;
 	headers?: Record<string, string> | null;
 	input?: Array<"text" | "image">;
 	cost?: SentinelModelCostRates;
@@ -201,6 +207,7 @@ export interface SentinelModelEntryView {
 	availableThinkingLevels?: SentinelThinkingLevel[];
 	thinkingLevelMap?: ThinkingLevelMap;
 	compat?: Model<Api>["compat"];
+	requestOverridesByThinkingLevel?: SentinelRequestOverridesByThinkingLevel;
 	/** Header names only; values may contain credentials. */
 	customHeaders?: string[];
 	input: Array<"text" | "image">;

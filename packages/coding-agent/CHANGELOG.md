@@ -19,6 +19,7 @@
 
 ### Added
 
+- Added `requestOverridesByThinkingLevel` to `models.json` models and model overrides: extra request fields declared per pi thinking level, merged per level like `samplingParamsByThinkingLevel`. Hosts use it for endpoints that need a vendor-specific field to turn reasoning off
 - Exported `FileSettingsStorage` so embedded hosts can update SDK settings using the same file lock as sessions.
 - Added `baseToolsOverride` to `createAgentSession()` options so custom runtimes can replace built-in base tools (used by the Full Chain Sentinel web console to wrap the bash tool with an approval gate)
 - Added `customState` to `SessionInfo`: the latest `custom` entry's data per `customType`, read in the same pass that already computes `name` and `firstMessage`. A host that keeps per-session operator state in `custom` entries (the console's persistent goal and manual session status) can show it in a session list without opening every file a second time

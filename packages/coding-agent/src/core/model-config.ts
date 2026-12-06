@@ -26,6 +26,16 @@ const SamplingParamsByThinkingLevelSchema = Type.Object({
 	xhigh: Type.Optional(SamplingParamsSchema),
 	max: Type.Optional(SamplingParamsSchema),
 });
+const RequestOverridesSchema = Type.Record(Type.String(), Type.Unknown());
+const RequestOverridesByThinkingLevelSchema = Type.Object({
+	off: Type.Optional(RequestOverridesSchema),
+	minimal: Type.Optional(RequestOverridesSchema),
+	low: Type.Optional(RequestOverridesSchema),
+	medium: Type.Optional(RequestOverridesSchema),
+	high: Type.Optional(RequestOverridesSchema),
+	xhigh: Type.Optional(RequestOverridesSchema),
+	max: Type.Optional(RequestOverridesSchema),
+});
 
 const PositiveTokenCountSchema = Type.Number({ exclusiveMinimum: 0 });
 
@@ -44,6 +54,7 @@ const ModelDefinitionSchema = Type.Object({
 	maxTokens: Type.Optional(PositiveTokenCountSchema),
 	samplingParams: Type.Optional(SamplingParamsSchema),
 	samplingParamsByThinkingLevel: Type.Optional(SamplingParamsByThinkingLevelSchema),
+	requestOverridesByThinkingLevel: Type.Optional(RequestOverridesByThinkingLevelSchema),
 	headers: Type.Optional(Type.Record(Type.String(), Type.String())),
 	compat: Type.Optional(ProviderCompatSchema),
 });
@@ -60,6 +71,7 @@ const ModelOverrideSchema = Type.Object({
 	maxTokens: Type.Optional(PositiveTokenCountSchema),
 	samplingParams: Type.Optional(SamplingParamsSchema),
 	samplingParamsByThinkingLevel: Type.Optional(SamplingParamsByThinkingLevelSchema),
+	requestOverridesByThinkingLevel: Type.Optional(RequestOverridesByThinkingLevelSchema),
 	headers: Type.Optional(Type.Record(Type.String(), Type.String())),
 	compat: Type.Optional(ProviderCompatSchema),
 });

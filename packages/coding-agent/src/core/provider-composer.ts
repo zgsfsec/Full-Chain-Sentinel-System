@@ -70,6 +70,7 @@ export interface ProviderChatModelConfig extends ProviderModelConfigBase {
 	maxTokens: number;
 	samplingParams?: Model<Api>["samplingParams"];
 	samplingParamsByThinkingLevel?: Model<Api>["samplingParamsByThinkingLevel"];
+	requestOverridesByThinkingLevel?: Model<Api>["requestOverridesByThinkingLevel"];
 	compat?: Model<Api>["compat"];
 }
 
@@ -174,6 +175,19 @@ function mergeSamplingParamsByThinkingLevel(
 	return merged;
 }
 
+function mergeRequestOverridesByThinkingLevel(
+	base: Model<Api>["requestOverridesByThinkingLevel"],
+	override: Model<Api>["requestOverridesByThinkingLevel"],
+): Model<Api>["requestOverridesByThinkingLevel"] {
+	if (!override) return base;
+	const merged = { ...base };
+	for (const level of ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const) {
+		const fields = override[level];
+		if (fields) merged[level] = { ...base?.[level], ...fields };
+	}
+	return merged;
+}
+
 function applyModelOverride(model: Model<Api>, override: ModelsJsonModelOverride): Model<Api> {
 	return {
 		...model,
@@ -202,6 +216,10 @@ function applyModelOverride(model: Model<Api>, override: ModelsJsonModelOverride
 		samplingParamsByThinkingLevel: mergeSamplingParamsByThinkingLevel(
 			model.samplingParamsByThinkingLevel,
 			override.samplingParamsByThinkingLevel,
+		),
+		requestOverridesByThinkingLevel: mergeRequestOverridesByThinkingLevel(
+			model.requestOverridesByThinkingLevel,
+			override.requestOverridesByThinkingLevel,
 		),
 		compat: mergeCompat(model.compat, override.compat),
 	};
@@ -243,6 +261,7 @@ function modelFromJson(
 		maxTokens: definition.maxTokens ?? 16384,
 		samplingParams: definition.samplingParams,
 		samplingParamsByThinkingLevel: definition.samplingParamsByThinkingLevel,
+		requestOverridesByThinkingLevel: definition.requestOverridesByThinkingLevel,
 		headers: undefined,
 		compat: mergeCompat(providerConfig.compat, definition.compat),
 	};

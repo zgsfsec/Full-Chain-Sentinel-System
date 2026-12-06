@@ -1,6 +1,6 @@
 /** Wire protocol shared by the Full Chain Sentinel web console server and browser client. */
 
-import type { Api, Model, ThinkingLevelMap } from "@earendil-works/pi-ai";
+import type { Api, Model, ModelThinkingLevel, ThinkingLevelMap } from "@earendil-works/pi-ai";
 import type {
 	AgentSessionEvent,
 	ImageContent,
@@ -170,6 +170,12 @@ export interface SentinelModelPromptCache {
 }
 
 /**
+ * Extra request fields sent for one thinking level, merged into the provider payload.
+ * The console edits the `off` entry; the other levels exist for hand-written files.
+ */
+export type SentinelRequestOverridesByThinkingLevel = Partial<Record<ModelThinkingLevel, Record<string, unknown>>>;
+
+/**
  * What pi needs to know about a model beyond its id. Absent fields fall back to
  * pi's own defaults (128k context, 16k output, no reasoning, text only, no
  * prices, no cache lifetime). `api` defaults to OpenAI Chat Completions.
@@ -184,6 +190,8 @@ export interface SentinelModelCapabilities {
 	/** Omitted preserves advanced settings; null clears a previous model's template. */
 	thinkingLevelMap?: ThinkingLevelMap | null;
 	compat?: Model<Api>["compat"] | null;
+	/** Omitted preserves advanced settings; null clears a previous model's fields. */
+	requestOverridesByThinkingLevel?: SentinelRequestOverridesByThinkingLevel | null;
 	/** Model-specific HTTP headers. Values are never returned to the browser. */
 	headers?: Record<string, string> | null;
 	input?: Array<"text" | "image">;
@@ -231,6 +239,7 @@ export interface SentinelModelEntryView {
 	availableThinkingLevels?: ThinkingLevel[];
 	thinkingLevelMap?: ThinkingLevelMap;
 	compat?: Model<Api>["compat"];
+	requestOverridesByThinkingLevel?: SentinelRequestOverridesByThinkingLevel;
 	/** Names only; request-header values can contain credentials. */
 	customHeaders?: string[];
 	input: Array<"text" | "image">;
