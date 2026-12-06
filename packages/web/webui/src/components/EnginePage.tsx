@@ -40,6 +40,7 @@ import {
 	Typography,
 } from "antd";
 import { useEffect, useMemo, useRef, useState } from "react";
+import type { ReactNode } from "react";
 import type { UploadFile } from "antd";
 import type { CredentialView } from "../../../src/credential-types.ts";
 import type { SecurityCheckRuleSummary } from "../../../src/security-check-types.ts";
@@ -1251,10 +1252,13 @@ function ScheduleFields({
 	draft,
 	onChange,
 	timezone,
+	showTimezone = true,
 }: {
 	draft: ScheduleDraft;
 	onChange: (next: ScheduleDraft) => void;
 	timezone: string;
+	/** False where the caller already states the timezone, so the field is not repeated. */
+	showTimezone?: boolean;
 }) {
 	const set = <K extends keyof ScheduleDraft>(key: K, value: ScheduleDraft[K]): void =>
 		onChange({ ...draft, [key]: value });
@@ -1262,8 +1266,8 @@ function ScheduleFields({
 	return (
 		<Form layout="vertical" requiredMark={false} className="enginehub-scheduleform">
 			<Row gutter={12}>
-				<Col xs={24} md={12}>
-					<Form.Item label={t("开始时间")}>
+				<Col xs={24} md={showTimezone ? 12 : 24}>
+					<Form.Item label={t("开始时间")} className="enginehub-scheduleform__start">
 						<Input
 							type="datetime-local"
 							value={draft.startAt}
@@ -1272,11 +1276,13 @@ function ScheduleFields({
 						/>
 					</Form.Item>
 				</Col>
-				<Col xs={24} md={12}>
-					<Form.Item label={t("时区")}>
-						<Text type="secondary">{t("{timezone}（浏览器时区）", { timezone })}</Text>
-					</Form.Item>
-				</Col>
+				{showTimezone ? (
+					<Col xs={24} md={12}>
+						<Form.Item label={t("时区")}>
+							<Text type="secondary">{t("{timezone}（浏览器时区）", { timezone })}</Text>
+						</Form.Item>
+					</Col>
+				) : null}
 			</Row>
 			<Checkbox checked={draft.repeatDaily} onChange={(event) => set("repeatDaily", event.target.checked)}>
 				{t("工程完成后每天循环新建一轮")}
@@ -1330,6 +1336,39 @@ function ScheduleFields({
 				{t("到点暂停会立即中断正在运行的 Agent，保留会话，恢复时自动续跑。服务重启会暂停工程并停用计划，需要操作员手动继续。")}
 			</Text>
 		</Form>
+	);
+}
+
+/** One titled block of the settings step: two per row and equal height, or the whole row when `wide`. */
+function SettingsGroup({
+	title,
+	note,
+	wide = false,
+	children,
+}: {
+	title: string;
+	note?: string;
+	wide?: boolean;
+	children: ReactNode;
+}) {
+	return (
+		<section className={wide ? "enginewiz-group enginewiz-group--wide" : "enginewiz-group"}>
+			<header className="enginewiz-group__head">
+				<Text strong>{title}</Text>
+				{note ? <Text type="secondary">{note}</Text> : null}
+			</header>
+			{children}
+		</section>
+	);
+}
+
+/** A labelled number input of the limits grid. */
+function LimitField({ label, children }: { label: string; children: ReactNode }) {
+	return (
+		<div className="enginewiz-field">
+			<Text type="secondary">{label}</Text>
+			{children}
+		</div>
 	);
 }
 
@@ -1774,128 +1813,116 @@ function CreateEngineForm(props: {
 						{step === settingsStep ? (
 							<>
 								{props.securityCheck && agentSettings}
-								<Form layout="vertical"><Form.Item extra={getLanguage() === "en" ? "Trace commander decisions, task execution and subagents. Uses additional work-links model calls; pause recording from Work links." : "记录指挥决策、任务执行和子 Agent 分支。会额外调用工作链路模型，可在工作链路页面暂停。"}>
-									<Checkbox checked={recordWorkLinks} disabled={submitting} onChange={(event) => setRecordWorkLinks(event.target.checked)}>{getLanguage() === "en" ? "Record work links" : "记录工作链路"}</Checkbox>
-								</Form.Item></Form>
-								{props.project ? <Form layout="vertical"><Form.Item label={getLanguage() === "en" ? "Final report" : "工程总报告"} required extra={getLanguage() === "en" ? "Pick the kind of report, then a template of that kind. The final report follows it; change it before the engine starts or while it is paused." : "先选报告类型，再选该类型的模板。总报告按它撰写；工程未启动或已暂停时可以更换。"}><ReportTemplatePicker value={reportChoice} onChange={(next) => { setReportChoice(next); setFormError(null); }} disabled={submitting} /></Form.Item></Form> : null}
-								<Space size={8} className="enginewiz-section">
-									<Text strong>{t("启动方式")}</Text>
-									<Text type="secondary">{t("时区 {timezone}", { timezone: browserTimezone() })}</Text>
-								</Space>
-								<Segmented
-									value={startMode}
-									onChange={(value) => {
-										setStartMode(value as "now" | "scheduled");
-										setFormError(null);
-									}}
-									options={[
-										{ value: "now", label: t("立即启动") },
-										{ value: "scheduled", label: t("定时启动") },
-									]}
-								/>
-								{startMode === "scheduled" ? (
-									<div className="enginewiz-schedule">
-										<ScheduleFields
-											draft={scheduleDraft}
-											onChange={(nextDraft) => {
-												setScheduleDraft(nextDraft);
+								<div className="enginewiz-grid">
+									{props.project ? (
+										<SettingsGroup
+											title={getLanguage() === "en" ? "Final report" : "工程总报告"}
+											note={getLanguage() === "en" ? "Required" : "必填"}
+										>
+											<ReportTemplatePicker value={reportChoice} onChange={(next) => { setReportChoice(next); setFormError(null); }} disabled={submitting} />
+											<Text type="secondary" className="enginewiz-hint">
+												{getLanguage() === "en" ? "Pick the kind of report, then a template of that kind. The final report follows it; change it before the engine starts or while it is paused." : "先选报告类型，再选该类型的模板。总报告按它撰写；工程未启动或已暂停时可以更换。"}
+											</Text>
+										</SettingsGroup>
+									) : null}
+									<SettingsGroup title={t("启动方式")} note={t("时区 {timezone}", { timezone: browserTimezone() })}>
+										<Segmented
+											block
+											value={startMode}
+											onChange={(value) => {
+												setStartMode(value as "now" | "scheduled");
 												setFormError(null);
 											}}
-											timezone={browserTimezone()}
+											options={[
+												{ value: "now", label: t("立即启动") },
+												{ value: "scheduled", label: t("定时启动") },
+											]}
 										/>
+										{startMode === "scheduled" ? (
+											<div className="enginewiz-schedule">
+												<ScheduleFields
+													draft={scheduleDraft}
+													onChange={(nextDraft) => {
+														setScheduleDraft(nextDraft);
+														setFormError(null);
+													}}
+													timezone={browserTimezone()}
+													showTimezone={false}
+												/>
+											</div>
+										) : (
+											<Text type="secondary" className="enginewiz-hint">{t("保存后立即检查 Docker 环境并启动指挥官。")}</Text>
+										)}
+									</SettingsGroup>
+
+									<SettingsGroup title={t("执行上限")} note={getLanguage() === "en" ? "Where the run stops counting" : "跑到哪里算够"}>
+										<div className="enginewiz-limits">
+											<div className="enginewiz-limits__row">
+												<LimitField label={t("最大并发任务")}>
+													<InputNumber min={1} style={{ width: "100%" }} value={concurrency} onChange={(value) => setConcurrency(value ?? 1)} />
+												</LimitField>
+												<LimitField label={t("单任务最大轮数")}>
+													<InputNumber min={1} style={{ width: "100%" }} value={roundLimit} onChange={(value) => setRoundLimit(value ?? 1)} />
+												</LimitField>
+												<LimitField label={t("每目标重试次数")}>
+													<InputNumber min={0} style={{ width: "100%" }} value={maxRetries} onChange={(value) => setMaxRetries(value ?? 0)} />
+												</LimitField>
+											</div>
+											<div className="enginewiz-limits__row">
+												<LimitField label={t("总 token 上限（可选）")}>
+													<InputNumber min={0} style={{ width: "100%" }} value={tokenLimit.trim() === "" ? null : Number(tokenLimit)} onChange={(value) => setTokenLimit(value === null || value === undefined ? "" : String(value))} placeholder={t("不限制")} />
+												</LimitField>
+												<LimitField label={t("总时间上限 / 分钟（可选）")}>
+													<InputNumber min={0} style={{ width: "100%" }} value={timeLimitMin.trim() === "" ? null : Number(timeLimitMin)} onChange={(value) => setTimeLimitMin(value === null || value === undefined ? "" : String(value))} placeholder={t("不限制")} />
+												</LimitField>
+											</div>
+										</div>
+									</SettingsGroup>
+
+									<SettingsGroup title={t("命令守门")} note={getLanguage() === "en" ? "Whether a worker's command is judged first" : "worker 的命令要不要先过一遍"}>
+										<Radio.Group className="enginewiz-options" value={gateMode} onChange={(event) => setGateMode(event.target.value as SentinelEngineGateMode)}>
+											<Radio value="auto" className={gateMode === "auto" ? "enginewiz-card is-on" : "enginewiz-card"}>
+												<Text strong>{t("自动执行")}</Text>
+												<Text type="secondary" className="enginewiz-card__text">
+													{t("worker 的命令直接执行，不做拦截（最快）。")}
+												</Text>
+											</Radio>
+											<Radio
+												value="ai"
+												disabled={!props.judgeAvailable}
+												className={gateMode === "ai" ? "enginewiz-card is-on" : "enginewiz-card"}
+											>
+												<Text strong>{t("AI 裁判")}</Text>
+												<Text type="secondary" className="enginewiz-card__text">
+													{props.judgeAvailable
+														? t("每条命令先由守门模型判定，拦截时把理由回给 worker。")
+														: t("未配置守门模型：请先到 设置 → 模型 配置守门模型。")}
+												</Text>
+											</Radio>
+										</Radio.Group>
+									</SettingsGroup>
+
+									<SettingsGroup title={t("工程监督")} note={getLanguage() === "en" ? "Who watches the tasks and when it speaks up" : "谁在盯任务、什么时候给建议"} wide>
+										<EngineSupervisionFields
+											value={supervision}
+											available={props.supervisorAvailable}
+											disabled={submitting}
+											onChange={setSupervision}
+										/>
+									</SettingsGroup>
+
+									<div className="enginewiz-group enginewiz-group--wide enginewiz-group--flat">
+										<div className="enginewiz-inline">
+											<Switch checked={recordWorkLinks} disabled={submitting} onChange={setRecordWorkLinks} />
+											<div className="enginewiz-inline__text">
+												<Text strong>{getLanguage() === "en" ? "Record work links" : "记录工作链路"}</Text>
+												<Text type="secondary" className="enginewiz-hint">
+													{getLanguage() === "en" ? "Trace commander decisions, task execution and subagents. Uses additional work-links model calls; pause recording from Work links." : "记录指挥决策、任务执行和子 Agent 分支。会额外调用工作链路模型，可在工作链路页面暂停。"}
+												</Text>
+											</div>
+										</div>
 									</div>
-								) : (
-									<Text type="secondary">{t("保存后立即检查 Docker 环境并启动指挥官。")}</Text>
-								)}
-
-								<Text strong className="enginewiz-section">
-									{t("执行上限")}
-								</Text>
-								<Row gutter={[12, 12]}>
-									<Col xs={12} md={8}>
-										<Text type="secondary">{t("最大并发任务")}</Text>
-										<InputNumber
-											min={1}
-											style={{ width: "100%" }}
-											value={concurrency}
-											onChange={(value) => setConcurrency(value ?? 1)}
-										/>
-									</Col>
-									<Col xs={12} md={8}>
-										<Text type="secondary">{t("单任务最大轮数")}</Text>
-										<InputNumber
-											min={1}
-											style={{ width: "100%" }}
-											value={roundLimit}
-											onChange={(value) => setRoundLimit(value ?? 1)}
-										/>
-									</Col>
-									<Col xs={12} md={8}>
-										<Text type="secondary">{t("每目标重试次数")}</Text>
-										<InputNumber
-											min={0}
-											style={{ width: "100%" }}
-											value={maxRetries}
-											onChange={(value) => setMaxRetries(value ?? 0)}
-										/>
-									</Col>
-									<Col xs={12} md={8}>
-										<Text type="secondary">{t("总 token 上限（可选）")}</Text>
-										<InputNumber
-											min={0}
-											style={{ width: "100%" }}
-											value={tokenLimit.trim() === "" ? null : Number(tokenLimit)}
-											onChange={(value) => setTokenLimit(value === null || value === undefined ? "" : String(value))}
-											placeholder={t("不限制")}
-										/>
-									</Col>
-									<Col xs={12} md={8}>
-										<Text type="secondary">{t("总时间上限 / 分钟（可选）")}</Text>
-										<InputNumber
-											min={0}
-											style={{ width: "100%" }}
-											value={timeLimitMin.trim() === "" ? null : Number(timeLimitMin)}
-											onChange={(value) => setTimeLimitMin(value === null || value === undefined ? "" : String(value))}
-											placeholder={t("不限制")}
-										/>
-									</Col>
-								</Row>
-
-								<Text strong className="enginewiz-section">
-									{t("命令守门")}
-								</Text>
-								<Radio.Group value={gateMode} onChange={(event) => setGateMode(event.target.value as SentinelEngineGateMode)}>
-									<Space orientation="vertical" size={8} className="enginewiz-list">
-										<Radio value="auto" className={gateMode === "auto" ? "enginewiz-card is-on" : "enginewiz-card"}>
-											<Text strong>{t("自动执行")}</Text>
-											<Text type="secondary" className="enginewiz-card__text">
-												{t("worker 的命令直接执行，不做拦截（最快）。")}
-											</Text>
-										</Radio>
-										<Radio
-											value="ai"
-											disabled={!props.judgeAvailable}
-											className={gateMode === "ai" ? "enginewiz-card is-on" : "enginewiz-card"}
-										>
-											<Text strong>{t("AI 裁判")}</Text>
-											<Text type="secondary" className="enginewiz-card__text">
-												{props.judgeAvailable
-													? t("每条命令先由守门模型判定，拦截时把理由回给 worker。")
-													: t("未配置守门模型：请先到 设置 → 模型 配置守门模型。")}
-											</Text>
-										</Radio>
-									</Space>
-								</Radio.Group>
-
-								<Text strong className="enginewiz-section">
-									{t("工程监督")}
-								</Text>
-								<EngineSupervisionFields
-									value={supervision}
-									available={props.supervisorAvailable}
-									disabled={submitting}
-									onChange={setSupervision}
-								/>
+								</div>
 
 								<Card size="small" className="enginewiz-review" title={t("确认")}>
 									{props.securityCheck && <Typography.Paragraph>项目：{props.project?.name} · 规则 {securityRules.length} 条 · 凭据目标 {credentialTargets.length} 条。工程可按需访问当前项目全部凭据。<br />{[targets, ...credentialTargets.map((r) => `${r.host} (${r.type})`)].filter(Boolean).join("；") || requirements}</Typography.Paragraph>}

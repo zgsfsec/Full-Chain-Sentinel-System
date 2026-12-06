@@ -20,6 +20,7 @@ import {
 	ContainerSecurityProcessDetail,
 	ContainerSecuritySettings,
 	ContainerSecuritySummary,
+	type ContainerSecurityTab,
 	intervalText,
 } from "./ContainerSecurityPage.tsx";
 
@@ -43,17 +44,28 @@ test("container security page has its own project-scoped entry and a useful empt
 	expect(html).toContain("容器安全"); expect(html).toContain("请先创建或选择项目");
 });
 
-test("the page lists alerts and processes and keeps its controls off until the watch answers", () => {
-	const html = renderToStaticMarkup(<ContainerSecurityPage project={{ id: "a", name: "A" }} onOpenModels={noop} />);
-	expect(html).toContain("A 工作容器");
-	const buttons = html.match(/<button[^>]*>.*?<\/button>/g) ?? [];
+test("the page has three sub-pages, alerts first: only the one that is open is on the page, and its actions stay off until the watch answers", () => {
+	const page = (initialTab?: ContainerSecurityTab) => renderToStaticMarkup(<ContainerSecurityPage project={{ id: "a", name: "A" }} onOpenModels={noop} initialTab={initialTab} />);
+	const alerts = page();
+	expect(alerts).toContain("A 工作容器");
+	const tabs = alerts.match(/ant-tabs-tab-btn[^>]*>[^<]+/g) ?? [];
+	expect(tabs.map((tab) => tab.slice(tab.indexOf(">") + 1))).toEqual(["告警", "进程", "巡检日志"]);
+	// Each sub-page carries its own table only.
+	expect(alerts).toContain("只看未确认"); expect(alerts).toContain("暂无告警记录");
+	expect(alerts).not.toContain("搜索命令或 PID"); expect(alerts).not.toContain("还没有巡检记录");
+	const processes = page("processes");
+	expect(processes).toContain("搜索命令或 PID"); expect(processes).toContain("开启监控后，工作容器里的进程会列在这里");
+	expect(processes).not.toContain("只看未确认"); expect(processes).not.toContain("还没有巡检记录");
+	const log = page("inspections");
+	expect(log).toContain("还没有巡检记录");
+	expect(log).not.toContain("只看未确认"); expect(log).not.toContain("搜索命令或 PID");
+	// The page's own actions are on every sub-page, and stay off until the watch has answered.
+	const buttons = alerts.match(/<button[^>]*>.*?<\/button>/g) ?? [];
 	const checkNow = buttons.find((button) => button.includes("立即检查"));
 	const fullCheck = buttons.find((button) => button.includes("完整检查"));
 	expect(checkNow).toBeDefined(); expect(fullCheck).toBeDefined();
 	expect(checkNow).toContain("disabled"); expect(fullCheck).toContain("disabled");
 	expect(buttons.find((button) => button.includes("刷新"))).not.toContain("disabled");
-	expect(html).toContain("告警"); expect(html).toContain("进程"); expect(html).toContain("只看未确认");
-	expect(html).toContain("搜索命令或 PID");
 });
 
 test("intervals read in the largest exact unit", () => {

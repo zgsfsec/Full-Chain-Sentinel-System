@@ -1,5 +1,5 @@
 import { FileSearchOutlined, ReloadOutlined, RobotOutlined, ScanOutlined, SettingOutlined, StopOutlined } from "@ant-design/icons";
-import { Alert, Badge, Button, Checkbox, Descriptions, Drawer, Empty, Flex, Form, Input, InputNumber, Popconfirm, Segmented, Select, Space, Spin, Switch, Table, Tag, Tooltip, Typography } from "antd";
+import { Alert, Badge, Button, Checkbox, Descriptions, Drawer, Empty, Flex, Form, Input, InputNumber, Popconfirm, Segmented, Select, Space, Spin, Switch, Table, Tabs, Tag, Tooltip, Typography } from "antd";
 import { type Key, useEffect, useRef, useState } from "react";
 import {
 	CONTAINER_SECURITY_RULES,
@@ -677,8 +677,19 @@ export function ContainerSecuritySettings({ draft, onChange, busy, onSave }: {
 	);
 }
 
-export function ContainerSecurityPage({ project, onOpenModels }: { project: { id: string; name: string } | null; onOpenModels: () => void }) {
+/** The sub-pages of the container security page, one table each. */
+export type ContainerSecurityTab = "alerts" | "processes" | "inspections";
+
+export function ContainerSecurityPage({ project, onOpenModels, initialTab = "alerts" }: {
+	project: { id: string; name: string } | null;
+	onOpenModels: () => void;
+	/** The sub-page the page opens on. */
+	initialTab?: ContainerSecurityTab;
+}) {
 	const projectId = project?.id ?? "";
+	const [tab, setTab] = useState<ContainerSecurityTab>(initialTab);
+	/** The alert a finding of the inspection log leads to, until the alerts sub-page is on screen. */
+	const [alertJump, setAlertJump] = useState<string | null>(null);
 	const [status, setStatus] = useState<ContainerSecurityStatus | null>(null);
 	const [list, setList] = useState<ContainerSecurityProcessList | null>(null);
 	const [alerts, setAlerts] = useState<ContainerSecurityAlertList | null>(null);
@@ -702,6 +713,12 @@ export function ContainerSecurityPage({ project, onOpenModels }: { project: { id
 	const [hideAcknowledged, setHideAcknowledged] = useState(true);
 	const actions = useRef(new Set<AbortController>());
 	useEffect(() => () => { for (const controller of actions.current) controller.abort(); }, []);
+	// The alerts sub-page may have been opened for one alert: it is brought into view once it is on screen.
+	useEffect(() => {
+		if (tab !== "alerts" || alertJump === null) return;
+		alertsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+		setAlertJump(null);
+	}, [tab, alertJump]);
 
 	useEffect(() => {
 		if (!projectId) return;
@@ -785,11 +802,12 @@ export function ContainerSecurityPage({ project, onOpenModels }: { project: { id
 		const next = await api<ContainerSecurityStatus>("/inspect", projectId, {}, abort);
 		if (!abort.aborted) setStatus(next);
 	});
-	// A finding of the inspection log names its alert: the alerts table shows that alert opened up, acknowledged or not.
+	// A finding of the inspection log names its alert: the alerts sub-page shows that alert opened up, acknowledged or not.
 	const openAlert = (alertId: string) => {
 		setExpandedAlerts([alertId]);
 		setHideAcknowledged(false);
-		alertsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+		setTab("alerts");
+		setAlertJump(alertId);
 	};
 
 	const enabled = status?.config.enabled === true;
@@ -821,19 +839,19 @@ export function ContainerSecurityPage({ project, onOpenModels }: { project: { id
 			<Tooltip title={tx("立即采样进程并判定", "Sample the processes now and judge them")}><Button icon={<ScanOutlined />} disabled={!watching || busy} onClick={() => void scan(false)}>{tx("立即检查", "Check now")}</Button></Tooltip>
 			<Tooltip title={tx("进程检查，加上持久化文件与关键文件", "The process check, plus persistence and key files")}><Button icon={<ScanOutlined />} disabled={!watching || busy} onClick={() => void scan(true)}>{tx("完整检查", "Full check")}</Button></Tooltip>
 			<Button icon={<SettingOutlined />} disabled={!status} onClick={openSettings}>{tx("设置", "Settings")}</Button>
-		</>}>
-		{error ? <Alert type="error" showIcon closable title={error} onClose={() => setError("")} /> : null}
-		<ContainerSecuritySummary status={status} live={live} onLive={setLive} busy={busy} onEnable={() => void save({ enabled: true })} />
-		{enabled && status ? <>
-			<Section title={tx("AI 判定", "AI judgment")}>
+			</>}
+			tabs={<Tabs activeKey={tab} onChange={(key) => { if (key === "alerts" || key === "processes" || key === "inspections") setTab(key); }} items={[
+				{ key: "alerts", label: tx("告警", "Alerts") },
+				{ key: "processes", label: tx("进程", "Processes") },
+				{ key: "inspections", label: tx("巡检日志", "Inspection log") },
+			]} />}>
+			{error ? <Alert type="error" showIcon closable title={error} onClose={() => setError("")} /> : null}
+			<ContainerSecuritySummary status={status} live={live} onLive={setLive} busy={busy} onEnable={() => void save({ enabled: true })} />
+			{enabled && status ? <Section title={tx("AI 判定", "AI judgment")}>
 				<ContainerSecurityAiStatus status={status} describe={describe} busy={busy} onInspect={() => void inspect()} onOpenProcess={setSelectedKey} onOpenModels={onOpenModels} />
-			</Section>
-			<Section title={tx("巡检日志", "Inspection log")}>
-				<ContainerSecurityInspectionLog inspections={log ?? []} loading={loading && log === null} describe={describe} onOpenProcess={setSelectedKey} onOpenAlert={openAlert} />
-			</Section>
-		</> : null}
-		<div ref={alertsRef}>
-		<Section title={tx("告警", "Alerts")} extra={<Space wrap>
+			</Section> : null}
+			{tab === "alerts" ? <div ref={alertsRef}>
+			<Section extra={<Space wrap>
 			<Space size={4}><Switch size="small" aria-label={tx("只看未确认", "Unacknowledged only")} checked={hideAcknowledged} onChange={setHideAcknowledged} /><Typography.Text>{tx("只看未确认", "Unacknowledged only")}</Typography.Text></Space>
 			<Popconfirm title={tx("把未确认的告警全部标记为已确认？", "Mark every unacknowledged alert as acknowledged?")} okText={tx("全部确认", "Acknowledge all")} cancelText={tx("取消", "Cancel")} onConfirm={() => void acknowledge({ all: true })}>
 				<Button disabled={busy || unacknowledged.length === 0}>{tx("全部确认", "Acknowledge all")}</Button>
@@ -856,8 +874,8 @@ export function ContainerSecurityPage({ project, onOpenModels }: { project: { id
 					{ title: tx("状态", "Status"), width: 130, render: (_, row) => row.acknowledged ? <Badge status="default" text={tx("已确认", "Acknowledged")} /> : <Button size="small" disabled={busy} onClick={(event) => { event.stopPropagation(); void acknowledge({ alertId: row.id }); }}>{tx("确认", "Acknowledge")}</Button> },
 				]} />
 			</Section>
-			</div>
-			<Section title={tx("进程", "Processes")} extra={<Space wrap className="csec-toolbar">
+			</div> : null}
+			{tab === "processes" ? <Section extra={<Space wrap className="csec-toolbar">
 			<Input.Search allowClear className="csec-search" placeholder={tx("搜索命令或 PID", "Search command or PID")} aria-label={tx("搜索进程", "Search processes")} onSearch={(value) => setQuery(value)} />
 			<Segmented size="small" value={scope} onChange={(value) => setScope(value === "flagged" ? "flagged" : "all")} options={[{ value: "all", label: tx("全部", "All") }, { value: "flagged", label: tx("待确认与可疑", "Pending and flagged") }]} />
 			<Button icon={<FileSearchOutlined />} disabled={busy || !watching || picked.length === 0} onClick={() => void collect(picked)}>{tx("取证", "Collect evidence")}{picked.length ? ` (${picked.length})` : ""}</Button>
@@ -875,7 +893,10 @@ export function ContainerSecurityPage({ project, onOpenModels }: { project: { id
 					{ title: tx("已建立的连接", "Established connections"), width: 260, render: (_, row) => { const remotes = remotesOf(row.sockets); return remotes.length === 0 ? "—" : <Space size={4} wrap>{remotes.slice(0, 3).map((remote) => <Tag key={remote} className="csec-command">{remote}</Tag>)}{remotes.length > 3 ? `+${remotes.length - 3}` : null}</Space>; } },
 					{ title: tx("首次发现", "First seen"), width: 165, render: (_, row) => time(row.firstSeenAt) },
 				]} />
-		</Section>
+		</Section> : null}
+		{tab === "inspections" ? <Section>
+			<ContainerSecurityInspectionLog inspections={log ?? []} loading={loading && log === null} describe={describe} onOpenProcess={setSelectedKey} onOpenAlert={openAlert} />
+		</Section> : null}
 		<Drawer title={selected ? `${tx("进程", "Process")} ${selected.pid}` : tx("进程详情", "Process details")} open={selectedKey !== null} onClose={() => setSelectedKey(null)} size={760} destroyOnHidden>
 			{selected ? <ContainerSecurityProcessDetail item={selected} evidence={list?.evidence[selected.key]} disabled={busy || !watching} onCollect={() => void collect([selected])} onKill={() => void kill(selected)} aiAvailable={aiAvailable} aiBusy={busy} onJudge={() => void judge({ hostPid: selected.hostPid, start: selected.start })} /> : list ? <Empty description={tx("这个进程已经不在最新采样里。", "This process is no longer in the latest sample.")} /> : <Spin />}
 		</Drawer>
