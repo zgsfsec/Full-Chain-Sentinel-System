@@ -1390,7 +1390,10 @@ export class SentinelRuntime {
 			if (event.type === "agent_start" && managed.key === this.activeKey) {
 				if (this.supervisor.statusOf(managed.key) === "waiting") this.supervisor.start(managed.key);
 			}
-			if (event.type === "agent_end") this.hooks.onStateChange();
+			// A run start is a state change like its end: the snapshot is what says
+			// a goal round is running, so a console that only hears about the end
+			// keeps showing the goal as idle for the whole round.
+			if (event.type === "agent_start" || event.type === "agent_end") this.hooks.onStateChange();
 			if (event.type === "compaction_start") {
 				managed.compactionStartedAt = Date.now();
 				this.hooks.onStateChange();
@@ -3840,6 +3843,13 @@ export class SentinelRuntime {
 		};
 		active.goal = managedGoal;
 		this.persistGoal(active, managedGoal.goal);
+		// The goal bar is part of the snapshot, and this round's run does not end
+		// until much later: publishing now is what makes the bar appear as soon as
+		// the goal is submitted instead of only after a stop or the round's end.
+		// The goal bar is part of the snapshot, and this round's run does not end
+		// until much later: publishing now is what makes the bar appear as soon as
+		// the goal is submitted instead of only after a stop or the round's end.
+		this.hooks.onStateChange();
 		// The contract is a visible row of its own rather than part of the operator's
 		// message: the objective stays exactly what they typed, and the transcript
 		// shows what goal mode added around it.

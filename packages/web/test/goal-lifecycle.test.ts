@@ -44,7 +44,7 @@ afterEach(() => {
 	for (const cleanup of cleanups.splice(0).reverse()) cleanup();
 });
 
-async function setup() {
+async function createRuntime(onStateChange: () => void = () => {}) {
 	const dir = mkdtempSync(join(tmpdir(), "sentinel-goal-lifecycle-"));
 	cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
 	const cwd = join(dir, "work");
@@ -56,7 +56,7 @@ async function setup() {
 		activeProject: { id: "p1", name: "Project", container: "test", cwd },
 		hooks: {
 			onSessionEvent: () => {},
-			onStateChange: () => {},
+			onStateChange,
 			onSubagentEvent: () => {},
 			onNotifyStatus: () => {},
 			onVulnChange: () => {},
@@ -86,22 +86,43 @@ async function setup() {
 		...original,
 		tokens: { input: tokens, output: 0, cacheRead: 0, cacheWrite: 0, total: tokens },
 	}));
-	const prompt = vi.spyOn(managed.session, "prompt").mockResolvedValue(undefined);
-	const abort = vi.spyOn(managed.session, "abort").mockImplementation(async () => {
-		internal.afterRoundSettled(managed, true);
-	});
-	await runtime.startGoal("Inspect original target", [], 3);
 	return {
 		runtime,
 		internal,
 		managed,
-		prompt,
-		abort,
 		setTokens: (value: number) => {
 			tokens = value;
 		},
 	};
 }
+
+async function setup() {
+	const f = await createRuntime();
+	const prompt = vi.spyOn(f.managed.session, "prompt").mockResolvedValue(undefined);
+	const abort = vi.spyOn(f.managed.session, "abort").mockImplementation(async () => {
+		f.internal.afterRoundSettled(f.managed, true);
+	});
+	await f.runtime.startGoal("Inspect original target", [], 3);
+	return { ...f, prompt, abort };
+}
+
+test("starting a goal publishes it before its first round settles", async () => {
+	const stateChanges = vi.fn();
+	const f = await createRuntime(stateChanges);
+	let finish: () => void = () => {};
+	const round = new Promise<void>((resolve) => {
+		finish = resolve;
+	});
+	const prompt = vi.spyOn(f.managed.session, "prompt").mockImplementation(() => round);
+	const before = stateChanges.mock.calls.length;
+	const starting = f.runtime.startGoal("Long first round", [], 3);
+	await vi.waitFor(() => expect(prompt).toHaveBeenCalled());
+	// The run is still in flight: nothing after the start can have published it.
+	expect(stateChanges.mock.calls.length).toBeGreaterThan(before);
+	expect(f.runtime.snapshot().goal).toMatchObject({ status: "active", objective: "Long first round" });
+	finish();
+	await starting;
+});
 
 test("paused chat has a goal boundary and does not affect goal usage, subagents or running state", async () => {
 	const f = await setup();
