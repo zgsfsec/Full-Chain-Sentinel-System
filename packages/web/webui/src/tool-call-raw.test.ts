@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { commandArgument, rawCallText } from "./tool-call-raw.ts";
+import { rawCallText } from "./tool-call-raw.ts";
 
 test("a shell call keeps its whole command, not a summary", () => {
 	const command = "nmap -sV -p 80,443,8080,8443 --script http-title,ssl-cert -oN /work/recon/nmap-full.txt 10.10.4.21";
@@ -7,9 +7,9 @@ test("a shell call keeps its whole command, not a summary", () => {
 });
 
 test("cmd and script count as commands too", () => {
-	expect(commandArgument({ cmd: "id" })).toBe("id");
-	expect(commandArgument({ script: "python3 poc.py" })).toBe("python3 poc.py");
-	expect(commandArgument({ path: "/tmp/a" })).toBeUndefined();
+	expect(rawCallText({ cmd: "id" })).toBe("id");
+	expect(rawCallText({ script: "python3 poc.py" })).toBe("python3 poc.py");
+	expect(rawCallText({ path: "/tmp/a" })).toBe('{\n  "path": "/tmp/a"\n}');
 });
 
 test("any other call shows every argument as indented JSON", () => {
@@ -29,5 +29,4 @@ test("nested arguments survive the raw text", () => {
 
 test("a call without arguments has no raw text", () => {
 	expect(rawCallText(undefined)).toBe("");
-	expect(commandArgument(undefined)).toBeUndefined();
 });

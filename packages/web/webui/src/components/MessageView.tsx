@@ -4,7 +4,7 @@ import { useState } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { t } from "../i18n.ts";
-import { commandArgument, rawCallText } from "../tool-call-raw.ts";
+import { rawCallText } from "../tool-call-raw.ts";
 import { formatTokens, textFromContent } from "../transcript.ts";
 import type { AgentMessageView, ContentBlockView } from "../types.ts";
 import { ToolCard } from "./ToolCard.tsx";
@@ -264,7 +264,6 @@ function StepRow({
 	tool,
 	argument,
 	raw,
-	inlineFull,
 	output,
 	durationMs,
 	isError,
@@ -276,8 +275,6 @@ function StepRow({
 	argument: string;
 	/** Full raw call for the 「调用」 block: the whole command, or indented JSON. */
 	raw?: string;
-	/** 方案 C 叠加：bash 的完整命令在行内整行显示（自动换行），不被省略号截断。 */
-	inlineFull?: boolean;
 	output: string;
 	durationMs?: number;
 	isError?: boolean;
@@ -303,11 +300,7 @@ function StepRow({
 							<Tag variant="filled" className="steprow__tool">
 								{tool}
 							</Tag>
-							<Text
-								type="secondary"
-								className={inlineFull ? "steprow__arg is-full" : "steprow__arg"}
-								title={argument}
-							>
+							<Text type="secondary" className="steprow__arg" title={argument}>
 								{argument || t("(无参数)")}
 							</Text>
 							{duration ? (
@@ -489,7 +482,6 @@ export function MessageView({
 					tool={message.toolName}
 					argument={toolCommand ?? ""}
 					raw={raw}
-					inlineFull={commandArgument(toolArgs) !== undefined}
 					output={output}
 					durationMs={message.durationMs}
 					isError={message.isError}
@@ -518,7 +510,6 @@ export function MessageView({
 					tool="bash"
 					argument={message.command}
 					raw={message.command}
-					inlineFull
 					output={message.output}
 					isError={message.exitCode !== 0 && !message.cancelled}
 					onFullscreen={onFullscreen}

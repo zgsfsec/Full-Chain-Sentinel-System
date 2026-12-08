@@ -12,7 +12,7 @@
 const COMMAND_KEYS = ["command", "cmd", "script"] as const;
 
 /** The command a call runs, when its arguments carry one. */
-export function commandArgument(args: Record<string, unknown> | undefined): string | undefined {
+function commandArgument(args: Record<string, unknown> | undefined): string | undefined {
 	if (!args) return undefined;
 	for (const key of COMMAND_KEYS) {
 		const value = args[key];

@@ -187,7 +187,7 @@ test("a thinking row keeps its single block", () => {
 	expect(html).toContain("思考过程");
 });
 
-test("a settled bash step shows its whole command on the row", () => {
+test("a settled bash step keeps one line on the row", () => {
 	const html = renderToStaticMarkup(
 		createElement(MessageView, {
 			message: toolResult("bash", "Starting Nmap 7.94"),
@@ -196,11 +196,12 @@ test("a settled bash step shows its whole command on the row", () => {
 			compact: true,
 		}),
 	);
-	expect(html).toContain("steprow__arg is-full");
+	expect(html).toContain("steprow__arg");
+	expect(html).not.toContain("is-full");
 	expect(html).toContain(LONG_COMMAND);
 });
 
-test("a settled bash execution row shows its whole command on the row", () => {
+test("a settled bash execution row keeps one line on the row", () => {
 	const html = renderToStaticMarkup(
 		createElement(MessageView, {
 			message: {
@@ -213,7 +214,7 @@ test("a settled bash execution row shows its whole command on the row", () => {
 			compact: true,
 		}),
 	);
-	expect(html).toContain("steprow__arg is-full");
+	expect(html).not.toContain("is-full");
 	expect(html).toContain(LONG_COMMAND);
 });
 

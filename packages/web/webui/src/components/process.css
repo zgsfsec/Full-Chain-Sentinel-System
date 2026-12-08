@@ -92,14 +92,6 @@
 	text-overflow: ellipsis;
 }
 
-/* 方案 C 叠加：bash 的完整命令在行内整行显示（自动换行），不被省略号截断。 */
-.steprow .steprow__arg.is-full {
-	overflow: visible;
-	white-space: pre-wrap;
-	overflow-wrap: anywhere;
-	text-overflow: clip;
-}
-
 .steprow .steprow__dur,
 .steprow .steprow__label > .ant-btn {
 	flex: none;
