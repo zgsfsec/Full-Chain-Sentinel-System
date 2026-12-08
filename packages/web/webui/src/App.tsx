@@ -2556,9 +2556,42 @@ export function App() {
 		setVulnRetest(null);
 	}, [snapshot?.project?.id, vulnDetailRequest]);
 
+	/**
+	 * Read the list once on connect and on every project change, so the sidebar
+	 * badge is right even if the hub page is never opened. It asks with the query
+	 * the page last used: a reconnect must not replace a filtered or paged view
+	 * with the unfiltered first page while the filter chips still stand.
+	 */
 	useEffect(() => {
-		if (connected) send({ type: "list_vulns" });
+		if (!connected) return;
+		// The hub reads its own page on open; this read is for the pages that do not.
+		if (pageRef.current === "vulns") return;
+		send({
+			type: "list_vulns",
+			filters: vulnFiltersRef.current,
+			page: vulnPageRef.current,
+			pageSize: vulnPageSizeRef.current,
+		});
 	}, [snapshot?.project?.id, connected, send]);
+
+	/**
+	 * The hub reads its page on open, like every other page that shows a list. A
+	 * finding submitted while the operator was on the chat page reaches the
+	 * console as a change notice, which only the open page answers — so without
+	 * this read, opening the hub showed the list from the last connect and the
+	 * operator had to touch a filter to see what was submitted since.
+	 */
+	useEffect(() => {
+		if (page !== "vulns" || !connected) return;
+		send({
+			type: "list_vulns",
+			filters: vulnFiltersRef.current,
+			page: vulnPageRef.current,
+			pageSize: vulnPageSizeRef.current,
+		});
+		// The project too: its switch empties the list above, and this page has to
+		// read the new project's findings rather than show nothing.
+	}, [page, connected, snapshot?.project?.id, send]);
 
 	useEffect(() => {
 		if (page !== "vulns") vulnDetailRequest.close();
