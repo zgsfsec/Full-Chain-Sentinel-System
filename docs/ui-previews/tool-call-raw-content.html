@@ -1,0 +1,581 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>工具调用的原始内容 · 四种呈现方案</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display&family=JetBrains+Mono:wght@400;500&family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg: #f7f5f0;
+      --surface: #ffffff;
+      --line: #e9e3d6;
+      --line-soft: #f3efe6;
+      --ink: #14171e;
+      --ink-2: #3a4256;
+      --muted: #7c7a72;
+      --primary: #2f6f5e;
+      --primary-soft: rgba(47, 111, 94, .08);
+      --primary-line: rgba(47, 111, 94, .24);
+      --warn: #c97b3f;
+      --warn-soft: rgba(201, 123, 63, .09);
+      --code-bg: #1a1a2e;
+      --code-ink: #d9dde8;
+      --code-muted: #8a92a8;
+      --code-line: #2b2f47;
+      --sans: "Outfit", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      --serif: "DM Serif Display", "Songti SC", "Noto Serif CJK SC", serif;
+      --mono: "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace;
+    }
+    * { box-sizing: border-box; }
+    html { -webkit-text-size-adjust: 100%; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font: 15px/1.6 var(--sans);
+      -webkit-font-smoothing: antialiased;
+    }
+    button { font: inherit; color: inherit; cursor: pointer; border: 0; background: none; }
+    button:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; border-radius: 6px; }
+    svg { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+    code { font: 13px/1.5 var(--mono); background: var(--line-soft); padding: 1px 5px; border-radius: 5px; color: var(--ink-2); }
+
+    .page { max-width: 1040px; margin: 0 auto; padding: 56px 24px 104px; }
+    section { margin-top: 56px; }
+    h1 { font: 400 34px/1.25 var(--serif); letter-spacing: -.005em; margin: 0 0 14px; }
+    h2 { font: 400 25px/1.3 var(--serif); margin: 0 0 8px; }
+    h3 { font: 600 16px/1.4 var(--sans); margin: 0; }
+    p { margin: 0 0 10px; color: var(--ink-2); }
+    .lead { font-size: 16px; max-width: 70ch; }
+    .eyebrow { font: 600 12px/1 var(--sans); letter-spacing: .14em; text-transform: uppercase; color: var(--primary); margin: 0 0 14px; }
+    .sec-note { color: var(--muted); font-size: 14px; max-width: 72ch; }
+
+    .facts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-top: 26px; }
+    .fact { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; box-shadow: 0 2px 8px rgba(0,0,0,.04); }
+    .fact dt { font: 600 12px/1.4 var(--sans); letter-spacing: .04em; color: var(--muted); margin-bottom: 6px; }
+    .fact dd { margin: 0; font-size: 14px; color: var(--ink-2); }
+
+    /* ---------- 对话模拟 ---------- */
+    .mock { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 18px; box-shadow: 0 2px 8px rgba(0,0,0,.04); position: relative; overflow: hidden; }
+    .mock + .mock { margin-top: 22px; }
+    .mock__head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-bottom: 4px; }
+    .badge { font: 600 12px/1 var(--sans); letter-spacing: .06em; color: var(--primary); background: var(--primary-soft); border: 1px solid var(--primary-line); padding: 5px 9px; border-radius: 999px; }
+    .mock__sub { color: var(--muted); font-size: 14px; margin: 0 0 14px; max-width: 76ch; }
+    .chat { position: relative; border: 1px solid var(--line); border-radius: 12px; background: #fdfcf9; padding: 8px; }
+    .row { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-radius: 9px; cursor: pointer; min-width: 0; }
+    .row:hover { background: var(--line-soft); }
+    .row.is-open { background: var(--line-soft); }
+    .row.is-selected { background: var(--primary-soft); box-shadow: inset 2px 0 0 var(--primary); }
+    .row__time { font: 12px/1 var(--mono); color: var(--muted); flex: none; }
+    .tag { font: 12px/1 var(--mono); padding: 5px 8px; border-radius: 6px; background: #efeadd; color: var(--ink-2); flex: none; max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .row__arg { flex: 1 1 0; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font: 13px/1.4 var(--mono); color: var(--muted); }
+    .row__dur { font: 12px/1 var(--mono); color: var(--muted); flex: none; }
+    .caret { color: var(--muted); transition: transform .16s ease; }
+    .row.is-open .caret { transform: rotate(90deg); }
+    .iconbtn { display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: 7px; color: var(--muted); flex: none; }
+    .iconbtn:hover { background: #e9e4d8; color: var(--ink); }
+    .pill { font: 12px/1 var(--sans); padding: 5px 9px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); color: var(--ink-2); flex: none; }
+    .pill:hover { border-color: var(--primary-line); color: var(--primary); }
+    .pill.is-on { background: var(--primary-soft); border-color: var(--primary-line); color: var(--primary); }
+
+    .rowbody { padding: 2px 10px 10px 34px; }
+    .block { margin-top: 8px; }
+    .block__label { display: flex; align-items: center; gap: 8px; font: 600 12px/1 var(--sans); letter-spacing: .04em; color: var(--muted); margin-bottom: 5px; }
+    .block__label .spacer { flex: 1; }
+    .mini { font: 12px/1 var(--sans); color: var(--primary); padding: 3px 6px; border-radius: 6px; }
+    .mini:hover { background: var(--primary-soft); }
+    pre.code { margin: 0; background: var(--code-bg); color: var(--code-ink); border: 1px solid var(--code-line); border-radius: 10px; padding: 10px 12px; font: 12.5px/1.6 var(--mono); white-space: pre-wrap; word-break: break-word; max-height: 260px; overflow: auto; }
+    pre.code .k { color: #9ec5b5; }
+    pre.code .s { color: #e2c9a2; }
+    pre.code .p { color: var(--code-muted); }
+    .chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px 10px 8px 34px; }
+    .chip { font: 12px/1 var(--mono); padding: 5px 8px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); color: var(--ink-2); }
+    .chip b { font-weight: 500; color: var(--muted); margin-right: 5px; }
+
+    /* A：抽屉 */
+    .drawer { position: absolute; top: 0; right: 0; bottom: 0; width: min(400px, 100%); background: var(--surface); border-left: 1px solid var(--line); box-shadow: -8px 0 24px rgba(20,23,30,.08); padding: 14px; overflow: auto; transform: translateX(102%); transition: transform .22s ease; }
+    .drawer.is-open { transform: none; }
+    .drawer__head { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+    .drawer__meta { font: 12px/1 var(--mono); color: var(--muted); margin-left: auto; }
+
+    /* D：主从 */
+    .md { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 12px; }
+    .md__list { border: 1px solid var(--line); border-radius: 12px; background: #fdfcf9; padding: 8px; }
+    .md__panel { border: 1px solid var(--line); border-radius: 12px; background: var(--surface); padding: 14px; }
+    .md__panel h4 { margin: 0 0 4px; font: 600 14px/1.4 var(--sans); }
+    .md__meta { font: 12px/1.5 var(--mono); color: var(--muted); margin-bottom: 10px; }
+
+    .notes { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 14px; }
+    .note { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; background: #fdfcf9; }
+    .note h4 { margin: 0 0 6px; font: 600 12px/1 var(--sans); letter-spacing: .08em; color: var(--muted); }
+    .note ul { margin: 0; padding-left: 18px; color: var(--ink-2); font-size: 14px; }
+    .note li { margin: 3px 0; }
+    .note--warn { background: var(--warn-soft); border-color: rgba(201,123,63,.24); }
+    .note--warn h4 { color: var(--warn); }
+
+    /* 现状标注 */
+    .today-row { display: grid; grid-template-columns: minmax(0, 1fr) 250px; gap: 14px; align-items: start; margin-top: 10px; }
+    .callout { border: 1px dashed rgba(201,123,63,.42); background: var(--warn-soft); border-radius: 12px; padding: 10px 12px; font-size: 13.5px; color: #6b4526; }
+    .callout b { display: block; font: 600 12px/1 var(--sans); letter-spacing: .06em; color: var(--warn); margin-bottom: 5px; }
+
+    /* 对比表 */
+    .tablewrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); box-shadow: 0 2px 8px rgba(0,0,0,.04); }
+    table { width: 100%; border-collapse: collapse; font-size: 14px; min-width: 720px; }
+    th, td { text-align: left; padding: 11px 14px; border-bottom: 1px solid var(--line); vertical-align: top; }
+    thead th { font: 600 12px/1.4 var(--sans); letter-spacing: .06em; color: var(--muted); background: #fbf9f4; }
+    tbody tr:last-child td { border-bottom: 0; }
+    td.name { font-weight: 600; white-space: nowrap; }
+    td.pick { color: var(--primary); font-weight: 600; }
+
+    .advice { display: grid; grid-template-columns: 1.05fr 1fr; gap: 18px; }
+    .card { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 18px; box-shadow: 0 2px 8px rgba(0,0,0,.04); }
+    .card h3 { margin-bottom: 8px; }
+    .card ol, .card ul { margin: 0; padding-left: 20px; color: var(--ink-2); font-size: 14px; }
+    .card li { margin: 6px 0; }
+    .card--pick { border-color: var(--primary-line); background: linear-gradient(180deg, rgba(47,111,94,.05), rgba(47,111,94,0) 60%), var(--surface); }
+    footer { margin-top: 56px; color: var(--muted); font-size: 13px; }
+
+    @media (max-width: 820px) {
+      .facts, .notes, .advice { grid-template-columns: 1fr; }
+      .today-row { grid-template-columns: 1fr; }
+      .md { grid-template-columns: 1fr; }
+      h1 { font-size: 28px; }
+      .page { padding: 40px 16px 72px; }
+    }
+  </style>
+</head>
+<body>
+<main class="page">
+  <header>
+    <p class="eyebrow">对话渲染 · 设计预览</p>
+    <h1>Agent 的原始调用内容，怎么放回对话里</h1>
+    <p class="lead">已结束的工具调用现在压成一行：长命令被省略号截断，文件类工具只剩路径，其他工具是一行没有缩进的 JSON。下面四种方案用同一段调用做演示，原始参数本来就在浏览器里，所以四个方案都只改前端渲染。</p>
+    <dl class="facts">
+      <div class="fact"><dt>原始参数在哪</dt><dd>助手消息里的 <code>toolCall.arguments</code>，前端已经拿到，只是渲染时丢掉了。</dd></div>
+      <div class="fact"><dt>现在怎么摘要</dt><dd><code>commandFromArgs()</code> 只取 <code>command</code> / <code>cmd</code> / <code>script</code> 或 <code>path</code>，其余整包 <code>JSON.stringify</code> 成一行。</dd></div>
+      <div class="fact"><dt>改动范围</dt><dd>都在 <code>packages/web/webui/src</code>，不需要改协议或服务端。</dd></div>
+    </dl>
+  </header>
+
+  <section id="today">
+    <h2>现状：原始内容在哪一步丢的</h2>
+    <p class="sec-note">同一段四步调用，按现在的单行手风琴渲染。右侧标注是丢失的部分。</p>
+    <div class="mock">
+      <div class="mock__head"><span class="badge">现状</span><h3>单行手风琴</h3></div>
+      <p class="mock__sub">时间 · 工具名 · 一行参数摘要 · 耗时。展开后是「参数」和「输出」两块，参数就是那行摘要本身。</p>
+      <div id="today-mock"></div>
+    </div>
+  </section>
+
+  <section id="options">
+    <h2>四种方案</h2>
+    <p class="sec-note">每一格都可以点：展开、切换原始 JSON、打开抽屉或选中步骤。</p>
+    <div id="option-a"></div>
+    <div id="option-b"></div>
+    <div id="option-c"></div>
+    <div id="option-d"></div>
+  </section>
+
+  <section id="compare">
+    <h2>对比</h2>
+    <p class="sec-note">「几步看到全部」按一次运行里看一条调用算。</p>
+    <div class="tablewrap">
+      <table>
+        <thead>
+          <tr><th>方案</th><th>原始内容默认可见</th><th>几步看到全部</th><th>对对话长度的影响</th><th>改动量</th><th>最适合</th></tr>
+        </thead>
+        <tbody>
+          <tr><td class="name">A 原始调用抽屉</td><td>否</td><td>2 步（展开 / 点 <code>{ }</code>）</td><td>不变</td><td>小</td><td>平时不想被打扰，偶尔核对原始参数</td></tr>
+          <tr><td class="name">B 行内双块</td><td>否</td><td>1 步（点开这一行）</td><td>展开时变高</td><td>小</td><td class="pick">日常排查，工具统一、一眼看全</td></tr>
+          <tr><td class="name">C 命令行式</td><td>bash 是，其他否</td><td>bash 0 步，其他 1 步</td><td>略增</td><td>中</td><td>盯着命令执行看</td></tr>
+          <tr><td class="name">D 主从面板</td><td>否</td><td>1 步（选中这一步）</td><td>不变</td><td>大</td><td>长跑审计与事后复盘</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section id="advice">
+    <h2>建议</h2>
+    <div class="advice">
+      <div class="card card--pick">
+        <h3>默认用 B，bash 叠加 C 的整行命令</h3>
+        <ul>
+          <li>B 让所有工具用同一种展开形状：点开就是「调用」加「输出」，一次点击看到全部原始内容，不跳走也不弹层。</li>
+          <li>bash 的调用块直接显示完整命令并自动换行，不再靠一行省略号；这是最常被截断的一类。</li>
+          <li>A 的「复制原始 JSON」可以作为 B 展开块里的一个小按钮保留，不必单独做抽屉。</li>
+          <li>D 留作后续：长跑复盘确实更舒服，但它占宽度、窄屏要改底部抽屉，改动最大。</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3>实现要点</h3>
+        <ol>
+          <li>现在前端把参数压成字符串再传给 <code>MessageView</code>；改成同时传原始 <code>arguments</code> 对象，摘要仍由 <code>commandFromArgs()</code> 生成。</li>
+          <li>新增一个格式化函数：命令类工具原样输出命令，其余输出两格缩进的 JSON。</li>
+          <li>写文件与改文件类工具必须显示内容字段（<code>content</code>、<code>edits[].oldText</code> / <code>newText</code>），不能只显示路径。</li>
+          <li>新文案（原始调用、复制原始 JSON、参数）走现有 i18n；深色模式跟随 <code>.steprow</code> 现有变量。</li>
+          <li>全屏查看器目前只带摘要和输出，原始调用要一并带进去。</li>
+        </ol>
+      </div>
+    </div>
+  </section>
+
+  <footer>演示数据为示意；字段名取自 bash / read / edit / vuln_submit 的真实工具参数定义。</footer>
+</main>
+
+<script>
+  const STEPS = [
+    {
+      id: "bash", tool: "bash", time: "14:02:11", duration: "12.4s",
+      args: { command: "nmap -sV -p 80,443,8080,8443 --script http-title,ssl-cert -oN /work/recon/nmap-full.txt 10.10.4.21", timeout: 300 },
+      output: "Starting Nmap 7.94 ( https://nmap.org )\nNmap scan report for 10.10.4.21\nHost is up (0.0021s latency).\n\nPORT     STATE SERVICE  VERSION\n80/tcp   open  http     nginx 1.24.0\n443/tcp  open  ssl/http nginx 1.24.0\n8080/tcp open  http     Jetty 9.4.51\n8443/tcp open  ssl/http Jetty 9.4.51",
+      chips: [["command", "nmap -sV …"], ["timeout", "300"]],
+      lost: "命令 96 个字符，行内只剩前半段；timeout 看不到。"
+    },
+    {
+      id: "read", tool: "read", time: "14:02:24", duration: "180ms",
+      args: { path: "/work/recon/nmap-full.txt", offset: 1, limit: 120 },
+      output: "Nmap scan report for 10.10.4.21\nHost is up (0.0021s latency).\n\nPORT     STATE SERVICE  VERSION\n80/tcp   open  http     nginx 1.24.0",
+      chips: [["path", "/work/recon/nmap-full.txt"], ["offset", "1"], ["limit", "120"]],
+      lost: "只显示路径；读了哪一段（offset / limit）没有。"
+    },
+    {
+      id: "edit", tool: "edit", time: "14:03:02", duration: "240ms",
+      args: { path: "/work/exploit/ssrf.py", edits: [{ oldText: "resp = requests.get(url, timeout=5)", newText: "resp = requests.get(url, timeout=5, verify=False, proxies={\"http\": \"http://127.0.0.1:8080\"})" }] },
+      output: "1 edit applied to /work/exploit/ssrf.py",
+      chips: [["path", "/work/exploit/ssrf.py"], ["edits", "1 处替换"]],
+      lost: "只显示路径；Agent 到底把哪段改成了哪段，完全看不到。"
+    },
+    {
+      id: "submit", tool: "vuln_submit", time: "14:03:40", duration: "1.1s",
+      args: {
+        title: "/api/report/export 未授权导出", severity: "high", cvss: 7.5, target: "https://10.10.4.21:8443",
+        packet: "GET /api/report/export?format=csv HTTP/1.1\nHost: 10.10.4.21:8443\nAccept: */*",
+        poc: { filename: "export_leak.py", command: "python3 export_leak.py", successCriteria: "响应含 CSV 表头", output: "id,name,phone\n1,张三,138****0000" }
+      },
+      output: "已提交到漏洞中枢：E2E-0007 /api/report/export 未授权导出（high/高危 CVSS 7.5），状态：已确认，等级待评审模型校准。",
+      chips: [["severity", "high"], ["cvss", "7.5"], ["target", "10.10.4.21:8443"]],
+      lost: "整包压成一行 JSON，packet 与 poc 被截断。"
+    }
+  ];
+
+  const ICON = {
+    caret: '<svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>',
+    braces: '<svg viewBox="0 0 24 24"><path d="M8 4H7a2 2 0 0 0-2 2v3a2 2 0 0 1-2 2 2 2 0 0 1 2 2v3a2 2 0 0 0 2 2h1"/><path d="M16 4h1a2 2 0 0 1 2 2v3a2 2 0 0 0 2 2 2 2 0 0 0-2 2v3a2 2 0 0 1-2 2h-1"/></svg>',
+    copy: '<svg viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg>',
+    close: '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+    expand: '<svg viewBox="0 0 24 24"><path d="M4 9V5h4M20 9V5h-4M4 15v4h4M20 15v4h-4"/></svg>'
+  };
+
+  const el = (tag, cls, text) => {
+    const node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  };
+  const esc = (s) => s.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
+  const hlJson = (json) => esc(json).replace(/("(\\.|[^"\\])*")(\s*:)?/g, (m, str, _body, colon) =>
+    colon ? `<span class="k">${str}</span>${colon}` : `<span class="s">${str}</span>`);
+  const todaySummary = (step) => {
+    const a = step.args;
+    const command = a.command ?? a.cmd ?? a.script;
+    if (typeof command === "string") return command;
+    const path = a.path ?? a.file_path ?? a.filePath;
+    if (typeof path === "string") return path;
+    return JSON.stringify(a);
+  };
+  const rawText = (step) => (typeof step.args.command === "string" ? step.args.command : JSON.stringify(step.args, null, 2));
+  const lineCount = (text) => text.split("\n").length;
+
+  function copyButton(getText) {
+    const btn = el("button", "mini");
+    btn.type = "button";
+    btn.innerHTML = `${ICON.copy}<span>复制</span>`;
+    btn.style.display = "inline-flex";
+    btn.style.alignItems = "center";
+    btn.style.gap = "4px";
+    btn.addEventListener("click", async (event) => {
+      event.stopPropagation();
+      try {
+        await navigator.clipboard.writeText(getText());
+        btn.querySelector("span").textContent = "已复制";
+        setTimeout(() => (btn.querySelector("span").textContent = "复制"), 1400);
+      } catch {
+        btn.querySelector("span").textContent = "复制失败";
+      }
+    });
+    return btn;
+  }
+
+  function codeBlock(text, { json = false, prompt = false } = {}) {
+    const pre = el("pre", "code");
+    if (json) pre.innerHTML = hlJson(text);
+    else if (prompt) pre.innerHTML = `<span class="p">$ </span>${esc(text)}`;
+    else pre.textContent = text;
+    return pre;
+  }
+
+  function block(label, node, extra) {
+    const wrap = el("div", "block");
+    const head = el("div", "block__label", label);
+    head.append(el("span", "spacer"));
+    if (extra) head.append(extra);
+    wrap.append(head, node);
+    return wrap;
+  }
+
+  function baseRow(step, { argText, right } = {}) {
+    const row = el("div", "row");
+    row.append(el("span", "row__time", step.time), el("span", "tag", step.tool));
+    row.append(el("span", "row__arg", argText ?? todaySummary(step)), el("span", "row__dur", step.duration));
+    if (right) row.append(right);
+    return row;
+  }
+
+  function caret() {
+    const c = el("span", "caret");
+    c.innerHTML = ICON.caret;
+    return c;
+  }
+
+  function iconButton(label, icon) {
+    const b = el("button", "iconbtn");
+    b.type = "button";
+    b.setAttribute("aria-label", label);
+    b.title = label;
+    b.innerHTML = icon;
+    return b;
+  }
+
+  /* ---------- 现状 ---------- */
+  function renderToday(root) {
+    const chat = el("div", "chat");
+    STEPS.forEach((step) => {
+      const wrap = el("div", "today-row");
+      const left = el("div");
+      const row = baseRow(step);
+      row.style.cursor = "default";
+      left.append(row);
+      const callout = el("div", "callout");
+      callout.innerHTML = `<b>丢了什么</b>${esc(step.lost)}`;
+      wrap.append(left, callout);
+      chat.append(wrap);
+    });
+    root.append(chat);
+  }
+
+  /* ---------- A：原始调用抽屉 ---------- */
+  function renderA(root) {
+    const mock = el("div", "mock");
+    mock.innerHTML = `<div class="mock__head"><span class="badge">方案 A</span><h3>原始调用抽屉</h3></div>
+      <p class="mock__sub">行保持现在的样子，只在右侧加一个 <code>{ }</code>：点它从右边滑出原始调用（完整命令或缩进 JSON）和输出，带复制。对话长度完全不变。</p>`;
+    const chat = el("div", "chat");
+    const drawer = el("aside", "drawer");
+    STEPS.forEach((step) => {
+      const raw = iconButton("查看原始调用", ICON.braces);
+      const row = baseRow(step, { right: raw });
+      row.append(caret());
+      const body = el("div", "rowbody");
+      body.hidden = true;
+      body.append(block("输出", codeBlock(step.output)));
+      row.addEventListener("click", () => {
+        body.hidden = !body.hidden;
+        row.classList.toggle("is-open", !body.hidden);
+      });
+      raw.addEventListener("click", (event) => {
+        event.stopPropagation();
+        openDrawer(step);
+      });
+      chat.append(row, body);
+    });
+    chat.append(drawer);
+    mock.append(chat);
+    mock.append(notes(
+      ["对话长度不变，一百步的运行照样能扫", "原始内容完整，带复制"],
+      ["要点两次才看得到原始调用", "抽屉盖住对话，离开了上下文"]
+    ));
+    root.append(mock);
+
+    function openDrawer(step) {
+      drawer.innerHTML = "";
+      const head = el("div", "drawer__head");
+      head.append(el("span", "tag", step.tool), el("span", "drawer__meta", `${step.time} · ${step.duration}`));
+      const close = iconButton("关闭", ICON.close);
+      close.addEventListener("click", () => drawer.classList.remove("is-open"));
+      head.append(close);
+      drawer.append(head);
+      drawer.append(block("原始调用", codeBlock(rawText(step), { json: typeof step.args.command !== "string", prompt: typeof step.args.command === "string" }), copyButton(() => rawText(step))));
+      drawer.append(block("输出", codeBlock(step.output), copyButton(() => step.output)));
+      drawer.classList.add("is-open");
+    }
+  }
+
+  /* ---------- B：行内双块 ---------- */
+  function renderB(root) {
+    const mock = el("div", "mock");
+    mock.innerHTML = `<div class="mock__head"><span class="badge">方案 B</span><h3>行内双块：调用 / 输出</h3></div>
+      <p class="mock__sub">点开一行就是两块：上面「调用」是完整命令（自动换行）或缩进 JSON，下面「输出」。所有工具同一种形状，一次点击看全。</p>`;
+    const chat = el("div", "chat");
+    STEPS.forEach((step, index) => {
+      const row = baseRow(step);
+      row.append(caret());
+      const body = el("div", "rowbody");
+      body.hidden = index !== 0;
+      if (index === 0) row.classList.add("is-open");
+      const isCommand = typeof step.args.command === "string";
+      body.append(block("调用", codeBlock(rawText(step), { json: !isCommand, prompt: isCommand }), copyButton(() => rawText(step))));
+      body.append(block("输出", codeBlock(step.output), copyButton(() => step.output)));
+      row.addEventListener("click", () => {
+        body.hidden = !body.hidden;
+        row.classList.toggle("is-open", !body.hidden);
+      });
+      chat.append(row, body);
+    });
+    mock.append(chat);
+    mock.append(notes(
+      ["一次点击看到全部原始内容，不弹层不跳走", "所有工具同一种展开形状，改动小"],
+      ["长 JSON 展开后占屏", "默认仍是收起，原始内容要一次点击"]
+    ));
+    root.append(mock);
+  }
+
+  /* ---------- C：命令行式 ---------- */
+  function renderC(root) {
+    const mock = el("div", "mock");
+    mock.innerHTML = `<div class="mock__head"><span class="badge">方案 C</span><h3>命令行式</h3></div>
+      <p class="mock__sub">bash 直接把完整命令写成 <code>$ …</code> 终端块，不点也看得见；其他工具在行下用参数小标签列出关键字段，右上角一个开关切到原始 JSON。</p>`;
+    const chat = el("div", "chat");
+    STEPS.forEach((step) => {
+      const isCommand = typeof step.args.command === "string";
+      if (isCommand) {
+        const row = baseRow(step, { argText: "" });
+        row.querySelector(".row__arg").remove();
+        const toggle = el("button", "pill", `输出 · ${lineCount(step.output)} 行`);
+        toggle.type = "button";
+        row.append(toggle);
+        const body = el("div", "rowbody");
+        body.append(block("命令", codeBlock(step.args.command, { prompt: true }), copyButton(() => step.args.command)));
+        const out = el("div");
+        out.hidden = true;
+        out.append(block("输出", codeBlock(step.output), copyButton(() => step.output)));
+        toggle.addEventListener("click", (event) => {
+          event.stopPropagation();
+          out.hidden = !out.hidden;
+          toggle.classList.toggle("is-on", !out.hidden);
+        });
+        body.append(out);
+        chat.append(row, body);
+        return;
+      }
+      const row = baseRow(step, { argText: "" });
+      row.querySelector(".row__arg").remove();
+      const jsonToggle = el("button", "pill", "原始 JSON");
+      jsonToggle.type = "button";
+      const outToggle = el("button", "pill", "输出");
+      outToggle.type = "button";
+      row.append(jsonToggle, outToggle);
+      const chips = el("div", "chips");
+      step.chips.forEach(([key, value]) => {
+        const chip = el("span", "chip");
+        chip.innerHTML = `<b>${esc(key)}</b>${esc(value)}`;
+        chips.append(chip);
+      });
+      const jsonBody = el("div", "rowbody");
+      jsonBody.hidden = true;
+      jsonBody.append(block("原始调用", codeBlock(JSON.stringify(step.args, null, 2), { json: true }), copyButton(() => JSON.stringify(step.args, null, 2))));
+      const outBody = el("div", "rowbody");
+      outBody.hidden = true;
+      outBody.append(block("输出", codeBlock(step.output), copyButton(() => step.output)));
+      jsonToggle.addEventListener("click", (event) => {
+        event.stopPropagation();
+        jsonBody.hidden = !jsonBody.hidden;
+        jsonToggle.classList.toggle("is-on", !jsonBody.hidden);
+      });
+      outToggle.addEventListener("click", (event) => {
+        event.stopPropagation();
+        outBody.hidden = !outBody.hidden;
+        outToggle.classList.toggle("is-on", !outBody.hidden);
+      });
+      chat.append(row, chips, jsonBody, outBody);
+    });
+    mock.append(chat);
+    mock.append(notes(
+      ["命令默认可见，最贴近终端直觉", "关键参数一眼可读，不用展开"],
+      ["长命令会撑高对话", "非 bash 工具仍要切开关，改动比 B 多"]
+    ));
+    root.append(mock);
+  }
+
+  /* ---------- D：主从面板 ---------- */
+  function renderD(root) {
+    const mock = el("div", "mock");
+    mock.innerHTML = `<div class="mock__head"><span class="badge">方案 D</span><h3>主从面板</h3></div>
+      <p class="mock__sub">对话保持一行一步，点哪一步，右侧面板就显示那一步的原始调用、输出和元信息。原始内容始终在固定位置，适合长跑复盘。</p>`;
+    const md = el("div", "md");
+    const list = el("div", "md__list");
+    const panel = el("div", "md__panel");
+    const rows = new Map();
+    STEPS.forEach((step, index) => {
+      const row = baseRow(step);
+      row.setAttribute("role", "button");
+      row.tabIndex = 0;
+      const select = () => {
+        rows.forEach((node) => node.classList.remove("is-selected"));
+        row.classList.add("is-selected");
+        show(step);
+      };
+      row.addEventListener("click", select);
+      row.addEventListener("keydown", (event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          select();
+        }
+      });
+      rows.set(step.id, row);
+      list.append(row);
+      if (index === 0) row.classList.add("is-selected");
+    });
+    md.append(list, panel);
+    mock.append(md);
+    mock.append(notes(
+      ["长跑复盘最舒服：原始内容始终在固定位置", "对话本身保持紧凑，一行一步"],
+      ["占宽度，窄屏要改成底部抽屉", "改动最大：选中态、面板、复制与滚动都要新写"]
+    ));
+    root.append(mock);
+
+    function show(step) {
+      panel.innerHTML = "";
+      const isCommand = typeof step.args.command === "string";
+      panel.append(el("h4", "", step.tool), el("div", "md__meta", `${step.time} · ${step.duration} · 完成`));
+      panel.append(block("原始调用", codeBlock(rawText(step), { json: !isCommand, prompt: isCommand }), copyButton(() => rawText(step))));
+      panel.append(block("输出", codeBlock(step.output), copyButton(() => step.output)));
+    }
+    show(STEPS[0]);
+  }
+
+  function notes(pros, cons) {
+    const wrap = el("div", "notes");
+    const pro = el("div", "note");
+    pro.append(el("h4", "", "好处"));
+    const ul1 = el("ul");
+    pros.forEach((item) => ul1.append(el("li", "", item)));
+    pro.append(ul1);
+    const con = el("div", "note note--warn");
+    con.append(el("h4", "", "代价"));
+    const ul2 = el("ul");
+    cons.forEach((item) => ul2.append(el("li", "", item)));
+    con.append(ul2);
+    wrap.append(pro, con);
+    return wrap;
+  }
+
+  renderToday(document.getElementById("today-mock"));
+  renderA(document.getElementById("option-a"));
+  renderB(document.getElementById("option-b"));
+  renderC(document.getElementById("option-c"));
+  renderD(document.getElementById("option-d"));
+</script>
+</body>
+</html>

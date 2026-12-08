@@ -92,6 +92,14 @@
 	text-overflow: ellipsis;
 }
 
+/* 方案 C 叠加：bash 的完整命令在行内整行显示（自动换行），不被省略号截断。 */
+.steprow .steprow__arg.is-full {
+	overflow: visible;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	text-overflow: clip;
+}
+
 .steprow .steprow__dur,
 .steprow .steprow__label > .ant-btn {
 	flex: none;
@@ -108,6 +116,23 @@
 
 .steprow__details > div {
 	min-width: 0;
+}
+
+/* 「调用」/「输出」两块的小标题行：标签在左，复制按钮在右。 */
+.steprow .steprow__blockhead {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	min-height: 22px;
+}
+
+.steprow .steprow__blockhead .ant-btn {
+	flex: none;
+	height: 20px;
+	padding: 0 4px;
+	font-size: 11px;
+	color: var(--dim);
 }
 
 .steprow .steprow__details .steprow__pre {

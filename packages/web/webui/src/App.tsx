@@ -263,6 +263,11 @@ function toolCommandOf(message: AgentMessageView, commands: Map<string, string>)
 	return message.role === "toolResult" ? commands.get(message.toolCallId) : undefined;
 }
 
+/** Raw arguments of the tool call a result message answers, when the transcript has them. */
+function toolArgsOf(message: AgentMessageView, args: Map<string, Record<string, unknown>>): Record<string, unknown> | undefined {
+	return message.role === "toolResult" ? args.get(message.toolCallId) : undefined;
+}
+
 /** Whether an assistant turn carries something to render on its own. */
 function hasVisibleAssistantContent(message: AgentMessageView): boolean {
 	if (message.role !== "assistant") return true;
@@ -2986,20 +2991,23 @@ export function App() {
 	) as AgentMessageView[];
 
 	/**
-	 * Commands of the tool calls in the transcript, by tool-call id. A tool result
-	 * message carries the output but not the command, so this is what lets a
-	 * finished card still show what was run.
+	 * Tool calls in the transcript, by tool-call id: the one-line summary and the
+	 * raw arguments. A tool result message carries the output but not the call, so
+	 * this is what lets a finished step still show what was run — in full.
 	 */
-	const toolCommands = useMemo(() => {
+	const toolCalls = useMemo(() => {
 		const commands = new Map<string, string>();
+		const args = new Map<string, Record<string, unknown>>();
 		for (const message of [...visibleMessages, ...pendingMessages]) {
 			if (message.role !== "assistant" || !Array.isArray(message.content)) continue;
 			for (const block of message.content) {
 				const call = block as { type?: string; id?: string; arguments?: Record<string, unknown> };
-				if (call.type === "toolCall" && call.id) commands.set(call.id, commandFromArgs(call.arguments));
+				if (call.type !== "toolCall" || !call.id) continue;
+				commands.set(call.id, commandFromArgs(call.arguments));
+				args.set(call.id, call.arguments ?? {});
 			}
 		}
-		return commands;
+		return { commands, args };
 	}, [visibleMessages, pendingMessages]);
 
 	const forkEntryIds = useMemo(() => {
@@ -3340,7 +3348,8 @@ export function App() {
 												{fold?.collapsed ? (
 													<MessageView
 														message={summary}
-														toolCommand={toolCommandOf(summary, toolCommands)}
+														toolCommand={toolCommandOf(summary, toolCalls.commands)}
+														toolArgs={toolArgsOf(summary, toolCalls.args)}
 														onFullscreen={openViewer}
 													/>
 												) : (
@@ -3349,7 +3358,8 @@ export function App() {
 															<MessageView
 																key={`${group.key}-${bodyIndex}`}
 																message={message}
-																toolCommand={toolCommandOf(message, toolCommands)}
+																toolCommand={toolCommandOf(message, toolCalls.commands)}
+																toolArgs={toolArgsOf(message, toolCalls.args)}
 																onFullscreen={openViewer}
 																// 方案 B：已完成的步骤一律单行手风琴（含流式运行
 																// 组里刚结束的调用）；正在执行中的那一个调用仍是

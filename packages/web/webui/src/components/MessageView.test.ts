@@ -14,8 +14,9 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test } from "vitest";
+import { rawCallText } from "../tool-call-raw.ts";
 import type { AgentMessageView } from "../types.ts";
-import { MessageView } from "./MessageView.tsx";
+import { MessageView, StepDetails } from "./MessageView.tsx";
 import { ToolCard } from "./ToolCard.tsx";
 
 function custom(customType: string, content: string): AgentMessageView {
@@ -144,4 +145,95 @@ test("an assistant failure without prose still shows the error and recovery hint
 	);
 	expect(html).toContain("401 unauthorized");
 	expect(html).toContain("认证失败");
+});
+
+/**
+ * 方案 B + bash 叠加 C：an opened step shows the raw call above its output, and
+ * a shell call's whole command sits on the row instead of an ellipsis tail.
+ * The transcript already carries the arguments, so both are rendering only —
+ * a regression here silently drops the evidence an operator audits a run with.
+ */
+function toolResult(toolName: string, text: string): AgentMessageView {
+	return {
+		role: "toolResult",
+		toolCallId: "call-1",
+		toolName,
+		content: [{ type: "text", text }],
+		timestamp: 1_700_000_000_000,
+	};
+}
+
+const LONG_COMMAND =
+	"nmap -sV -p 80,443,8080,8443 --script http-title,ssl-cert -oN /work/recon/nmap-full.txt 10.10.4.21";
+
+test("an opened step shows the raw call above the output", () => {
+	const html = renderToStaticMarkup(
+		createElement(StepDetails, {
+			raw: rawCallText({ path: "/work/exploit/ssrf.py", edits: [{ oldText: "a", newText: "b" }] }),
+			output: "1 edit applied to /work/exploit/ssrf.py",
+		}),
+	);
+	expect(html).toContain("调用");
+	expect(html).toContain("输出");
+	// Indented JSON, not the one-line summary the row used to show.
+	expect(html).toContain("&quot;edits&quot;: [");
+	expect(html).toContain("&quot;oldText&quot;: &quot;a&quot;");
+	expect(html).toContain("1 edit applied to /work/exploit/ssrf.py");
+});
+
+test("a thinking row keeps its single block", () => {
+	const html = renderToStaticMarkup(createElement(StepDetails, { output: "第 1 行推理", viewerTitle: "思考过程" }));
+	expect(html).not.toContain("调用");
+	expect(html).toContain("思考过程");
+});
+
+test("a settled bash step shows its whole command on the row", () => {
+	const html = renderToStaticMarkup(
+		createElement(MessageView, {
+			message: toolResult("bash", "Starting Nmap 7.94"),
+			toolCommand: LONG_COMMAND,
+			toolArgs: { command: LONG_COMMAND, timeout: 300 },
+			compact: true,
+		}),
+	);
+	expect(html).toContain("steprow__arg is-full");
+	expect(html).toContain(LONG_COMMAND);
+});
+
+test("a settled bash execution row shows its whole command on the row", () => {
+	const html = renderToStaticMarkup(
+		createElement(MessageView, {
+			message: {
+				role: "bashExecution",
+				command: LONG_COMMAND,
+				output: "Starting Nmap 7.94",
+				exitCode: 0,
+				timestamp: 1_700_000_000_000,
+			},
+			compact: true,
+		}),
+	);
+	expect(html).toContain("steprow__arg is-full");
+	expect(html).toContain(LONG_COMMAND);
+});
+
+test("a file tool row stays a one-line summary", () => {
+	const html = renderToStaticMarkup(
+		createElement(MessageView, {
+			message: toolResult("read", "Nmap scan report for 10.10.4.21"),
+			toolCommand: "/work/recon/nmap-full.txt",
+			toolArgs: { path: "/work/recon/nmap-full.txt", offset: 1, limit: 120 },
+			compact: true,
+		}),
+	);
+	expect(html).not.toContain("is-full");
+	expect(html).toContain("/work/recon/nmap-full.txt");
+});
+
+test("a result whose call is missing still shows the summary it has", () => {
+	const html = renderToStaticMarkup(
+		createElement(StepDetails, { raw: "python3 poc.py", output: "ok" }),
+	);
+	expect(html).toContain("调用");
+	expect(html).toContain("python3 poc.py");
 });

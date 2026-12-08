@@ -1,9 +1,10 @@
-import { BranchesOutlined, ExpandOutlined, SafetyOutlined } from "@ant-design/icons";
+import { BranchesOutlined, CopyOutlined, ExpandOutlined, SafetyOutlined } from "@ant-design/icons";
 import { Button, Collapse, Space, Tag, Typography } from "antd";
 import { useState } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { t } from "../i18n.ts";
+import { commandArgument, rawCallText } from "../tool-call-raw.ts";
 import { formatTokens, textFromContent } from "../transcript.ts";
 import type { AgentMessageView, ContentBlockView } from "../types.ts";
 import { ToolCard } from "./ToolCard.tsx";
@@ -196,16 +197,74 @@ function formatDurationShort(ms: number): string {
 	return t("{hours} 时 {minutes} 分", { hours: Math.floor(minutes / 60), minutes: minutes % 60 });
 }
 
+/** Copy button for one block of a settled step; the text stays selectable when the clipboard refuses. */
+function CopyBlockButton({ text }: { text: string }) {
+	const [copied, setCopied] = useState(false);
+	const copy = async () => {
+		try {
+			await navigator.clipboard.writeText(text);
+			setCopied(true);
+			window.setTimeout(() => setCopied(false), 1500);
+		} catch {
+			// Clipboard unavailable or denied; the block itself can still be selected.
+		}
+	};
+	return (
+		<Button type="text" size="small" icon={<CopyOutlined />} onClick={() => void copy()}>
+			{copied ? t("已复制") : t("复制")}
+		</Button>
+	);
+}
+
+/**
+ * What a settled step shows once it is opened: the raw call on top, the output
+ * below. 「调用」 is the complete command or the arguments as indented JSON, so
+ * one click shows everything the agent actually sent without leaving the row.
+ */
+export function StepDetails({
+	raw,
+	output,
+	viewerTitle,
+}: {
+	raw?: string;
+	output: string;
+	/** Label of the second block; defaults to the generic output label. */
+	viewerTitle?: string;
+}) {
+	return (
+		<div className="steprow__details">
+			{raw ? (
+				<div>
+					<div className="steprow__blockhead">
+						<Text type="secondary">{t("调用")}</Text>
+						<CopyBlockButton text={raw} />
+					</div>
+					<pre className="steprow__pre">{raw}</pre>
+				</div>
+			) : null}
+			<div>
+				<div className="steprow__blockhead">
+					<Text type="secondary">{viewerTitle ?? t("输出")}</Text>
+					{output ? <CopyBlockButton text={output} /> : null}
+				</div>
+				<pre className="steprow__pre">{output || t("（无输出）")}</pre>
+			</div>
+		</div>
+	);
+}
+
 /**
  * One settled step of an expanded run, 方案 B 单行手风琴: time · tool · argument
- * summary · duration on one line, the output hidden until the row is clicked.
- * This is the compact shape that keeps a 100-step run scannable; the streaming
- * run keeps full ToolCards instead.
+ * summary · duration on one line, the call and the output hidden until the row
+ * is clicked. This is the compact shape that keeps a 100-step run scannable;
+ * the streaming run keeps full ToolCards instead.
  */
 function StepRow({
 	time,
 	tool,
 	argument,
+	raw,
+	inlineFull,
 	output,
 	durationMs,
 	isError,
@@ -215,6 +274,10 @@ function StepRow({
 	time?: number;
 	tool: string;
 	argument: string;
+	/** Full raw call for the 「调用」 block: the whole command, or indented JSON. */
+	raw?: string;
+	/** 方案 C 叠加：bash 的完整命令在行内整行显示（自动换行），不被省略号截断。 */
+	inlineFull?: boolean;
 	output: string;
 	durationMs?: number;
 	isError?: boolean;
@@ -240,7 +303,11 @@ function StepRow({
 							<Tag variant="filled" className="steprow__tool">
 								{tool}
 							</Tag>
-							<Text type="secondary" className="steprow__arg" title={argument}>
+							<Text
+								type="secondary"
+								className={inlineFull ? "steprow__arg is-full" : "steprow__arg"}
+								title={argument}
+							>
 								{argument || t("(无参数)")}
 							</Text>
 							{duration ? (
@@ -262,20 +329,7 @@ function StepRow({
 							) : null}
 						</div>
 					),
-					children: (
-						<div className="steprow__details">
-							{argument && !viewerTitle ? (
-								<div>
-									<Text type="secondary">{t("参数")}</Text>
-									<pre className="steprow__pre">{argument}</pre>
-								</div>
-							) : null}
-							<div>
-								<Text type="secondary">{viewerTitle ?? t("输出")}</Text>
-								<pre className="steprow__pre">{output || t("（无输出）")}</pre>
-							</div>
-						</div>
-					),
+					children: <StepDetails raw={raw} output={output} viewerTitle={viewerTitle} />,
 				},
 			]}
 		/>
@@ -303,6 +357,7 @@ function thinkingSummary(thinking: string): string {
 export function MessageView({
 	message,
 	toolCommand,
+	toolArgs,
 	forkEntryId,
 	onFork,
 	onFullscreen,
@@ -312,6 +367,8 @@ export function MessageView({
 	message: AgentMessageView;
 	/** Command of the tool call this result belongs to, when the transcript has it. */
 	toolCommand?: string;
+	/** Raw arguments of that tool call; the settled row shows them in full. */
+	toolArgs?: Record<string, unknown>;
 	forkEntryId?: string;
 	onFork?: (entryId: string) => void;
 	onFullscreen?: (command: string | undefined, output: string) => void;
@@ -423,11 +480,16 @@ export function MessageView({
 	if (message.role === "toolResult") {
 		const output = Array.isArray(message.content) ? message.content.map(blockText).join("") : "";
 		if (compact) {
+			// The transcript's arguments are the raw call; a result whose call is
+			// missing falls back to the summary it does have.
+			const raw = toolArgs ? rawCallText(toolArgs) : (toolCommand ?? "");
 			return (
 				<StepRow
 					time={message.timestamp}
 					tool={message.toolName}
 					argument={toolCommand ?? ""}
+					raw={raw}
+					inlineFull={commandArgument(toolArgs) !== undefined}
 					output={output}
 					durationMs={message.durationMs}
 					isError={message.isError}
@@ -455,6 +517,8 @@ export function MessageView({
 					time={message.timestamp}
 					tool="bash"
 					argument={message.command}
+					raw={message.command}
+					inlineFull
 					output={message.output}
 					isError={message.exitCode !== 0 && !message.cancelled}
 					onFullscreen={onFullscreen}
