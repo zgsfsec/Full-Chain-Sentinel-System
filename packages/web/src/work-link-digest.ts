@@ -107,7 +107,7 @@ export function renderTaskWorkLinkDigest(input: {
 	taskId: string;
 	nodes: WorkNode[];
 	/** Present when the wait stopped before every record was analyzed. */
-	incomplete?: { pending: number; reason: WorkWaitReason; waitedMs: number } | null;
+	incomplete?: { pending: number; reason: WorkWaitReason; waitedMs: number; error?: string | null } | null;
 	limit?: number;
 }): string {
 	const taskNodeId = `task:${input.taskId}`;
@@ -137,9 +137,13 @@ export function renderTaskWorkLinkDigest(input: {
 		}
 	}
 	if (input.incomplete) {
-		const { pending, reason, waitedMs } = input.incomplete;
+		const { pending, reason, waitedMs, error } = input.incomplete;
+		// Why it stopped matters as much as how much is missing: "等待超时" means
+		// more analysis is coming, while a failure means the commander is looking
+		// at everything this link will produce on its own.
+		const failure = error?.trim() ? `，最近一次失败：${clip(error, 200)}` : "";
 		lines.push(
-			`- 未完成：还有 ${pending} 条记录没有反推（已等待 ${Math.round(waitedMs / 1000)} 秒，原因：${REASON[reason]}），以上只是已反推的部分。`,
+			`- 未完成：还有 ${pending} 条记录没有反推（已等待 ${Math.round(waitedMs / 1000)} 秒，原因：${REASON[reason]}${failure}），以上只是已反推的部分。`,
 		);
 	}
 	const limit = input.limit ?? MAX_DIGEST_CHARS;
@@ -182,7 +186,7 @@ export async function taskWorkLinkDigest(
 	const text = renderTaskWorkLinkDigest({
 		taskId,
 		nodes,
-		incomplete: wait.complete ? null : { pending, reason: wait.reason, waitedMs: wait.waitedMs },
+		incomplete: wait.complete ? null : { pending, reason: wait.reason, waitedMs: wait.waitedMs, error: wait.error },
 	});
 	if (!text) return null;
 	return {

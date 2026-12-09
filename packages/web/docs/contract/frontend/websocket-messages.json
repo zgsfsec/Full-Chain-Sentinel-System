@@ -16314,8 +16314,8 @@
 			"description": "What the gatekeeper decided about one bash command. `failed` is deliberately separate from `allow`: a judgment that never arrived is allowed through, but it is a different event from the gatekeeper reading the command and clearing it, and the audit page has to keep them apart.",
 			"enum": [
 				"failed",
-				"allow",
-				"block"
+				"block",
+				"allow"
 			]
 		},
 		"Ws.client.list_subagents": {
@@ -18348,8 +18348,8 @@
 				"decision": {
 					"enum": [
 						"failed",
-						"allow",
-						"block"
+						"block",
+						"allow"
 					]
 				},
 				"projectId": {
@@ -18638,8 +18638,8 @@
 			},
 			"required": [
 				"failed",
-				"allow",
-				"block"
+				"block",
+				"allow"
 			]
 		},
 		"Ws.client.get_permissions": {
@@ -24726,8 +24726,8 @@
 			"properties": {
 				"kind": {
 					"enum": [
-						"authorization",
 						"other",
+						"authorization",
 						"authentication",
 						"ownership"
 					]
@@ -24769,10 +24769,10 @@
 			"properties": {
 				"layer": {
 					"enum": [
+						"other",
 						"service",
 						"middleware",
 						"util",
-						"other",
 						"repository"
 					]
 				},
@@ -24831,11 +24831,11 @@
 			"properties": {
 				"kind": {
 					"enum": [
+						"other",
 						"http",
 						"file",
 						"cache",
 						"rpc",
-						"other",
 						"mq"
 					]
 				},
@@ -24973,8 +24973,8 @@
 				},
 				"kind": {
 					"enum": [
-						"calls",
 						"other",
+						"calls",
 						"requires",
 						"triggers",
 						"mutates"
@@ -26310,9 +26310,9 @@
 				"category": {
 					"description": "Optional vuln-category narrowing on top of the status filter.",
 					"enum": [
+						"other",
 						"memory",
 						"web",
-						"other",
 						null
 					]
 				},
@@ -26336,8 +26336,8 @@
 				},
 				"tag": {
 					"enum": [
-						"rce",
 						"other",
+						"rce",
 						"ssrf",
 						"file-upload",
 						"access-control",
@@ -26484,8 +26484,8 @@
 					"description": "Null allows all types; a nonempty list requires at least one matching tag.",
 					"items": {
 						"enum": [
-							"rce",
 							"other",
+							"rce",
 							"ssrf",
 							"file-upload",
 							"access-control",
@@ -26580,9 +26580,9 @@
 		"SentinelVulnCategory": {
 			"description": "Coarse vulnerability class the judge must pick for a security verdict: web (injection, XSS, SSRF, auth bypass, path traversal, …), memory (overflow, OOB, UAF, double free, …) or other (crypto, DoS, info leak, …). Drives the activity filter and the per-monitor auto-dispatch allowlist.",
 			"enum": [
+				"other",
 				"memory",
-				"web",
-				"other"
+				"web"
 			]
 		},
 		"Ws.client.get_code_monitor_import": {
@@ -26865,8 +26865,8 @@
 					],
 					"items": {
 						"enum": [
-							"rce",
 							"other",
+							"rce",
 							"ssrf",
 							"file-upload",
 							"access-control",
@@ -26985,8 +26985,8 @@
 					"description": "Also require at least one matching detailed tag; null means all types.",
 					"items": {
 						"enum": [
-							"rce",
 							"other",
+							"rce",
 							"ssrf",
 							"file-upload",
 							"access-control",
@@ -27446,9 +27446,9 @@
 				"vulnCategory": {
 					"description": "Required coarse class on a security verdict; null otherwise.",
 					"enum": [
+						"other",
 						"memory",
 						"web",
-						"other",
 						null
 					]
 				},
@@ -27457,8 +27457,8 @@
 					"description": "Validated detailed tags; an empty list means a finding still needs classification.",
 					"items": {
 						"enum": [
-							"rce",
 							"other",
+							"rce",
 							"ssrf",
 							"file-upload",
 							"access-control",

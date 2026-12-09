@@ -175,6 +175,11 @@ const HTTP_ROOTS = [
 	["Http.ContainerSecurityJudgeInput", "ContainerSecurityJudgeInput"],
 	["Http.ContainerSecurityJudgeResult", "ContainerSecurityJudgeResult"],
 	["Http.ContainerSecurityProjectInput", "{ projectId: string }"],
+	// 设置 → 网络工具：四个测试各跑一次，hosts 记录按项目保存并写进容器。
+	["Http.NetworkToolRunInput", "NetworkToolRunInput"],
+	["Http.NetworkToolRunResult", "NetworkToolRunResult"],
+	["Http.ContainerHostsInput", "ContainerHostsInput"],
+	["Http.ContainerHostsView", "ContainerHostsView"],
 ];
 
 /** The import lines of the generated file, relative to where it is written. */
@@ -195,6 +200,10 @@ function importsFor(fromDir) {
 		["IntelligenceCleanup, IntelligencePolicy, IntelligencePush, IntelligenceTemplate", src("intelligence-types.ts")],
 		["IntelligenceStore", src("intelligence-store.ts")],
 		["MitmCenter", src("mitm.ts")],
+		[
+			"ContainerHostsInput, ContainerHostsView, NetworkToolRunInput, NetworkToolRunResult",
+			src("network-tools-types.ts"),
+		],
 		["TrafficConfig, TrafficStatus, TrafficNote", src("traffic-types.ts")],
 		["MitmConfigInput, MitmHostFilter", src("mitm-types.ts")],
 		["PocImportJobView", src("poc-import.ts")],

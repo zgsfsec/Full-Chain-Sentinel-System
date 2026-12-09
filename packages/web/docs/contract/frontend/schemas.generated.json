@@ -1673,6 +1673,77 @@
 				"footnote"
 			]
 		},
+		"ContainerHostEntry": {
+			"type": "object",
+			"description": "One `地址 主机名` line the console keeps for a project.",
+			"properties": {
+				"host": {
+					"type": "string"
+				},
+				"ip": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"ip",
+				"host"
+			]
+		},
+		"ContainerHostsInput": {
+			"type": "object",
+			"properties": {
+				"entries": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/ContainerHostEntry"
+					}
+				},
+				"projectId": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"projectId",
+				"entries"
+			]
+		},
+		"ContainerHostsView": {
+			"type": "object",
+			"description": "What the page shows about the container's `/etc/hosts`.",
+			"properties": {
+				"container": {
+					"type": "string"
+				},
+				"content": {
+					"type": [
+						"string",
+						"null"
+					],
+					"description": "The whole file as it is inside the container, or null when it is not running."
+				},
+				"entries": {
+					"type": "array",
+					"description": "The entries the console manages, which are also written into the container.",
+					"items": {
+						"$ref": "#/$defs/ContainerHostEntry"
+					}
+				},
+				"projectId": {
+					"type": "string"
+				},
+				"running": {
+					"type": "boolean",
+					"description": "False means there is nothing to read or write until the container is started."
+				}
+			},
+			"required": [
+				"projectId",
+				"container",
+				"running",
+				"entries",
+				"content"
+			]
+		},
 		"ContainerSecurityAiAction": {
 			"type": "object",
 			"description": "The console ending a process on a verdict, without the operator asking.",
@@ -5465,6 +5536,94 @@
 				"complete"
 			]
 		},
+		"NetworkToolRunInput": {
+			"type": "object",
+			"description": "What the page sends for one run. Only `tool` and `target` are always read.",
+			"properties": {
+				"count": {
+					"type": "number",
+					"description": "ping only: how many echo requests, 1 to 10."
+				},
+				"method": {
+					"type": "string",
+					"description": "curl only: `GET` or `HEAD`."
+				},
+				"projectId": {
+					"type": "string"
+				},
+				"recordType": {
+					"type": "string",
+					"description": "dig only: the record type, such as `A` or `MX`."
+				},
+				"server": {
+					"type": "string",
+					"description": "dig only: which DNS server to ask; absent uses the container's resolver."
+				},
+				"target": {
+					"type": "string",
+					"description": "ping / traceroute: a host name or an IP address. curl: an http(s) URL. dig: a name."
+				},
+				"tool": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"projectId",
+				"tool",
+				"target"
+			]
+		},
+		"NetworkToolRunResult": {
+			"type": "object",
+			"description": "One run, as the page shows it: the command, what it printed, how it ended.",
+			"properties": {
+				"command": {
+					"type": "string",
+					"description": "The command line that actually ran, for the operator to read and repeat."
+				},
+				"durationMs": {
+					"type": "number"
+				},
+				"error": {
+					"type": [
+						"string",
+						"null"
+					],
+					"description": "Why nothing ran (container down, tool missing, input refused), else null."
+				},
+				"exitCode": {
+					"type": "number"
+				},
+				"ok": {
+					"type": "boolean"
+				},
+				"output": {
+					"type": "string",
+					"description": "stdout and stderr together, cut to a size a browser can show."
+				},
+				"tool": {
+					"enum": [
+						"ping",
+						"curl",
+						"traceroute",
+						"dig"
+					]
+				},
+				"truncated": {
+					"type": "boolean"
+				}
+			},
+			"required": [
+				"tool",
+				"command",
+				"ok",
+				"exitCode",
+				"durationMs",
+				"output",
+				"truncated",
+				"error"
+			]
+		},
 		"Omit__CredentialRecord__token_passphrase_password_privateKey_validationToken": {
 			"type": "object",
 			"properties": {
@@ -6904,8 +7063,8 @@
 			},
 			"required": [
 				"failed",
-				"allow",
-				"block"
+				"block",
+				"allow"
 			]
 		},
 		"Record__SentinelVulnSeverity__number": {
@@ -9109,8 +9268,8 @@
 				},
 				"kind": {
 					"enum": [
-						"calls",
 						"other",
+						"calls",
 						"requires",
 						"triggers",
 						"mutates"
@@ -9139,8 +9298,8 @@
 			"properties": {
 				"kind": {
 					"enum": [
-						"authorization",
 						"other",
+						"authorization",
 						"authentication",
 						"ownership"
 					]
@@ -9163,10 +9322,10 @@
 			"properties": {
 				"layer": {
 					"enum": [
+						"other",
 						"service",
 						"middleware",
 						"util",
-						"other",
 						"repository"
 					]
 				},
@@ -9472,9 +9631,9 @@
 				"vulnCategory": {
 					"description": "Required coarse class on a security verdict; null otherwise.",
 					"enum": [
+						"other",
 						"memory",
 						"web",
-						"other",
 						null
 					]
 				},
@@ -9483,8 +9642,8 @@
 					"description": "Validated detailed tags; an empty list means a finding still needs classification.",
 					"items": {
 						"enum": [
-							"rce",
 							"other",
+							"rce",
 							"ssrf",
 							"file-upload",
 							"access-control",
@@ -9664,11 +9823,11 @@
 			"properties": {
 				"kind": {
 					"enum": [
+						"other",
 						"http",
 						"file",
 						"cache",
 						"rpc",
-						"other",
 						"mq"
 					]
 				},
@@ -9800,8 +9959,8 @@
 					"description": "Also require at least one matching detailed tag; null means all types.",
 					"items": {
 						"enum": [
-							"rce",
 							"other",
+							"rce",
 							"ssrf",
 							"file-upload",
 							"access-control",
@@ -10043,8 +10202,8 @@
 					"description": "Null allows all types; a nonempty list requires at least one matching tag.",
 					"items": {
 						"enum": [
-							"rce",
 							"other",
+							"rce",
 							"ssrf",
 							"file-upload",
 							"access-control",
@@ -11663,8 +11822,8 @@
 			"description": "What the gatekeeper decided about one bash command. `failed` is deliberately separate from `allow`: a judgment that never arrived is allowed through, but it is a different event from the gatekeeper reading the command and clearing it, and the audit page has to keep them apart.",
 			"enum": [
 				"failed",
-				"allow",
-				"block"
+				"block",
+				"allow"
 			]
 		},
 		"SentinelGateFilter": {
@@ -11681,8 +11840,8 @@
 				"decision": {
 					"enum": [
 						"failed",
-						"allow",
-						"block"
+						"block",
+						"allow"
 					]
 				},
 				"projectId": {
@@ -16647,9 +16806,9 @@
 		"SentinelVulnCategory": {
 			"description": "Coarse vulnerability class the judge must pick for a security verdict: web (injection, XSS, SSRF, auth bypass, path traversal, …), memory (overflow, OOB, UAF, double free, …) or other (crypto, DoS, info leak, …). Drives the activity filter and the per-monitor auto-dispatch allowlist.",
 			"enum": [
+				"other",
 				"memory",
-				"web",
-				"other"
+				"web"
 			]
 		},
 		"SentinelVulnerability": {
@@ -17885,8 +18044,8 @@
 				"state": {
 					"enum": [
 						"disabled",
-						"legacy",
 						"unavailable",
+						"legacy",
 						"running",
 						"stopped"
 					]
@@ -20634,9 +20793,9 @@
 				"category": {
 					"description": "Optional vuln-category narrowing on top of the status filter.",
 					"enum": [
+						"other",
 						"memory",
 						"web",
-						"other",
 						null
 					]
 				},
@@ -20660,8 +20819,8 @@
 				},
 				"tag": {
 					"enum": [
-						"rce",
 						"other",
+						"rce",
 						"ssrf",
 						"file-upload",
 						"access-control",
@@ -21774,8 +21933,8 @@
 					],
 					"items": {
 						"enum": [
-							"rce",
 							"other",
+							"rce",
 							"ssrf",
 							"file-upload",
 							"access-control",
@@ -25717,6 +25876,12 @@
 		"Http.ConsentStatus": {
 			"$ref": "#/$defs/ConsentStatus"
 		},
+		"Http.ContainerHostsInput": {
+			"$ref": "#/$defs/ContainerHostsInput"
+		},
+		"Http.ContainerHostsView": {
+			"$ref": "#/$defs/ContainerHostsView"
+		},
 		"Http.ContainerSecurityAckInput": {
 			"$ref": "#/$defs/Http.ContainerSecurityAckInput"
 		},
@@ -25854,6 +26019,12 @@
 		},
 		"Http.MitmStorage": {
 			"$ref": "#/$defs/MitmStorage"
+		},
+		"Http.NetworkToolRunInput": {
+			"$ref": "#/$defs/NetworkToolRunInput"
+		},
+		"Http.NetworkToolRunResult": {
+			"$ref": "#/$defs/NetworkToolRunResult"
 		},
 		"Http.PocImportJob": {
 			"$ref": "#/$defs/PocImportJobView"
@@ -27015,7 +27186,7 @@
 		}
 	},
 	"typesSource": {
-		"hash": "a0817adb640321a8f13433424b91eb1b439d162e555a73cb1b3189725a507fc0",
+		"hash": "fc20f841eefed2395a6c3cf4efb50b133000ead50b148b98ce1f3933f4f6fb58",
 		"files": [
 			"packages/agent/src/agent-loop.ts",
 			"packages/agent/src/agent.ts",
@@ -27583,6 +27754,7 @@
 			"packages/web/src/code-vuln-tags.ts",
 			"packages/web/src/commander-tools.ts",
 			"packages/web/src/consent.ts",
+			"packages/web/src/container-hosts.ts",
 			"packages/web/src/container-network.ts",
 			"packages/web/src/container-security-decision.ts",
 			"packages/web/src/container-security-judge.ts",
@@ -27655,6 +27827,8 @@
 			"packages/web/src/network-security-tool.ts",
 			"packages/web/src/network-security-types.ts",
 			"packages/web/src/network-security.ts",
+			"packages/web/src/network-tools-types.ts",
+			"packages/web/src/network-tools.ts",
 			"packages/web/src/node-test.ts",
 			"packages/web/src/notify-config.ts",
 			"packages/web/src/notify-types.ts",

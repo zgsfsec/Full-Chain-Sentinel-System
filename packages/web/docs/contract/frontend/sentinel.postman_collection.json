@@ -28747,6 +28747,1302 @@
 			]
 		},
 		{
+			"name": "网络工具",
+			"item": [
+				{
+					"name": "读取当前项目容器的 hosts 记录和容器里的 /etc/hosts  GET /api/network-tools/hosts",
+					"request": {
+						"method": "GET",
+						"header": [
+							{
+								"key": "Accept",
+								"value": "application/json"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/api/network-tools/hosts?projectId=project-1",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"network-tools",
+								"hosts"
+							],
+							"query": [
+								{
+									"key": "projectId",
+									"value": "project-1",
+									"disabled": false
+								}
+							]
+						},
+						"description": "记录按项目保存在控制台这一侧；`content` 是容器里 `/etc/hosts` 的全文，容器没运行时是 `null`。\n鉴权：需要入口 Cookie（先打开过入口地址）、登录后的会话 Cookie、账号已接受授权承诺。"
+					},
+					"response": [
+						{
+							"name": "200 当前项目的 hosts 记录与容器状态。",
+							"originalRequest": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/network-tools/hosts?projectId=project-1",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"network-tools",
+										"hosts"
+									],
+									"query": [
+										{
+											"key": "projectId",
+											"value": "project-1",
+											"disabled": false
+										}
+									]
+								}
+							},
+							"status": "OK",
+							"code": 200,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"container\": \"示例container\",\n  \"content\": \"示例content\",\n  \"entries\": [\n    {\n      \"host\": \"example.com\",\n      \"ip\": \"203.0.113.7\"\n    },\n    {\n      \"host\": \"example.com\",\n      \"ip\": \"203.0.113.8\"\n    }\n  ],\n  \"projectId\": \"project-1\",\n  \"running\": true\n}"
+						},
+						{
+							"name": "401 没有会话 Cookie，或会话已失效。",
+							"originalRequest": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/network-tools/hosts?projectId=project-1",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"network-tools",
+										"hosts"
+									],
+									"query": [
+										{
+											"key": "projectId",
+											"value": "project-1",
+											"disabled": false
+										}
+									]
+								}
+							},
+							"status": "Unauthorized",
+							"code": 401,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"未登录\"\n}"
+						},
+						{
+							"name": "403 还没接受授权承诺。",
+							"originalRequest": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/network-tools/hosts?projectId=project-1",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"network-tools",
+										"hosts"
+									],
+									"query": [
+										{
+											"key": "projectId",
+											"value": "project-1",
+											"disabled": false
+										}
+									]
+								}
+							},
+							"status": "Forbidden",
+							"code": 403,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"consent_required\"\n}"
+						},
+						{
+							"name": "404 不存在。",
+							"originalRequest": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/network-tools/hosts?projectId=project-1",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"network-tools",
+										"hosts"
+									],
+									"query": [
+										{
+											"key": "projectId",
+											"value": "project-1",
+											"disabled": false
+										}
+									]
+								}
+							},
+							"status": "Not Found",
+							"code": 404,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"不存在。\"\n}"
+						},
+						{
+							"name": "409 项目在请求期间被切换。",
+							"originalRequest": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/network-tools/hosts?projectId=project-1",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"network-tools",
+										"hosts"
+									],
+									"query": [
+										{
+											"key": "projectId",
+											"value": "project-1",
+											"disabled": false
+										}
+									]
+								}
+							},
+							"status": "Conflict",
+							"code": 409,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"项目在请求期间被切换。\"\n}"
+						},
+						{
+							"name": "500 容器在运行但读不到 /etc/hosts。",
+							"originalRequest": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/network-tools/hosts?projectId=project-1",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"network-tools",
+										"hosts"
+									],
+									"query": [
+										{
+											"key": "projectId",
+											"value": "project-1",
+											"disabled": false
+										}
+									]
+								}
+							},
+							"status": "Internal Server Error",
+							"code": 500,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"容器在运行但读不到 /etc/hosts。\"\n}"
+						},
+						{
+							"name": "503 后端没有配置目录，对应的功能不可用。",
+							"originalRequest": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/network-tools/hosts?projectId=project-1",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"network-tools",
+										"hosts"
+									],
+									"query": [
+										{
+											"key": "projectId",
+											"value": "project-1",
+											"disabled": false
+										}
+									]
+								}
+							},
+							"status": "Service Unavailable",
+							"code": 503,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"服务不可用。\"\n}"
+						}
+					]
+				},
+				{
+					"name": "保存当前项目的 hosts 记录并写进容器  POST /api/network-tools/hosts",
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Accept",
+								"value": "application/json"
+							},
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"projectId\": \"project-1\",\n  \"entries\": [\n    {\n      \"ip\": \"10.0.0.1\",\n      \"host\": \"target.example.com\"\n    }\n  ]\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"url": {
+							"raw": "{{baseUrl}}/api/network-tools/hosts",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"network-tools",
+								"hosts"
+							]
+						},
+						"description": "记录按项目保存；容器在运行就立刻写进它的 `/etc/hosts`，没运行就等它下次启动时由控制台写入。\n只替换控制台自己标记的那一段（`# >>> sentinel-network-tools >>>` 与 `# <<< sentinel-network-tools <<<` 之间），\n容器里原有的其它行保持不变。地址必须是 IP，主机名不能含空格，同一个主机名只能出现一次，最多 200 条。\n\n鉴权：需要入口 Cookie（先打开过入口地址）、登录后的会话 Cookie、账号已接受授权承诺。"
+					},
+					"response": [
+						{
+							"name": "200 保存之后的记录与容器状态；running 为 false 表示记录已存下、容器启",
+							"originalRequest": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"projectId\": \"project-1\",\n  \"entries\": [\n    {\n      \"ip\": \"10.0.0.1\",\n      \"host\": \"target.example.com\"\n    }\n  ]\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/network-tools/hosts",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"network-tools",
+										"hosts"
+									]
+								}
+							},
+							"status": "OK",
+							"code": 200,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"container\": \"示例container\",\n  \"content\": \"示例content\",\n  \"entries\": [\n    {\n      \"host\": \"example.com\",\n      \"ip\": \"203.0.113.7\"\n    },\n    {\n      \"host\": \"example.com\",\n      \"ip\": \"203.0.113.8\"\n    }\n  ],\n  \"projectId\": \"project-1\",\n  \"running\": true\n}"
+						},
+						{
+							"name": "400 记录不合格（不是 IP、主机名含空格、主机名重复、超过 200 条）或 JSON",
+							"originalRequest": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"projectId\": \"project-1\",\n  \"entries\": [\n    {\n      \"ip\": \"10.0.0.1\",\n      \"host\": \"target.example.com\"\n    }\n  ]\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/network-tools/hosts",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"network-tools",
+										"hosts"
+									]
+								}
+							},
+							"status": "Bad Request",
+							"code": 400,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"记录不合格（不是 IP、主机名含空格、主机名重复、超过 200 条）或 JSON 格式错误。\"\n}"
+						},
+						{
+							"name": "401 没有会话 Cookie，或会话已失效。",
+							"originalRequest": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"projectId\": \"project-1\",\n  \"entries\": [\n    {\n      \"ip\": \"10.0.0.1\",\n      \"host\": \"target.example.com\"\n    }\n  ]\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/network-tools/hosts",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"network-tools",
+										"hosts"
+									]
+								}
+							},
+							"status": "Unauthorized",
+							"code": 401,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"未登录\"\n}"
+						},
+						{
+							"name": "403 还没接受授权承诺。",
+							"originalRequest": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"projectId\": \"project-1\",\n  \"entries\": [\n    {\n      \"ip\": \"10.0.0.1\",\n      \"host\": \"target.example.com\"\n    }\n  ]\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/network-tools/hosts",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"network-tools",
+										"hosts"
+									]
+								}
+							},
+							"status": "Forbidden",
+							"code": 403,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"consent_required\"\n}"
+						},
+						{
+							"name": "404 不存在。",
+							"originalRequest": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"projectId\": \"project-1\",\n  \"entries\": [\n    {\n      \"ip\": \"10.0.0.1\",\n      \"host\": \"target.example.com\"\n    }\n  ]\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/network-tools/hosts",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"network-tools",
+										"hosts"
+									]
+								}
+							},
+							"status": "Not Found",
+							"code": 404,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"不存在。\"\n}"
+						},
+						{
+							"name": "409 项目在请求期间被切换。",
+							"originalRequest": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"projectId\": \"project-1\",\n  \"entries\": [\n    {\n      \"ip\": \"10.0.0.1\",\n      \"host\": \"target.example.com\"\n    }\n  ]\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/network-tools/hosts",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"network-tools",
+										"hosts"
+									]
+								}
+							},
+							"status": "Conflict",
+							"code": 409,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"项目在请求期间被切换。\"\n}"
+						},
+						{
+							"name": "413 请求体超过这条路由的上限。",
+							"originalRequest": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"projectId\": \"project-1\",\n  \"entries\": [\n    {\n      \"ip\": \"10.0.0.1\",\n      \"host\": \"target.example.com\"\n    }\n  ]\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/network-tools/hosts",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"network-tools",
+										"hosts"
+									]
+								}
+							},
+							"status": "Payload Too Large",
+							"code": 413,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"请求内容过大。\"\n}"
+						},
+						{
+							"name": "415 请求体不是 JSON。",
+							"originalRequest": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"projectId\": \"project-1\",\n  \"entries\": [\n    {\n      \"ip\": \"10.0.0.1\",\n      \"host\": \"target.example.com\"\n    }\n  ]\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/network-tools/hosts",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"network-tools",
+										"hosts"
+									]
+								}
+							},
+							"status": "Unsupported Media Type",
+							"code": 415,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"请求体不是 JSON。\"\n}"
+						},
+						{
+							"name": "500 容器在运行但写不进 /etc/hosts。",
+							"originalRequest": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"projectId\": \"project-1\",\n  \"entries\": [\n    {\n      \"ip\": \"10.0.0.1\",\n      \"host\": \"target.example.com\"\n    }\n  ]\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/network-tools/hosts",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"network-tools",
+										"hosts"
+									]
+								}
+							},
+							"status": "Internal Server Error",
+							"code": 500,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"容器在运行但写不进 /etc/hosts。\"\n}"
+						},
+						{
+							"name": "503 后端没有配置目录，对应的功能不可用。",
+							"originalRequest": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"projectId\": \"project-1\",\n  \"entries\": [\n    {\n      \"ip\": \"10.0.0.1\",\n      \"host\": \"target.example.com\"\n    }\n  ]\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/network-tools/hosts",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"network-tools",
+										"hosts"
+									]
+								}
+							},
+							"status": "Service Unavailable",
+							"code": 503,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"服务不可用。\"\n}"
+						}
+					]
+				},
+				{
+					"name": "在当前项目容器里执行一次 ping、curl、traceroute 或 dig  POST /api/network-tools/run",
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Accept",
+								"value": "application/json"
+							},
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"projectId\": \"project-1\",\n  \"tool\": \"ping\",\n  \"target\": \"example.com\",\n  \"count\": 4\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"url": {
+							"raw": "{{baseUrl}}/api/network-tools/run",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"network-tools",
+								"run"
+							]
+						},
+						"description": "命令在当前项目的工作容器里执行，结果是那个容器所在网络看到的。目标只作为命令参数传入，\n不拼进脚本；curl 只接受 `http://` 或 `https://` 地址。容器里没装的工具会在 `error` 里说明，\n不会当成网络不通。\n\n鉴权：需要入口 Cookie（先打开过入口地址）、登录后的会话 Cookie、账号已接受授权承诺。"
+					},
+					"response": [
+						{
+							"name": "200 一次执行的结果",
+							"originalRequest": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"projectId\": \"project-1\",\n  \"tool\": \"ping\",\n  \"target\": \"example.com\",\n  \"count\": 4\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/network-tools/run",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"network-tools",
+										"run"
+									]
+								}
+							},
+							"status": "OK",
+							"code": 200,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"command\": \"ls -la\",\n  \"durationMs\": 120,\n  \"error\": \"示例文字\",\n  \"exitCode\": 1,\n  \"ok\": true,\n  \"output\": \"示例output\",\n  \"tool\": \"ping\",\n  \"truncated\": false\n}"
+						},
+						{
+							"name": "400 工具名未知、目标为空或不合格、记录类型或 DNS 服务器不合格。",
+							"originalRequest": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"projectId\": \"project-1\",\n  \"tool\": \"ping\",\n  \"target\": \"example.com\",\n  \"count\": 4\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/network-tools/run",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"network-tools",
+										"run"
+									]
+								}
+							},
+							"status": "Bad Request",
+							"code": 400,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"工具名未知、目标为空或不合格、记录类型或 DNS 服务器不合格。\"\n}"
+						},
+						{
+							"name": "401 没有会话 Cookie，或会话已失效。",
+							"originalRequest": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"projectId\": \"project-1\",\n  \"tool\": \"ping\",\n  \"target\": \"example.com\",\n  \"count\": 4\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/network-tools/run",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"network-tools",
+										"run"
+									]
+								}
+							},
+							"status": "Unauthorized",
+							"code": 401,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"未登录\"\n}"
+						},
+						{
+							"name": "403 还没接受授权承诺。",
+							"originalRequest": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"projectId\": \"project-1\",\n  \"tool\": \"ping\",\n  \"target\": \"example.com\",\n  \"count\": 4\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/network-tools/run",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"network-tools",
+										"run"
+									]
+								}
+							},
+							"status": "Forbidden",
+							"code": 403,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"consent_required\"\n}"
+						},
+						{
+							"name": "404 不存在。",
+							"originalRequest": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"projectId\": \"project-1\",\n  \"tool\": \"ping\",\n  \"target\": \"example.com\",\n  \"count\": 4\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/network-tools/run",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"network-tools",
+										"run"
+									]
+								}
+							},
+							"status": "Not Found",
+							"code": 404,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"不存在。\"\n}"
+						},
+						{
+							"name": "409 项目在请求期间被切换，或项目容器没有在运行。",
+							"originalRequest": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"projectId\": \"project-1\",\n  \"tool\": \"ping\",\n  \"target\": \"example.com\",\n  \"count\": 4\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/network-tools/run",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"network-tools",
+										"run"
+									]
+								}
+							},
+							"status": "Conflict",
+							"code": 409,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"项目在请求期间被切换，或项目容器没有在运行。\"\n}"
+						},
+						{
+							"name": "413 请求体超过这条路由的上限。",
+							"originalRequest": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"projectId\": \"project-1\",\n  \"tool\": \"ping\",\n  \"target\": \"example.com\",\n  \"count\": 4\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/network-tools/run",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"network-tools",
+										"run"
+									]
+								}
+							},
+							"status": "Payload Too Large",
+							"code": 413,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"请求内容过大。\"\n}"
+						},
+						{
+							"name": "415 请求体不是 JSON。",
+							"originalRequest": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"projectId\": \"project-1\",\n  \"tool\": \"ping\",\n  \"target\": \"example.com\",\n  \"count\": 4\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/network-tools/run",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"network-tools",
+										"run"
+									]
+								}
+							},
+							"status": "Unsupported Media Type",
+							"code": 415,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"请求体不是 JSON。\"\n}"
+						},
+						{
+							"name": "503 后端没有配置目录，对应的功能不可用。",
+							"originalRequest": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"projectId\": \"project-1\",\n  \"tool\": \"ping\",\n  \"target\": \"example.com\",\n  \"count\": 4\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/network-tools/run",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"network-tools",
+										"run"
+									]
+								}
+							},
+							"status": "Service Unavailable",
+							"code": 503,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"服务不可用。\"\n}"
+						}
+					]
+				}
+			]
+		},
+		{
 			"name": "凭据",
 			"item": [
 				{

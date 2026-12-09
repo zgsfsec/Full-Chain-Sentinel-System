@@ -52,6 +52,8 @@ import { ProxyPage } from "./components/ProxyPage.tsx";
 import { RunFold } from "./components/RunFold.tsx";
 import { SecurityPanel } from "./components/SecurityPanel.tsx";
 import { NetworkSecurityPanel } from "./components/NetworkSecurityPanel.tsx";
+import { NetworkToolsPanel } from "./components/NetworkToolsPanel.tsx";
+import { ContainerHostsPanel } from "./components/ContainerHostsPanel.tsx";
 import { SettingsPage } from "./components/SettingsPage.tsx";
 import { SettingsPanel } from "./components/SettingsPanel.tsx";
 import { SubagentPanel } from "./components/SubagentPanel.tsx";
@@ -4150,6 +4152,14 @@ export function App() {
 									send(image === proxyView.image ? { type: "pull_singbox_image" } : { type: "set_proxy_image", image });
 								}}
 							/>
+						</SettingsPage>
+					) : page === "settings.network-tools" ? (
+						<SettingsPage page={page}>
+							<NetworkToolsPanel key={activeProject?.id ?? "no-project"} project={activeProject} />
+						</SettingsPage>
+					) : page === "settings.hosts" ? (
+						<SettingsPage page={page}>
+							<ContainerHostsPanel key={activeProject?.id ?? "no-project"} project={activeProject} />
 						</SettingsPage>
 					) : page === "settings.pocs" ? (
 						<SettingsPage page={page} status={t("{count} 个源", { count: pocSources.length })}>

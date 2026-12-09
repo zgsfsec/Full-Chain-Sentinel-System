@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { type WorkProcessCompletion, WorkProcesses, workProcessItem } from "../src/work-process.ts";
 import type { WorkProcessSources } from "../src/work-process-source.ts";
 import { WorkProcessStore } from "../src/work-process-store.ts";
-import { workReply, workSnapshot } from "./work-process-fixtures.ts";
+import { workEvidence, workReply, workSnapshot } from "./work-process-fixtures.ts";
 
 let dir: string;
 const resources: WorkProcesses[] = [];
@@ -111,15 +111,9 @@ describe("automatic work-link recovery", () => {
 		expect(complete).toHaveBeenCalledTimes(1);
 	});
 
-	test("an invalid intent quote retries with a specific correction and consumes the batch only after repair", async () => {
+	test("an unverifiable intent quote is downgraded instead of costing the batch a retry", async () => {
 		const complete = vi.fn<WorkProcessCompletion>().mockImplementation(async (input) => {
 			const reply = workReply(input);
-			if (complete.mock.calls.length > 1) {
-				expect(JSON.parse(input)).toMatchObject({
-					previousAnalysisError: expect.stringMatching(/节点 new-1.*改为「模型推断」/),
-				});
-				return reply;
-			}
 			const result = JSON.parse(reply.content) as { nodes: { intentBasis: string; quote: string }[] };
 			result.nodes[0].intentBasis = "explicit";
 			result.nodes[0].quote = "改写后的原话";
@@ -128,11 +122,59 @@ describe("automatic work-link recovery", () => {
 		const { manager, store, ref } = harness(complete);
 		await manager.control(ref, "analyze");
 		await vi.advanceTimersByTimeAsync(0);
-		expect(store.get(ref)).toMatchObject({ revision: 0, consumed: {}, pending: 1, usage: { total: 30 } });
+		expect(complete).toHaveBeenCalledTimes(1);
+		expect(store.get(ref)).toMatchObject({
+			revision: 1,
+			pending: 0,
+			error: null,
+			retry: null,
+			usage: { total: 30 },
+		});
+		const step = store.get(ref)?.nodes.find((node) => node.kind === "step");
+		expect(step?.intentBasis).toBe("inferred");
+		expect(step).not.toHaveProperty("intentQuote");
+	});
+
+	test("a repeatedly refused answer stops instead of looping, and a manual retry gets a fresh budget", async () => {
+		const complete = vi.fn<WorkProcessCompletion>().mockImplementation(async (input) => ({
+			...workReply(input),
+			content: '{"nodes":[],"edges":[]}',
+		}));
+		const { manager, store, ref } = harness(complete);
+		await manager.control(ref, "enable");
+		await vi.advanceTimersByTimeAsync(0);
+		for (let attempt = 1; attempt < 4; attempt++) await vi.advanceTimersByTimeAsync(3000);
+		expect(complete).toHaveBeenCalledTimes(4);
+		expect(store.get(ref)).toMatchObject({ enabled: true, retry: null, revision: 0, consumed: {}, running: false });
+		expect(store.get(ref)?.error).toContain("已停止自动重试");
+		// A waiter is released as soon as nothing is scheduled, so no caller
+		// spends its deadline on a batch that cannot pass.
+		await vi.advanceTimersByTimeAsync(600_000);
+		expect(complete).toHaveBeenCalledTimes(4);
+		await manager.control(ref, "retry");
+		await vi.advanceTimersByTimeAsync(0);
+		expect(complete).toHaveBeenCalledTimes(5);
+	});
+
+	test("a refused answer halves the batch so the next attempt asks for less", async () => {
+		const sizes: number[] = [];
+		const complete = vi.fn<WorkProcessCompletion>().mockImplementation(async (input) => {
+			const records = (JSON.parse(input) as { records: unknown[] }).records;
+			sizes.push(records.length);
+			return { ...workReply(input), content: '{"nodes":[],"edges":[]}' };
+		});
+		const { manager, store, ref, sources } = harness(complete);
+		const base = await sources.load(ref);
+		sources.load = async () => ({
+			...structuredClone(base),
+			lanes: [{ ...base.lanes[0], evidence: Array.from({ length: 12 }, (_, index) => workEvidence(`e${index}`)) }],
+		});
+		await manager.control(ref, "analyze");
+		await vi.advanceTimersByTimeAsync(0);
 		await vi.advanceTimersByTimeAsync(3000);
-		expect(complete).toHaveBeenCalledTimes(2);
-		expect(store.get(ref)).toMatchObject({ revision: 1, pending: 0, retry: null, error: null, usage: { total: 60 } });
-		expect(store.get(ref)?.nodes.find((node) => node.kind === "step")?.intentBasis).toBe("inferred");
+		expect(sizes).toEqual([12, 6]);
+		// The second refusal halves it again, so the attempt after that asks for 3.
+		expect(store.get(ref)?.batchSize).toBe(3);
 	});
 
 	test("service restart restores history-only retry deadlines and attempt counts", async () => {

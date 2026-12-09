@@ -64,6 +64,7 @@ import { MitmCenter } from "./mitm.ts";
 import { handleMitmApi } from "./mitm-api.ts";
 import { readProviderModelConfig } from "./model-config.ts";
 import { handleNetworkSecurityApi } from "./network-security-api.ts";
+import { handleNetworkToolsApi } from "./network-tools-api.ts";
 import { DEFAULT_TEST_URL } from "./node-test.ts";
 import {
 	buildCodeMonitorNotification,
@@ -1939,6 +1940,15 @@ export async function startSentinelServer(
 			}
 			if (path === "/api/projects/egress-ip") {
 				void handleProjectEgressApi(request, response, agentDir);
+				return;
+			}
+			if (path.startsWith("/api/network-tools/")) {
+				void handleNetworkToolsApi(request, response, path, agentDir, {
+					project: () => runtime.currentProject,
+					authorized: () =>
+						(!authEnabled || hasValidSession(currentAuth(), request)) &&
+						!consentFor(currentAuth()?.username ?? null).required,
+				});
 				return;
 			}
 			if (path === "/api/projects/rename") {

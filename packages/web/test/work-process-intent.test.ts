@@ -107,25 +107,29 @@ describe("work-link intent evidence", () => {
 	});
 
 	test.each(["tool_start", "tool_end", "status"] as const)(
-		"never treats %s as a direct expression of intent",
+		"downgrades an explicit claim that only %s records could support",
 		(kind) => {
 			const process = workGraph();
 			const batch = [workEvidence("e1", { kind })];
 			const lane = workSnapshot(batch).lanes[0];
 			const before = structuredClone(process);
-			expect(() => applyWorkProcessAnalysis(process, lane, batch, output())).toThrow("不能改写、拼接或引用工具输出");
+			const node = applyWorkProcessAnalysis(process, lane, batch, output()).nodes[0];
+			// The batch is kept: what cannot be verified is the wording, not the work.
+			expect(node.intentBasis).toBe("inferred");
+			expect(node).not.toHaveProperty("intentQuote");
+			expect(node.evidenceIds).toEqual(["e1"]);
 			expect(process).toEqual(before);
 		},
 	);
 
 	test.each([undefined, "", "确认 API 权限", "确认…权限"])(
-		"rejects missing or rewritten wording %s with actionable node feedback",
+		"downgrades missing or rewritten wording %s instead of discarding the batch",
 		(quote) => {
 			const process = workGraph();
 			const lane = workSnapshot().lanes[0];
-			expect(() => applyWorkProcessAnalysis(process, lane, lane.evidence, output({ quote }))).toThrow(
-				/节点 new-1.*改为「模型推断」/,
-			);
+			const node = applyWorkProcessAnalysis(process, lane, lane.evidence, output({ quote })).nodes[0];
+			expect(node.intentBasis).toBe("inferred");
+			expect(node).not.toHaveProperty("intentQuote");
 		},
 	);
 
@@ -135,13 +139,17 @@ describe("work-link intent evidence", () => {
 		const node = applyWorkProcessAnalysis(process, lane, lane.evidence, output()).nodes[0];
 		process.nodes.push(node);
 		const batch = [workEvidence("e2", { kind: "tool_end", text: "工具结果" })];
-		expect(() => applyWorkProcessAnalysis(process, lane, batch, output({ evidenceIds: ["e2"] }))).toThrow(
-			"缺少对应原文",
-		);
+		// A new node citing only this batch cannot reach the other node's wording.
+		const borrowed = applyWorkProcessAnalysis(process, lane, batch, output({ evidenceIds: ["e2"] })).nodes[0];
+		expect(borrowed.intentBasis).toBe("inferred");
+		expect(borrowed).not.toHaveProperty("intentQuote");
 		process.evidence[0].text = "历史原文已变化";
-		expect(() =>
-			applyWorkProcessAnalysis(process, lane, batch, output({ id: node.id, evidenceIds: ["e2"] })),
-		).toThrow("缺少对应原文");
+		const outdated = applyWorkProcessAnalysis(process, lane, batch, output({ id: node.id, evidenceIds: ["e2"] }))
+			.nodes[0];
+		// The retained quote no longer matches the record it came from, so it is
+		// dropped rather than presented as verified wording.
+		expect(outdated.intentBasis).toBe("inferred");
+		expect(outdated).not.toHaveProperty("intentQuote");
 		const input = JSON.parse(buildWorkProcessInput(process, lane, batch)) as { nodes: ContextNode[] };
 		expect(input.nodes.find((item) => item.id === node.id)?.intentEvidence?.text).toBe("历史原文已变化");
 	});
@@ -155,9 +163,10 @@ describe("work-link intent evidence", () => {
 		const batch: WorkEvidence[] = [workEvidence("e2", { kind: "tool_end", text: "工具结果" })];
 		const input = JSON.parse(buildWorkProcessInput(process, lane, batch)) as { nodes: ContextNode[] };
 		expect(input.nodes.find((item) => item.id === node.id)).not.toHaveProperty("intentEvidence");
-		expect(() =>
-			applyWorkProcessAnalysis(process, lane, batch, output({ id: node.id, evidenceIds: ["e2"] })),
-		).toThrow("缺少对应原文");
+		const updated = applyWorkProcessAnalysis(process, lane, batch, output({ id: node.id, evidenceIds: ["e2"] }))
+			.nodes[0];
+		expect(updated.intentBasis).toBe("inferred");
+		expect(updated).not.toHaveProperty("intentQuote");
 	});
 
 	test("clears the retained quote when the model changes an intent to inferred", () => {

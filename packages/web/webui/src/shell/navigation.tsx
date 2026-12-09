@@ -132,6 +132,8 @@ export const SETTINGS_CHILDREN: MenuEntry[] = [
 	{ page: "settings.plugins", label: t("插件"), icon: AppstoreAddOutlined },
 	{ page: "settings.security", label: t("安全"), icon: LockOutlined },
 	{ page: "settings.environment", label: t("环境"), icon: ContainerOutlined },
+	{ page: "settings.network-tools", label: t("网络工具"), icon: GlobalOutlined },
+	{ page: "settings.hosts", label: t("系统 hosts"), icon: FileTextOutlined },
 ];
 
 /** Reveal the selected page, including settings and pinned plugin pages. */

@@ -61,6 +61,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 		# inside the job container.
 		openvpn \
 		iputils-ping \
+		# traceroute: 设置 → 网络工具 runs it inside the work container, next to
+		# ping, curl and dig, so a path problem can be read from the same place as
+		# the other three instead of being guessed at.
+		traceroute \
 		iptables \
 		util-linux \
 		libnss3-tools \

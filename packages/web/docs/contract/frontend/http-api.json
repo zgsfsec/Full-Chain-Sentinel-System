@@ -77,6 +77,9 @@
 			"name": "安全检查"
 		},
 		{
+			"name": "网络工具"
+		},
+		{
 			"name": "凭据"
 		},
 		{
@@ -4126,6 +4129,308 @@
 								},
 								"example": {
 									"error": "测试失败，error 是原因。"
+								}
+							}
+						}
+					},
+					"503": {
+						"$ref": "#/components/responses/ServiceUnavailable"
+					}
+				}
+			}
+		},
+		"/api/network-tools/hosts": {
+			"get": {
+				"tags": [
+					"网络工具"
+				],
+				"summary": "读取当前项目容器的 hosts 记录和容器里的 /etc/hosts",
+				"description": "记录按项目保存在控制台这一侧；`content` 是容器里 `/etc/hosts` 的全文，容器没运行时是 `null`。",
+				"parameters": [
+					{
+						"$ref": "#/components/parameters/projectId"
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "当前项目的 hosts 记录与容器状态。`running` 为 `false` 时没有文件可读，测试也执行不了。",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ContainerHostsView"
+								},
+								"example": {
+									"container": "示例container",
+									"content": "示例content",
+									"entries": [
+										{
+											"host": "example.com",
+											"ip": "203.0.113.7"
+										},
+										{
+											"host": "example.com",
+											"ip": "203.0.113.8"
+										}
+									],
+									"projectId": "project-1",
+									"running": true
+								}
+							}
+						}
+					},
+					"401": {
+						"$ref": "#/components/responses/Unauthorized"
+					},
+					"403": {
+						"$ref": "#/components/responses/ConsentRequired"
+					},
+					"404": {
+						"$ref": "#/components/responses/NotFound"
+					},
+					"409": {
+						"description": "项目在请求期间被切换。",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/Error"
+								},
+								"example": {
+									"error": "项目在请求期间被切换。"
+								}
+							}
+						}
+					},
+					"500": {
+						"description": "容器在运行但读不到 `/etc/hosts`。",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/Error"
+								},
+								"example": {
+									"error": "容器在运行但读不到 /etc/hosts。"
+								}
+							}
+						}
+					},
+					"503": {
+						"$ref": "#/components/responses/ServiceUnavailable"
+					}
+				}
+			},
+			"post": {
+				"tags": [
+					"网络工具"
+				],
+				"summary": "保存当前项目的 hosts 记录并写进容器",
+				"description": "记录按项目保存；容器在运行就立刻写进它的 `/etc/hosts`，没运行就等它下次启动时由控制台写入。\n只替换控制台自己标记的那一段（`# >>> sentinel-network-tools >>>` 与 `# <<< sentinel-network-tools <<<` 之间），\n容器里原有的其它行保持不变。地址必须是 IP，主机名不能含空格，同一个主机名只能出现一次，最多 200 条。\n",
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/ContainerHostsInput"
+							},
+							"example": {
+								"projectId": "project-1",
+								"entries": [
+									{
+										"ip": "10.0.0.1",
+										"host": "target.example.com"
+									}
+								]
+							}
+						}
+					}
+				},
+				"responses": {
+					"200": {
+						"description": "保存之后的记录与容器状态；`running` 为 `false` 表示记录已存下、容器启动时才写入。",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ContainerHostsView"
+								},
+								"example": {
+									"container": "示例container",
+									"content": "示例content",
+									"entries": [
+										{
+											"host": "example.com",
+											"ip": "203.0.113.7"
+										},
+										{
+											"host": "example.com",
+											"ip": "203.0.113.8"
+										}
+									],
+									"projectId": "project-1",
+									"running": true
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "记录不合格（不是 IP、主机名含空格、主机名重复、超过 200 条）或 JSON 格式错误。",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/Error"
+								},
+								"example": {
+									"error": "记录不合格（不是 IP、主机名含空格、主机名重复、超过 200 条）或 JSON 格式错误。"
+								}
+							}
+						}
+					},
+					"401": {
+						"$ref": "#/components/responses/Unauthorized"
+					},
+					"403": {
+						"$ref": "#/components/responses/ConsentRequired"
+					},
+					"404": {
+						"$ref": "#/components/responses/NotFound"
+					},
+					"409": {
+						"description": "项目在请求期间被切换。",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/Error"
+								},
+								"example": {
+									"error": "项目在请求期间被切换。"
+								}
+							}
+						}
+					},
+					"413": {
+						"$ref": "#/components/responses/PayloadTooLarge"
+					},
+					"415": {
+						"description": "请求体不是 JSON。",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/Error"
+								},
+								"example": {
+									"error": "请求体不是 JSON。"
+								}
+							}
+						}
+					},
+					"500": {
+						"description": "容器在运行但写不进 `/etc/hosts`。",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/Error"
+								},
+								"example": {
+									"error": "容器在运行但写不进 /etc/hosts。"
+								}
+							}
+						}
+					},
+					"503": {
+						"$ref": "#/components/responses/ServiceUnavailable"
+					}
+				}
+			}
+		},
+		"/api/network-tools/run": {
+			"post": {
+				"tags": [
+					"网络工具"
+				],
+				"summary": "在当前项目容器里执行一次 ping、curl、traceroute 或 dig",
+				"description": "命令在当前项目的工作容器里执行，结果是那个容器所在网络看到的。目标只作为命令参数传入，\n不拼进脚本；curl 只接受 `http://` 或 `https://` 地址。容器里没装的工具会在 `error` 里说明，\n不会当成网络不通。\n",
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/NetworkToolRunInput"
+							},
+							"example": {
+								"projectId": "project-1",
+								"tool": "ping",
+								"target": "example.com",
+								"count": 4
+							}
+						}
+					}
+				},
+				"responses": {
+					"200": {
+						"description": "一次执行的结果：`command` 是实际执行的命令行，`output` 是 stdout 与 stderr，输出过长时截断并在 `truncated` 里说明。",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/NetworkToolRunResult"
+								},
+								"example": {
+									"command": "ls -la",
+									"durationMs": 120,
+									"error": "示例文字",
+									"exitCode": 1,
+									"ok": true,
+									"output": "示例output",
+									"tool": "ping",
+									"truncated": false
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "工具名未知、目标为空或不合格、记录类型或 DNS 服务器不合格。",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/Error"
+								},
+								"example": {
+									"error": "工具名未知、目标为空或不合格、记录类型或 DNS 服务器不合格。"
+								}
+							}
+						}
+					},
+					"401": {
+						"$ref": "#/components/responses/Unauthorized"
+					},
+					"403": {
+						"$ref": "#/components/responses/ConsentRequired"
+					},
+					"404": {
+						"$ref": "#/components/responses/NotFound"
+					},
+					"409": {
+						"description": "项目在请求期间被切换，或项目容器没有在运行。",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/Error"
+								},
+								"example": {
+									"error": "项目在请求期间被切换，或项目容器没有在运行。"
+								}
+							}
+						}
+					},
+					"413": {
+						"$ref": "#/components/responses/PayloadTooLarge"
+					},
+					"415": {
+						"description": "请求体不是 JSON。",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/Error"
+								},
+								"example": {
+									"error": "请求体不是 JSON。"
 								}
 							}
 						}
@@ -14277,6 +14582,161 @@
 					"testedAt"
 				]
 			},
+			"ContainerHostsView": {
+				"description": "What the page shows about the container's `/etc/hosts`.",
+				"type": "object",
+				"properties": {
+					"container": {
+						"type": "string"
+					},
+					"content": {
+						"description": "The whole file as it is inside the container, or null when it is not running.",
+						"nullable": true,
+						"type": "string"
+					},
+					"entries": {
+						"description": "The entries the console manages, which are also written into the container.",
+						"type": "array",
+						"items": {
+							"$ref": "#/components/schemas/ContainerHostEntry"
+						}
+					},
+					"projectId": {
+						"type": "string"
+					},
+					"running": {
+						"description": "False means there is nothing to read or write until the container is started.",
+						"type": "boolean"
+					}
+				},
+				"required": [
+					"projectId",
+					"container",
+					"running",
+					"entries",
+					"content"
+				]
+			},
+			"ContainerHostEntry": {
+				"description": "One `地址 主机名` line the console keeps for a project.",
+				"type": "object",
+				"properties": {
+					"host": {
+						"type": "string"
+					},
+					"ip": {
+						"type": "string"
+					}
+				},
+				"required": [
+					"ip",
+					"host"
+				]
+			},
+			"ContainerHostsInput": {
+				"type": "object",
+				"properties": {
+					"entries": {
+						"type": "array",
+						"items": {
+							"$ref": "#/components/schemas/ContainerHostEntry"
+						}
+					},
+					"projectId": {
+						"type": "string"
+					}
+				},
+				"required": [
+					"projectId",
+					"entries"
+				]
+			},
+			"NetworkToolRunInput": {
+				"description": "What the page sends for one run. Only `tool` and `target` are always read.",
+				"type": "object",
+				"properties": {
+					"count": {
+						"description": "ping only: how many echo requests, 1 to 10.",
+						"type": "number"
+					},
+					"method": {
+						"description": "curl only: `GET` or `HEAD`.",
+						"type": "string"
+					},
+					"projectId": {
+						"type": "string"
+					},
+					"recordType": {
+						"description": "dig only: the record type, such as `A` or `MX`.",
+						"type": "string"
+					},
+					"server": {
+						"description": "dig only: which DNS server to ask; absent uses the container's resolver.",
+						"type": "string"
+					},
+					"target": {
+						"description": "ping / traceroute: a host name or an IP address. curl: an http(s) URL. dig: a name.",
+						"type": "string"
+					},
+					"tool": {
+						"type": "string"
+					}
+				},
+				"required": [
+					"projectId",
+					"tool",
+					"target"
+				]
+			},
+			"NetworkToolRunResult": {
+				"description": "One run, as the page shows it: the command, what it printed, how it ended.",
+				"type": "object",
+				"properties": {
+					"command": {
+						"description": "The command line that actually ran, for the operator to read and repeat.",
+						"type": "string"
+					},
+					"durationMs": {
+						"type": "number"
+					},
+					"error": {
+						"description": "Why nothing ran (container down, tool missing, input refused), else null.",
+						"nullable": true,
+						"type": "string"
+					},
+					"exitCode": {
+						"type": "number"
+					},
+					"ok": {
+						"type": "boolean"
+					},
+					"output": {
+						"description": "stdout and stderr together, cut to a size a browser can show.",
+						"type": "string"
+					},
+					"tool": {
+						"enum": [
+							"ping",
+							"curl",
+							"traceroute",
+							"dig"
+						]
+					},
+					"truncated": {
+						"type": "boolean"
+					}
+				},
+				"required": [
+					"tool",
+					"command",
+					"ok",
+					"exitCode",
+					"durationMs",
+					"output",
+					"truncated",
+					"error"
+				]
+			},
 			"RemoteModelList": {
 				"type": "object",
 				"properties": {
@@ -17911,8 +18371,8 @@
 					"state": {
 						"enum": [
 							"disabled",
-							"legacy",
 							"unavailable",
+							"legacy",
 							"running",
 							"stopped"
 						]

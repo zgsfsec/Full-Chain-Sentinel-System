@@ -215,7 +215,7 @@ describe("work process analysis validation", () => {
 		).toThrow(/证据/);
 	});
 
-	test("history-only updates cannot consume a batch or bypass current coverage for changed records", () => {
+	test("history-only updates cannot consume a batch, and an uncited changed record is attributed instead of dropped", () => {
 		const process = workGraph();
 		const lane = workSnapshot().lanes[0];
 		const previous = applyWorkProcessAnalysis(
@@ -236,17 +236,17 @@ describe("work process analysis validation", () => {
 				}),
 			),
 		).toThrow(/本批/);
-		expect(() =>
-			applyWorkProcessAnalysis(
-				process,
-				lane,
-				[workEvidence("e1", { text: "已变化的记录" }), workEvidence("e2")],
-				JSON.stringify({
-					nodes: [patch({ id: previous.id, evidenceIds: ["e2"] })],
-					edges: [],
-				}),
-			),
-		).toThrow("遗漏");
+		const revision = applyWorkProcessAnalysis(
+			process,
+			lane,
+			[workEvidence("e1", { text: "已变化的记录" }), workEvidence("e2")],
+			JSON.stringify({
+				nodes: [patch({ id: previous.id, evidenceIds: ["e2"] })],
+				edges: [],
+			}),
+		);
+		expect(revision.nodes[0].evidenceIds).toEqual(["e1", "e2"]);
+		expect(revision.nodes[0].outcomes.join()).toContain("未被模型单独引用");
 	});
 
 	test("echoed historical messages cannot mark a newly started call complete", () => {
@@ -302,7 +302,6 @@ describe("work process analysis validation", () => {
 		patch({ parentId: "missing" }),
 		patch({ status: "complete" }),
 		patch({ confidence: 2 }),
-		patch({ intentBasis: "explicit", quote: "不存在的原文" }),
 		patch({ title: "" }),
 	])("rejects invalid or unsupported patches without mutating the graph: %j", (node) => {
 		const process = workGraph();
@@ -524,7 +523,7 @@ describe("independent work process queue", () => {
 		expect(await manager.detail(ref)).toMatchObject({ error: null, pending: 0, usage: { total: 90 } });
 	});
 
-	test("rejects omitted batch records instead of silently consuming them", async () => {
+	test("attributes omitted batch records to the node that cited most of the batch", async () => {
 		const { manager, snapshot, ref } = harness(async (input) => {
 			const reply = workReply(input);
 			const parsed = JSON.parse(reply.content) as { nodes: { evidenceIds: string[] }[] };
@@ -533,8 +532,13 @@ describe("independent work process queue", () => {
 		});
 		snapshot.lanes[0].evidence.push(workEvidence("e2"));
 		await manager.control(ref, "analyze");
-		await vi.waitFor(async () => expect((await manager.detail(ref)).error).toContain("遗漏"));
-		expect(await manager.detail(ref)).toMatchObject({ consumed: {}, pending: 2, revision: 0 });
+		await vi.waitFor(async () => expect((await manager.detail(ref)).revision).toBe(1));
+		const process = await manager.detail(ref);
+		expect(process).toMatchObject({ error: null, pending: 0 });
+		expect(Object.keys(process.consumed)).toEqual(["e1", "e2"]);
+		const step = process.nodes.find((node) => node.kind === "step");
+		expect(step?.evidenceIds).toEqual(["e1", "e2"]);
+		expect(step?.outcomes.join()).toContain("未被模型单独引用");
 	});
 
 	test("an enabled analysis failure stays scheduled until success or pause", async () => {

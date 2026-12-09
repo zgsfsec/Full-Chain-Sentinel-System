@@ -13,6 +13,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { applyProjectContainerHosts } from "./container-hosts.ts";
 import { readContainerNetwork } from "./container-network.ts";
 import {
 	containerSecurityDir,
@@ -367,6 +368,11 @@ async function bringProjectUp(
 			if (resumed.code !== 0) throw new Error("容器恢复失败，请检查 Docker 状态");
 		}
 		await installProjectMitmCa(agentDir, project);
+		// Docker rewrites /etc/hosts on every start, so the entries saved for this
+		// project are written again here. A failure is reported, never fatal: the
+		// container is up and usable, and the operator can apply them from the page.
+		const hosts = await applyProjectContainerHosts(agentDir, project);
+		if (!hosts.ok) console.error("[container-hosts]", project.container, hosts.error);
 		if (readNetworkSecurity(agentDir, project.id).mode === "allowlist")
 			await ensureTrafficRuntime(agentDir, project, projectSidecarName(project));
 		await installTrafficCa(agentDir, project);
@@ -559,6 +565,10 @@ async function recreateProjectUnlocked(
 	if (!created.ok) return { error: t("容器重建失败：{error}", { error: created.error ?? "" }) };
 	try {
 		await installProjectMitmCa(agentDir, project);
+		// A rebuilt container starts from Docker's own /etc/hosts, so the saved
+		// entries have to be written again, exactly as after any other start.
+		const hosts = await applyProjectContainerHosts(agentDir, project);
+		if (!hosts.ok) console.error("[container-hosts]", project.container, hosts.error);
 		if (readNetworkSecurity(agentDir, project.id).mode === "allowlist")
 			await ensureTrafficRuntime(agentDir, project, projectSidecarName(project));
 		await installTrafficCa(agentDir, project);

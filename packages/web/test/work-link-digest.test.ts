@@ -118,6 +118,20 @@ test("a complete summary carries no unfinished note", () => {
 	expect(text).toContain("只起参考作用");
 });
 
+test("an unfinished wait says why it stopped, not only how much is missing", () => {
+	const text = renderTaskWorkLinkDigest({
+		taskId: "task-1",
+		nodes: graph(),
+		incomplete: {
+			pending: 3,
+			reason: "error",
+			waitedMs: 4000,
+			error: "工作链路分析遗漏了本批记录，请重试",
+		},
+	});
+	expect(text).toContain("原因：分析出错且不再重试，最近一次失败：工作链路分析遗漏了本批记录，请重试");
+});
+
 test("a task without a recorded graph renders nothing at all", () => {
 	expect(renderTaskWorkLinkDigest({ taskId: "task-404", nodes: graph() })).toBe("");
 });

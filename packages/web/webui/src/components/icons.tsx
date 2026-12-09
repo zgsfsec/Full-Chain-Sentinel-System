@@ -9,6 +9,7 @@
  */
 
 import {
+	Activity,
 	Apple,
 	Bell,
 	Boxes,
@@ -259,6 +260,16 @@ export function PocIcon(props: IconProps) {
 /** Sider menu and composer: business modeling — the API model of a target. */
 export function ApiModelIcon(props: IconProps) {
 	return <Network size={NAV_SIZE} strokeWidth={NAV_STROKE} {...props} />;
+}
+
+/** Settings: network diagnostics run inside the project container. */
+export function NetworkToolsIcon(props: IconProps) {
+	return <Activity size={NAV_SIZE} strokeWidth={NAV_STROKE} {...props} />;
+}
+
+/** Settings: the container's /etc/hosts, written by the console. */
+export function HostsIcon(props: IconProps) {
+	return <FileText size={NAV_SIZE} strokeWidth={NAV_STROKE} {...props} />;
 }
 
 /** Sider menu: Android devices (the Droid plugin). */

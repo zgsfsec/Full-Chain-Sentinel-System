@@ -4385,6 +4385,42 @@ export const EN_MESSAGES: Record<string, string> = {
 	工具能力: "Tool capabilities",
 	凭据中心: "Credential vault",
 	工程能力开关格式错误: "Invalid engineering capability switch",
+	// 设置 → 网络工具
+	网络工具: "Network tools",
+	"在当前项目的容器里做 ping、curl、traceroute、dig 测试。":
+		"Run ping, curl, traceroute and dig inside the current project's container.",
+	连通性测试: "Connectivity tests",
+	"在当前项目的工作容器里执行，结果是那个容器所在网络看到的。":
+		"Runs inside the current project's work container; the result is what that container's network sees.",
+	"主机名或 IP 地址": "Host name or IP address",
+	"DNS 服务器（可不填）": "DNS server (optional)",
+	执行失败: "Run failed",
+	成功: "Succeeded",
+	"退出码 {code}，耗时 {ms} 毫秒": "Exit code {code}, {ms} ms",
+	"（没有输出）": "(no output)",
+	"网络工具在当前项目的工作容器里执行，没有项目就没有容器可以测试。":
+		"Network tools run inside the current project's work container; without a project there is no container to test.",
+	// 设置 → 系统 hosts
+	"系统 hosts": "System hosts",
+	"管理当前项目容器里的 /etc/hosts，容器每次启动都会重新写入。":
+		"Manage the current project's container /etc/hosts; the console writes it again every time the container starts.",
+	"写在容器里的 /etc/hosts；容器每次启动都会由控制台重新写入。":
+		"Written to the container's /etc/hosts; the console writes it again every time the container starts.",
+	"读取 hosts 失败": "Could not read hosts",
+	"保存 hosts 失败": "Could not save hosts",
+	项目容器未运行: "The project container is not running",
+	"记录可以先保存，容器启动时会自动写进去。": "Entries can be saved now and are written when the container starts.",
+	"IP 地址": "IP address",
+	主机名: "Host name",
+	添加一行: "Add a line",
+	保存并应用: "Save and apply",
+	已写入容器: "Written to the container",
+	"已保存，容器启动时自动写入": "Saved; written when the container starts",
+	"只改控制台自己标记的那一段，容器里原有的其它行保持不变；容器重建或重启后由控制台补回。":
+		"Only the block the console marks is changed; the container's other lines stay as they are, and the console writes the block back after a rebuild or restart.",
+	"容器当前的 /etc/hosts": "The container's current /etc/hosts",
+	"hosts 写在当前项目的工作容器里，没有项目就没有容器可以写。":
+		"Hosts are written inside the current project's work container; without a project there is no container to write to.",
 };
 
 export function translate(language: UiLanguage, source: string, vars?: Record<string, string | number>): string {

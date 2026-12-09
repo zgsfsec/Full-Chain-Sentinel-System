@@ -153,6 +153,14 @@ Agent 工具 `network_allowlist_read` 查询当前会话所属项目，`network_
 
 推送走通知组里的「容器安全告警」类别：`push` 为 `true` 的告警会推送，包括规则直接定为高危的、命令结束后仍在联网的，以及被 AI 升为高危的；低危的灰色进程和范围外连接先交给模型，模型认为是反制植入才推送。带 AI 结论的推送多一行「AI 判定」，有依据和建议的再多「判断依据」「处置建议」两行，自动结束了进程的再多一行「自动处置」。
 
+## 网络工具
+
+`GET /api/network-tools/hosts?projectId=…` 读取当前项目保存在控制台的 hosts 记录，以及容器里 `/etc/hosts` 的全文；容器没在运行时 `running` 是 `false`、`content` 是 `null`。
+
+`POST /api/network-tools/hosts` 保存 `{projectId, entries}`。记录按项目存在控制台这一侧，容器在运行就立刻写进它的 `/etc/hosts`，没运行就等它下次启动时写入。写入只替换两条标记行（`# >>> sentinel-network-tools >>>` 与 `# <<< sentinel-network-tools <<<`）之间的那一段，容器里原有的其它行保持不变。写文件是「先写临时文件、再 `cat` 回原路径」：容器里的 `/etc/hosts` 是绑定挂载的单个文件，靠改名替换的写法在挂载点上会失败。容器每次启动、重建之后控制台都会按保存的记录再写一次，所以 Docker 自己重写 `/etc/hosts` 不会把这些记录冲掉。地址必须是 IP，主机名不能含空格，同一个主机名只能出现一次，最多 200 条。
+
+`POST /api/network-tools/run` 在容器里执行一次 `{projectId, tool, target, …}`：`ping`（`count` 1 到 10，默认 4）、`curl`（只接受 `http://` 与 `https://`，`method` 是 `GET` 或 `HEAD`）、`traceroute`、`dig`（`recordType` 与 `server` 可选）。目标只作为命令参数传给 `sh -c`，从不拼进脚本，也不接受含空格、控制字符或以 `-` 开头的值。执行前先查容器里装没装这个命令，没装就在 `error` 里说明，不会把 shell 的 127 当成网络不通。输出超过 64 KB 会截断并在 `truncated` 里说明。容器没在运行时这条路由回 `409`，hosts 那两条仍然可用。
+
 ## 静态文件
 
 前端是一个单页应用，构建产物在后端的 `webui/dist`（打包成单个可执行文件时内嵌在文件里）。

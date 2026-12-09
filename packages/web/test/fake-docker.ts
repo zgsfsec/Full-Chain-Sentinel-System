@@ -20,8 +20,10 @@ import { join } from "node:path";
 const SCRIPT = `#!/bin/sh
 # Test stand-in for docker. Only the subcommands the console issues are handled.
 # With SENTINEL_FAKE_DOCKER_LOG set, every invocation is appended, so a test can assert
-# what the console asked for (e.g. the flags a container was created with).
-[ -n "\${SENTINEL_FAKE_DOCKER_LOG:-}" ] && printf '%s\\n' "$*" >> "$SENTINEL_FAKE_DOCKER_LOG"
+# what the console asked for (e.g. the flags a container was created with). A container
+# script may span several lines; they are folded into one so that a line in the log is
+# always one docker call, and a line inside a script can never look like \`docker rm\`.
+[ -n "\${SENTINEL_FAKE_DOCKER_LOG:-}" ] && printf '%s\\n' "$(printf '%s' "$*" | tr '\\n' ' ')" >> "$SENTINEL_FAKE_DOCKER_LOG"
 state_dir="\${SENTINEL_FAKE_DOCKER_STATE:-}"
 # What run/start recorded beyond the state itself: the network a container was
 # created on and when it last started. Kept in a dot directory so \`ps\` (which

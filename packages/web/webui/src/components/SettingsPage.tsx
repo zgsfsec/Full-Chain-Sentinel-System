@@ -6,9 +6,11 @@ import { Page } from "../ui/Page.tsx";
 import {
 	AssetIcon,
 	EnvironmentIcon,
+	HostsIcon,
 	LockIcon,
 	McpIcon,
 	ModelIcon,
+	NetworkToolsIcon,
 	NotifyIcon,
 	PluginIcon,
 	PocIcon,
@@ -43,6 +45,16 @@ const PAGES: Record<SettingsPageId, { title: string; description: string; icon: 
 		title: "环境",
 		description: "检查运行环境，配置镜像源、容器网络与代理。",
 		icon: EnvironmentIcon,
+	},
+	"settings.network-tools": {
+		title: "网络工具",
+		description: "在当前项目的容器里做 ping、curl、traceroute、dig 测试。",
+		icon: NetworkToolsIcon,
+	},
+	"settings.hosts": {
+		title: "系统 hosts",
+		description: "管理当前项目容器里的 /etc/hosts，容器每次启动都会重新写入。",
+		icon: HostsIcon,
 	},
 };
 

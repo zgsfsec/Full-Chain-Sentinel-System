@@ -53,6 +53,8 @@ export type SentinelPageId =
 	| "settings.notify"
 	| "settings.permissions"
 	| "settings.environment"
+	| "settings.network-tools"
+	| "settings.hosts"
 	| "settings.security"
 	| "settings.presets"
 	| "settings.pocs"

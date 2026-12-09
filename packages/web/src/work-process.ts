@@ -1,5 +1,11 @@
 import { type AuxiliaryModelReply, completeAuxiliaryModel, resolveAuxiliaryModel } from "./auxiliary-model.ts";
-import { applyWorkProcessAnalysis, buildWorkProcessInput, WORK_PROCESS_PROMPT } from "./work-process-analysis.ts";
+import {
+	applyWorkProcessAnalysis,
+	buildWorkProcessInput,
+	WORK_ANALYSIS_REFUSAL_LIMIT,
+	WORK_PROCESS_PROMPT,
+	WorkAnalysisRejected,
+} from "./work-process-analysis.ts";
 import { type WorkProcessSources, workEvidenceFingerprint } from "./work-process-source.ts";
 import { type WorkProcessStore, workProcessKey } from "./work-process-store.ts";
 import type { WorkProcess, WorkProcessItem, WorkProcessRef, WorkSourceSnapshot } from "./work-process-types.ts";
@@ -122,6 +128,12 @@ export class WorkProcesses {
 	private readonly versions = new Map<string, number>();
 	private readonly retryTimers = new Map<string, ReturnType<typeof setTimeout>>();
 	/**
+	 * Consecutive refused answers per link. Kept in memory on purpose: a restart
+	 * is a new chance, while a running service must not spend calls forever on a
+	 * batch the model keeps getting wrong.
+	 */
+	private readonly refusals = new Map<string, number>();
+	/**
 	 * Lanes a caller is blocked on, per graph. The analyzer serves them first:
 	 * a conversation that keeps producing records would otherwise starve the
 	 * finished lane a caller is waiting for, and no amount of waiting fixes that.
@@ -215,6 +227,7 @@ export class WorkProcesses {
 		this.retryTimers.delete(key);
 		this.jobs.delete(key);
 		this.priority.delete(key);
+		this.refusals.delete(key);
 		const current = this.store.get(ref) ?? (snapshot ? initial(snapshot) : paused);
 		if (!current) throw new Error("工作链路不存在");
 		const updated = {
@@ -431,25 +444,51 @@ export class WorkProcesses {
 				model: reply.model,
 			};
 			this.store.save(next, revision);
+			this.refusals.delete(key);
 			if (next.pending > 0) this.jobs.set(key, { ref, once });
 		} catch (error) {
 			if (!current()) return;
 			const process = this.store.get(ref);
-			if (process) {
+			if (!process) return;
+			const message = error instanceof Error ? error.message : String(error);
+			// A refused answer is the model's, not the endpoint's: the same batch
+			// will be refused again unless it shrinks or the model is told what
+			// was wrong, so it shrinks and the reason is fed back through
+			// `previousAnalysisError`. Stopping beats looping: a waiter would
+			// otherwise burn its whole deadline on a batch that cannot pass.
+			if (error instanceof WorkAnalysisRejected) {
+				const refusals = (this.refusals.get(key) ?? 0) + 1;
+				this.refusals.set(key, refusals);
+				if (refusals >= WORK_ANALYSIS_REFUSAL_LIMIT) {
+					this.store.save({
+						...process,
+						running: false,
+						error: `${message}（已连续 ${refusals} 次被拒，已停止自动重试；原有图谱与待分析记录已保留，可在工作链路页面点「重试」）`,
+						retry: null,
+					});
+					return;
+				}
 				const attempt = (process.retry?.attempt ?? 0) + 1;
-				const retry = {
-					attempt,
-					at: Date.now() + Math.min(60000, 3000 * 2 ** Math.min(attempt - 1, 5)),
-					once: once || (process.retry?.once ?? false),
-				};
+				const retry = { attempt, at: Date.now() + 3000, once: once || (process.retry?.once ?? false) };
+				const batchSize = process.batchSize ?? 12;
 				this.store.save({
 					...process,
 					running: false,
-					error: error instanceof Error ? error.message : String(error),
+					error: message,
 					retry,
+					...(batchSize > 1 ? { batchSize: Math.max(1, Math.floor(batchSize / 2)) } : { compactAnalysis: true }),
 				});
 				this.scheduleRetry(ref, retry);
+				return;
 			}
+			const attempt = (process.retry?.attempt ?? 0) + 1;
+			const retry = {
+				attempt,
+				at: Date.now() + Math.min(60000, 3000 * 2 ** Math.min(attempt - 1, 5)),
+				once: once || (process.retry?.once ?? false),
+			};
+			this.store.save({ ...process, running: false, error: message, retry });
+			this.scheduleRetry(ref, retry);
 		}
 	}
 
@@ -474,6 +513,7 @@ export class WorkProcesses {
 		this.retryTimers.delete(key);
 		this.jobs.delete(key);
 		this.priority.delete(key);
+		this.refusals.delete(key);
 		this.store.delete(ref);
 	}
 
