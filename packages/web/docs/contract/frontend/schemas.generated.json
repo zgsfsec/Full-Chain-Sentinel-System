@@ -5909,6 +5909,10 @@
 							"type": "null"
 						}
 					]
+				},
+				"syncWorkLinks": {
+					"type": "boolean",
+					"description": "Hand recorded work links back to the commander. Requires `recordWorkLinks`; off when omitted."
 				}
 			},
 			"required": [
@@ -6900,8 +6904,8 @@
 			},
 			"required": [
 				"failed",
-				"block",
-				"allow"
+				"allow",
+				"block"
 			]
 		},
 		"Record__SentinelVulnSeverity__number": {
@@ -9105,8 +9109,8 @@
 				},
 				"kind": {
 					"enum": [
-						"other",
 						"calls",
+						"other",
 						"requires",
 						"triggers",
 						"mutates"
@@ -9135,8 +9139,8 @@
 			"properties": {
 				"kind": {
 					"enum": [
-						"other",
 						"authorization",
+						"other",
 						"authentication",
 						"ownership"
 					]
@@ -9159,10 +9163,10 @@
 			"properties": {
 				"layer": {
 					"enum": [
-						"other",
 						"service",
 						"middleware",
 						"util",
+						"other",
 						"repository"
 					]
 				},
@@ -9468,9 +9472,9 @@
 				"vulnCategory": {
 					"description": "Required coarse class on a security verdict; null otherwise.",
 					"enum": [
-						"other",
 						"memory",
 						"web",
+						"other",
 						null
 					]
 				},
@@ -9479,8 +9483,8 @@
 					"description": "Validated detailed tags; an empty list means a finding still needs classification.",
 					"items": {
 						"enum": [
-							"other",
 							"rce",
+							"other",
 							"ssrf",
 							"file-upload",
 							"access-control",
@@ -9660,11 +9664,11 @@
 			"properties": {
 				"kind": {
 					"enum": [
-						"other",
 						"http",
 						"file",
 						"cache",
 						"rpc",
+						"other",
 						"mq"
 					]
 				},
@@ -9796,8 +9800,8 @@
 					"description": "Also require at least one matching detailed tag; null means all types.",
 					"items": {
 						"enum": [
-							"other",
 							"rce",
+							"other",
 							"ssrf",
 							"file-upload",
 							"access-control",
@@ -10039,8 +10043,8 @@
 					"description": "Null allows all types; a nonempty list requires at least one matching tag.",
 					"items": {
 						"enum": [
-							"other",
 							"rce",
+							"other",
 							"ssrf",
 							"file-upload",
 							"access-control",
@@ -10591,6 +10595,10 @@
 						}
 					]
 				},
+				"syncWorkLinks": {
+					"type": "boolean",
+					"description": "Hand this run's recorded work links back to the commander: each task's links once they are analyzed, and whatever is still pending when the commander's turn ends. Only meaningful while the run records work links; off is how every engine created before this switch behaved."
+				},
 				"targets": {
 					"type": "array",
 					"items": {
@@ -10619,6 +10627,7 @@
 				"gateMode",
 				"capabilities",
 				"supervision",
+				"syncWorkLinks",
 				"createdAt",
 				"startedAt",
 				"endedAt",
@@ -10711,6 +10720,10 @@
 							"type": "null"
 						}
 					]
+				},
+				"syncWorkLinks": {
+					"type": "boolean",
+					"description": "Hand recorded work links back to the commander. Requires `recordWorkLinks`; off when omitted."
 				},
 				"targets": {
 					"type": "string",
@@ -11650,8 +11663,8 @@
 			"description": "What the gatekeeper decided about one bash command. `failed` is deliberately separate from `allow`: a judgment that never arrived is allowed through, but it is a different event from the gatekeeper reading the command and clearing it, and the audit page has to keep them apart.",
 			"enum": [
 				"failed",
-				"block",
-				"allow"
+				"allow",
+				"block"
 			]
 		},
 		"SentinelGateFilter": {
@@ -11668,8 +11681,8 @@
 				"decision": {
 					"enum": [
 						"failed",
-						"block",
-						"allow"
+						"allow",
+						"block"
 					]
 				},
 				"projectId": {
@@ -16634,9 +16647,9 @@
 		"SentinelVulnCategory": {
 			"description": "Coarse vulnerability class the judge must pick for a security verdict: web (injection, XSS, SSRF, auth bypass, path traversal, …), memory (overflow, OOB, UAF, double free, …) or other (crypto, DoS, info leak, …). Drives the activity filter and the per-monitor auto-dispatch allowlist.",
 			"enum": [
-				"other",
 				"memory",
-				"web"
+				"web",
+				"other"
 			]
 		},
 		"SentinelVulnerability": {
@@ -17872,8 +17885,8 @@
 				"state": {
 					"enum": [
 						"disabled",
-						"unavailable",
 						"legacy",
+						"unavailable",
 						"running",
 						"stopped"
 					]
@@ -20621,9 +20634,9 @@
 				"category": {
 					"description": "Optional vuln-category narrowing on top of the status filter.",
 					"enum": [
-						"other",
 						"memory",
 						"web",
+						"other",
 						null
 					]
 				},
@@ -20647,8 +20660,8 @@
 				},
 				"tag": {
 					"enum": [
-						"other",
 						"rce",
+						"other",
 						"ssrf",
 						"file-upload",
 						"access-control",
@@ -21761,8 +21774,8 @@
 					],
 					"items": {
 						"enum": [
-							"other",
 							"rce",
+							"other",
 							"ssrf",
 							"file-upload",
 							"access-control",
@@ -27002,7 +27015,7 @@
 		}
 	},
 	"typesSource": {
-		"hash": "e9dba25656da74696e07bd8c15d06f1c0d24674badb8b6a98e9d2e8828983ce8",
+		"hash": "a0817adb640321a8f13433424b91eb1b439d162e555a73cb1b3189725a507fc0",
 		"files": [
 			"packages/agent/src/agent-loop.ts",
 			"packages/agent/src/agent.ts",
@@ -27737,6 +27750,7 @@
 			"packages/web/src/websearch-tool.ts",
 			"packages/web/src/websearch.ts",
 			"packages/web/src/wireguard.ts",
+			"packages/web/src/work-link-digest.ts",
 			"packages/web/src/work-process-analysis.ts",
 			"packages/web/src/work-process-redact.ts",
 			"packages/web/src/work-process-source.ts",

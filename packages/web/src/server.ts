@@ -122,6 +122,7 @@ import { handleTrafficApi } from "./traffic-api.ts";
 import { readTrafficConfig } from "./traffic-runtime.ts";
 import { readUiConfig, writeUiConfig } from "./ui-config.ts";
 import { buildWireGuardConfig } from "./wireguard.ts";
+import { taskWorkLinkDigest, type WorkLinkTaskDigest } from "./work-link-digest.ts";
 import { completeWorkProcess, WorkProcesses } from "./work-process.ts";
 import { handleWorkProcessApi } from "./work-process-api.ts";
 import { RecordedWorkProcessSources } from "./work-process-source.ts";
@@ -660,6 +661,19 @@ export async function startSentinelServer(
 						runtime.setEngineTaskSupervision(engineId, supervision);
 					},
 					onSupervisionChange: (engineId, view) => broadcast({ type: "engine_supervision", engineId, view }),
+					// The commander is handed a task's analyzed work links, on the
+					// engine's own schedule: the manager decides when, this decides what.
+					// The return type is spelled out because this hook and the work-link
+					// service refer to each other, and inference would loop.
+					workLinkTaskDigest: async (engine, taskId, options): Promise<WorkLinkTaskDigest | null> => {
+						if (!workProcesses) return null;
+						return taskWorkLinkDigest(
+							workProcesses,
+							{ projectId: engine.projectId, kind: "engine", id: engine.id },
+							taskId,
+							options,
+						);
+					},
 				},
 				// Task sessions are created by the runtime in the project's normal
 				// session directory, so they are first-class conversations.

@@ -54,6 +54,19 @@ export interface CommanderPort {
 	/** The task board right now, for `list_tasks`. */
 	board(): SentinelEngineTask[];
 	/**
+	 * Block until one of the tasks that was running when the wait began stops
+	 * running, or until the deadline. Absent in a host that cannot wait: the tool
+	 * then tells the commander to end its turn instead.
+	 */
+	waitForTasks?(options: { timeoutMs: number; signal?: AbortSignal }): MaybePromise<{
+		/** Tasks that left the running state during the wait. */
+		ended: SentinelEngineTask[];
+		/** Tasks still queued or running. */
+		pending: SentinelEngineTask[];
+		/** The wait was cut short: the run was paused, finished or deleted. */
+		interrupted?: boolean;
+	}>;
+	/**
 	 * Declare the engine finished; refused while work is outstanding. `fields`
 	 * holds the values of the report's HTML template that the agent reports.
 	 */
@@ -107,6 +120,11 @@ export function formatTaskBoard(tasks: readonly SentinelEngineTask[]): string {
  */
 const POLL_WINDOW_MS = 60_000;
 const POLL_MAX_CALLS = 6;
+
+/** Longest one wait may hold the commander's turn; a task can run for far longer. */
+const MAX_WAIT_MINUTES = 10;
+/** Waits in a row that ended with nothing happening before the tool stops offering to wait. */
+const MAX_IDLE_WAITS = 3;
 
 function createPollGuard(): () => string | null {
 	const calls: number[] = [];
@@ -239,6 +257,93 @@ export function createCommanderTools(port: CommanderPort): ToolDefinition[] {
 				return { content: [{ type: "text", text: throttled }], details: undefined, isError: true };
 			}
 			return { content: [{ type: "text", text: formatTaskBoard(port.board()) }], details: undefined };
+		},
+	});
+
+	// Waiting is the one thing a commander genuinely needs and cannot do by
+	// itself: bash `sleep` is cut off after seconds and polling the board burns
+	// context. One blocking call replaces both.
+	let idleWaits = 0;
+	const waitForTasks = defineTool({
+		name: "wait_for_tasks",
+		label: "Wait for tasks",
+		description:
+			"Block until one of this engine's tasks stops running (finished, failed, blocked, aborted or paused), or until the timeout. Use this instead of bash sleep or repeated list_tasks: it costs no tokens while it waits and returns as soon as something ends. Ending your turn is still the better default — task results are pushed to you automatically.",
+		promptSnippet: "Block until a task stops running, without polling",
+		parameters: Type.Object({
+			timeout_minutes: Type.Optional(
+				Type.Number({
+					minimum: 1,
+					maximum: MAX_WAIT_MINUTES,
+					description: `How long to wait at most; default 5, maximum ${MAX_WAIT_MINUTES}.`,
+				}),
+			),
+		}),
+		async execute(_toolCallId, params, signal): Promise<AgentToolResult> {
+			if (!port.waitForTasks) {
+				return {
+					content: [{ type: "text", text: "当前环境不支持等待：请直接结束本轮回复，任务结束时会自动通知你。" }],
+					details: undefined,
+					isError: true,
+				};
+			}
+			// A wait that keeps timing out is a commander with nothing to decide.
+			// Refusing it is what stops the turn from never ending.
+			if (idleWaits >= MAX_IDLE_WAITS) {
+				return {
+					content: [
+						{
+							type: "text",
+							text: `已连续等待 ${MAX_IDLE_WAITS} 次都没有任务结束：不要继续等待，直接结束本轮回复，任务结束时会自动通知你。`,
+						},
+					],
+					details: undefined,
+					isError: true,
+				};
+			}
+			const minutes = Math.min(MAX_WAIT_MINUTES, Math.max(1, params.timeout_minutes ?? 5));
+			const result = await port.waitForTasks({ timeoutMs: minutes * 60_000, signal });
+			if (result.interrupted) {
+				idleWaits = 0;
+				return {
+					content: [{ type: "text", text: "等待被打断（工程已暂停、结束或被删除）。" }],
+					details: undefined,
+				};
+			}
+			if (result.ended.length > 0) {
+				idleWaits = 0;
+				const lines = result.ended.map(
+					(task) =>
+						`- [${TASK_STATUS_LABELS[task.status]}] ${task.id}「${task.title}」` +
+						(task.summary ? `，结论：${task.summary.slice(0, 200)}` : ""),
+				);
+				const rest = result.pending.length > 0 ? `\n其余 ${result.pending.length} 个任务仍在运行。` : "";
+				return {
+					content: [
+						{
+							type: "text",
+							text: `有 ${result.ended.length} 个任务已停止：\n${lines.join("\n")}${rest}\n完整结论与工作链路会在下一条消息里给你。`,
+						},
+					],
+					details: undefined,
+				};
+			}
+			if (result.pending.length === 0) {
+				idleWaits = 0;
+				return { content: [{ type: "text", text: "当前没有排队或运行中的任务，无需等待。" }], details: undefined };
+			}
+			idleWaits += 1;
+			return {
+				content: [
+					{
+						type: "text",
+						text: `已等待 ${minutes} 分钟，仍有 ${result.pending.length} 个任务在运行（${result.pending
+							.map((task) => task.id)
+							.join("、")}）。若无事可做，请结束本轮回复，任务结束时会自动通知你。`,
+					},
+				],
+				details: undefined,
+			};
 		},
 	});
 
@@ -416,5 +521,5 @@ export function createCommanderTools(port: CommanderPort): ToolDefinition[] {
 		},
 	});
 
-	return [dispatch, listTasks, abortTask, steerTask, continueTask, engineDone];
+	return [dispatch, listTasks, waitForTasks, abortTask, steerTask, continueTask, engineDone];
 }

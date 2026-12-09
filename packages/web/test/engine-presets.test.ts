@@ -205,6 +205,7 @@ describe("buildCommanderBrief", () => {
 		gateMode: "auto",
 		capabilities: { droid: false, ios: false, credentials: false },
 		supervision: null,
+		syncWorkLinks: false,
 		createdAt: 1,
 		startedAt: 1,
 		endedAt: null,

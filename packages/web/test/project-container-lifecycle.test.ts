@@ -149,6 +149,7 @@ test("only engines with work in flight block a container stop", () => {
 		gateMode: "auto",
 		capabilities: { droid: false, ios: false, credentials: false },
 		supervision: null,
+		syncWorkLinks: false,
 		createdAt: 0,
 		startedAt: null,
 		endedAt: null,

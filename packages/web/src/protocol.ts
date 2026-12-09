@@ -1819,6 +1819,13 @@ export interface SentinelEngine {
 	 * every engine created before this switch behaved.
 	 */
 	supervision: SentinelEngineSupervision | null;
+	/**
+	 * Hand this run's recorded work links back to the commander: each task's
+	 * links once they are analyzed, and whatever is still pending when the
+	 * commander's turn ends. Only meaningful while the run records work links;
+	 * off is how every engine created before this switch behaved.
+	 */
+	syncWorkLinks: boolean;
 	createdAt: number;
 	/** When the commander first started; null while the plan is still waiting. */
 	startedAt: number | null;
@@ -3653,6 +3660,11 @@ export interface SentinelSessionPresetView {
 export interface SentinelEngineCreateInput {
 	/** Opt in to recording this engineering run's work links; off when omitted. */
 	recordWorkLinks?: boolean;
+	/**
+	 * Hand recorded work links back to the commander. Requires `recordWorkLinks`;
+	 * off when omitted.
+	 */
+	syncWorkLinks?: boolean;
 	/**
 	 * Names the template the final report is written against, of either kind; its
 	 * kind is what the report is. Required: no template is taken by default.

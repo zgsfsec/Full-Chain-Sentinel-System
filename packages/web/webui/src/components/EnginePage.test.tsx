@@ -57,7 +57,7 @@ function fixtureEngine(statuses: SentinelEngineTaskStatus[], status: SentinelEng
 		limits: { concurrency: 2, roundLimit: 10, tokenLimit: null, timeLimitMin: null, maxRetries: 1 },
 		gateMode: "auto",
 		capabilities: { droid: false, ios: false, credentials: false },
-		supervision: null,
+		supervision: null, syncWorkLinks: false,
 		createdAt: 0,
 		startedAt: 0,
 		endedAt: null,

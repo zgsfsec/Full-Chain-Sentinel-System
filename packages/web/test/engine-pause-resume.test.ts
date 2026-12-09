@@ -36,7 +36,7 @@ interface ManagerInternals {
 	startTask(entry: LiveEntry, taskId: string): Promise<void>;
 	startCommander(entry: LiveEntry, kind: "initial" | "resume"): Promise<void>;
 	promptCommander(entry: LiveEntry, text: string): Promise<void>;
-	afterCommanderSettled(entry: LiveEntry): void;
+	afterCommanderSettled(entry: LiveEntry): Promise<void>;
 	commanderPort(entry: LiveEntry): CommanderPort;
 }
 
@@ -300,7 +300,7 @@ test("继续 puts back what the pause interrupted: the started task continues in
 	// A task that never started has no conversation to continue: it begins.
 	expect(lastContract(waiting)).not.toContain("工程恢复");
 	// Work is in flight. An idle commander is left to wait for it, not nudged toward closing the run.
-	internals.afterCommanderSettled(entry);
+	await internals.afterCommanderSettled(entry);
 	expect(prompts()).toEqual([]);
 	expect(board(engineId).status).toBe("running");
 });
@@ -475,7 +475,7 @@ test("an idle commander is pointed at the interrupted tasks, not at closing the 
 	await manager.resumeEngine(engineId);
 	expect(statuses(board(engineId))).toEqual(["paused"]);
 
-	internals.afterCommanderSettled(entry);
+	await internals.afterCommanderSettled(entry);
 	const nudged = prompts().at(-1) ?? "";
 	expect(nudged).toContain("有 1 个任务因暂停而中断");
 	expect(nudged).toContain("continue_task");
@@ -485,7 +485,7 @@ test("an idle commander is pointed at the interrupted tasks, not at closing the 
 
 	// With nothing interrupted left, the plain advice to close the run is right again.
 	await manager.abortTask(task.id, "放弃");
-	internals.afterCommanderSettled(entry);
+	await internals.afterCommanderSettled(entry);
 	expect(prompts().at(-1)).toContain("请用 engine_done 提交总报告结束工程");
 });
 

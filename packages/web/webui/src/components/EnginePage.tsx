@@ -1430,6 +1430,8 @@ function CreateEngineForm(props: {
 	onCancel(): void;
 	onSubmit(input: {
 		recordWorkLinks: boolean;
+		/** Hand recorded work links back to the commander; only set with recordWorkLinks. */
+		syncWorkLinks: boolean;
 		name: string;
 		/** Names the template the final report follows; its kind is what the report is. */
 		reportTemplateId: string;
@@ -1474,6 +1476,8 @@ function CreateEngineForm(props: {
 	/** The kind of report the run writes and the template it follows. Nothing is chosen by default. */
 	const [reportChoice, setReportChoice] = useState<ReportTemplateChoice | undefined>();
 	const [recordWorkLinks, setRecordWorkLinks] = useState(false);
+	/** Hand the recorded links back to the commander; meaningless without recording, so it follows it. */
+	const [syncWorkLinks, setSyncWorkLinks] = useState(false);
 	/** Supervision for the new run; off until the operator turns it on here. */
 	const [supervision, setSupervision] = useState<EngineSupervisionDraft>(() => ({
 		enabled: false,
@@ -1579,6 +1583,7 @@ function CreateEngineForm(props: {
 		if (!reportChoice) return;
 		const input = {
 			recordWorkLinks,
+			syncWorkLinks: recordWorkLinks && syncWorkLinks,
 			name: name.trim(),
 			reportTemplateId: reportChoice.templateId,
 			targets: engineTargetText(targets, attachments, props.project?.id ?? ""),
@@ -1913,11 +1918,38 @@ function CreateEngineForm(props: {
 
 									<div className="enginewiz-group enginewiz-group--wide enginewiz-group--flat">
 										<div className="enginewiz-inline">
-											<Switch checked={recordWorkLinks} disabled={submitting} onChange={setRecordWorkLinks} />
+											<Switch
+												checked={recordWorkLinks}
+												disabled={submitting}
+												onChange={(value) => {
+													setRecordWorkLinks(value);
+													// Nothing to hand back once recording is off.
+													if (!value) setSyncWorkLinks(false);
+												}}
+											/>
 											<div className="enginewiz-inline__text">
 												<Text strong>{getLanguage() === "en" ? "Record work links" : "记录工作链路"}</Text>
 												<Text type="secondary" className="enginewiz-hint">
 													{getLanguage() === "en" ? "Trace commander decisions, task execution and subagents. Uses additional work-links model calls; pause recording from Work links." : "记录指挥决策、任务执行和子 Agent 分支。会额外调用工作链路模型，可在工作链路页面暂停。"}
+												</Text>
+											</div>
+										</div>
+										<div className="enginewiz-inline">
+											<Switch
+												checked={recordWorkLinks && syncWorkLinks}
+												disabled={submitting || !recordWorkLinks}
+												onChange={setSyncWorkLinks}
+											/>
+											<div className="enginewiz-inline__text">
+												<Text strong>{getLanguage() === "en" ? "Return them to the commander" : "同步返回给指挥官"}</Text>
+												<Text type="secondary" className="enginewiz-hint">
+													{recordWorkLinks
+														? getLanguage() === "en"
+															? "Each task's links are handed over once analyzed, and the commander's turn waits for whatever is still pending. Waiting is bounded; an unfinished hand-over says so."
+															: "每个任务的工作链路反推完就同步给指挥官；指挥官每轮回复结束前，先等剩余链路反推完再一起返回。等待有上限，超时会返回已有部分并注明未完成。"
+														: getLanguage() === "en"
+															? "Turn on work-link recording first."
+															: "需要先开启「记录工作链路」。"}
 												</Text>
 											</div>
 										</div>
@@ -1928,6 +1960,7 @@ function CreateEngineForm(props: {
 									{props.securityCheck && <Typography.Paragraph>项目：{props.project?.name} · 规则 {securityRules.length} 条 · 凭据目标 {credentialTargets.length} 条。工程可按需访问当前项目全部凭据。<br />{[targets, ...credentialTargets.map((r) => `${r.host} (${r.type})`)].filter(Boolean).join("；") || requirements}</Typography.Paragraph>}
 									<Space size={24} wrap>
 										<Text type="secondary">{getLanguage() === "en" ? "Work links" : "工作链路"}{" "}<Text strong>{recordWorkLinks ? (getLanguage() === "en" ? "Record" : "开启记录") : (getLanguage() === "en" ? "Off" : "未开启")}</Text></Text>
+										{recordWorkLinks && <Text type="secondary">{getLanguage() === "en" ? "Return to commander" : "同步返回给指挥官"}{" "}<Text strong>{syncWorkLinks ? (getLanguage() === "en" ? "On" : "开启") : (getLanguage() === "en" ? "Off" : "未开启")}</Text></Text>}
 										{!props.securityCheck && <Text type="secondary">
 											{t("指挥")} <Text strong>{selectedDoctrine?.name ?? t("待填写")}</Text>
 										</Text>}

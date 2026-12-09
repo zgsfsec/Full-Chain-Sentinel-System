@@ -33,14 +33,14 @@
 
 ### `engine_create`
 
-新建一个工程。每份总报告都按一个模板撰写，没有「不用模板」的取值，也没有默认模板：`input.reportTemplateId` 必填，指定总报告所用的模板，可以是 `/api/reports/templates` 里的 Markdown 模板，也可以是 `/api/reports/html-templates` 里的 HTML 模板。模板属于哪一类，总报告就是哪一类：Markdown 文档，或由 HTML 模板排版的网页。工程创建时把这份模板冻结在自己身上。不传 `reportTemplateId` 回 `请选择报告类型和模板`。`input.supervision` 是创建时选的工程监督：省略或 `null` 表示不开启，开启时该工程的任务会话和跨任务观察器从一开始就按它工作；之后用 `engine_supervision_set` 随时改。监督功能在「设置 → 模型」里被关闭时，带开启的 `supervision` 创建会被拒绝。`input.capabilities` 是创建时选的工具能力：这个工程的任务会话可以挂载安卓工具集、iOS 工具集和凭据工具。省略的开关按关处理，这也是这些开关出现之前所有工程的行为。任务会话自己不能切换这三项，只有普通对话里的开关可以。三个值必须是布尔值，否则回 `工程能力开关格式错误`。
+新建一个工程。每份总报告都按一个模板撰写，没有「不用模板」的取值，也没有默认模板：`input.reportTemplateId` 必填，指定总报告所用的模板，可以是 `/api/reports/templates` 里的 Markdown 模板，也可以是 `/api/reports/html-templates` 里的 HTML 模板。模板属于哪一类，总报告就是哪一类：Markdown 文档，或由 HTML 模板排版的网页。工程创建时把这份模板冻结在自己身上。不传 `reportTemplateId` 回 `请选择报告类型和模板`。`input.supervision` 是创建时选的工程监督：省略或 `null` 表示不开启，开启时该工程的任务会话和跨任务观察器从一开始就按它工作；之后用 `engine_supervision_set` 随时改。监督功能在「设置 → 模型」里被关闭时，带开启的 `supervision` 创建会被拒绝。`input.capabilities` 是创建时选的工具能力：这个工程的任务会话可以挂载安卓工具集、iOS 工具集和凭据工具。省略的开关按关处理，这也是这些开关出现之前所有工程的行为。任务会话自己不能切换这三项，只有普通对话里的开关可以。三个值必须是布尔值，否则回 `工程能力开关格式错误`。`input.syncWorkLinks` 把记录下来的工作链路同步给指挥官：每个任务的工作链路反推完就随任务结论一起给指挥官，指挥官每轮回复结束前先等剩余链路反推完再一起返回；等待有上限，超时返回已有部分并注明未完成。省略按关处理。它依赖 `input.recordWorkLinks`：没开记录就传 `syncWorkLinks: true` 会被拒绝。
 
 | 项目 | 内容 |
 | --- | --- |
 | 字段 | `input`：SentinelEngineCreateInput |
 | 回复请求方 | `error` |
 | 广播 | `environment`、`engines` |
-| 失败文案 | `未配置配置目录，无法使用工程模式`、`请先创建或选择一个项目，工程属于项目`、`环境检查未通过`、`Docker 环境不可用（{detail}）。请在「设置 → 环境」中修复后复检。`、`监督功能已在 设置 → 模型 中关闭`、`工程能力开关格式错误` |
+| 失败文案 | `未配置配置目录，无法使用工程模式`、`请先创建或选择一个项目，工程属于项目`、`环境检查未通过`、`Docker 环境不可用（{detail}）。请在「设置 → 环境」中修复后复检。`、`监督功能已在 设置 → 模型 中关闭`、`工程能力开关格式错误`、`记录工作链路选项必须为布尔值`、`同步返回给指挥官选项必须为布尔值`、`「同步返回给指挥官」需要先开启「记录工作链路」` |
 
 这条消息没有成功时的直接回复。同时向所有控制台广播 `environment`、`engines`。处理中抛出的其它异常，原文作为 `error` 的文案返回。
 
@@ -49,6 +49,7 @@
 	"type": "engine_create",
 	"input": {
 		"recordWorkLinks": false,
+		"syncWorkLinks": false,
 		"name": "示例文本",
 		"reportTemplateId": "id-1",
 		"targets": "text",
@@ -544,6 +545,7 @@
 			],
 			"note": "示例文本"
 		},
+		"syncWorkLinks": false,
 		"createdAt": 1763973000000,
 		"startedAt": 1763973000000,
 		"endedAt": 1763973000000,
@@ -733,6 +735,7 @@
 				"credentials": true
 			},
 			"supervision": null,
+			"syncWorkLinks": false,
 			"createdAt": 1763973000000,
 			"startedAt": 1763973000000,
 			"endedAt": 1763973000000,

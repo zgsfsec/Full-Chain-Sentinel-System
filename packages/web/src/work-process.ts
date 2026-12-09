@@ -46,6 +46,43 @@ function synchronize(process: WorkProcess, snapshot: WorkSourceSnapshot): WorkPr
 	};
 }
 
+/** Unconsumed records of one lane. A lane is the unit the analyzer works on. */
+export interface WorkLaneState {
+	ownerId: string;
+	pending: number;
+}
+
+/** Why a wait stopped. Everything but `settled` means the graph is incomplete. */
+export type WorkWaitReason = "settled" | "timeout" | "error" | "disabled" | "unavailable";
+
+export interface WorkWaitResult {
+	complete: boolean;
+	reason: WorkWaitReason;
+	/** Lanes that still hold unconsumed records; empty when the wait settled. */
+	pending: WorkLaneState[];
+	running: boolean;
+	error: string | null;
+	retry: { attempt: number; at: number } | null;
+	waitedMs: number;
+}
+
+/**
+ * Unconsumed records per lane, for the lanes a caller asked about only.
+ * Hashing every record of a whole graph on each poll would cost more than the
+ * analysis it is waiting for, and a waiter never needs the other lanes.
+ */
+function lanePending(process: WorkProcess, snapshot: WorkSourceSnapshot, ownerIds: Set<string>): WorkLaneState[] {
+	const result: WorkLaneState[] = [];
+	for (const lane of snapshot.lanes) {
+		if (!ownerIds.has(lane.ownerId)) continue;
+		let pending = 0;
+		for (const entry of lane.evidence)
+			if (process.consumed[entry.id] !== workEvidenceFingerprint(entry)) pending += 1;
+		result.push({ ownerId: lane.ownerId, pending });
+	}
+	return result;
+}
+
 export function workProcessItem(process: WorkProcess): WorkProcessItem {
 	const latest = [...process.nodes].reverse().find((node) => node.kind === "step");
 	return {
@@ -84,6 +121,12 @@ export class WorkProcesses {
 	private readonly lastLane = new Map<string, string>();
 	private readonly versions = new Map<string, number>();
 	private readonly retryTimers = new Map<string, ReturnType<typeof setTimeout>>();
+	/**
+	 * Lanes a caller is blocked on, per graph. The analyzer serves them first:
+	 * a conversation that keeps producing records would otherwise starve the
+	 * finished lane a caller is waiting for, and no amount of waiting fixes that.
+	 */
+	private readonly priority = new Map<string, Map<string, number>>();
 	private timer: ReturnType<typeof setInterval> | undefined;
 	private closed = false;
 
@@ -149,10 +192,15 @@ export class WorkProcesses {
 	}
 
 	async detail(ref: WorkProcessRef): Promise<WorkProcess> {
+		return (await this.inspect(ref)).process;
+	}
+
+	/** The saved graph merged with what the sources show right now, plus the lanes behind it. */
+	private async inspect(ref: WorkProcessRef): Promise<{ process: WorkProcess; snapshot: WorkSourceSnapshot }> {
 		ref = this.resolve(ref);
 		const snapshot = await this.sources.load(ref);
 		const saved = this.store.get(ref);
-		return synchronize(saved ?? initial(snapshot), snapshot);
+		return { process: synchronize(saved ?? initial(snapshot), snapshot), snapshot };
 	}
 
 	async control(ref: WorkProcessRef, action: "enable" | "pause" | "analyze" | "retry"): Promise<WorkProcess> {
@@ -166,6 +214,7 @@ export class WorkProcesses {
 		clearTimeout(this.retryTimers.get(key));
 		this.retryTimers.delete(key);
 		this.jobs.delete(key);
+		this.priority.delete(key);
 		const current = this.store.get(ref) ?? (snapshot ? initial(snapshot) : paused);
 		if (!current) throw new Error("工作链路不存在");
 		const updated = {
@@ -187,6 +236,84 @@ export class WorkProcesses {
 		const key = workProcessKey(ref);
 		if (!this.jobs.has(key)) this.jobs.set(key, { ref, once });
 		this.pump();
+	}
+
+	/**
+	 * Analyze now instead of on the watcher's schedule. The watcher holds a small
+	 * batch back for 15 seconds so a busy conversation is not analyzed record by
+	 * record; a caller that must hand over a finished graph cannot wait for that.
+	 */
+	flush(ref: WorkProcessRef): void {
+		if (this.closed) return;
+		ref = this.resolve(ref);
+		this.jobs.set(workProcessKey(ref), { ref, once: true });
+		this.pump();
+	}
+
+	private hold(key: string, ownerIds: Set<string>): void {
+		const held = this.priority.get(key) ?? new Map<string, number>();
+		for (const ownerId of ownerIds) held.set(ownerId, (held.get(ownerId) ?? 0) + 1);
+		this.priority.set(key, held);
+	}
+
+	private release(key: string, ownerIds: Set<string>): void {
+		const held = this.priority.get(key);
+		if (!held) return;
+		for (const ownerId of ownerIds) {
+			const left = (held.get(ownerId) ?? 0) - 1;
+			if (left > 0) held.set(ownerId, left);
+			else held.delete(ownerId);
+		}
+		if (held.size === 0) this.priority.delete(key);
+	}
+
+	/**
+	 * Wait until the named lanes hold no unconsumed records, or until the
+	 * deadline. Polling is the only option: one model call analyzes one lane of
+	 * one graph at a time, and nothing signals when it lands.
+	 */
+	async waitForLanes(
+		ref: WorkProcessRef,
+		ownerIds: string[],
+		options: { deadlineAt: number; intervalMs?: number },
+	): Promise<WorkWaitResult> {
+		const startedAt = Date.now();
+		ref = this.resolve(ref);
+		const key = workProcessKey(ref);
+		const wanted = new Set(ownerIds);
+		const interval = Math.max(200, options.intervalMs ?? 1500);
+		const result = (
+			process: WorkProcess | undefined,
+			pending: WorkLaneState[],
+			reason: WorkWaitReason,
+		): WorkWaitResult => ({
+			complete: reason === "settled",
+			reason,
+			pending,
+			running: process?.running ?? false,
+			error: process?.error ?? null,
+			retry: process?.retry ? { attempt: process.retry.attempt, at: process.retry.at } : null,
+			waitedMs: Date.now() - startedAt,
+		});
+		try {
+			this.hold(key, wanted);
+			while (true) {
+				if (this.closed) return result(undefined, [], "unavailable");
+				const { process, snapshot } = await this.inspect(ref);
+				const pending = lanePending(process, snapshot, wanted).filter((lane) => lane.pending > 0);
+				if (pending.length === 0) return result(process, [], "settled");
+				// Nothing will consume these records: recording is off, or analysis
+				// failed for good. Waiting out the deadline would only delay the
+				// caller for a result that cannot change.
+				if (!process.enabled) return result(process, pending, "disabled");
+				if (process.error && !process.retry) return result(process, pending, "error");
+				if (Date.now() >= options.deadlineAt) return result(process, pending, "timeout");
+				this.flush(ref);
+				await new Promise((resolve) => setTimeout(resolve, interval));
+			}
+		} finally {
+			this.release(key, wanted);
+		}
 	}
 
 	private pump(): void {
@@ -223,7 +350,11 @@ export class WorkProcesses {
 			const pendingLanes = snapshot.lanes.filter((lane) =>
 				lane.evidence.some((entry) => process?.consumed[entry.id] !== workEvidenceFingerprint(entry)),
 			);
-			const lane = pendingLanes.find((entry) => entry.ownerId !== this.lastLane.get(key)) ?? pendingLanes[0];
+			const held = this.priority.get(key);
+			const lane =
+				(held ? pendingLanes.find((entry) => held.has(entry.ownerId)) : undefined) ??
+				pendingLanes.find((entry) => entry.ownerId !== this.lastLane.get(key)) ??
+				pendingLanes[0];
 			if (!lane) {
 				const next = { ...process, running: false, error: null, retry: null };
 				if (JSON.stringify(next) !== JSON.stringify(stored)) this.store.save(next);
@@ -342,6 +473,7 @@ export class WorkProcesses {
 		clearTimeout(this.retryTimers.get(key));
 		this.retryTimers.delete(key);
 		this.jobs.delete(key);
+		this.priority.delete(key);
 		this.store.delete(ref);
 	}
 
@@ -357,6 +489,7 @@ export class WorkProcesses {
 		for (const controller of this.running.values()) controller.abort();
 		for (const process of this.store.list()) if (process.running) this.store.save({ ...process, running: false });
 		this.jobs.clear();
+		this.priority.clear();
 		this.store.close();
 	}
 }

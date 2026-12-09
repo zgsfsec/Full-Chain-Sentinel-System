@@ -67,6 +67,7 @@ CREATE TABLE IF NOT EXISTS engines (
   gate_mode TEXT NOT NULL DEFAULT 'auto',
   capabilities TEXT,
   supervision TEXT,
+  sync_work_links INTEGER NOT NULL DEFAULT 0,
   schedule TEXT,
   created_at INTEGER NOT NULL,
   started_at INTEGER,
@@ -148,6 +149,8 @@ interface EngineRow {
 	gate_mode: string;
 	capabilities: string | null;
 	supervision: string | null;
+	/** SQLite has no boolean: 1 means the commander is handed the run's work links. */
+	sync_work_links: number;
 	schedule: string | null;
 	created_at: number;
 	started_at: number | null;
@@ -198,6 +201,7 @@ export class EngineStore {
 		this.addScheduleColumns();
 		this.addSupervisionColumn();
 		this.addCapabilitiesColumn();
+		this.addSyncWorkLinksColumn();
 		const columns = this.db.prepare("PRAGMA table_info(engines)").all() as Array<{ name: string }>;
 		if (!columns.some((column) => column.name === "report_template")) {
 			this.db.exec("ALTER TABLE engines ADD COLUMN report_template TEXT");
@@ -301,6 +305,17 @@ export class EngineStore {
 		this.db.exec("ALTER TABLE engines ADD COLUMN capabilities TEXT");
 	}
 
+	/**
+	 * Handing work links back to the commander postdates work-link recording. A
+	 * missing value reads as off, which is how every earlier engine ran: its
+	 * commander only ever saw task conclusions.
+	 */
+	private addSyncWorkLinksColumn(): void {
+		const columns = this.db.prepare("PRAGMA table_info(engines)").all() as unknown as Array<{ name: string }>;
+		if (columns.some((column) => column.name === "sync_work_links")) return;
+		this.db.exec("ALTER TABLE engines ADD COLUMN sync_work_links INTEGER NOT NULL DEFAULT 0");
+	}
+
 	createEngine(input: {
 		reportTemplate?: AnyReportTemplateSnapshot | null;
 		projectId: string;
@@ -322,6 +337,8 @@ export class EngineStore {
 		schedule?: SentinelEngineSchedule | null;
 		/** Supervision chosen at creation; omitted or switched off reads as none. */
 		supervision?: SentinelEngineSupervision | null;
+		/** Hand the run's work links back to the commander; omitted means off. */
+		syncWorkLinks?: boolean;
 		submission?: EngineSubmission;
 	}): SentinelEngine {
 		if (input.submission) {
@@ -348,6 +365,7 @@ export class EngineStore {
 			gateMode: input.gateMode,
 			capabilities: normalizeCapabilities(input.capabilities),
 			supervision: normalizeEngineSupervision(input.supervision),
+			syncWorkLinks: input.syncWorkLinks === true,
 			createdAt: Date.now(),
 			startedAt: input.startedAt ?? (input.status === "scheduled" ? null : Date.now()),
 			endedAt: null,
@@ -361,8 +379,8 @@ export class EngineStore {
 		try {
 			this.db
 				.prepare(
-					`INSERT INTO engines (id, project_id, project_name, name, status, targets, doctrines, preset_ids, preset_optional, limits, gate_mode, capabilities, supervision, schedule, created_at, started_at)
-				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+					`INSERT INTO engines (id, project_id, project_name, name, status, targets, doctrines, preset_ids, preset_optional, limits, gate_mode, capabilities, supervision, sync_work_links, schedule, created_at, started_at)
+				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 				)
 				.run(
 					engine.id,
@@ -378,6 +396,7 @@ export class EngineStore {
 					engine.gateMode,
 					JSON.stringify(engine.capabilities),
 					engine.supervision ? JSON.stringify(engine.supervision) : null,
+					engine.syncWorkLinks ? 1 : 0,
 					engine.schedule ? JSON.stringify(engine.schedule) : null,
 					engine.createdAt,
 					engine.startedAt,
@@ -786,6 +805,8 @@ function engineFromRow(row: EngineRow, tasks: SentinelEngineTask[]): SentinelEng
 		gateMode: row.gate_mode === "ai" ? "ai" : "auto",
 		capabilities: capabilitiesFromRow(row.capabilities),
 		supervision: supervisionFromRow(row.supervision),
+		// A row written before the column existed reads as off, which is how it ran.
+		syncWorkLinks: row.sync_work_links === 1,
 		createdAt: row.created_at,
 		startedAt: row.started_at,
 		endedAt: row.ended_at,

@@ -73,6 +73,7 @@ function engine(): SentinelEngine {
 		gateMode: "auto",
 		capabilities: { droid: false, ios: false, credentials: false },
 		supervision: null,
+		syncWorkLinks: false,
 		createdAt: 1,
 		startedAt: 2,
 		endedAt: null,

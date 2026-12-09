@@ -10,6 +10,7 @@ export const client = {
 		type: "engine_create",
 		input: {
 			recordWorkLinks: false,
+			syncWorkLinks: false,
 			name: "示例文本",
 			reportTemplateId: "id-1",
 			targets: "text",
@@ -187,6 +188,7 @@ export const server = {
 				],
 				note: "示例文本",
 			},
+			syncWorkLinks: false,
 			createdAt: 1763973000000,
 			startedAt: 1763973000000,
 			endedAt: 1763973000000,
@@ -325,6 +327,7 @@ export const server = {
 					credentials: true,
 				},
 				supervision: null,
+				syncWorkLinks: false,
 				createdAt: 1763973000000,
 				startedAt: 1763973000000,
 				endedAt: 1763973000000,
