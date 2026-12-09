@@ -1,11 +1,18 @@
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { openSqliteDatabase, type SqliteDatabase } from "./sqlite.ts";
-import type { WorkProcess, WorkProcessRef, WorkRevision } from "./work-process-types.ts";
+import type { WorkAttempt, WorkProcess, WorkProcessRef, WorkRevision } from "./work-process-types.ts";
 
 export function workProcessKey(ref: WorkProcessRef): string {
 	return JSON.stringify([ref.projectId, ref.kind, ref.id]);
 }
+
+/**
+ * Attempt rows kept per link. The log answers "what went wrong lately", not
+ * "forever": a link that retries every minute would otherwise grow the file
+ * without bound, and the rows that matter are the recent ones.
+ */
+const ATTEMPT_HISTORY = 500;
 
 /** Each analysis commits its graph, source cursor, and revision atomically. */
 export class WorkProcessStore {
@@ -25,7 +32,14 @@ export class WorkProcessStore {
 			);
 			CREATE TABLE IF NOT EXISTS work_process_watchers (
 				key TEXT PRIMARY KEY, project_id TEXT NOT NULL, kind TEXT NOT NULL, source_id TEXT NOT NULL
-			);`);
+			);
+			CREATE TABLE IF NOT EXISTS work_process_attempts (
+				id INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT NOT NULL, at INTEGER NOT NULL,
+				outcome TEXT NOT NULL, error TEXT, model TEXT, batch_size INTEGER NOT NULL,
+				compact INTEGER NOT NULL, duration_ms INTEGER NOT NULL, pending INTEGER NOT NULL,
+				revision INTEGER NOT NULL, usage TEXT NOT NULL
+			);
+			CREATE INDEX IF NOT EXISTS work_process_attempt_key ON work_process_attempts(key, id DESC);`);
 	}
 
 	get(ref: WorkProcessRef): WorkProcess | null {
@@ -88,11 +102,79 @@ export class WorkProcessStore {
 			.filter((revision) => revision.nodes.some((node) => node.id === nodeId));
 	}
 
+	/** Newest first, so a reader sees the latest attempt without paging. */
+	attempts(ref: WorkProcessRef, limit = 100): WorkAttempt[] {
+		const rows = this.db
+			.prepare(
+				`SELECT at, outcome, error, model, batch_size, compact, duration_ms, pending, revision, usage
+				FROM work_process_attempts WHERE key = ? ORDER BY id DESC LIMIT ?`,
+			)
+			.all(workProcessKey(ref), limit) as {
+			at: number;
+			outcome: WorkAttempt["outcome"];
+			error: string | null;
+			model: string | null;
+			batch_size: number;
+			compact: number;
+			duration_ms: number;
+			pending: number;
+			revision: number;
+			usage: string;
+		}[];
+		return rows.map((row) => ({
+			at: row.at,
+			outcome: row.outcome,
+			error: row.error,
+			model: row.model,
+			batchSize: row.batch_size,
+			compact: row.compact === 1,
+			durationMs: row.duration_ms,
+			pending: row.pending,
+			revision: row.revision,
+			usage: JSON.parse(row.usage) as WorkAttempt["usage"],
+		}));
+	}
+
+	/**
+	 * Appends one attempt and drops the oldest beyond the kept history. Kept out
+	 * of `save` on purpose: a log row describes a call that already happened, so
+	 * it must survive even when the analysis it belongs to changes nothing.
+	 */
+	recordAttempt(ref: WorkProcessRef, attempt: WorkAttempt): void {
+		const key = workProcessKey(ref);
+		this.db
+			.prepare(
+				`INSERT INTO work_process_attempts
+				(key, at, outcome, error, model, batch_size, compact, duration_ms, pending, revision, usage)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			)
+			.run(
+				key,
+				attempt.at,
+				attempt.outcome,
+				attempt.error,
+				attempt.model,
+				attempt.batchSize,
+				attempt.compact ? 1 : 0,
+				attempt.durationMs,
+				attempt.pending,
+				attempt.revision,
+				JSON.stringify(attempt.usage),
+			);
+		this.db
+			.prepare(
+				`DELETE FROM work_process_attempts WHERE key = ? AND id NOT IN
+				(SELECT id FROM work_process_attempts WHERE key = ? ORDER BY id DESC LIMIT ?)`,
+			)
+			.run(key, key, ATTEMPT_HISTORY);
+	}
+
 	delete(ref: WorkProcessRef): void {
 		const key = workProcessKey(ref);
 		this.db.exec("BEGIN IMMEDIATE");
 		try {
 			this.db.prepare("DELETE FROM work_process_revisions WHERE key = ?").run(key);
+			this.db.prepare("DELETE FROM work_process_attempts WHERE key = ?").run(key);
 			this.db.prepare("DELETE FROM work_processes WHERE key = ?").run(key);
 			this.db.prepare("DELETE FROM work_process_watchers WHERE key = ?").run(key);
 			this.db.exec("COMMIT");

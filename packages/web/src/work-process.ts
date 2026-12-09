@@ -8,12 +8,34 @@ import {
 } from "./work-process-analysis.ts";
 import { type WorkProcessSources, workEvidenceFingerprint } from "./work-process-source.ts";
 import { type WorkProcessStore, workProcessKey } from "./work-process-store.ts";
-import type { WorkProcess, WorkProcessItem, WorkProcessRef, WorkSourceSnapshot } from "./work-process-types.ts";
+import type {
+	WorkAttempt,
+	WorkAttemptOutcome,
+	WorkProcess,
+	WorkProcessItem,
+	WorkProcessRef,
+	WorkRevision,
+	WorkSourceSnapshot,
+} from "./work-process-types.ts";
 
 export type WorkProcessCompletion = (
 	input: string,
 	signal: AbortSignal,
 ) => Promise<AuxiliaryModelReply & { model: string }>;
+
+function errorText(error: unknown): string {
+	return error instanceof Error ? error.message : String(error);
+}
+
+/**
+ * Which kind of failure an attempt ended in. The kind is what an operator
+ * reads first: a refused answer needs a smaller batch, a timeout needs a
+ * faster endpoint, and a cancelled run says nothing about the model.
+ */
+function attemptOutcome(controller: AbortController, error: unknown): WorkAttemptOutcome {
+	if (controller.signal.aborted) return "aborted";
+	return error instanceof Error && error.name === "TimeoutError" ? "timeout" : "error";
+}
 
 function initial(snapshot: WorkSourceSnapshot): WorkProcess {
 	return {
@@ -344,11 +366,29 @@ export class WorkProcesses {
 		}
 	}
 
+	/**
+	 * Writes one attempt row. A failing log must never cost the analysis its
+	 * retry: the graph and the retry schedule are what an operator needs most,
+	 * so a log that cannot be written is dropped rather than raised.
+	 */
+	private note(ref: WorkProcessRef, attempt: WorkAttempt): void {
+		try {
+			this.store.recordAttempt(ref, attempt);
+		} catch {
+			// Intentionally ignored; see above.
+		}
+	}
+
 	private async run(ref: WorkProcessRef, once: boolean, controller: AbortController): Promise<void> {
 		const key = workProcessKey(ref);
 		const version = this.versions.get(key) ?? 0;
 		const current = (): boolean =>
 			!this.closed && !controller.signal.aborted && version === (this.versions.get(key) ?? 0);
+		const startedAt = Date.now();
+		// One row per attempt. A failure that already wrote its row must not get a
+		// second one from the catch below, so every attempt clears this first.
+		let noted = false;
+		let attemptAt = startedAt;
 		try {
 			if (!current()) return;
 			let process = this.store.get(ref);
@@ -393,9 +433,46 @@ export class WorkProcesses {
 			let reply: Awaited<ReturnType<WorkProcessCompletion>>;
 			// Retry only truncation. Each unsuccessful response leaves the graph and cursor untouched.
 			while (true) {
+				noted = false;
+				attemptAt = Date.now();
+				const batchSize = batch.length;
 				signal.throwIfAborted();
-				reply = await this.complete(buildWorkProcessInput(process, lane, batch, compact), signal);
-				if (!current()) return;
+				try {
+					reply = await this.complete(buildWorkProcessInput(process, lane, batch, compact), signal);
+				} catch (error) {
+					noted = true;
+					this.note(ref, {
+						at: attemptAt,
+						outcome: attemptOutcome(controller, error),
+						error: errorText(error),
+						model: process.model,
+						batchSize,
+						compact,
+						durationMs: Date.now() - attemptAt,
+						pending: process.pending,
+						revision: process.revision,
+						usage: { input: 0, output: 0, total: 0 },
+					});
+					throw error;
+				}
+				if (!current()) {
+					// The reply arrived after the run was cancelled: it analyzed nothing,
+					// and without a row it would look like the batch was never tried.
+					noted = true;
+					this.note(ref, {
+						at: attemptAt,
+						outcome: "aborted",
+						error: null,
+						model: reply.model,
+						batchSize,
+						compact,
+						durationMs: Date.now() - attemptAt,
+						pending: process.pending,
+						revision: process.revision,
+						usage: reply.usage,
+					});
+					return;
+				}
 				process = {
 					...process,
 					model: reply.model,
@@ -409,6 +486,19 @@ export class WorkProcesses {
 					this.store.save({ ...process, running: true });
 					break;
 				}
+				noted = true;
+				this.note(ref, {
+					at: attemptAt,
+					outcome: "truncated",
+					error: `模型输出被截断（finish_reason=length，本次输出 ${reply.usage.output} tokens）`,
+					model: reply.model,
+					batchSize,
+					compact,
+					durationMs: Date.now() - attemptAt,
+					pending: process.pending,
+					revision: process.revision,
+					usage: reply.usage,
+				});
 				if (batch.length > 1) {
 					batch = batch.slice(0, Math.max(1, Math.floor(batch.length / 2)));
 					process.batchSize = batch.length;
@@ -423,7 +513,25 @@ export class WorkProcesses {
 				}
 				this.store.save({ ...process, running: true });
 			}
-			const revision = applyWorkProcessAnalysis(process, lane, batch, reply.content);
+			let revision: WorkRevision;
+			try {
+				revision = applyWorkProcessAnalysis(process, lane, batch, reply.content);
+			} catch (error) {
+				noted = true;
+				this.note(ref, {
+					at: attemptAt,
+					outcome: error instanceof WorkAnalysisRejected ? "refused" : "error",
+					error: errorText(error),
+					model: reply.model,
+					batchSize: batch.length,
+					compact,
+					durationMs: Date.now() - attemptAt,
+					pending: process.pending,
+					revision: process.revision,
+					usage: reply.usage,
+				});
+				throw error;
+			}
 			const nodes = new Map(process.nodes.map((node) => [node.id, node]));
 			const edges = new Map(process.edges.map((edge) => [edge.id, edge]));
 			for (const node of revision.nodes) nodes.set(node.id, node);
@@ -444,13 +552,42 @@ export class WorkProcesses {
 				model: reply.model,
 			};
 			this.store.save(next, revision);
+			noted = true;
+			this.note(ref, {
+				at: attemptAt,
+				outcome: "success",
+				error: null,
+				model: reply.model,
+				batchSize: batch.length,
+				compact,
+				durationMs: Date.now() - attemptAt,
+				pending: process.pending,
+				revision: revision.revision,
+				usage: reply.usage,
+			});
 			this.refusals.delete(key);
 			if (next.pending > 0) this.jobs.set(key, { ref, once });
 		} catch (error) {
 			if (!current()) return;
 			const process = this.store.get(ref);
 			if (!process) return;
-			const message = error instanceof Error ? error.message : String(error);
+			const message = errorText(error);
+			if (!noted) {
+				// Nothing reached the model: the sources or the schedule failed first.
+				// Without a row that failure would only ever show as a retry counter.
+				this.note(ref, {
+					at: startedAt,
+					outcome: attemptOutcome(controller, error),
+					error: message,
+					model: process.model,
+					batchSize: process.batchSize ?? 12,
+					compact: process.compactAnalysis ?? false,
+					durationMs: Date.now() - startedAt,
+					pending: process.pending,
+					revision: process.revision,
+					usage: { input: 0, output: 0, total: 0 },
+				});
+			}
 			// A refused answer is the model's, not the endpoint's: the same batch
 			// will be refused again unless it shrinks or the model is told what
 			// was wrong, so it shrinks and the reason is fed back through

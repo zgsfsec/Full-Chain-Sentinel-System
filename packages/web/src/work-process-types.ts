@@ -108,3 +108,28 @@ export interface WorkRevision {
 	nodes: WorkNode[];
 	edges: WorkEdge[];
 }
+
+/** What ended one attempt to analyze a batch. Only `success` moves the graph. */
+export type WorkAttemptOutcome = "success" | "refused" | "truncated" | "timeout" | "aborted" | "error";
+
+/**
+ * One attempt to analyze a batch, kept so a failure can still be diagnosed
+ * after the link's own `error` field has been overwritten by the next one.
+ */
+export interface WorkAttempt {
+	at: number;
+	outcome: WorkAttemptOutcome;
+	/** The reason verbatim; null only when the attempt succeeded. */
+	error: string | null;
+	model: string | null;
+	/** Records asked for in this attempt, after any shrinking. */
+	batchSize: number;
+	/** Whether the attempt used the compact output format. */
+	compact: boolean;
+	durationMs: number;
+	/** Records still unanalyzed when the attempt started. */
+	pending: number;
+	/** The revision this attempt produced, or the one in force when it started. */
+	revision: number;
+	usage: { input: number; output: number; total: number };
+}
