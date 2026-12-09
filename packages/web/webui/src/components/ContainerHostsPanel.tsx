@@ -123,7 +123,10 @@ export function ContainerHostsPanel({ project }: { project: SentinelProjectInfo 
 					/>
 				) : null}
 				{entries.map((entry, index) => (
-					<Space key={`${index}-${entry.host}`} wrap>
+					// Keyed by position on purpose: a key built from the row's own content
+					// changes on every keystroke, which makes React rebuild the row and
+					// drops the caret out of the field being typed into.
+					<Space key={index} wrap>
 						<Input
 							style={{ width: 200 }}
 							value={entry.ip}
