@@ -66,19 +66,25 @@ function ToolDetail({
 		<div className="sap-detail">
 			{command ? <pre className="sap-pre">{command}</pre> : null}
 			{entries.length > 0 ? (
-				<div className="sap-args">
+				// A definition list, not name and value side by side: the keys are
+				// the terms, so they line up whatever their length.
+				<dl className="sap-args">
 					{entries.map(([key, value]) => {
 						const text = scalar(value);
 						return (
-							<Space key={key} size={8} align="start" className="sap-arg">
-								<Text code>{key}</Text>
-								<Text type={text === undefined ? "secondary" : undefined}>
-									{text ?? JSON.stringify(value, null, 2)}
-								</Text>
-							</Space>
+							<div key={key}>
+								<dt>
+									<Text code>{key}</Text>
+								</dt>
+								<dd>
+									<Text type={text === undefined ? "secondary" : undefined}>
+										{text ?? JSON.stringify(value, null, 2)}
+									</Text>
+								</dd>
+							</div>
 						);
 					})}
-				</div>
+				</dl>
 			) : null}
 			<Space size={8} wrap className="sap-outputhead">
 				<Text type="secondary">{t("输出")}</Text>

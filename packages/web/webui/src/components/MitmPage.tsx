@@ -861,7 +861,7 @@ export function MitmPage({ project, onSendToWebFuzz }: { project: { id: string; 
 				) : (
 					<>
 						<Typography.Paragraph className="mitm-detail-url">
-							<Typography.Text code>{detail.method}</Typography.Text> {detail.scheme}://{detail.host}:{detail.port}
+							{detail.method} {detail.scheme}://{detail.host}:{detail.port}
 							{detail.path}
 							{detail.query ? `?${detail.query}` : ""}
 						</Typography.Paragraph>

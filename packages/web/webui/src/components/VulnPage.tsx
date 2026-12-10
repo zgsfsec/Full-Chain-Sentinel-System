@@ -1323,7 +1323,11 @@ export function VulnDetailBody({
 							{isAgentRating(vuln.review) ? `${t("自评")} CVSS ` : "CVSS "}
 							{vuln.cvss.toFixed(1)}
 						</Text>
-						{vuln.cvssVector ? <Text code>{vuln.cvssVector}</Text> : null}
+						{vuln.cvssVector ? (
+							<Text code className="vulnhub-vector" title={vuln.cvssVector}>
+								{vuln.cvssVector}
+							</Text>
+						) : null}
 						<Tag color={STATUS_COLORS[vuln.status]} variant="filled">
 							{SENTINEL_VULN_STATUS_LABELS[vuln.status]}
 						</Tag>
@@ -1446,11 +1450,24 @@ export function VulnDetailBody({
 				const url = URL.createObjectURL(new Blob([vuln.poc.script], { type: "text/plain;charset=utf-8" }));
 				const link = document.createElement("a"); link.href = url; link.download = vuln.poc.filename; document.body.appendChild(link); link.click(); link.remove(); window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 			}}>{t("下载 POC")}</Button></Space>}>
-				<Text code>{vuln.poc.filename}</Text>
-				<pre className="vulnhub-pre">{vuln.poc.script}</pre>
-				<Text strong>{t("执行命令")}</Text><pre className="vulnhub-pre">{vuln.poc.command}</pre>
-				<Text strong>{t("成功判定")}</Text><pre className="vulnhub-pre">{vuln.poc.successCriteria}</pre>
-				<Text strong>{t("实际执行输出")}</Text><pre className="vulnhub-pre">{vuln.poc.output}</pre>
+				<div className="vulnhub-poc">
+					<div className="vulnhub-poc__block">
+						<Text code className="vulnhub-poc__label">{vuln.poc.filename}</Text>
+						<pre className="vulnhub-pre">{vuln.poc.script}</pre>
+					</div>
+					<div className="vulnhub-poc__block">
+						<Text className="vulnhub-poc__label">{t("执行命令")}</Text>
+						<pre className="vulnhub-pre">{vuln.poc.command}</pre>
+					</div>
+					<div className="vulnhub-poc__block">
+						<Text className="vulnhub-poc__label">{t("成功判定")}</Text>
+						<pre className="vulnhub-pre">{vuln.poc.successCriteria}</pre>
+					</div>
+					<div className="vulnhub-poc__block">
+						<Text className="vulnhub-poc__label">{t("实际执行输出")}</Text>
+						<pre className="vulnhub-pre">{vuln.poc.output}</pre>
+					</div>
+				</div>
 			</Section> : <Alert type="info" showIcon title={t("历史记录未提供一键复现 POC")} />}
 
 			{vuln.repro ? (

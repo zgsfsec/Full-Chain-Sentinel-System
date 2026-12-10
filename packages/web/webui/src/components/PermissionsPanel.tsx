@@ -322,7 +322,9 @@ export function PermissionsPanel({
 							<div key={server.name} className="permhub-row permhub-row--nested">
 								<div className="permhub-row__text">
 									<Space size={6}>
-										<Text code>{server.name}</Text>
+										<Text code className="permhub-row__name">
+											{server.name}
+										</Text>
 										<Tag variant="filled">{TRANSPORT_LABELS[server.transport]}</Tag>
 									</Space>
 									<Text type="secondary" className="permhub-row__hint" title={server.target}>

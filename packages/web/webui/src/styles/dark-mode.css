@@ -208,11 +208,6 @@
 	border-bottom-color: var(--ant-color-border-secondary);
 }
 
-:root[data-theme="dark"] .markdown-body :not(pre) > code {
-	background: var(--ant-color-fill-tertiary);
-	color: #e6abc6;
-}
-
 :root[data-theme="dark"] :is(.markdown-body th, .ant-table-wrapper .ant-table-thead > tr > :is(th, td)) {
 	background: var(--ant-color-fill-tertiary);
 }

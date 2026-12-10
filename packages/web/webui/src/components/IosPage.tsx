@@ -182,16 +182,9 @@ export function IosPage({
 							{certPin ? (
 								<div className="droidhub-field">
 									<Text type="secondary">{t("控制台证书 SHA-256（wss 自签时填进设备）")}</Text>
-									<Text code className="droidhub-pin">
+									<Text code copyable={{ text: certPin }} className="droidhub-pin">
 										{certPin}
 									</Text>
-									<Button
-										size="small"
-										icon={<CopyOutlined />}
-										onClick={() => void navigator.clipboard?.writeText(certPin).catch(() => undefined)}
-									>
-										{t("复制")}
-									</Button>
 								</div>
 							) : null}
 						</Card>

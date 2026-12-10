@@ -18,7 +18,6 @@
 .report-markdown blockquote { margin: 18px 0; padding: 8px 16px; color: var(--ant-color-text-secondary, #52525b); border-left: 3px solid var(--ant-color-border, #d4d4d8); background: var(--ant-color-fill-quaternary, #fafafa); }
 .report-markdown pre, .report-source { display: block; max-width: 100%; overflow-x: auto; margin: 18px 0; padding: 16px; border: 1px solid var(--ant-color-border-secondary, #e4e4e7); border-radius: 6px; background: var(--ant-color-fill-quaternary, #fafafa); color: var(--ant-color-text, #18181b); font: 12px/1.8 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre; overflow-wrap: normal; }
 .report-source { white-space: pre-wrap; overflow-wrap: anywhere; }
-.report-markdown :not(pre) > code { padding: 2px 5px; border-radius: 4px; background: var(--ant-color-fill-tertiary, #f0f0f2); color: inherit; font-size: 0.9em; }
 .report-markdown pre code { background: transparent; color: inherit; }
 .report-markdown__table { max-width: 100%; overflow-x: auto; margin: 20px 0; border: 1px solid var(--ant-color-border-secondary, #e4e4e7); border-radius: 6px; }
 .report-markdown table { width: 100%; border-collapse: collapse; font-size: 13px; }

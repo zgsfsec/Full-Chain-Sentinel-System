@@ -151,15 +151,6 @@
 	font-weight: 600;
 }
 
-.plugin-guide__body code {
-	padding: 2px 5px;
-	border-radius: 4px;
-	background: var(--ant-color-fill-tertiary);
-	color: var(--ant-color-text);
-	font-family: var(--mono);
-	font-size: 12px;
-}
-
 .plugin-guide__code {
 	min-width: 0;
 	margin: 0 0 16px;

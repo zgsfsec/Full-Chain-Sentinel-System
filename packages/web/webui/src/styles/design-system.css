@@ -315,6 +315,26 @@
 	line-height: 22px;
 }
 
+/* Inline code is monospace text, never a chip: no background, border, padding
+   or radius. A path, a tool name or a command is marked by its font alone, the
+   way `.table-mono` marks an identifier, so it follows the surrounding colour
+   and the dark theme without a rule of its own. The first selector also undoes
+   Ant Design's `Text code` box: same specificity, later in the cascade. The
+   second is the raw <code> of hints and of the markdown surfaces; it sits below
+   every class rule, so a block that styles its own code keeps its look. */
+.ant-typography code,
+:not(pre) > code {
+	margin: 0;
+	padding: 0;
+	background: none;
+	border: 0;
+	border-radius: 0;
+	color: inherit;
+	font-family: var(--mono);
+	font-size: 12px;
+	overflow-wrap: anywhere;
+}
+
 .ant-table-wrapper .ant-table-placeholder > td {
 	padding: 32px 16px !important;
 	white-space: normal;

@@ -86,11 +86,15 @@
 	border-radius: 6px;
 }
 
-.envsetup-command code {
+/* The box is the command, not code inside a sentence: it reads at the size of
+   the paragraph that introduces it. The two-class selector outranks the
+   global inline-code size. */
+.envsetup-task .envsetup-command code {
 	margin: 0;
 	padding: 0;
 	background: none;
 	border: 0;
+	font-size: 13px;
 	white-space: pre-wrap;
 	overflow-wrap: anywhere;
 }

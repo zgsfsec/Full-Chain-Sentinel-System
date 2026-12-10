@@ -1381,6 +1381,34 @@ body {
 	word-break: break-word;
 }
 
+/* The reproduction blocks share one rhythm: a small label 4px above its box,
+   12px between blocks. The labels stay below the card title's 14px, so the
+   title is the only heading in the card. */
+.vulnhub-poc {
+	display: grid;
+	gap: 12px;
+}
+
+.vulnhub-poc__block {
+	display: grid;
+	gap: 4px;
+}
+
+.vulnhub-poc__label.ant-typography {
+	margin: 0;
+	color: var(--ant-color-text);
+	font-size: 12px;
+	font-weight: 600;
+	line-height: 20px;
+	overflow-wrap: anywhere;
+}
+
+/* The vector says how the score was computed; it is not the verdict. It sits
+   behind the score, so severity, score and status read first. */
+.vulnhub-vector.ant-typography {
+	color: var(--ant-color-text-tertiary);
+}
+
 .vulnhub-evidence-list {
 	display: flex;
 	flex-direction: column;
@@ -3001,8 +3029,12 @@ body {
 	min-width: 0;
 }
 
-.permhub-row__name {
-	font-size: 12.5px;
+/* The tool name is the row's title, so it carries the weight of one. Only the
+   font marks it as code; the selector outranks the global inline-code size. */
+.permhub-row__name.ant-typography code {
+	font-size: 13px;
+	font-weight: 600;
+	line-height: 22px;
 }
 
 .permhub-row__hint {
@@ -4790,20 +4822,39 @@ body {
 	margin-top: 10px;
 }
 
-.pluginhub-cfgrow {
-	display: flex;
-	width: 100%;
-	padding: 4px 0;
+/* Each config key and its state: two columns that line up over all rows, so
+   the states read down one edge instead of starting where each key ends. The
+   rows are wrappers only; the terms and the states are the grid cells. */
+.pluginhub-config {
+	display: grid;
+	grid-template-columns: max-content minmax(0, 1fr);
+	align-items: baseline;
+	gap: 4px 16px;
+	margin: 0 0 8px;
 }
 
+.pluginhub-config > div {
+	display: contents;
+}
+
+.pluginhub-config dt {
+	font-weight: 400;
+}
+
+.pluginhub-config dd {
+	min-width: 0;
+	margin: 0;
+	overflow-wrap: anywhere;
+}
+
+/* The tab stacks its parts with a gap of its own, so the rows bring no margin. */
 .pluginhub-pager {
-	margin: 8px 0;
+	margin: 0;
 }
 
 .pluginhub-artifact {
 	display: flex;
 	width: 100%;
-	padding: 4px 0;
 }
 
 .pluginhub-drawer .ant-drawer-body {
@@ -5286,7 +5337,11 @@ body {
 	box-shadow: 0 24px 60px rgba(15, 23, 42, 0.28);
 }
 
+/* The container on its own line, the record counts as one muted line under it. */
 .confirm-meta {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
 	margin-bottom: 8px;
 }
 
@@ -5446,10 +5501,29 @@ body {
 	background: #fbfcfe;
 }
 
+/* Arguments are terms and values in two columns: the keys line up whatever their
+   length, and every value starts at the same edge. The rows are wrappers only;
+   the terms and the values are the grid cells. */
 .sap-args {
-	display: flex;
-	flex-direction: column;
-	gap: 4px;
+	display: grid;
+	grid-template-columns: max-content minmax(0, 1fr);
+	align-items: baseline;
+	gap: 2px 12px;
+	margin: 0;
+}
+
+.sap-args > div {
+	display: contents;
+}
+
+.sap-args dt {
+	font-weight: 400;
+}
+
+.sap-args dd {
+	min-width: 0;
+	margin: 0;
+	overflow-wrap: anywhere;
 }
 
 .sap-outputhead {
@@ -6676,14 +6750,6 @@ body {
 .markdown-body li {
 	margin: 3px 0;
 }
-.markdown-body code {
-	font-family: var(--mono);
-	font-size: 12px;
-	background: #eceff3;
-	border-radius: 4px;
-	padding: 1px 5px;
-	color: #b4356c;
-}
 .markdown-body pre {
 	background: #0e1c2e;
 	border-radius: 8px;
@@ -6773,14 +6839,6 @@ body {
 }
 .markdown-body li {
 	margin: 3px 0;
-}
-.markdown-body code {
-	font-family: var(--mono);
-	font-size: 12px;
-	background: #eceff3;
-	border-radius: 4px;
-	padding: 1px 5px;
-	color: #b4356c;
 }
 .markdown-body pre {
 	background: #0e1c2e;
@@ -6951,15 +7009,6 @@ body {
 	line-height: 1.6;
 	font-family: var(--mono);
 }
-.confirm-meta code {
-	font-family: var(--mono);
-	font-size: 12px;
-	color: var(--dim);
-}
-.confirm-note code {
-	font-family: var(--mono);
-	font-size: 12px;
-}
 .confirm-field input {
 	height: 30px;
 	padding: 0 10px;
@@ -7029,14 +7078,6 @@ body {
 }
 .settings--wide > .settings-hint {
 	max-width: 820px;
-}
-.settings-hint code {
-	padding: 1px 4px;
-	border-radius: 3px;
-	background: var(--raised);
-	color: var(--text);
-	font-family: var(--mono);
-	font-size: 11.5px;
 }
 .gatekeeper {
 	padding-bottom: 8px;
@@ -7145,13 +7186,6 @@ body {
 	color: var(--dim);
 	font-size: 11.5px;
 	line-height: 1.55;
-}
-.mcp-page code {
-	padding: 1px 5px;
-	border-radius: 4px;
-	background: var(--raised);
-	font-family: var(--mono);
-	font-size: 11.5px;
 }
 .mcp-footnote {
 	margin: 12px 0 0;
@@ -7528,14 +7562,6 @@ body {
 .plugin-dev-md li input {
 	margin-right: 6px;
 }
-.plugin-dev-md code {
-	padding: 1px 5px;
-	border-radius: 3px;
-	background: var(--raised);
-	color: #476582;
-	font-family: var(--mono);
-	font-size: 11px;
-}
 .plugin-dev-md pre {
 	margin: 8px 0;
 	padding: 12px 14px;
@@ -7878,11 +7904,6 @@ body {
 	font-size: 12px;
 }
 
-.plugindev__md code {
-	font-family: var(--mono);
-	font-size: 12px;
-}
-
 /* ---------- Final markers ---------- */
 
 .apimodel-entity {
@@ -7899,12 +7920,6 @@ body {
 	display: flex;
 	flex-direction: column;
 	gap: 10px;
-}
-
-.sap-arg {
-	display: flex;
-	align-items: flex-start;
-	gap: 8px;
 }
 
 .branchhub .ant-modal-body,

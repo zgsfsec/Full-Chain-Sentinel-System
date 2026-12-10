@@ -70,16 +70,23 @@ export function ProjectDeleteDialog({
 				</>
 			}
 		>
-			<Space size={6} wrap className="confirm-meta">
-				<Text type="secondary">{t("容器")}</Text>
-				<Text code>{project.container ?? t("无容器")}</Text>
-				{sessionCount === undefined ? null : (
-					<Text type="secondary">{t("{count} 个会话", { count: sessionCount })}</Text>
-				)}
-				<Text type="secondary">{t("{count} 条漏洞记录", { count: project.vulnCount ?? 0 })}</Text>
-				<Text type="secondary">{t("{count} 条资产库记录", { count: project.assetCount ?? 0 })}</Text>
-				<Text type="secondary">{t("{count} 条审批记录", { count: project.gateCount ?? 0 })}</Text>
-			</Space>
+			<div className="confirm-meta">
+				<Space size={6}>
+					<Text type="secondary">{t("容器")}</Text>
+					<Text code>{project.container ?? t("无容器")}</Text>
+				</Space>
+				{/* The counts are one muted line: which records go is one fact, not four. */}
+				<Text type="secondary">
+					{[
+						sessionCount === undefined ? null : t("{count} 个会话", { count: sessionCount }),
+						t("{count} 条漏洞记录", { count: project.vulnCount ?? 0 }),
+						t("{count} 条资产库记录", { count: project.assetCount ?? 0 }),
+						t("{count} 条审批记录", { count: project.gateCount ?? 0 }),
+					]
+						.filter(Boolean)
+						.join(" · ")}
+				</Text>
+			</div>
 			<Text type="secondary" className="confirm-note">
 				{t("仅删除容器只删掉容器本身，项目、工作目录、会话与记录都保留，下次「启动容器」按当前设置重建；")}
 				{t("删除项目数据会连项目条目、工作目录 /work 里的文件、会话文件与漏洞/资产库/审批等记录一起删除，不可恢复。")}

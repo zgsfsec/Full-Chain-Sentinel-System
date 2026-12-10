@@ -45,6 +45,12 @@
 .mitm-raw pre {
 	font-family: var(--mono);
 }
+/* The request line is one string, the way the proxy read it: method and URL in
+   the same monospace size, not a small method in front of a larger URL. */
+.mitm-detail-url.ant-typography {
+	font-family: var(--mono);
+	font-size: 13px;
+}
 .mitm-detail-url,
 .mitm-detail-note,
 .mitm-fingerprint {
