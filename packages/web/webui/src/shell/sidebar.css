@@ -111,6 +111,24 @@
 	box-shadow: 0 8px 32px rgb(34 52 92 / 10%);
 }
 
+/*
+ * antd lays the rows of a popup (vertical) menu out as block boxes, with a
+ * selector more specific than anything on `.console-navigation-popup`. The label
+ * that carries a badge is a block-level flex box (see navLabel), so in a popup
+ * it dropped below the icon and was clipped by the row. Lay the row out the way
+ * the expanded sider does, where the label sits beside the icon. A submenu's
+ * title row (设置 with its warning dot) is laid out the same way.
+ */
+.console-navigation-popup .ant-menu-item,
+.console-navigation-popup .ant-menu-submenu-title {
+	display: flex !important;
+	align-items: center;
+}
+
+.console-navigation-popup .ant-menu-title-content {
+	flex: auto;
+}
+
 .console-navigation-popup .ant-menu-item-selected {
 	font-weight: 600;
 }
