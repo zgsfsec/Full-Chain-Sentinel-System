@@ -36,7 +36,7 @@ import type {
 	SentinelVulnUpdate,
 } from "./protocol.ts";
 import { openSqliteDatabase, type SqliteDatabase, type SqliteValue } from "./sqlite.ts";
-import { normalizeVulnPoc } from "./vuln-poc.ts";
+import { normalizeVulnPoc, pocRunNoteText } from "./vuln-poc.ts";
 
 export const SENTINEL_VULN_SEVERITIES: readonly SentinelVulnSeverity[] = ["critical", "high", "medium", "low", "info"];
 export const SENTINEL_VULN_STATUSES: readonly SentinelVulnStatus[] = ["confirmed", "false_positive", "fixed"];
@@ -1014,6 +1014,20 @@ export class VulnerabilityStore {
 			this.db.exec("ROLLBACK");
 			throw error;
 		}
+	}
+
+	/**
+	 * Note that the operator ran the record's POC, with how it ended. Only the
+	 * timeline learns of it: whether the script reproduced says nothing about how
+	 * severe the flaw is, so the rating is untouched and a pending review still
+	 * runs. The entry is the operator's, so from it the agent can no longer change
+	 * the record — the same line every other operator action draws.
+	 */
+	recordPocRun(id: string, run: { code: number | null; durationMs: number; stopped: boolean }): void {
+		const existing = this.get(id);
+		// A record in the recycle bin is read-only, here as everywhere else.
+		if (!existing || existing.deletedAt) return;
+		this.appendNote(id, { author: "operator", text: pocRunNoteText(run) });
 	}
 
 	/** Run `action` on every record of the project that is in `ids` and on the given side of the recycle bin; returns how many ran. */

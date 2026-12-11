@@ -18,6 +18,7 @@
  */
 
 import {
+	CodeOutlined,
 	CopyOutlined,
 	DeleteOutlined,
 	DownloadOutlined,
@@ -67,9 +68,11 @@ import type {
 	SessionInfoView,
 } from "../types.ts";
 import { SENTINEL_VULN_SEVERITIES, SENTINEL_VULN_SEVERITY_LABELS, SENTINEL_VULN_STATUS_LABELS } from "../types.ts";
+import { pocRunElapsed, pocRunDuration, type VulnPocRunView } from "../vuln-poc-runs.ts";
 import { Page, Section } from "../ui/Page.tsx";
 import { ResizableTitle, useResizableColumns } from "../ui/resizable-columns.tsx";
 import "./vulnerability-assets.css";
+import "./vuln-poc-run.css";
 
 const { Text } = Typography;
 
@@ -177,7 +180,7 @@ function severityForScore(score: number): SentinelVulnSeverity {
 }
 
 /** Copy button used by the packet and evidence blocks. */
-function CopyButton({ text, label = t("复制") }: { text: string; label?: string }) {
+export function CopyButton({ text, label = t("复制") }: { text: string; label?: string }) {
 	const [copied, setCopied] = useState(false);
 	return (
 		<Button
@@ -284,8 +287,68 @@ export function VulnRetestConfirm({
 			onCancel={onCancel}
 			destroyOnHidden
 		>
-			<VulnRetestBody pending={pending} />
-		</Modal>
+				<VulnRetestBody pending={pending} />
+			</Modal>
+		);
+}
+
+/** The current time, read once a second while `live`: a running POC's clock ticks on it. */
+export function useNow(live: boolean): number {
+	const [now, setNow] = useState(() => Date.now());
+	useEffect(() => {
+		if (!live) return;
+		setNow(Date.now());
+		const timer = window.setInterval(() => setNow(Date.now()), 1000);
+		return () => window.clearInterval(timer);
+	}, [live]);
+	return now;
+}
+
+/**
+ * The state of a POC run in one line: the first thing the eye needs.
+ *
+ * It states what happened — the exit code, or that the run was stopped — and
+ * reads no verdict into it. Whether the output matches the record's success
+ * criteria is the operator's call, the way the rating is everywhere else here.
+ */
+export function PocRunStatus({ view, now }: { view: VulnPocRunView; now: number }) {
+	if (!view.exit) {
+		return <Badge status="processing" text={t("运行中 · {clock}", { clock: pocRunElapsed(now - view.info.startedAt) })} />;
+	}
+	const { exit } = view;
+	const duration = pocRunDuration(exit.durationMs);
+	if (exit.stopped) return <Badge status="default" text={t("已停止 · 运行了 {duration}", { duration })} />;
+	if (exit.code === 0) return <Badge status="success" text={t("已结束 · 退出码 0 · {duration}", { duration })} />;
+	if (exit.code === null) return <Badge status="error" text={t("已结束 · 没有退出码 · {duration}", { duration })} />;
+	return <Badge status="error" text={t("已结束 · 退出码 {code} · {duration}", { code: exit.code, duration })} />;
+}
+
+/** What the last run of the record came to, left in the section once the terminal overlay is closed. */
+function PocLastRun({
+	last,
+	onViewOutput,
+	onRerun,
+}: {
+	last: VulnPocRunView;
+	onViewOutput: () => void;
+	onRerun: () => void;
+}) {
+	const now = useNow(!last.exit);
+	return (
+		<div className="poc-run-last">
+			<Text strong>{t("上次运行")}</Text>
+			<PocRunStatus view={last} now={now} />
+			<span className="poc-run-last__gap" />
+			<Button size="small" onClick={onViewOutput}>
+				{t("查看输出")}
+			</Button>
+			{/* One run of a record at a time: a second start is offered once this one is over. */}
+			{last.exit ? (
+				<Button size="small" onClick={onRerun}>
+					{t("重新运行")}
+				</Button>
+			) : null}
+		</div>
 	);
 }
 
@@ -1145,6 +1208,8 @@ export function VulnDetailBody({
 	onRestore,
 	onRequestPurge,
 	onRequestRetest,
+	pocRun,
+	focusPoc,
 }: {
 	vuln: SentinelVulnerability;
 	/** Preview of a file referenced by this record's evidence, when one was requested. */
@@ -1162,6 +1227,17 @@ export function VulnDetailBody({
 	onRequestPurge: (id: string) => void;
 	/** Ask to retest this record; the console confirms before anything starts. */
 	onRequestRetest: (id: string) => void;
+	/** The record's POC as the console can run it; left out where there is nothing to run. */
+	pocRun?: {
+		/** The newest run of this record the console has seen, finished or still going. */
+		last: VulnPocRunView | null;
+		/** Ask to run; the console confirms before anything starts. */
+		onRun: () => void;
+		/** Show the output of the last run in the terminal overlay. */
+		onViewOutput: () => void;
+	};
+	/** Bring the POC section into view once the drawer is open. A run takes the detail's place, so coming back lands on it. */
+	focusPoc?: boolean;
 }) {
 	const [severity, setSeverity] = useState<SentinelVulnSeverity>(vuln.severity);
 	const [cvss, setCvss] = useState(String(vuln.cvss));
@@ -1170,6 +1246,29 @@ export function VulnDetailBody({
 	const [savedAt, setSavedAt] = useState<Date | null>(null);
 	/** A recycled record is read-only: it goes back before anything else can happen to it. */
 	const recycled = Boolean(vuln.deletedAt);
+	// That includes its POC: nothing is run from the recycle bin, and no earlier run
+	// is reopened from there.
+	const runnable = pocRun && !recycled ? pocRun : undefined;
+	const pocRef = useRef<HTMLDivElement | null>(null);
+
+	// The drawer reopens at its top, and the POC section is three sections down. It
+	// is brought into view on the next frame, and once more after the drawer's
+	// opening motion, which moves it.
+	useEffect(() => {
+		if (!focusPoc) return;
+		const scrollToPoc = (): void => {
+			const section = pocRef.current;
+			const scroller = section?.closest<HTMLElement>(".ant-drawer-body");
+			if (!section || !scroller) return;
+			scroller.scrollTop += section.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 12;
+		};
+		const frame = requestAnimationFrame(scrollToPoc);
+		const timer = window.setTimeout(scrollToPoc, 380);
+		return () => {
+			cancelAnimationFrame(frame);
+			window.clearTimeout(timer);
+		};
+	}, [focusPoc]);
 
 	// A refreshed record (after an immediate save, or a submission from another
 	// console) re-seeds the editors; keeping stale edits would fight the record.
@@ -1445,30 +1544,67 @@ export function VulnDetailBody({
 				<pre className="vulnhub-pre">{vuln.packet}</pre>
 			</Section>
 
-			{vuln.poc ? <Section title={t("一键复现 POC")} extra={<Space><CopyButton text={vuln.poc.script} label={t("复制脚本")} /><Button icon={<DownloadOutlined />} onClick={() => {
-				if (!vuln.poc) return;
-				const url = URL.createObjectURL(new Blob([vuln.poc.script], { type: "text/plain;charset=utf-8" }));
-				const link = document.createElement("a"); link.href = url; link.download = vuln.poc.filename; document.body.appendChild(link); link.click(); link.remove(); window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-			}}>{t("下载 POC")}</Button></Space>}>
-				<div className="vulnhub-poc">
-					<div className="vulnhub-poc__block">
-						<Text code className="vulnhub-poc__label">{vuln.poc.filename}</Text>
-						<pre className="vulnhub-pre">{vuln.poc.script}</pre>
-					</div>
-					<div className="vulnhub-poc__block">
-						<Text className="vulnhub-poc__label">{t("执行命令")}</Text>
-						<pre className="vulnhub-pre">{vuln.poc.command}</pre>
-					</div>
-					<div className="vulnhub-poc__block">
-						<Text className="vulnhub-poc__label">{t("成功判定")}</Text>
-						<pre className="vulnhub-pre">{vuln.poc.successCriteria}</pre>
-					</div>
-					<div className="vulnhub-poc__block">
-						<Text className="vulnhub-poc__label">{t("实际执行输出")}</Text>
-						<pre className="vulnhub-pre">{vuln.poc.output}</pre>
-					</div>
+			{vuln.poc ? (
+				<div ref={pocRef}>
+					<Section
+						title={t("一键复现 POC")}
+						extra={
+							<Space size={4}>
+								<CopyButton text={vuln.poc.script} label={t("复制脚本")} />
+								<Button
+									icon={<DownloadOutlined />}
+									onClick={() => {
+										if (!vuln.poc) return;
+										const url = URL.createObjectURL(
+											new Blob([vuln.poc.script], { type: "text/plain;charset=utf-8" }),
+										);
+										const link = document.createElement("a");
+										link.href = url;
+										link.download = vuln.poc.filename;
+										document.body.appendChild(link);
+										link.click();
+										link.remove();
+										window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+									}}
+								>
+									{t("下载 POC")}
+								</Button>
+								{runnable ? (
+									<Button type="primary" icon={<CodeOutlined />} onClick={runnable.onRun}>
+										{t("在终端中运行")}
+									</Button>
+								) : null}
+							</Space>
+						}
+					>
+						{runnable?.last ? (
+							<PocLastRun last={runnable.last} onViewOutput={runnable.onViewOutput} onRerun={runnable.onRun} />
+						) : null}
+						<div className="vulnhub-poc">
+							<div className="vulnhub-poc__block">
+								<Text code className="vulnhub-poc__label">{vuln.poc.filename}</Text>
+								<pre className="vulnhub-pre">{vuln.poc.script}</pre>
+							</div>
+							<div className="vulnhub-poc__block">
+								<Text className="vulnhub-poc__label">{t("执行命令")}</Text>
+								<pre className="vulnhub-pre">{vuln.poc.command}</pre>
+							</div>
+							<div className="vulnhub-poc__block">
+								<Text className="vulnhub-poc__label">{t("成功判定")}</Text>
+								<pre className="vulnhub-pre">{vuln.poc.successCriteria}</pre>
+							</div>
+							{/* The agent's own output, as submitted. It is named for when it was
+							    taken, so that it is not mistaken for what a run prints now. */}
+							<div className="vulnhub-poc__block">
+								<Text className="vulnhub-poc__label">{t("提交时输出")}</Text>
+								<pre className="vulnhub-pre">{vuln.poc.output}</pre>
+							</div>
+						</div>
+					</Section>
 				</div>
-			</Section> : <Alert type="info" showIcon title={t("历史记录未提供一键复现 POC")} />}
+			) : (
+				<Alert type="info" showIcon title={t("历史记录未提供一键复现 POC")} />
+			)}
 
 			{vuln.repro ? (
 				<Section title={t("复现步骤")}>

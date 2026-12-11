@@ -537,6 +537,7 @@ export function containerWorkPath(hostCwd: string | undefined, hostWorkDir: stri
 // A descendant can call setsid (LibreOffice does), escaping the command's process
 // group while keeping its output pipes open. An inherited environment marker
 // identifies those processes without touching other calls in the same container.
+// A POC run is stopped the same way (see vuln-poc-run.ts).
 const KILL_BASH_PROCESSES = `
 for file in /proc/[0-9]*/environ; do
   [ -r "$file" ] || continue
@@ -548,7 +549,8 @@ for file in /proc/[0-9]*/environ; do
 done
 `;
 
-function killContainerBashProcesses(containerName: string, marker: string): Promise<boolean> {
+/** Kill every process in the container carrying `marker` (a `NAME=value` environment line); false when Docker could not be asked. */
+export function killContainerBashProcesses(containerName: string, marker: string): Promise<boolean> {
 	return new Promise((resolve) => {
 		const marked = markedExec(containerName, "exec", execCommandSummary(KILL_BASH_PROCESSES, [marker]));
 		const child = spawn(

@@ -2064,6 +2064,16 @@ export type SentinelClientMessage =
 	 * severity and CVSS are left for the operator to change afterwards.
 	 */
 	| { type: "retest_vulns"; ids: string[] }
+	/**
+	 * Run a record's POC in its project's container, in a process of its own. A run
+	 * of it that is already going is joined instead of started twice. `cols` and
+	 * `rows` are the size of the terminal the output is shown in.
+	 */
+	| { type: "run_vuln_poc"; id: string; cols: number; rows: number }
+	/** Input for a running POC, as typed: a question the script asks is answered with it. */
+	| { type: "vuln_poc_input"; runId: string; data: string }
+	/** Stop a running POC: an interrupt first, a kill if the script does not end. */
+	| { type: "stop_vuln_poc"; runId: string }
 	| { type: "list_pocs"; filters?: SentinelPocFilters; page?: number; pageSize?: number }
 	| { type: "get_poc"; id: string }
 	| { type: "delete_poc"; id: string }
@@ -2439,6 +2449,26 @@ export type SentinelServerMessage =
 	| { type: "vuln_review_result"; id: string; ok: boolean; error?: string }
 	/** A retest conversation was opened for these findings and its run has started. */
 	| { type: "vuln_retest_started"; sessionId: string; sessionPath: string; ids: string[]; count: number }
+	/**
+	 * A POC's process is running. It goes to every console, so one already showing
+	 * the record's run follows it. `command` is the record's command as it runs,
+	 * pointing at the copy of the script this run wrote; `replay` is the output a
+	 * run that was already going has produced so far.
+	 */
+	| {
+			type: "vuln_poc_started";
+			runId: string;
+			vulnId: string;
+			command: string;
+			cwd: string;
+			startedAt: number;
+			replay?: string;
+	  }
+	/** `run_vuln_poc` could not start anything, and nothing is running for the record. */
+	| { type: "vuln_poc_failed"; id: string; error: string }
+	| { type: "vuln_poc_output"; runId: string; data: string }
+	/** A POC's process ended. `stopped` says the operator ended it, not the script. */
+	| { type: "vuln_poc_exit"; runId: string; code: number | null; durationMs: number; stopped: boolean }
 	| {
 			type: "assets";
 			items: SentinelAssetSummary[];

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Alert, Button, Empty } from "antd";
 import { Page } from "./ui/Page.tsx";
 import type { CodeVulnTag } from "../../src/code-vuln-tags.ts";
@@ -62,6 +62,7 @@ import { SupervisorSettingsPanel } from "./components/SupervisorSettingsPanel.ts
 import { SupervisorFloatingWindow } from "./components/SupervisorFloatingWindow.tsx";
 import { AssetLibraryPage } from "./components/AssetLibraryPage.tsx";
 import { OutputViewer, ToolCard } from "./components/ToolCard.tsx";
+import { VulnPocRunConfirm, VulnPocRunPanel } from "./components/VulnPocRunPanel.tsx";
 import { VulnDetail, VulnPage, VulnRetestConfirm } from "./components/VulnPage.tsx";
 import { groupRuns, isInSnapshot, messageKey, runFoldState, textFromContent } from "./transcript.ts";
 import type {
@@ -160,6 +161,7 @@ import type {
 	SentinelToolInfo,
 	SentinelVulnFilters,
 	SentinelVulnStats,
+	SentinelVulnerability,
 	SentinelVulnSummary,
 	SentinelVulnUpdate,
 } from "./types.ts";
@@ -173,6 +175,7 @@ import {
 import { ProjectAction } from "./project-actions.ts";
 import { SentinelConnection } from "./ws.ts";
 import { VulnDetailRequest, type VulnDetailView } from "./vuln-detail-request.ts";
+import { lastRunOf, VulnPocRuns } from "./vuln-poc-runs.ts";
 import { useDetailRequest } from "./detail-request.ts";
 import { getLanguage, storeLanguage, t } from "./i18n.ts";
 
@@ -480,6 +483,17 @@ export function App() {
 	/** Ids awaiting the retest confirmation, and the retest conversation that was started. */
 	const [vulnRetestPending, setVulnRetestPending] = useState<string[] | null>(null);
 	const [vulnRetest, setVulnRetest] = useState<{ sessionPath: string; count: number } | null>(null);
+	/** Every POC run this page has seen, finished ones included: the drawer's 「上次运行」 reads them. */
+	const [vulnPocRuns] = useState(() => new VulnPocRuns());
+	const vulnPocSnapshot = useSyncExternalStore(vulnPocRuns.subscribe, vulnPocRuns.snapshot, vulnPocRuns.snapshot);
+	/** The record whose POC the terminal overlay shows, and how many starts that overlay has been asked for. */
+	const [vulnPocPanel, setVulnPocPanel] = useState<{ vuln: SentinelVulnerability; starts: number } | null>(null);
+	/** The record whose POC the confirmation is about to run; null when no dialog is open. */
+	const [vulnPocConfirm, setVulnPocConfirm] = useState<SentinelVulnerability | null>(null);
+	/** Why the last start of a record began nothing, with the record it was for; that record's overlay shows it, with a retry. */
+	const [vulnPocFailure, setVulnPocFailure] = useState<{ id: string; error: string } | null>(null);
+	/** Set when the detail is reopened from the terminal overlay, so that it lands on the POC section. */
+	const [vulnPocFocus, setVulnPocFocus] = useState(false);
 	/** Asset inventory: paged list, project-wide counts, filters and open detail. */
 	const [assetItems, setAssetItems] = useState<SentinelAssetSummary[]>([]);
 	const [assetStats, setAssetStats] = useState<SentinelAssetStats>({
@@ -1408,6 +1422,23 @@ export function App() {
 				case "terminal_exit":
 					publishTerminal({ kind: "exit", projectId: message.projectId, code: message.code });
 					break;
+				case "vuln_poc_started":
+					vulnPocRuns.started(message);
+					break;
+				case "vuln_poc_output":
+					vulnPocRuns.output(message.runId, message.data);
+					break;
+				case "vuln_poc_exit":
+					vulnPocRuns.exited(message.runId, {
+						code: message.code,
+						durationMs: message.durationMs,
+						stopped: message.stopped,
+					});
+					break;
+				case "vuln_poc_failed":
+					// Only the console that asked is told; its overlay shows why and offers a retry.
+					setVulnPocFailure({ id: message.id, error: message.error });
+					break;
 				case "subagent_run":
 					setSubagentTranscripts((prev) => ({ ...prev, [message.run.id]: message.run.events ?? [] }));
 					break;
@@ -1742,7 +1773,7 @@ export function App() {
 					break;
 			}
 		},
-		[pushError, updateCodeCommit, vulnDetailRequest, assetRequest, pocRequest, codeMonitorRequest, apiModelRequest, supervisorRequest],
+		[pushError, updateCodeCommit, vulnDetailRequest, vulnPocRuns, assetRequest, pocRequest, codeMonitorRequest, apiModelRequest, supervisorRequest],
 	);
 
 	const handleSessionEvent = useCallback((event: SessionEventView) => {
@@ -2561,7 +2592,15 @@ export function App() {
 		// does the confirmation that would start one.
 		setVulnRetestPending(null);
 		setVulnRetest(null);
-	}, [snapshot?.project?.id, vulnDetailRequest]);
+		// A POC run belongs to the container it was started in, and so do the
+		// overlay showing it, the confirmation that would start one and what was
+		// kept of the runs made so far.
+		setVulnPocPanel(null);
+		setVulnPocConfirm(null);
+		setVulnPocFailure(null);
+		setVulnPocFocus(false);
+		vulnPocRuns.clear();
+	}, [snapshot?.project?.id, vulnDetailRequest, vulnPocRuns]);
 
 	/**
 	 * Read the list once on connect and on every project change, so the sidebar
@@ -2870,11 +2909,16 @@ export function App() {
 		send({ type: "sync_official_pocs" });
 	}, [send]);
 
-	/** Open immediately; a slow or disconnected request stays visible and retryable. */
+	/**
+	 * Open immediately; a slow or disconnected request stays visible and retryable.
+	 * `focusPoc` lands the drawer on its POC section, for the return from the
+	 * terminal overlay where the record's POC had been run.
+	 */
 	const openVuln = useCallback(
-		(id: string) => {
+		(id: string, focusPoc = false) => {
 			const projectId = snapshotRef.current?.project?.id;
 			if (!projectId) return;
+			setVulnPocFocus(focusPoc);
 			setVulnPreview(null);
 			vulnPreviewPathRef.current = null;
 			vulnDetailRequest.open(projectId, id, (request) => {
@@ -2886,6 +2930,43 @@ export function App() {
 		},
 		[vulnDetailRequest],
 	);
+
+	/** Close the detail the way its own close button does. The terminal overlay gives it no room. */
+	const closeVulnDetail = useCallback(() => {
+		vulnDetailRequest.close();
+		setVulnPreview(null);
+		vulnPreviewPathRef.current = null;
+		setVulnPocFocus(false);
+	}, [vulnDetailRequest]);
+
+	/** The confirmation said run: the detail gives way to the terminal overlay, which measures itself and asks for the run. */
+	const startVulnPocRun = useCallback(
+		(vuln: SentinelVulnerability) => {
+			setVulnPocConfirm(null);
+			setVulnPocFailure(null);
+			setVulnPocPanel((current) => ({ vuln, starts: current?.vuln.id === vuln.id ? current.starts + 1 : 1 }));
+			closeVulnDetail();
+		},
+		[closeVulnDetail],
+	);
+
+	/** 「查看输出」: the terminal overlay shows the run already made, and asks for nothing. */
+	const viewVulnPocOutput = useCallback(
+		(vuln: SentinelVulnerability) => {
+			setVulnPocFailure(null);
+			setVulnPocPanel({ vuln, starts: 0 });
+			closeVulnDetail();
+		},
+		[closeVulnDetail],
+	);
+
+	/** Back from the terminal overlay: the record's detail reopens on its POC section, while it is still this project's. */
+	const closeVulnPocPanel = useCallback(() => {
+		const current = vulnPocPanel;
+		setVulnPocPanel(null);
+		setVulnPocFailure(null);
+		if (current && snapshotRef.current?.project?.id === current.vuln.projectId) openVuln(current.vuln.id, true);
+	}, [vulnPocPanel, openVuln]);
 
 	/**
 	 * Jump from a finding to the conversation that reported it. Findings carry
@@ -4492,6 +4573,26 @@ export function App() {
 					onClosePanel={() => setTerminalOpen(false)}
 				/>
 			) : null}
+			{vulnPocPanel ? (
+				<VulnPocRunPanel
+					key={vulnPocPanel.vuln.id}
+					vuln={vulnPocPanel.vuln}
+					projectName={snapshot?.project?.name ?? ""}
+					container={snapshot?.project?.container ?? null}
+					runs={vulnPocRuns}
+					startToken={vulnPocPanel.starts}
+					failure={vulnPocFailure?.id === vulnPocPanel.vuln.id ? vulnPocFailure.error : null}
+					onStart={(cols, rows) => {
+						// A failure says why the start before it began nothing. This one is not answered yet.
+						setVulnPocFailure(null);
+						send({ type: "run_vuln_poc", id: vulnPocPanel.vuln.id, cols, rows });
+					}}
+					onInput={(runId, data) => send({ type: "vuln_poc_input", runId, data })}
+					onStop={(runId) => send({ type: "stop_vuln_poc", runId })}
+					onRequestRun={() => setVulnPocConfirm(vulnPocPanel.vuln)}
+					onClose={closeVulnPocPanel}
+				/>
+			) : null}
 			{subagentsOpen ? (
 				<Overlay
 					title={t("子代理")}
@@ -4529,11 +4630,7 @@ export function App() {
 							.find((task) => task.id === vulnDetail?.taskId)?.title,
 						session: sessions.find((session) => session.id === vulnDetail?.sessionId)?.name,
 					}}
-					onClose={() => {
-						vulnDetailRequest.close();
-						setVulnPreview(null);
-						vulnPreviewPathRef.current = null;
-					}}
+					onClose={closeVulnDetail}
 					onUpdate={(id, patch: SentinelVulnUpdate) => send({ type: "update_vuln", id, patch })}
 					onRetryReview={(id, force) => send({ type: "retry_vuln_review", id, ...(force ? { force: true } : {}) })}
 					onPreview={previewVulnFile}
@@ -4541,6 +4638,17 @@ export function App() {
 					onRestore={(id) => restoreVulns([id])}
 					onRequestPurge={(id) => requestVulnDelete([id], true)}
 					onRequestRetest={(id) => setVulnRetestPending([id])}
+					// A record in the recycle bin is read-only: its POC is not run from there.
+					pocRun={
+						vulnDetail?.poc && !vulnDetail.deletedAt
+							? {
+									last: lastRunOf(vulnPocSnapshot, vulnDetail.id),
+									onRun: () => setVulnPocConfirm(vulnDetail),
+									onViewOutput: () => viewVulnPocOutput(vulnDetail),
+								}
+							: undefined
+					}
+					focusPoc={vulnPocFocus}
 				/>
 			) : null}
 			<VulnRetestConfirm
@@ -4550,6 +4658,13 @@ export function App() {
 					send({ type: "retest_vulns", ids });
 				}}
 				onCancel={() => setVulnRetestPending(null)}
+			/>
+			<VulnPocRunConfirm
+				vuln={vulnPocConfirm}
+				projectName={snapshot?.project?.name ?? ""}
+				container={snapshot?.project?.container ?? null}
+				onRun={startVulnPocRun}
+				onCancel={() => setVulnPocConfirm(null)}
 			/>
 			{branchOpen && page === "chat" ? (
 				<BranchModal

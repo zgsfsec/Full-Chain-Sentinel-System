@@ -1,4 +1,6 @@
 import { Type } from "typebox";
+import { t } from "./i18n.ts";
+import { pocRunDuration } from "./poc-run-shared.ts";
 import type { SentinelVulnPoc } from "./protocol.ts";
 
 export const vulnPocSchema = Type.Object({
@@ -58,4 +60,16 @@ export function normalizeVulnPoc(input: unknown): SentinelVulnPoc {
 		successCriteria: poc.successCriteria.trim(),
 		output: poc.output,
 	};
+}
+
+/**
+ * The timeline entry a finished run leaves: how the script ended and how long it
+ * took. It states the exit code and nothing more — whether that means the flaw
+ * reproduced is for the operator to judge against the record's success criteria.
+ */
+export function pocRunNoteText(run: { code: number | null; durationMs: number; stopped: boolean }): string {
+	const duration = pocRunDuration(run.durationMs);
+	if (run.stopped) return t("运行 POC：已停止，用时 {duration}", { duration });
+	if (run.code === null) return t("运行 POC：没有拿到退出码，用时 {duration}", { duration });
+	return t("运行 POC：退出码 {code}，用时 {duration}", { code: run.code, duration });
 }

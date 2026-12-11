@@ -34,6 +34,46 @@ export const EN_MESSAGES: Record<string, string> = {
 	成功判定: "Success criteria",
 	实际执行输出: "Actual execution output",
 	"历史记录未提供一键复现 POC": "This historical record has no reproduction POC",
+	// 漏洞中枢：运行 POC
+	在终端中运行: "Run in terminal",
+	"运行复现 POC": "Run reproduction POC",
+	开始运行: "Run",
+	"详情会先收起，这条命令在终端里执行，输出实时显示在那里。":
+		"The detail closes first; the command runs in the terminal, where its output is shown live.",
+	实际执行的命令: "Command as it runs",
+	运行位置: "Runs in",
+	脚本来源: "Script",
+	"这条记录保存的脚本。每次运行前写入 {folder}，不用容器里的同名文件。":
+		"The script stored with this record. It is written to {folder} before every run; the file of the same name in the container is not used.",
+	"脚本由 Agent 提交，会真实访问目标。请确认目标在授权范围内。":
+		"The script was submitted by the agent and hits the real target. Make sure the target is in scope.",
+	回到漏洞详情: "Back to finding",
+	上次运行: "Last run",
+	查看输出: "View output",
+	重新运行: "Run again",
+	"正在启动…": "Starting…",
+	没有启动: "Not started",
+	"运行中 · {clock}": "Running · {clock}",
+	"已结束 · 退出码 0 · {duration}": "Finished · exit code 0 · {duration}",
+	"已结束 · 退出码 {code} · {duration}": "Finished · exit code {code} · {duration}",
+	"已结束 · 没有退出码 · {duration}": "Finished · no exit code · {duration}",
+	"已停止 · 运行了 {duration}": "Stopped · ran for {duration}",
+	提交时输出: "Output at submission",
+	收起提交时输出: "Hide submitted output",
+	"POC 在项目容器里执行。到「项目」页启动或重建工作容器后，再回来运行。":
+		"The POC runs in the project container. Start or rebuild the container on the Projects page, then run it again.",
+	"脚本依赖 {name}，项目容器里没有安装": "The script needs {name}, which the project container does not have",
+	"装好依赖后重新运行。安装命令可以复制到终端里执行。":
+		"Install it, then run again. The install command can be copied into the terminal.",
+	"复制 {command}": "Copy {command}",
+	"输出实时来自项目容器里的独立进程，不进会话记录。脚本提问时可以直接在这里输入；关掉面板不会停止运行。":
+		"The output comes live from a process of its own in the project container; nothing here enters the session record. Type here to answer a question the script asks. Closing this panel does not stop the run.",
+	"该漏洞在回收站里，恢复后才能运行 POC": "This finding is in the recycle bin; put it back before running its POC",
+	"这条记录没有一键复现 POC": "This record has no reproduction POC",
+	"项目没有容器，POC 无法运行": "This project has no container, so the POC cannot run",
+	"运行 POC：退出码 {code}，用时 {duration}": "Ran the POC: exit code {code}, took {duration}",
+	"运行 POC：已停止，用时 {duration}": "Ran the POC: stopped by the operator, ran for {duration}",
+	"运行 POC：没有拿到退出码，用时 {duration}": "Ran the POC: no exit code, took {duration}",
 	"Agent 原始评级": "Original Agent rating",
 	漏洞评审结果: "Vulnerability review results",
 	"所有等级的漏洞在评审完成后推送；评审中、失败或跳过时不推送":

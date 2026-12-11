@@ -470,3 +470,91 @@ test("a started retest stays on the hub and offers the conversation that is runn
 	// Without one there is nothing to open.
 	expect(renderPage()).not.toContain("打开复测对话");
 });
+
+/** The POC section with and without the console's run controls. */
+function renderPocSection(
+	options: { pocRun?: Parameters<typeof VulnDetailBody>[0]["pocRun"]; record?: Partial<SentinelVulnerability> } = {},
+): string {
+	const noop = (): void => {};
+	return renderToStaticMarkup(
+		createElement(VulnDetailBody, {
+			vuln: {
+				...summary(),
+				packet: "GET / HTTP/1.1",
+				poc: { ...fixturePoc, command: "python3 poc.py https://shop.example.com" },
+				evidence: [],
+				notes: [],
+				review: { state: "done", at: 0, verdict: "solid" },
+				...options.record,
+			},
+			preview: null,
+			provenance: {},
+			onClose: noop,
+			onUpdate: noop,
+			onPreview: noop,
+			onRetryReview: noop,
+			onOpenAsset: noop,
+			onRestore: noop,
+			onRequestPurge: noop,
+			onRequestRetest: noop,
+			...(options.pocRun ? { pocRun: options.pocRun } : {}),
+		}),
+	);
+}
+
+const runInfo = { runId: "r1", vulnId: "v1", command: "python3 /work/.sentinel/poc/E2E-0001/poc.py", cwd: "/work", startedAt: 0 };
+const runControls = { onRun: () => {}, onViewOutput: () => {} };
+
+test("the POC section offers to run it in the terminal, and names the agent's output for when it was taken", () => {
+	// Where the console passes no run controls, the section is what it was.
+	const plain = renderPocSection();
+	expect(plain).toContain("一键复现 POC");
+	expect(plain).toContain("下载 POC");
+	expect(plain).toContain("复制脚本");
+	expect(plain).not.toContain("在终端中运行");
+	expect(plain).not.toContain("上次运行");
+
+	const offered = renderPocSection({ pocRun: { last: null, ...runControls } });
+	expect(offered).toContain("在终端中运行");
+	// Nothing has run yet: no line about a last run.
+	expect(offered).not.toContain("上次运行");
+	// The stored command is shown as it was stored; the record's script and output stay readable.
+	expect(offered).toContain("python3 poc.py https://shop.example.com");
+	expect(offered).toContain("fixture proof");
+	// It is the agent's output, from when it was submitted — not what a run prints now.
+	expect(offered).toContain("提交时输出");
+	expect(offered).not.toContain("实际执行输出");
+});
+
+test("the last run is one line in the section: its outcome, the way back to its output, and a re-run once it is over", () => {
+	const running = renderPocSection({ pocRun: { last: { info: runInfo, exit: null }, ...runControls } });
+	expect(running).toContain("上次运行");
+	expect(running).toMatch(/运行中 · \d+:\d\d/);
+	expect(running).toContain("查看输出");
+	// One run of a record at a time: a second start is not offered while this one goes.
+	expect(running).not.toContain("重新运行");
+
+	const done = (exit: { code: number | null; durationMs: number; stopped: boolean }) =>
+		renderPocSection({ pocRun: { last: { info: runInfo, exit }, ...runControls } });
+	// The exit code is stated as it was; whether it means the flaw reproduced is not said.
+	expect(done({ code: 0, durationMs: 3200, stopped: false })).toContain("已结束 · 退出码 0 · 3.2 s");
+	expect(done({ code: 1, durationMs: 400, stopped: false })).toContain("已结束 · 退出码 1 · 0.4 s");
+	expect(done({ code: null, durationMs: 1500, stopped: false })).toContain("已结束 · 没有退出码 · 1.5 s");
+	expect(done({ code: null, durationMs: 75_400, stopped: true })).toContain("已停止 · 运行了 1 m 15 s");
+	expect(done({ code: 0, durationMs: 3200, stopped: false })).toContain("重新运行");
+});
+
+test("a record in the recycle bin, or one without a POC, has nothing to run", () => {
+	const recycled = renderPocSection({
+		pocRun: { last: { info: runInfo, exit: { code: 0, durationMs: 1, stopped: false } }, ...runControls },
+		record: { deletedAt: "2026-01-03T00:00:00.000Z", deletedBy: "操作员", deleteReason: "靶点已下线" },
+	});
+	// It is read-only until it is put back.
+	expect(recycled).not.toContain("在终端中运行");
+	expect(recycled).not.toContain("重新运行");
+	expect(recycled).not.toContain("查看输出");
+
+	const legacy = renderPocSection({ record: { poc: undefined } });
+	expect(legacy).toContain("历史记录未提供一键复现 POC");
+	expect(legacy).not.toContain("在终端中运行");
+});

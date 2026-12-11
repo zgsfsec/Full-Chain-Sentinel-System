@@ -1,6 +1,6 @@
 # 漏洞
 
-Agent 用工具提交漏洞，操作员在控制台复核。新提交必须包含 `poc`：`filename`、完整 `script`、已执行的 `command`、`successCriteria` 和实际 `output`，缺失或空白即拒绝上报。POC 随记录持久保存，详情可复制和下载脚本，Markdown 导出包含脚本、命令、成功判定与输出。历史无 POC 记录保留并明确标注。
+Agent 用工具提交漏洞，操作员在控制台复核。新提交必须包含 `poc`：`filename`、完整 `script`、已执行的 `command`、`successCriteria` 和实际 `output`，缺失或空白即拒绝上报。POC 随记录持久保存，详情可复制和下载脚本，也可以直接运行（见下文），Markdown 导出包含脚本、命令、成功判定与输出。历史无 POC 记录保留并明确标注。
 
 漏洞生命周期仅有 `confirmed`、`false_positive`、`fixed`，上报即 `confirmed`。评审进度独立于生命周期：`queued`（排队）、`running`（模型请求中）、`done`（完成）、`failed`（失败）、`skipped`（未评审）。Agent 原始等级与评分保存在 `review.agentSeverity`、`review.agentCvss`，成功评审后以模型给出的指标计算最终等级、CVSS 与向量，支持升级或降级；Agent 不得覆盖已有模型评级。人工仍可修改并留痕，人工在评审期间处理记录会跳过本次自动评审；手动重新评审会覆盖评级并保留生命周期状态。
 
@@ -14,11 +14,18 @@ Agent 用工具提交漏洞，操作员在控制台复核。新提交必须包�
 
 记录属于会话创建时的项目，绑定在当前项目下。
 
+运行 POC 由操作员在详情里发起，和复测是两回事：复测交给 Agent 开一个新对话，运行 POC 是操作员自己看输出。`run_vuln_poc` 在记录所属项目的容器里起一个独立进程执行记录保存的命令，不往常驻的终端里敲——那个终端里可能正跑着监听器，敲进去的命令会变成它的输入。输出实时广播，结束时把退出码和用时追加到时间线，作者记为操作员，所以从这条起 Agent 不能再改这条记录；状态、等级、CVSS 和评审进度都不动。
+
+每次运行前，服务端把记录保存的脚本重新写到容器的 `/work/.sentinel/poc/<编号>/`，并把命令里对脚本文件的引用改成这个路径。容器里同名的那份不可信：它可能已被后来的记录覆盖，也可能被 Agent 改过。工作目录仍是 `/work`，脚本读到的其他相对路径和 Agent 当时一样。
+
+一条记录同一时间只运行一个。运行还在进行时再次请求，不另起一个，而是接回它，并带上它到此为止的输出。控制台不判断漏洞是否复现：它报告退出码，成不成功由操作员对照记录的成功判定。
+
 | 项目 | 说明 |
 | --- | --- |
-| 上行消息 | 11 种 |
-| 下行消息 | 11 种 |
-| 处理代码 | `packages/web/src/server.ts` 第 3597–3601、3602–3610、3611–3639、3640–3653、3654–3664、3665–3680、3681–3689、3690–3698、3699–3703、3704–3708、3709–3713行 |
+| 上行消息 | 14 种 |
+| 下行消息 | 15 种 |
+| 处理代码 | `packages/web/src/server.ts` 第 3641–3645、3646–3654、3655–3683、3684–3697、3698–3708、3709–3724、3725–3733、3734–3742、3743–3747、3748–3752、3753–3757、3758–3811、3812–3814、3815–3818行（14 条上行消息的处理分支）、第 525–532行（POC 运行管理器，广播 `vuln_poc_output` 和 `vuln_poc_exit`） |
+| 辅助代码 | `packages/web/src/vuln-poc-run.ts`（POC 运行的进程管理）、`packages/web/src/poc-run-shared.ts`（运行时执行的命令与脚本路径，浏览器读同一份） |
 
 字段形状以 `packages/web/src/protocol.ts` 为准（浏览器视角在 `packages/web/webui/src/types.ts`）。通用约定见 [README](README.md)。「字段」一行给出字段名、类型和类型定义里的注释。
 
@@ -289,6 +296,71 @@ Agent 用工具提交漏洞，操作员在控制台复核。新提交必须包�
 		"search": "text",
 		"dubious": false
 	}
+}
+```
+
+### `run_vuln_poc`
+
+运行一条漏洞的 POC：服务端在记录所属项目的容器里起一个独立进程，执行记录保存的命令，输出实时推送。`cols` 和 `rows` 是显示输出的终端尺寸，进程的 pty 按它创建，之后不再改变。
+
+| 项目 | 内容 |
+| --- | --- |
+| 字段 | `id`：string；`cols`：number；`rows`：number |
+| 回复请求方 | `vuln_poc_failed` |
+| 广播 | `vuln_poc_started` |
+| 失败文案 | 无 |
+
+成功时没有单独的回复：向所有控制台广播 `vuln_poc_started`，发出请求的连接也在其中。同一条记录已有运行在进行时，不另起一个，而是接回它。失败不回 `error`，而是回 `vuln_poc_failed`，其中的 id 是请求的记录，`error` 是：`该漏洞记录不存在（可能属于其他项目，或已被删除）`、`该漏洞在回收站里，恢复后才能运行 POC`、`这条记录没有一键复现 POC`、`项目没有容器，POC 无法运行`、`项目容器未运行：{container}`；容器已暂停时是说明去哪里恢复的那一段文字，脚本写不进容器时是写入失败的原文。
+
+回收站里的记录、没有 POC 的历史记录和当前项目之外的记录都运行不了。这条消息不过审批，也不进会话记录：它是操作员自己的操作，和终端一样；命令会记进容器的执行日志。
+
+```json
+{
+	"type": "run_vuln_poc",
+	"id": "id-1",
+	"cols": 120,
+	"rows": 30
+}
+```
+
+### `vuln_poc_input`
+
+给正在运行的 POC 输入内容：脚本提问时，用它作答。内容原样写进进程的终端。
+
+| 项目 | 内容 |
+| --- | --- |
+| 字段 | `runId`：string；`data`：string |
+| 回复请求方 | 无 |
+| 广播 | 无 |
+| 失败文案 | 无 |
+
+没有回复。输入的回显和脚本随后的输出通过 `vuln_poc_output` 到达。`runId` 不是正在运行的 POC 时，这条消息不起作用。
+
+```json
+{
+	"type": "vuln_poc_input",
+	"runId": "4c8e2a61-9f7b-4d3a-b5e0-7a1d6c2f9b38",
+	"data": "y\r\n"
+}
+```
+
+### `stop_vuln_poc`
+
+停止一次正在运行的 POC。先向进程发中断，等同在终端里按 Ctrl+C，脚本自己结束就用它自己的退出码；3 秒内没有结束就强制结束，并在容器里清掉这次运行留下的进程。
+
+| 项目 | 内容 |
+| --- | --- |
+| 字段 | `runId`：string |
+| 回复请求方 | 无 |
+| 广播 | 无 |
+| 失败文案 | 无 |
+
+没有回复。运行结束时向所有控制台广播 `vuln_poc_exit`，其中 `stopped` 为 `true`。`runId` 不是正在运行的 POC 时，这条消息不起作用。
+
+```json
+{
+	"type": "stop_vuln_poc",
+	"runId": "4c8e2a61-9f7b-4d3a-b5e0-7a1d6c2f9b38"
 }
 ```
 
@@ -608,5 +680,89 @@ Agent 用工具提交漏洞，操作员在控制台复核。新提交必须包�
 	"type": "vulns_export",
 	"filename": "示例文本",
 	"markdown": "text"
+}
+```
+
+### `vuln_poc_started`
+
+一次 POC 运行已经开始，或者被接回：它的进程正在记录所属项目的容器里执行。
+
+| 项目 | 内容 |
+| --- | --- |
+| 字段 | `runId`：string；`vulnId`：string；`command`：string；`cwd`：string；`startedAt`：number；`replay`（可选）：string |
+| 发送时机 | 处理 `run_vuln_poc` 成功时，向所有控制台广播 |
+
+`command` 是实际执行的命令：记录里的命令，其中对脚本文件的引用换成了本次运行写入的那一份，在 `/work/.sentinel/poc/<编号>/` 下。`replay` 只在接回一次已在进行的运行时出现，是它到此为止的输出。发给所有控制台而不只是发出请求的那个，是为了让已经开着这条记录的终端面板的其他控制台也跟着这次运行走。
+
+```json
+{
+	"type": "vuln_poc_started",
+	"runId": "4c8e2a61-9f7b-4d3a-b5e0-7a1d6c2f9b38",
+	"vulnId": "id-1",
+	"command": "python3 /work/.sentinel/poc/E2E-0001/poc.py",
+	"cwd": "/work",
+	"startedAt": 1795488000000,
+	"replay": "[*] probing https://shop.example.com\r\n"
+}
+```
+
+### `vuln_poc_failed`
+
+`run_vuln_poc` 没能启动任何东西：这条记录此刻没有 POC 在运行。
+
+| 项目 | 内容 |
+| --- | --- |
+| 字段 | `id`：string；`error`：string |
+| 发送时机 | 回复 `run_vuln_poc` 时，只发给发出消息的连接 |
+
+`id` 是请求里的记录。`error` 是原因的原文：记录不存在、在回收站里、没有 POC、项目没有容器、容器未运行或已暂停，或者脚本写不进容器。
+
+```json
+{
+	"type": "vuln_poc_failed",
+	"id": "id-1",
+	"error": "项目容器未运行：sentinel-3f2b8c14-9d5e"
+}
+```
+
+### `vuln_poc_output`
+
+一次 POC 运行的输出，按到达的顺序逐段推送。
+
+| 项目 | 内容 |
+| --- | --- |
+| 字段 | `runId`：string；`data`：string |
+| 发送时机 | 一次 POC 运行有输出时，向所有控制台广播；不在任何请求的回复里 |
+
+`data` 是终端的原始输出，带转义序列（颜色、光标），前端原样交给 xterm 渲染。它不由处理分支发出：服务端的运行管理器在进程写出时直接广播。
+
+```json
+{
+	"type": "vuln_poc_output",
+	"runId": "4c8e2a61-9f7b-4d3a-b5e0-7a1d6c2f9b38",
+	"data": "[+] 42 rows leaked\r\n"
+}
+```
+
+### `vuln_poc_exit`
+
+一次 POC 运行的进程结束了。
+
+| 项目 | 内容 |
+| --- | --- |
+| 字段 | `runId`：string；`code`：number 或 null；`durationMs`：number；`stopped`：boolean |
+| 发送时机 | 一次 POC 运行的进程结束时，向所有控制台广播，在同一次运行的最后一段 `vuln_poc_output` 之后 |
+
+`code` 是命令的退出码，没有拿到时为 `null`，例如被强制结束。`durationMs` 从进程启动算起。`stopped` 为 `true` 表示是操作员用 `stop_vuln_poc` 结束的，不是脚本自己结束的。
+
+服务端同时向这条记录的时间线追加一条作者为操作员的记录，写明退出码和用时，并广播 `vulns_changed`。它只追加时间线：状态、等级、CVSS 和评审进度都不变；但时间线里有了操作员的记录，从这条起 Agent 不能再改这条记录。记录在运行期间被移入回收站的不追加。
+
+```json
+{
+	"type": "vuln_poc_exit",
+	"runId": "4c8e2a61-9f7b-4d3a-b5e0-7a1d6c2f9b38",
+	"code": 0,
+	"durationMs": 3200,
+	"stopped": false
 }
 ```

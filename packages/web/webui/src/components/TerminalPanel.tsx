@@ -25,8 +25,8 @@ import { Overlay } from "./Overlay.tsx";
 
 const { Text } = Typography;
 
-/** Terminal palette read from the console's own theme, so the panel is not foreign. */
-function terminalTheme(): { background: string; foreground: string; cursor: string; selectionBackground: string } {
+/** Terminal palette read from the console's own theme, so the panel is not foreign. Shared with the POC run's terminal. */
+export function terminalTheme(): { background: string; foreground: string; cursor: string; selectionBackground: string } {
 	const styles = getComputedStyle(document.documentElement);
 	const read = (name: string, fallback: string): string => styles.getPropertyValue(name).trim() || fallback;
 	return {
@@ -37,7 +37,7 @@ function terminalTheme(): { background: string; foreground: string; cursor: stri
 	};
 }
 
-function terminalFont(): string {
+export function terminalFont(): string {
 	const styles = getComputedStyle(document.documentElement);
 	return styles.getPropertyValue("--mono").trim() || "ui-monospace, Menlo, monospace";
 }

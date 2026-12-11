@@ -122,6 +122,7 @@ import { TrafficCenter } from "./traffic.ts";
 import { handleTrafficApi } from "./traffic-api.ts";
 import { readTrafficConfig } from "./traffic-runtime.ts";
 import { readUiConfig, writeUiConfig } from "./ui-config.ts";
+import { createVulnPocRun } from "./vuln-poc-run.ts";
 import { buildWireGuardConfig } from "./wireguard.ts";
 import { taskWorkLinkDigest, type WorkLinkTaskDigest } from "./work-link-digest.ts";
 import { completeWorkProcess, WorkProcesses } from "./work-process.ts";
@@ -517,6 +518,17 @@ export async function startSentinelServer(
 	const terminal = createTerminal({
 		onOutput: (projectId, data) => broadcast({ type: "terminal_output", projectId, data }),
 		onExit: (projectId, code) => broadcast({ type: "terminal_exit", projectId, code }),
+	});
+	// A finding's POC runs in a process of its own, beside that shell. Like the
+	// shell it outlives the panel showing it; unlike it, it has an end, and that end
+	// goes on the record's timeline as the operator's doing.
+	const vulnPocRuns = createVulnPocRun({
+		onOutput: (runId, data) => broadcast({ type: "vuln_poc_output", runId, data }),
+		onExit: (run, exit) => {
+			broadcast({ type: "vuln_poc_exit", runId: run.runId, ...exit });
+			runtime.vulnerabilityStore().recordPocRun(run.vulnId, exit);
+			broadcastVulns();
+		},
 	});
 	const runtime = new SentinelRuntime({
 		cwd: startup.project?.workDir ?? startupCwd,
@@ -3743,6 +3755,67 @@ export async function startSentinelServer(
 					sendTo(socket, { type: "vulns_export", filename: report.filename, markdown: report.markdown });
 					return;
 				}
+				case "run_vuln_poc": {
+					// The record and the container are checked before anything is written
+					// or started, so a request for a record that is gone runs nothing.
+					const vuln = runtime.getVuln(message.id);
+					if (!vuln) {
+						sendTo(socket, {
+							type: "vuln_poc_failed",
+							id: message.id,
+							error: t("该漏洞记录不存在（可能属于其他项目，或已被删除）"),
+						});
+						return;
+					}
+					if (vuln.deletedAt) {
+						sendTo(socket, {
+							type: "vuln_poc_failed",
+							id: message.id,
+							error: t("该漏洞在回收站里，恢复后才能运行 POC"),
+						});
+						return;
+					}
+					if (!vuln.poc) {
+						sendTo(socket, { type: "vuln_poc_failed", id: message.id, error: t("这条记录没有一键复现 POC") });
+						return;
+					}
+					const project = runtime.currentProject;
+					if (!project?.container) {
+						sendTo(socket, { type: "vuln_poc_failed", id: message.id, error: t("项目没有容器，POC 无法运行") });
+						return;
+					}
+					const started = await vulnPocRuns.start({
+						vulnId: vuln.id,
+						label: vuln.label,
+						container: project.container,
+						poc: vuln.poc,
+						cols: message.cols,
+						rows: message.rows,
+					});
+					if (started.outcome === "failed") {
+						sendTo(socket, { type: "vuln_poc_failed", id: message.id, error: started.error });
+						return;
+					}
+					// To every console: the answer to the request, and the notice that
+					// makes a console already showing this record's run follow this one.
+					broadcast({
+						type: "vuln_poc_started",
+						runId: started.run.runId,
+						vulnId: vuln.id,
+						command: started.run.command,
+						cwd: started.run.cwd,
+						startedAt: started.run.startedAt,
+						...(started.replay ? { replay: started.replay } : {}),
+					});
+					return;
+				}
+				case "vuln_poc_input":
+					vulnPocRuns.write(message.runId, message.data);
+					return;
+				case "stop_vuln_poc":
+					// No answer of its own: the run's exit, broadcast, says it ended.
+					vulnPocRuns.stop(message.runId);
+					return;
 				case "list_assets": {
 					const view = runtime.listAssets(message.filters, message.page, message.pageSize);
 					sendTo(socket, {
@@ -4986,6 +5059,7 @@ export async function startSentinelServer(
 					iosGateway.close();
 					engines?.dispose();
 					terminal.dispose();
+					vulnPocRuns.dispose();
 					credentials?.dispose();
 					securityChecks?.dispose();
 					runtime.dispose();

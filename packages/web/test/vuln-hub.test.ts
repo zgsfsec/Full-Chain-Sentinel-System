@@ -262,6 +262,44 @@ test("an edit says on the timeline who made it", () => {
 	});
 });
 
+test("a run of the POC is noted on the timeline as the operator's, and changes nothing else", () => {
+	const { store } = openStore();
+	const created = store.create({
+		projectId: "p1",
+		projectName: "靶场",
+		source: "主代理",
+		title: "被复现",
+		severity: "high",
+		cvss: 8,
+		target: "10.0.0.5",
+		description: "描述",
+		packet: "GET /",
+	});
+	// The record is still waiting for its review: a run says nothing about the rating.
+	expect(created.review.state).toBe("queued");
+	store.recordPocRun(created.id, { code: 0, durationMs: 3200, stopped: false });
+	store.recordPocRun(created.id, { code: null, durationMs: 1500, stopped: true });
+	const after = store.get(created.id)!;
+	expect(after.notes.slice(-2)).toEqual([
+		expect.objectContaining({ author: "operator", text: "运行 POC：退出码 0，用时 3.2 s" }),
+		expect.objectContaining({ author: "operator", text: "运行 POC：已停止，用时 1.5 s" }),
+	]);
+	expect(after).toMatchObject({
+		status: created.status,
+		severity: created.severity,
+		cvss: created.cvss,
+		review: { state: "queued" },
+		updatedAt: created.updatedAt,
+	});
+
+	// A record in the recycle bin is read-only, and one that is gone is not an error.
+	store.recycle("p1", [created.id], { by: "操作员", author: "operator" });
+	const notes = store.get(created.id)!.notes.length;
+	store.recordPocRun(created.id, { code: 0, durationMs: 1, stopped: false });
+	store.recordPocRun("missing", { code: 0, durationMs: 1, stopped: false });
+	expect(store.get(created.id)!.notes).toHaveLength(notes);
+});
+
 test("selected ids restrict findings within the project and combine with other filters", () => {
 	const { store } = openStore();
 	const first = submit(store);

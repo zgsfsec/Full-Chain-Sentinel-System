@@ -87,6 +87,17 @@ function clamp(value: number, low: number, high: number, fallback: number): numb
 	return Math.min(high, Math.max(low, Math.trunc(value)));
 }
 
+/**
+ * Why a paused container is refused, and where its pausing is undone. Shared with
+ * the POC run, which meets the same container: pausing is deliberate, so nothing
+ * here unpauses it to get a shell or a run.
+ */
+export function pausedContainerError(container: string): string {
+	return getServerLanguage() === "en"
+		? `Project work container is paused: ${container}. Check Execution & Audit → Egress management, then start or rebuild the work container on the Projects page; building an image does not replace existing containers.`
+		: `项目工作容器已暂停：${container}。请到「执行与审计 → 出网管理」查看原因，再到「项目」页启动或重建工作容器；构建镜像不会替换已有容器。`;
+}
+
 function spawnShell(
 	container: string,
 	cols: number,
@@ -117,15 +128,21 @@ function spawnShell(
 	);
 }
 
+/**
+ * Whether a container can take a `docker exec`: a paused one cannot, even while
+ * Docker reports it as Running. Shared with the POC run, which execs the same way.
+ */
+export async function containerState(container: string): Promise<"running" | "paused" | "stopped"> {
+	const state = await runDocker(["inspect", "-f", "{{.State.Running}} {{.State.Paused}}", container], {
+		timeoutMs: 15000,
+	});
+	if (state.code !== 0) return "stopped";
+	if (state.stdout.trim() === "true true") return "paused";
+	return state.stdout.trim() === "true false" ? "running" : "stopped";
+}
+
 const defaultDeps: TerminalDeps = {
-	containerState: async (container) => {
-		const state = await runDocker(["inspect", "-f", "{{.State.Running}} {{.State.Paused}}", container], {
-			timeoutMs: 15000,
-		});
-		if (state.code !== 0) return "stopped";
-		if (state.stdout.trim() === "true true") return "paused";
-		return state.stdout.trim() === "true false" ? "running" : "stopped";
-	},
+	containerState,
 	start: spawnShell,
 	now: () => Date.now(),
 };
@@ -216,15 +233,7 @@ export function createTerminal(hooks: TerminalHooks, deps: TerminalDeps = defaul
 			const cols = clamp(input.cols, 20, 500, DEFAULT_COLS);
 			const rows = clamp(input.rows, 5, 200, DEFAULT_ROWS);
 			const state = await deps.containerState(input.container);
-			if (state === "paused") {
-				return {
-					outcome: "failed",
-					error:
-						getServerLanguage() === "en"
-							? `Project work container is paused: ${input.container}. Check Execution & Audit → Egress management, then start or rebuild the work container on the Projects page; building an image does not replace existing containers.`
-							: `项目工作容器已暂停：${input.container}。请到「执行与审计 → 出网管理」查看原因，再到「项目」页启动或重建工作容器；构建镜像不会替换已有容器。`,
-				};
-			}
+			if (state === "paused") return { outcome: "failed", error: pausedContainerError(input.container) };
 			if (state !== "running") {
 				return { outcome: "failed", error: t("项目容器未运行：{container}", { container: input.container }) };
 			}

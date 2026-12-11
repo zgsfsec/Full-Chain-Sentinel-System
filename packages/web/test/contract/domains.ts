@@ -206,6 +206,9 @@ export const DOMAINS = {
 			"restore_vulns",
 			"purge_vulns",
 			"export_vulns",
+			"run_vuln_poc",
+			"vuln_poc_input",
+			"stop_vuln_poc",
 		],
 		[
 			"vulns",
@@ -219,6 +222,10 @@ export const DOMAINS = {
 			"vulns_restored",
 			"vulns_purged",
 			"vulns_export",
+			"vuln_poc_started",
+			"vuln_poc_failed",
+			"vuln_poc_output",
+			"vuln_poc_exit",
 		],
 	),
 	assets: domain(

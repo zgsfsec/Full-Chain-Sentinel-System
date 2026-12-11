@@ -2,7 +2,7 @@
 	"$schema": "https://json-schema.org/draft/2020-12/schema",
 	"$comment": "由 scripts/generate-contract-api.mjs 生成，不要手改。WebSocket `/ws` 上每一种消息的结构、样例和服务端的回应。",
 	"title": "全链哨兵 WebSocket 消息",
-	"description": "一帧一条 JSON 对象，`type` 是消息名，其余字段平铺在同一层。`messages.client` 是浏览器发给服务端的 235 种，`messages.server` 是服务端发给浏览端的 125 种。\n每条的 `schema` 指向 `$defs` 里的 JSON Schema（draft 2020-12），`example` 是一个符合它的样例。\n上行消息另有 `replies`（只回给发出消息的连接的消息）、`broadcasts`（发给所有连接的消息）、`failures`（处理失败时回的 `error` 文案）；\n下行消息另有 `sentWhen`（什么情况下发出）。`domain` 是功能域，完整说明在 docs/contract/websocket/<domain>.md。\n每种消息的完整说明在 docs/contract/websocket/ 下，先读 connection.md。",
+	"description": "一帧一条 JSON 对象，`type` 是消息名，其余字段平铺在同一层。`messages.client` 是浏览器发给服务端的 238 种，`messages.server` 是服务端发给浏览端的 129 种。\n每条的 `schema` 指向 `$defs` 里的 JSON Schema（draft 2020-12），`example` 是一个符合它的样例。\n上行消息另有 `replies`（只回给发出消息的连接的消息）、`broadcasts`（发给所有连接的消息）、`failures`（处理失败时回的 `error` 文案）；\n下行消息另有 `sentWhen`（什么情况下发出）。`domain` 是功能域，完整说明在 docs/contract/websocket/<domain>.md。\n每种消息的完整说明在 docs/contract/websocket/ 下，先读 connection.md。",
 	"connection": {
 		"path": "/ws",
 		"url": "{{wsHost}}/ws",
@@ -76,8 +76,8 @@
 		"vulns": {
 			"title": "漏洞",
 			"document": "../websocket/vulns.md",
-			"client": 11,
-			"server": 11
+			"client": 14,
+			"server": 15
 		},
 		"assets": {
 			"title": "资产库",
@@ -2413,6 +2413,58 @@
 						"search": "text",
 						"dubious": false
 					}
+				}
+			},
+			"run_vuln_poc": {
+				"domain": "vulns",
+				"description": "运行一条漏洞的 POC：服务端在记录所属项目的容器里起一个独立进程，执行记录保存的命令，输出实时推送。`cols` 和 `rows` 是显示输出的终端尺寸，进程的 pty 按它创建，之后不再改变。",
+				"fields": "`id`：string；`cols`：number；`rows`：number",
+				"replies": [
+					"vuln_poc_failed"
+				],
+				"broadcasts": [
+					"vuln_poc_started"
+				],
+				"failures": "无",
+				"schema": {
+					"$ref": "#/$defs/Ws.client.run_vuln_poc"
+				},
+				"example": {
+					"type": "run_vuln_poc",
+					"id": "id-1",
+					"cols": 120,
+					"rows": 30
+				}
+			},
+			"vuln_poc_input": {
+				"domain": "vulns",
+				"description": "给正在运行的 POC 输入内容：脚本提问时，用它作答。内容原样写进进程的终端。",
+				"fields": "`runId`：string；`data`：string",
+				"replies": [],
+				"broadcasts": [],
+				"failures": "无",
+				"schema": {
+					"$ref": "#/$defs/Ws.client.vuln_poc_input"
+				},
+				"example": {
+					"type": "vuln_poc_input",
+					"runId": "4c8e2a61-9f7b-4d3a-b5e0-7a1d6c2f9b38",
+					"data": "y\r\n"
+				}
+			},
+			"stop_vuln_poc": {
+				"domain": "vulns",
+				"description": "停止一次正在运行的 POC。先向进程发中断，等同在终端里按 Ctrl+C，脚本自己结束就用它自己的退出码；3 秒内没有结束就强制结束，并在容器里清掉这次运行留下的进程。",
+				"fields": "`runId`：string",
+				"replies": [],
+				"broadcasts": [],
+				"failures": "无",
+				"schema": {
+					"$ref": "#/$defs/Ws.client.stop_vuln_poc"
+				},
+				"example": {
+					"type": "stop_vuln_poc",
+					"runId": "4c8e2a61-9f7b-4d3a-b5e0-7a1d6c2f9b38"
 				}
 			},
 			"list_assets": {
@@ -7699,6 +7751,68 @@
 					"type": "vulns_export",
 					"filename": "示例文本",
 					"markdown": "text"
+				}
+			},
+			"vuln_poc_started": {
+				"domain": "vulns",
+				"description": "一次 POC 运行已经开始，或者被接回：它的进程正在记录所属项目的容器里执行。",
+				"fields": "`runId`：string；`vulnId`：string；`command`：string；`cwd`：string；`startedAt`：number；`replay`（可选）：string",
+				"sentWhen": "处理 `run_vuln_poc` 成功时，向所有控制台广播",
+				"schema": {
+					"$ref": "#/$defs/Ws.server.vuln_poc_started"
+				},
+				"example": {
+					"type": "vuln_poc_started",
+					"runId": "4c8e2a61-9f7b-4d3a-b5e0-7a1d6c2f9b38",
+					"vulnId": "id-1",
+					"command": "python3 /work/.sentinel/poc/E2E-0001/poc.py",
+					"cwd": "/work",
+					"startedAt": 1795488000000,
+					"replay": "[*] probing https://shop.example.com\r\n"
+				}
+			},
+			"vuln_poc_failed": {
+				"domain": "vulns",
+				"description": "`run_vuln_poc` 没能启动任何东西：这条记录此刻没有 POC 在运行。",
+				"fields": "`id`：string；`error`：string",
+				"sentWhen": "回复 `run_vuln_poc` 时，只发给发出消息的连接",
+				"schema": {
+					"$ref": "#/$defs/Ws.server.vuln_poc_failed"
+				},
+				"example": {
+					"type": "vuln_poc_failed",
+					"id": "id-1",
+					"error": "项目容器未运行：sentinel-3f2b8c14-9d5e"
+				}
+			},
+			"vuln_poc_output": {
+				"domain": "vulns",
+				"description": "一次 POC 运行的输出，按到达的顺序逐段推送。",
+				"fields": "`runId`：string；`data`：string",
+				"sentWhen": "一次 POC 运行有输出时，向所有控制台广播；不在任何请求的回复里",
+				"schema": {
+					"$ref": "#/$defs/Ws.server.vuln_poc_output"
+				},
+				"example": {
+					"type": "vuln_poc_output",
+					"runId": "4c8e2a61-9f7b-4d3a-b5e0-7a1d6c2f9b38",
+					"data": "[+] 42 rows leaked\r\n"
+				}
+			},
+			"vuln_poc_exit": {
+				"domain": "vulns",
+				"description": "一次 POC 运行的进程结束了。",
+				"fields": "`runId`：string；`code`：number 或 null；`durationMs`：number；`stopped`：boolean",
+				"sentWhen": "一次 POC 运行的进程结束时，向所有控制台广播，在同一次运行的最后一段 `vuln_poc_output` 之后",
+				"schema": {
+					"$ref": "#/$defs/Ws.server.vuln_poc_exit"
+				},
+				"example": {
+					"type": "vuln_poc_exit",
+					"runId": "4c8e2a61-9f7b-4d3a-b5e0-7a1d6c2f9b38",
+					"code": 0,
+					"durationMs": 3200,
+					"stopped": false
 				}
 			},
 			"assets": {
@@ -21683,6 +21797,63 @@
 				"type"
 			]
 		},
+		"Ws.client.run_vuln_poc": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "run_vuln_poc"
+				},
+				"cols": {
+					"type": "number"
+				},
+				"id": {
+					"type": "string"
+				},
+				"rows": {
+					"type": "number"
+				}
+			},
+			"required": [
+				"type",
+				"id",
+				"cols",
+				"rows"
+			]
+		},
+		"Ws.client.vuln_poc_input": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "vuln_poc_input"
+				},
+				"data": {
+					"type": "string"
+				},
+				"runId": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"type",
+				"runId",
+				"data"
+			]
+		},
+		"Ws.client.stop_vuln_poc": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "stop_vuln_poc"
+				},
+				"runId": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"type",
+				"runId"
+			]
+		},
 		"Ws.server.vulns": {
 			"type": "object",
 			"properties": {
@@ -22481,6 +22652,108 @@
 				"type",
 				"filename",
 				"markdown"
+			]
+		},
+		"Ws.server.vuln_poc_started": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "vuln_poc_started"
+				},
+				"command": {
+					"type": "string"
+				},
+				"cwd": {
+					"type": "string"
+				},
+				"replay": {
+					"type": "string"
+				},
+				"runId": {
+					"type": "string"
+				},
+				"startedAt": {
+					"type": "number"
+				},
+				"vulnId": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"type",
+				"runId",
+				"vulnId",
+				"command",
+				"cwd",
+				"startedAt"
+			]
+		},
+		"Ws.server.vuln_poc_failed": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "vuln_poc_failed"
+				},
+				"error": {
+					"type": "string"
+				},
+				"id": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"type",
+				"id",
+				"error"
+			]
+		},
+		"Ws.server.vuln_poc_output": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "vuln_poc_output"
+				},
+				"data": {
+					"type": "string"
+				},
+				"runId": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"type",
+				"runId",
+				"data"
+			]
+		},
+		"Ws.server.vuln_poc_exit": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "vuln_poc_exit"
+				},
+				"code": {
+					"type": [
+						"number",
+						"null"
+					]
+				},
+				"durationMs": {
+					"type": "number"
+				},
+				"runId": {
+					"type": "string"
+				},
+				"stopped": {
+					"type": "boolean"
+				}
+			},
+			"required": [
+				"type",
+				"runId",
+				"code",
+				"durationMs",
+				"stopped"
 			]
 		},
 		"Ws.client.list_assets": {

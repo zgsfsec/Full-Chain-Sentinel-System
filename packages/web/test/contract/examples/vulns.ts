@@ -1,6 +1,9 @@
 import type { SentinelClientMessage, SentinelServerMessage } from "../../../src/protocol.ts";
 import type { ClientExample, ServerExample } from "./types.ts";
 
+/** Every message of one POC run carries the id the server chose for it. */
+const POC_RUN_ID = "4c8e2a61-9f7b-4d3a-b5e0-7a1d6c2f9b38";
+
 /** One valid example of each browser-to-server message described in vulns.md. */
 export const client = {
 	list_vulns: {
@@ -71,6 +74,9 @@ export const client = {
 			dubious: false,
 		},
 	},
+	run_vuln_poc: { type: "run_vuln_poc", id: "id-1", cols: 120, rows: 30 },
+	vuln_poc_input: { type: "vuln_poc_input", runId: POC_RUN_ID, data: "y\r\n" },
+	stop_vuln_poc: { type: "stop_vuln_poc", runId: POC_RUN_ID },
 } satisfies Partial<{ [K in SentinelClientMessage["type"]]: ClientExample<K> }>;
 
 /** One valid example of each server-to-browser message described in vulns.md. */
@@ -254,6 +260,23 @@ export const server = {
 		type: "vulns_purged",
 		count: 2,
 	},
+	vuln_poc_started: {
+		type: "vuln_poc_started",
+		runId: POC_RUN_ID,
+		vulnId: "id-1",
+		// The stored command (`python3 poc.py`), pointing at the copy of the script this run wrote.
+		command: "python3 /work/.sentinel/poc/E2E-0001/poc.py",
+		cwd: "/work",
+		startedAt: 1795488000000,
+		replay: "[*] probing https://shop.example.com\r\n",
+	},
+	vuln_poc_failed: {
+		type: "vuln_poc_failed",
+		id: "id-1",
+		error: "项目容器未运行：sentinel-3f2b8c14-9d5e",
+	},
+	vuln_poc_output: { type: "vuln_poc_output", runId: POC_RUN_ID, data: "[+] 42 rows leaked\r\n" },
+	vuln_poc_exit: { type: "vuln_poc_exit", runId: POC_RUN_ID, code: 0, durationMs: 3200, stopped: false },
 	vulns_export: {
 		type: "vulns_export",
 		filename: "示例文本",

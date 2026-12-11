@@ -21583,6 +21583,29 @@
 				"type"
 			]
 		},
+		"Ws.client.run_vuln_poc": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "run_vuln_poc"
+				},
+				"cols": {
+					"type": "number"
+				},
+				"id": {
+					"type": "string"
+				},
+				"rows": {
+					"type": "number"
+				}
+			},
+			"required": [
+				"type",
+				"id",
+				"cols",
+				"rows"
+			]
+		},
 		"Ws.client.save_asset_platform": {
 			"type": "object",
 			"properties": {
@@ -22494,6 +22517,21 @@
 				"id"
 			]
 		},
+		"Ws.client.stop_vuln_poc": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "stop_vuln_poc"
+				},
+				"runId": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"type",
+				"runId"
+			]
+		},
 		"Ws.client.supervisor_advice_action": {
 			"type": "object",
 			"properties": {
@@ -23106,6 +23144,25 @@
 			"required": [
 				"type",
 				"path",
+				"data"
+			]
+		},
+		"Ws.client.vuln_poc_input": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "vuln_poc_input"
+				},
+				"data": {
+					"type": "string"
+				},
+				"runId": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"type",
+				"runId",
 				"data"
 			]
 		},
@@ -25631,6 +25688,108 @@
 				"notes"
 			]
 		},
+		"Ws.server.vuln_poc_exit": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "vuln_poc_exit"
+				},
+				"code": {
+					"type": [
+						"number",
+						"null"
+					]
+				},
+				"durationMs": {
+					"type": "number"
+				},
+				"runId": {
+					"type": "string"
+				},
+				"stopped": {
+					"type": "boolean"
+				}
+			},
+			"required": [
+				"type",
+				"runId",
+				"code",
+				"durationMs",
+				"stopped"
+			]
+		},
+		"Ws.server.vuln_poc_failed": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "vuln_poc_failed"
+				},
+				"error": {
+					"type": "string"
+				},
+				"id": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"type",
+				"id",
+				"error"
+			]
+		},
+		"Ws.server.vuln_poc_output": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "vuln_poc_output"
+				},
+				"data": {
+					"type": "string"
+				},
+				"runId": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"type",
+				"runId",
+				"data"
+			]
+		},
+		"Ws.server.vuln_poc_started": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "vuln_poc_started"
+				},
+				"command": {
+					"type": "string"
+				},
+				"cwd": {
+					"type": "string"
+				},
+				"replay": {
+					"type": "string"
+				},
+				"runId": {
+					"type": "string"
+				},
+				"startedAt": {
+					"type": "number"
+				},
+				"vulnId": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"type",
+				"runId",
+				"vulnId",
+				"command",
+				"cwd",
+				"startedAt"
+			]
+		},
 		"Ws.server.vuln_result": {
 			"type": "object",
 			"properties": {
@@ -26578,6 +26737,9 @@
 		"Ws.client.review_confirmed_vulns": {
 			"$ref": "#/$defs/Ws.client.review_confirmed_vulns"
 		},
+		"Ws.client.run_vuln_poc": {
+			"$ref": "#/$defs/Ws.client.run_vuln_poc"
+		},
 		"Ws.client.save_asset_platform": {
 			"$ref": "#/$defs/Ws.client.save_asset_platform"
 		},
@@ -26710,6 +26872,9 @@
 		"Ws.client.stop_project": {
 			"$ref": "#/$defs/Ws.client.stop_project"
 		},
+		"Ws.client.stop_vuln_poc": {
+			"$ref": "#/$defs/Ws.client.stop_vuln_poc"
+		},
 		"Ws.client.supervisor_advice_action": {
 			"$ref": "#/$defs/Ws.client.supervisor_advice_action"
 		},
@@ -26805,6 +26970,9 @@
 		},
 		"Ws.client.upload_file": {
 			"$ref": "#/$defs/Ws.client.upload_file"
+		},
+		"Ws.client.vuln_poc_input": {
+			"$ref": "#/$defs/Ws.client.vuln_poc_input"
 		},
 		"Ws.client.write_file": {
 			"$ref": "#/$defs/Ws.client.write_file"
@@ -27151,6 +27319,18 @@
 		"Ws.server.vuln_delete_preview": {
 			"$ref": "#/$defs/Ws.server.vuln_delete_preview"
 		},
+		"Ws.server.vuln_poc_exit": {
+			"$ref": "#/$defs/Ws.server.vuln_poc_exit"
+		},
+		"Ws.server.vuln_poc_failed": {
+			"$ref": "#/$defs/Ws.server.vuln_poc_failed"
+		},
+		"Ws.server.vuln_poc_output": {
+			"$ref": "#/$defs/Ws.server.vuln_poc_output"
+		},
+		"Ws.server.vuln_poc_started": {
+			"$ref": "#/$defs/Ws.server.vuln_poc_started"
+		},
 		"Ws.server.vuln_result": {
 			"$ref": "#/$defs/Ws.server.vuln_result"
 		},
@@ -27186,7 +27366,7 @@
 		}
 	},
 	"typesSource": {
-		"hash": "35bb654f071d5cd79733309081328a610d96e188710f5d0c777e1980f7ad12b6",
+		"hash": "430d15440460c21eddd5129ebe63858a1cc30b9555d6cb8cf7cfb08a974b8efa",
 		"files": [
 			"packages/agent/src/agent-loop.ts",
 			"packages/agent/src/agent.ts",
@@ -27842,6 +28022,7 @@
 			"packages/web/src/plugin-service.ts",
 			"packages/web/src/plugin-store.ts",
 			"packages/web/src/poc-import.ts",
+			"packages/web/src/poc-run-shared.ts",
 			"packages/web/src/poc-subscription-network.ts",
 			"packages/web/src/poc-subscriptions.ts",
 			"packages/web/src/poc-tool.ts",

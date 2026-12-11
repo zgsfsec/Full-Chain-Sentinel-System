@@ -1,0 +1,230 @@
+/* Running a finding's POC: the line a run leaves in the detail drawer, the
+   confirmation before one starts, and the terminal overlay it runs in.
+   Colours are antd's own variables, so the dark theme follows without a second
+   set of rules. */
+
+/* ---------- the detail drawer: what the last run came to ---------- */
+
+.poc-run-last {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	margin-bottom: 12px;
+	padding: 6px 8px 6px 12px;
+	border: 1px solid var(--ant-color-border-secondary);
+	border-radius: 8px;
+	background: var(--ant-color-bg-container);
+	font-size: 12px;
+}
+
+.poc-run-last .ant-badge-status-text {
+	font-size: 12px;
+}
+
+.poc-run-last__gap {
+	flex: 1;
+}
+
+/* ---------- the confirmation ---------- */
+
+.poc-run-confirm {
+	display: grid;
+	gap: 12px;
+}
+
+.poc-run-confirm .vulnhub-pre {
+	max-height: 120px;
+}
+
+.poc-run-facts {
+	display: grid;
+	grid-template-columns: 72px minmax(0, 1fr);
+	gap: 6px 12px;
+	margin: 0;
+	font-size: 13px;
+	line-height: 1.6;
+}
+
+.poc-run-facts dt {
+	color: var(--ant-color-text-secondary);
+}
+
+.poc-run-facts dd {
+	margin: 0;
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+
+/* ---------- the terminal overlay ---------- */
+
+/* A fixed height, so that the output takes what is left instead of growing the
+   page under the overlay. Qualified with `.overlay`, whose rule comes later in
+   the bundle and says the panel scrolls; this one clips. */
+.overlay.poc-run-panel {
+	display: flex;
+	flex-direction: column;
+	height: min(760px, 88vh);
+	overflow: hidden;
+}
+
+.poc-run-panel > .ant-card-head {
+	flex: none;
+}
+
+.poc-run-panel > .ant-card-body {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	min-height: 0;
+}
+
+.poc-run-panel .overlay__body {
+	flex: 1;
+	min-height: 0;
+}
+
+.poc-run {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	gap: 8px;
+	min-height: 0;
+}
+
+.poc-run-bar {
+	flex: none;
+	display: grid;
+	gap: 4px;
+	padding: 10px 12px;
+	border: 1px solid var(--ant-color-border-secondary);
+	border-radius: 8px;
+	background: var(--ant-color-fill-quaternary);
+}
+
+/* While it runs, this is where things are happening: a primary edge says so. */
+.poc-run-bar.is-live {
+	border-color: var(--ant-color-primary-border);
+}
+
+.poc-run-bar__vuln,
+.poc-run-bar__line {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	min-width: 0;
+}
+
+.poc-run-bar__vuln {
+	gap: 8px;
+}
+
+/* The buttons come with the run. Reserving their height keeps the bar — and so the
+   box the terminal was measured in — the same size before it as after. */
+.poc-run-bar__line {
+	min-height: var(--ant-control-height-sm);
+}
+
+.poc-run-bar__title {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.poc-run-bar__line .ant-badge-status-text {
+	font-size: 12px;
+}
+
+.poc-run-cmd {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-family: var(--mono);
+	font-size: 12px;
+	color: var(--ant-color-text-secondary);
+}
+
+/* The padding is on this box and not on the host inside it: the fit addon measures
+   the host, and a padded host would make the terminal wider than its box. */
+.poc-run-term {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	min-height: 240px;
+	padding: 8px 10px;
+	overflow: hidden;
+	border: 1px solid var(--ant-color-border-secondary);
+	border-radius: 8px;
+	/* The colour the terminal is given (see `terminalTheme`), so that the padding
+	   and the rows read as one surface. */
+	background: var(--card);
+}
+
+.poc-run-term__host {
+	flex: 1;
+	min-height: 0;
+}
+
+.poc-run-term__host .xterm {
+	height: 100%;
+}
+
+/* xterm's own sheet paints its scrolling viewport black; the rows stop short of
+   its bottom edge, which would show as a dark band under the output. One class
+   more than its rule (`.xterm .xterm-viewport`), so this wins whatever order the
+   two sheets are loaded in. */
+.poc-run-term__host .xterm .xterm-viewport {
+	background-color: var(--card);
+}
+
+/* 成功判定 stays with the output, so checking the result takes no scrolling. */
+.poc-run-criteria {
+	flex: none;
+	display: flex;
+	align-items: flex-start;
+	gap: 8px;
+	padding: 8px 12px;
+	font-size: 12px;
+	line-height: 20px;
+	border: 1px solid var(--ant-color-border-secondary);
+	border-radius: 8px;
+	background: var(--ant-color-fill-quaternary);
+}
+
+.poc-run-criteria__label {
+	flex: none;
+	font-weight: 600;
+}
+
+.poc-run-criteria__text {
+	flex: 1;
+	min-width: 0;
+	color: var(--ant-color-text);
+}
+
+.poc-run-criteria__compare {
+	flex: none;
+	margin-top: -3px;
+	padding-inline: 4px;
+}
+
+/* Qualified the same way: the base rule of the code box is in app.css, later. */
+.vulnhub-pre.poc-run-criteria__recorded {
+	flex: none;
+	max-height: 160px;
+}
+
+/* A hint inside the overlay is a band of it, not a floating box. */
+.poc-run .poc-run-hint {
+	flex: none;
+	border: 0;
+	border-radius: 0;
+}
+
+.poc-run-note {
+	flex: none;
+	font-size: 11px;
+	line-height: 1.5;
+}
