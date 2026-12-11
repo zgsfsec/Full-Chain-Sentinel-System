@@ -1051,12 +1051,13 @@ export class SentinelRuntime {
 			: undefined;
 		// Asset mapping is an operator-configured capability: a platform that is
 		// switched off, unkeyed or unverified contributes no tool at all, so the
-		// model never sees a search engine it cannot use. Task sessions are left
-		// out, the same way the droid and modeling tools are.
-		const assetPlatforms = task || !permissions.asset_read ? [] : usablePlatforms(this.agentDir);
+		// model never sees a search engine it cannot use. An engineering task
+		// follows the same switches and the same configuration as a conversation:
+		// its doctrine may send it to map a scope, and it is the one doing the work.
+		const assetPlatforms = permissions.asset_read ? usablePlatforms(this.agentDir) : [];
 		// Web search follows the same rule: the switch plus a usable pool key is
 		// what puts web_search/web_extract in the tool list at all.
-		const webSearchOn = !task && permissions.web_search && usablePoolKeys(this.agentDir).length > 0;
+		const webSearchOn = permissions.web_search && usablePoolKeys(this.agentDir).length > 0;
 		const mitmContext = {
 			center: new MitmCenter(this.agentDir, () => listProjects(this.agentDir).projects),
 			projectId: managed.projectId,
@@ -1133,10 +1134,14 @@ export class SentinelRuntime {
 			...(assetPlatforms.length > 0
 				? createAssetTools(
 						assetPlatforms,
-						this.createAssetToolContext(managed, () => "主代理"),
+						this.createAssetToolContext(managed, () => (task ? `工程任务「${task.taskTitle}」` : "主代理")),
 					)
 				: []),
-			...(webSearchOn ? createWebSearchTools(this.createWebSearchToolContext(managed, () => "主代理")) : []),
+			...(webSearchOn
+				? createWebSearchTools(
+						this.createWebSearchToolContext(managed, () => (task ? `工程任务「${task.taskTitle}」` : "主代理")),
+					)
+				: []),
 			// The modeling tools are declared on every conversation and every task
 			// session — the operator may ask for modeling instead of pressing the
 			// button, and the commander may make it a worker's task — and the ones

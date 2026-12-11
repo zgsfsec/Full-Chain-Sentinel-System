@@ -2639,6 +2639,10 @@ export function buildCommanderBrief(
 					`- 硬性限制：命令预算 ${COMMANDER_BASH_BUDGET} 条、单条 ${COMMANDER_BASH_TIMEOUT_MS / 1000} 秒超时、输出截断、破坏性命令直接拒绝。预算用完后的正确动作是派发任务，不是换方式继续执行。`,
 				]
 			: ["- bash 未启用：不能自行执行命令；信息不足时把「先做侦察」作为任务派发下去。"]),
+		// The commander holds no mapping or search tool of its own, and a doctrine
+		// that names Quake reads as an instruction to go looking for one. Say
+		// where those tools live, so the answer is a task and not "没有这个工具".
+		"- 资产测绘（fofa_search / quake_search / hunter_search）和 Web 搜索（web_search / web_extract）在执行 Agent 手里，你自己没有这些工具：指挥思路或目标需要时，派发任务并在 objective 里写明用哪个平台或搜索引擎。只有操作员已启用并验证通过的平台才会挂给执行 Agent；没有对应工具时，执行 Agent 会在结论里说明，这时应向操作员报告，不要换个工具名重派。",
 	].join("\n");
 }
 
