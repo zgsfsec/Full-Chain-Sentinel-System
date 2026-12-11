@@ -87,6 +87,38 @@ export function pocRunFolder(vuln: SentinelVulnerability): string | null {
 	return path.slice(0, path.lastIndexOf("/"));
 }
 
+/**
+ * What the traffic audit is searched for on a record's behalf: the host of its target.
+ *
+ * A target is free text — "host, URL, IP:port or service" is what the submission tool
+ * asks for — and the audit's search is matched against each record's host, path and
+ * query. So a URL gives its hostname and `host:port/path` gives the host. Anything
+ * else gives nothing: the page then opens unfiltered, and not on a search that
+ * cannot match.
+ */
+export function pocRunTrafficQuery(target: string): string {
+	const trimmed = target.trim();
+	if (/^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed)) {
+		try {
+			return hostShape(new URL(trimmed).hostname);
+		} catch {
+			return "";
+		}
+	}
+	// Without a scheme, the part before any path or query is the host. `host:port`
+	// gives the host; an IPv6 address is colons all through and is left as it is.
+	const authority = trimmed.split(/[/?#]/)[0] ?? "";
+	const bracketed = /^\[([^\]]+)\](?::\d+)?$/.exec(authority);
+	const withPort = /^([^:]+):\d+$/.exec(authority);
+	return hostShape(bracketed?.[1] ?? withPort?.[1] ?? authority);
+}
+
+/** A host, with the brackets an IPv6 address is written with left off — the audit keeps the address bare; empty for anything that is not a host. */
+function hostShape(host: string): string {
+	const bare = host.replace(/^\[|\]$/g, "");
+	return /^[\p{L}\p{N}._:-]+$/u.test(bare) ? bare : "";
+}
+
 /** Terminal colour and cursor codes removed, for the clipboard and for reading a failure. */
 export function stripAnsi(text: string): string {
 	return text

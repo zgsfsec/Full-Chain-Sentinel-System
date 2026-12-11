@@ -68,6 +68,11 @@ export const EN_MESSAGES: Record<string, string> = {
 	"复制 {command}": "Copy {command}",
 	"输出实时来自项目容器里的独立进程，不进会话记录。脚本提问时可以直接在这里输入；关掉面板不会停止运行。":
 		"The output comes live from a process of its own in the project container; nothing here enters the session record. Type here to answer a question the script asks. Closing this panel does not stop the run.",
+	流量审计: "Traffic audit",
+	"面板收起，到流量审计里按 {host} 筛选请求；运行不会中断。":
+		"The panel closes and the traffic audit opens on {host}'s requests; the run keeps going.",
+	"面板收起，到流量审计里看这个项目的请求；运行不会中断。":
+		"The panel closes and the traffic audit opens on the project's requests; the run keeps going.",
 	"该漏洞在回收站里，恢复后才能运行 POC": "This finding is in the recycle bin; put it back before running its POC",
 	"这条记录没有一键复现 POC": "This record has no reproduction POC",
 	"项目没有容器，POC 无法运行": "This project has no container, so the POC cannot run",

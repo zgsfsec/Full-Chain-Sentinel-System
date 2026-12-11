@@ -74,12 +74,14 @@ test("with no record there is no dialog", () => {
 	expect(html).not.toContain("运行复现 POC");
 });
 
-function render(options: { starts?: number; failure?: string | null; feed?: (runs: VulnPocRuns) => void } = {}): string {
+function render(
+	options: { starts?: number; failure?: string | null; feed?: (runs: VulnPocRuns) => void; target?: string; traffic?: boolean } = {},
+): string {
 	const runs = new VulnPocRuns();
 	options.feed?.(runs);
 	return renderToStaticMarkup(
 		createElement(VulnPocRunPanel, {
-			vuln: record,
+			vuln: options.target ? { ...record, target: options.target } : record,
 			projectName: "靶场",
 			container: "sentinel-3f2b8c14-9d5e",
 			runs,
@@ -90,6 +92,7 @@ function render(options: { starts?: number; failure?: string | null; feed?: (run
 			onStop: noop,
 			onRequestRun: noop,
 			onClose: noop,
+			...(options.traffic ? { onShowTraffic: noop } : {}),
 		}),
 	);
 }
@@ -185,6 +188,17 @@ test("a re-run that began nothing says so over the last result, which stays to b
 	expect(html).toContain("重新运行");
 	expect(html).not.toContain("已结束 · 退出码 0");
 	expect(html).not.toContain("正在启动");
+});
+
+test("the way to the traffic audit is there when the console has one, and says what it will search for", () => {
+	// Nothing to open it on: no button to press.
+	expect(render()).not.toContain("流量审计");
+	// The record's target is a URL with a port and a path: the search is for its host.
+	const url = render({ traffic: true, target: "https://shop.example.com:8443/api" });
+	expect(url).toContain("流量审计");
+	expect(url).toContain("按 shop.example.com 筛选请求");
+	// A target that is not a host searches for nothing, and says so.
+	expect(render({ traffic: true, target: "Apache Log4j 2.14" })).toContain("看这个项目的请求");
 });
 
 test("a failed run whose fix is known says what it is, with the command to copy", () => {

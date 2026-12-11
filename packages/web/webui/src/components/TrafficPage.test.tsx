@@ -28,6 +28,15 @@ test("export carries all applied filters without pagination", () => {
 	expect(html).toContain("导出");
 });
 
+test("a search brought by a jump is in the search box and filters from the first read", () => {
+	const html = renderToStaticMarkup(<TrafficPage project={{ id: "a", name: "A" }} search="shop.example.com" />);
+	expect(html).toContain('value="shop.example.com"');
+	// A filter already: the export offers what is matched, not everything.
+	expect(html).toContain("导出筛选结果");
+	// Opening the page the plain way searches for nothing.
+	expect(renderToStaticMarkup(<TrafficPage project={{ id: "a", name: "A" }} />)).toContain('value=""');
+});
+
 test("HTTP details display request and response together and never execute captured markup", () => {
 	const body = { text: "<script>request</script>", encoding: "utf8" as const, size: 10, truncated: false, captureTruncated: false };
 	const detail: TrafficFlowDetail = { id: "http", ts: 1, method: "GET", scheme: "https", host: "example.test", port: 443, path: "/", query: "", status: 200, durationMs: 10, reqSize: 10, respSize: 20, error: null, note: JSON.stringify({ kind: "http" }), reqHeaders: [], respHeaders: [], request: body, response: { ...body, text: "response-body" } };

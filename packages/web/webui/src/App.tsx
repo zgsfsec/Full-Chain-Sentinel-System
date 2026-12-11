@@ -175,7 +175,7 @@ import {
 import { ProjectAction } from "./project-actions.ts";
 import { SentinelConnection } from "./ws.ts";
 import { VulnDetailRequest, type VulnDetailView } from "./vuln-detail-request.ts";
-import { lastRunOf, VulnPocRuns } from "./vuln-poc-runs.ts";
+import { lastRunOf, pocRunTrafficQuery, VulnPocRuns } from "./vuln-poc-runs.ts";
 import { useDetailRequest } from "./detail-request.ts";
 import { getLanguage, storeLanguage, t } from "./i18n.ts";
 
@@ -494,6 +494,12 @@ export function App() {
 	const [vulnPocFailure, setVulnPocFailure] = useState<{ id: string; error: string } | null>(null);
 	/** Set when the detail is reopened from the terminal overlay, so that it lands on the POC section. */
 	const [vulnPocFocus, setVulnPocFocus] = useState(false);
+	/** The search the traffic page is to open on, brought by a jump; dropped as soon as that visit has read it. */
+	const [trafficSearch, setTrafficSearch] = useState<string | null>(null);
+	useEffect(() => {
+		// The page reads it when it mounts, and switching to it is what mounts it. Kept past that, it would filter a later visit.
+		if (page === "traffic" && trafficSearch !== null) setTrafficSearch(null);
+	}, [page, trafficSearch]);
 	/** Asset inventory: paged list, project-wide counts, filters and open detail. */
 	const [assetItems, setAssetItems] = useState<SentinelAssetSummary[]>([]);
 	const [assetStats, setAssetStats] = useState<SentinelAssetStats>({
@@ -2968,6 +2974,16 @@ export function App() {
 		if (current && snapshotRef.current?.project?.id === current.vuln.projectId) openVuln(current.vuln.id, true);
 	}, [vulnPocPanel, openVuln]);
 
+	/** 「流量审计」 in the terminal overlay: the page takes the overlay's place, opened on the record's target. The run itself keeps going. */
+	const showVulnPocTraffic = useCallback(() => {
+		const current = vulnPocPanel;
+		if (!current) return;
+		setVulnPocPanel(null);
+		setVulnPocFailure(null);
+		setTrafficSearch(pocRunTrafficQuery(current.vuln.target));
+		openPage("traffic");
+	}, [openPage, vulnPocPanel]);
+
 	/**
 	 * Jump from a finding to the conversation that reported it. Findings carry
 	 * the session id; the path is what switch_session needs, and the sessions
@@ -3757,7 +3773,7 @@ export function App() {
 							<NetworkSecurityPanel key={activeProject?.id ?? "no-project"} project={activeProject} />
 						</Page>
 					) : page === "traffic" ? (
-						<TrafficPage key={snapshot?.project?.id ?? "none"} project={snapshot?.project ?? null} />
+						<TrafficPage key={snapshot?.project?.id ?? "none"} project={snapshot?.project ?? null} search={trafficSearch ?? ""} />
 					) : page === "container-security" ? (
 						<ContainerSecurityPage key={snapshot?.project?.id ?? "none"} project={snapshot?.project ?? null} onOpenModels={() => openPage("settings.model")} />
 					) : page === "mitm" ? (
@@ -4591,6 +4607,7 @@ export function App() {
 					onStop={(runId) => send({ type: "stop_vuln_poc", runId })}
 					onRequestRun={() => setVulnPocConfirm(vulnPocPanel.vuln)}
 					onClose={closeVulnPocPanel}
+					onShowTraffic={showVulnPocTraffic}
 				/>
 			) : null}
 			{subagentsOpen ? (

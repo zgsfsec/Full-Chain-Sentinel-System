@@ -17,6 +17,7 @@ import {
 	pocRunBar,
 	pocRunCommand,
 	pocRunFolder,
+	pocRunTrafficQuery,
 	stripAnsi,
 	type VulnPocRunsSnapshot,
 	VulnPocRuns,
@@ -189,6 +190,23 @@ test("the confirmation shows the command that will run, and where its script goe
 	const { poc: _poc, ...legacy } = record;
 	expect(pocRunCommand(legacy)).toBeNull();
 	expect(pocRunFolder(legacy)).toBeNull();
+});
+
+test("the traffic audit is searched for the target's host, and for nothing when the target is not one", () => {
+	// A URL gives its hostname, whatever port and path it names.
+	expect(pocRunTrafficQuery("https://shop.example.com")).toBe("shop.example.com");
+	expect(pocRunTrafficQuery("http://10.0.0.5:8080/admin?x=1")).toBe("10.0.0.5");
+	// Without a scheme the host is what comes before any path, and `host:port` gives
+	// the host: the audit keeps the port in a field of its own.
+	expect(pocRunTrafficQuery(" shop.example.com:8443/api/order/export ")).toBe("shop.example.com");
+	expect(pocRunTrafficQuery("web")).toBe("web");
+	expect(pocRunTrafficQuery("[::1]:8080/x")).toBe("::1");
+	// An IPv6 address is colons all through; its last group is not a port.
+	expect(pocRunTrafficQuery("2001:db8::1")).toBe("2001:db8::1");
+	// Not a host: no search, so the page opens on everything and not on nothing.
+	expect(pocRunTrafficQuery("Apache Log4j 2.14")).toBe("");
+	expect(pocRunTrafficQuery("")).toBe("");
+	expect(pocRunTrafficQuery("https://")).toBe("");
 });
 
 test("escape codes are stripped for the clipboard, and a missing module is read off the output", () => {

@@ -14,9 +14,12 @@
  * Like the terminal panel, this one is a plain xterm; the pty is the server's (see
  * `packages/web/src/vuln-poc-run.ts`). Closing the overlay does not stop the run,
  * and the drawer's 「上次运行」 line brings its output back.
+ *
+ * 「流量审计」 leaves the way closing does: the overlay covers every page, so it
+ * goes, and the audit opens on the target's requests. The run goes on regardless.
  */
 
-import { CaretRightOutlined, StopOutlined } from "@ant-design/icons";
+import { ApiOutlined, CaretRightOutlined, StopOutlined } from "@ant-design/icons";
 import { FitAddon } from "@xterm/addon-fit";
 import { Terminal } from "@xterm/xterm";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
@@ -30,6 +33,7 @@ import {
 	pocRunBar,
 	pocRunCommand,
 	pocRunFolder,
+	pocRunTrafficQuery,
 	stripAnsi,
 	type VulnPocRuns,
 } from "../vuln-poc-runs.ts";
@@ -143,6 +147,7 @@ export function VulnPocRunPanel({
 	onStop,
 	onRequestRun,
 	onClose,
+	onShowTraffic,
 }: {
 	/** The record whose POC this overlay shows. */
 	vuln: SentinelVulnerability;
@@ -160,6 +165,8 @@ export function VulnPocRunPanel({
 	onRequestRun: () => void;
 	/** Back to the detail drawer. The run itself keeps going. */
 	onClose: () => void;
+	/** To the traffic audit, which opens on the record's target in place of the overlay. The run keeps going too. */
+	onShowTraffic?: () => void;
 }) {
 	const snapshot = useSyncExternalStore(runs.subscribe, runs.snapshot, runs.snapshot);
 	const view = lastRunOf(snapshot, vuln.id);
@@ -289,6 +296,8 @@ export function VulnPocRunPanel({
 		view?.exit && bar === "over" && view.exit.code !== 0 && !view.exit.stopped
 			? diagnosePocFailure(runs.outputOf(view.info.runId))
 			: null;
+	// The audit searches for the target's host where the target has one; the button says which it will be.
+	const trafficHost = pocRunTrafficQuery(vuln.target);
 
 	return (
 		<Overlay
@@ -297,9 +306,25 @@ export function VulnPocRunPanel({
 			className="poc-run-panel"
 			onClose={onClose}
 			actions={
-				<Button size="small" onClick={onClose}>
-					{t("回到漏洞详情")}
-				</Button>
+				<>
+					{onShowTraffic ? (
+						<Button
+							size="small"
+							icon={<ApiOutlined />}
+							onClick={onShowTraffic}
+							title={
+								trafficHost
+									? t("面板收起，到流量审计里按 {host} 筛选请求；运行不会中断。", { host: trafficHost })
+									: t("面板收起，到流量审计里看这个项目的请求；运行不会中断。")
+							}
+						>
+							{t("流量审计")}
+						</Button>
+					) : null}
+					<Button size="small" onClick={onClose}>
+						{t("回到漏洞详情")}
+					</Button>
+				</>
 			}
 		>
 			<div className="poc-run">

@@ -65,11 +65,20 @@ export function TrafficDetails({ detail, projectId }: { detail: TrafficFlowDetai
 	</Space>;
 }
 
-export function TrafficPage({ project }: { project: { id: string; name: string } | null }) {
+export function TrafficPage({
+	project,
+	search = "",
+}: {
+	project: { id: string; name: string } | null;
+	/** The text the search opens on, as when a jump brings the operator here for one target. Read when the page opens. */
+	search?: string;
+}) {
 	const projectId = project?.id ?? "";
 	const [status, setStatus] = useState<TrafficStatus | null>(null);
 	const [flows, setFlows] = useState<TrafficFlowPage | null>(null);
-	const [filter, setFilter] = useState({ q: "", body: "", method: "", status: "", protocol: "", since: "", until: "" });
+	const [filter, setFilter] = useState({ q: search, body: "", method: "", status: "", protocol: "", since: "", until: "" });
+	// The search box shows the text the page opened with, which filters from the start, and what is typed after, which filters once it is asked for.
+	const [text, setText] = useState(search);
 	const [cursor, setCursor] = useState("");
 	const [previous, setPrevious] = useState<string[]>([]);
 	const [selected, setSelected] = useState<string | null>(null);
@@ -138,7 +147,7 @@ export function TrafficPage({ project }: { project: { id: string; name: string }
 			<Space><Typography.Text>{tx("自动刷新", "Auto refresh")}</Typography.Text><Switch checked={live} onChange={setLive} aria-label={tx("自动刷新", "Auto refresh")} /></Space>
 		</Flex></Section>
 		<Section><Space wrap className="traffic-filters">
-			<Input.Search allowClear placeholder={tx("搜索域名、路径或参数", "Search host, path or query")} aria-label={tx("搜索流量", "Search traffic")} onSearch={(q) => updateFilter({ q })} />
+			<Input.Search allowClear placeholder={tx("搜索域名、路径或参数", "Search host, path or query")} aria-label={tx("搜索流量", "Search traffic")} value={text} onChange={(event) => setText(event.target.value)} onSearch={(q) => updateFilter({ q })} />
 			<Input.Search allowClear maxLength={2048} placeholder={tx("搜索请求体或响应体", "Search request or response body")} aria-label={tx("搜索请求体或响应体", "Search request or response body")} onSearch={(body) => updateFilter({ body })} />
 			<Select aria-label={tx("协议", "Protocol")} value={filter.protocol} onChange={(protocol) => updateFilter({ protocol })} options={[{ value: "", label: tx("全部协议", "All protocols") }, ...["http", "https", "tcp", "udp", "icmp"].map((value) => ({ value, label: value.toUpperCase() }))]} />
 			<Select aria-label={tx("方法", "Method")} value={filter.method} onChange={(method) => updateFilter({ method })} options={[{ value: "", label: tx("全部方法", "All methods") }, ...["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "CONNECTION"].map((value) => ({ value, label: value === "CONNECTION" ? tx("连接", "Connection") : value }))]} />
