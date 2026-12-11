@@ -29,6 +29,7 @@ import {
 	validateWebFuzzRequest,
 	writeWebFuzzState,
 } from "./webfuzz.ts";
+import { webFuzzRequestFromFlow } from "./webfuzz-target.ts";
 import type { WebFuzzRequest, WebFuzzResult, WebFuzzState } from "./webfuzz-types.ts";
 
 interface MitmProject {
@@ -99,17 +100,9 @@ export class MitmCenter {
 		if (typeof flowId !== "string") throw new MitmError("请选择流量记录。");
 		const detail = await getMitmFlow(this.directory(id), flowId, await this.reader(id));
 		this.project(id);
-		if (detail.request.encoding !== "utf8" || detail.request.truncated || detail.request.captureTruncated)
-			throw new MitmError("报文为二进制或已截断，无法完整导入；请手动构造请求。");
-		const host = detail.host.includes(":") && !detail.host.startsWith("[") ? `[${detail.host}]` : detail.host;
-		return validateWebFuzzRequest({
-			raw: detail.request.text,
-			target: `${detail.scheme}://${host}:${detail.port}`,
-			route: "project",
-			timeoutMs: 30000,
-			insecureTLS: false,
-			fixContentLength: true,
-		});
+		const request = webFuzzRequestFromFlow(detail);
+		if (!request) throw new MitmError("报文为二进制或已截断，无法完整导入；请手动构造请求。");
+		return validateWebFuzzRequest(request);
 	}
 
 	async replay(

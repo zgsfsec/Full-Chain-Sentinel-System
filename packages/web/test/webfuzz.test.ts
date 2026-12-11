@@ -11,6 +11,7 @@ import { handleMitmApi } from "../src/mitm-api.ts";
 import { mitmBlobPath } from "../src/mitm-store.ts";
 import { openSqliteDatabase } from "../src/sqlite.ts";
 import * as replay from "../src/webfuzz.ts";
+import { webFuzzRequestFromFlow } from "../src/webfuzz-target.ts";
 import type { WebFuzzRequest, WebFuzzResult, WebFuzzTab } from "../src/webfuzz-types.ts";
 
 let root: string;
@@ -358,6 +359,29 @@ test("imports only complete UTF-8 proxy requests and does not send during import
 	await expect(center.importWebFuzz("a", "binary")).rejects.toThrow("二进制");
 	await expect(center.importWebFuzz("b", "complete")).rejects.toThrow("不存在");
 	expect(center.webFuzzState("a").history).toEqual([]);
+});
+
+test("a captured exchange becomes a WebFuzz request only when its request is whole and text", () => {
+	const text = "GET / HTTP/1.1\r\nHost: example.test\r\n\r\n";
+	const whole = { text, encoding: "utf8" as const, size: text.length, truncated: false, captureTruncated: false };
+	// The request as it was sent, to where it went, with the defaults. An IPv6 host is
+	// bracketed so that the port after it reads as one.
+	expect(webFuzzRequestFromFlow({ scheme: "https", host: "example.test", port: 8443, request: whole })).toEqual({
+		raw: text,
+		target: "https://example.test:8443",
+		route: "project",
+		timeoutMs: 30000,
+		insecureTLS: false,
+		fixContentLength: true,
+	});
+	expect(webFuzzRequestFromFlow({ scheme: "http", host: "2001:db8::1", port: 80, request: whole })?.target).toBe(
+		"http://[2001:db8::1]:80",
+	);
+	// Cut short while saving, cut short while capturing, or not text: nothing to carry over.
+	const base = { scheme: "https", host: "example.test", port: 443 };
+	expect(webFuzzRequestFromFlow({ ...base, request: { ...whole, truncated: true } })).toBeNull();
+	expect(webFuzzRequestFromFlow({ ...base, request: { ...whole, captureTruncated: true } })).toBeNull();
+	expect(webFuzzRequestFromFlow({ ...base, request: { ...whole, encoding: "base64" } })).toBeNull();
 });
 
 test("HTTP API scopes workspace, import and send and rejects invalid sends before Docker", async () => {

@@ -291,14 +291,19 @@ export function WebFuzzResponse({ result }: { result: WebFuzzResult | null }) {
 export function WebFuzzPage({
 	project,
 	initialFlowId,
+	initialRequest,
 	onImportConsumed,
 }: {
 	project: { id: string; name: string } | null;
+	/** A MITM flow to open in a new tab when the page opens; it is read from the MITM center's records. */
 	initialFlowId?: string;
+	/** A request made out of a record elsewhere (the traffic audit's), opened in a new tab as it is. */
+	initialRequest?: WebFuzzRequest;
 	onImportConsumed?: () => void;
 }) {
 	const projectId = project?.id;
 	const [flowId] = useState(initialFlowId);
+	const [handed] = useState(initialRequest);
 	const consumed = useRef(onImportConsumed);
 	consumed.current = onImportConsumed;
 	const [workspace, setWorkspace] = useState<Workspace | null>(null);
@@ -346,26 +351,19 @@ export function WebFuzzPage({
 				latest.current = next;
 				setWorkspace(next);
 				setHistory(data.history);
-				if (flowId) {
+				// Either way in — a MITM flow read here, or a request another page made — ends in a tab of its own.
+				if (flowId || handed) {
 					setImporting(true);
 					try {
 						if (next.tabs.length >= 20)
-							throw new Error(
-								tx(
-									"标签已满，请先关闭一个标签再从 MITM 导入。",
-									"Close a tab before importing from MITM (20 tab limit).",
-								),
-							);
-						const request = await api<WebFuzzRequest>("/webfuzz/import", projectId, { flowId }, controller.signal);
-						if (controller.signal.aborted) return;
-						const current = latest.current!;
-						if (current.tabs.length >= 20) throw new Error(tx("最多保留 20 个标签，请先关闭一个。", "Up to 20 tabs. Close one first."));
-						const tab = newTab(request);
-						tab.name = tx("MITM 导入", "MITM import");
-						const imported = { tabs: [...current.tabs, tab], activeId: tab.id };
-						dirty.current = true;
-						latest.current = imported;
-						setWorkspace(imported);
+							throw new Error(tx("标签已满，请先关闭一个标签再导入。", "Close a tab before importing (20 tab limit)."));
+						if (flowId) {
+							const request = await api<WebFuzzRequest>("/webfuzz/import", projectId, { flowId }, controller.signal);
+							if (controller.signal.aborted) return;
+							openImported(request, tx("MITM 导入", "MITM import"));
+						} else if (handed) {
+							openImported(handed, tx("流量审计导入", "Traffic import"));
+						}
 					} catch (cause) {
 						if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : String(cause));
 					}
@@ -437,6 +435,17 @@ export function WebFuzzPage({
 		change({ tabs: [...workspace.tabs, next], activeId: next.id });
 		if (result) setResults((prev) => ({ ...prev, [next.id]: result }));
 		setHistoryOpen(false);
+	}
+	/** A request from outside the workspace, in a tab of its own — the one shown. */
+	function openImported(request: WebFuzzRequest, name: string) {
+		const current = latest.current!;
+		if (current.tabs.length >= 20) throw new Error(tx("最多保留 20 个标签，请先关闭一个。", "Up to 20 tabs. Close one first."));
+		const tab = newTab(request);
+		tab.name = name;
+		const imported = { tabs: [...current.tabs, tab], activeId: tab.id };
+		dirty.current = true;
+		latest.current = imported;
+		setWorkspace(imported);
 	}
 	async function send() {
 		if (!projectId || !tab || busyTab) return;

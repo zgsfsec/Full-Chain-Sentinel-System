@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { Alert, Button, Empty } from "antd";
 import { Page } from "./ui/Page.tsx";
 import type { CodeVulnTag } from "../../src/code-vuln-tags.ts";
+import type { WebFuzzRequest } from "../../src/webfuzz-types.ts";
 import { AboutPage } from "./components/AboutPage.tsx";
 import { ReportCenterPage } from "./components/ReportCenterPage.tsx";
 import { CredentialsPage } from "./components/CredentialsPage.tsx";
@@ -374,7 +375,10 @@ export function App() {
 	const [reportRefresh, setReportRefresh] = useState(0);
 	const [credentialRefresh, setCredentialRefresh] = useState(0);
 	const [threatRefresh, setThreatRefresh] = useState(0);
-	const [webFuzzImport, setWebFuzzImport] = useState<{ projectId: string; flowId: string } | null>(null);
+	/** What the WebFuzz page is opened with: a MITM flow to read there, or a request already made out of a traffic-audit record. */
+	const [webFuzzImport, setWebFuzzImport] = useState<
+		{ projectId: string; flowId: string } | { projectId: string; request: WebFuzzRequest } | null
+	>(null);
 	/**
 	 * Console authentication: the console renders only once the session is
 	 * confirmed; otherwise the login (or first-run setup) screen replaces it.
@@ -3773,7 +3777,12 @@ export function App() {
 							<NetworkSecurityPanel key={activeProject?.id ?? "no-project"} project={activeProject} />
 						</Page>
 					) : page === "traffic" ? (
-						<TrafficPage key={snapshot?.project?.id ?? "none"} project={snapshot?.project ?? null} search={trafficSearch ?? ""} />
+						<TrafficPage key={snapshot?.project?.id ?? "none"} project={snapshot?.project ?? null} search={trafficSearch ?? ""}
+							onSendToWebFuzz={(request) => {
+								if (!snapshot?.project) return;
+								setWebFuzzImport({ projectId: snapshot.project.id, request });
+								openPage("webfuzz");
+							}} />
 					) : page === "container-security" ? (
 						<ContainerSecurityPage key={snapshot?.project?.id ?? "none"} project={snapshot?.project ?? null} onOpenModels={() => openPage("settings.model")} />
 					) : page === "mitm" ? (
@@ -3784,7 +3793,8 @@ export function App() {
 						}} />
 					) : page === "webfuzz" ? (
 						<WebFuzzPage key={snapshot?.project?.id ?? "none"} project={snapshot?.project ?? null}
-							initialFlowId={webFuzzImport?.projectId === snapshot?.project?.id ? webFuzzImport?.flowId : undefined}
+							initialFlowId={webFuzzImport && webFuzzImport.projectId === snapshot?.project?.id && "flowId" in webFuzzImport ? webFuzzImport.flowId : undefined}
+							initialRequest={webFuzzImport && webFuzzImport.projectId === snapshot?.project?.id && "request" in webFuzzImport ? webFuzzImport.request : undefined}
 							onImportConsumed={() => setWebFuzzImport(null)} />
 					) : page === "threatintel" ? (
 						<ThreatIntelPage project={snapshot?.project ?? null} refreshRevision={threatRefresh} onManageDoctrines={() => { send({ type: "list_doctrines" }); setEngineEntryId(null); openPage("engine"); }} onOpenEngine={(id) => { send({ type: "list_engines" }); openPage("engine"); setEngineEntryId(id); }} />

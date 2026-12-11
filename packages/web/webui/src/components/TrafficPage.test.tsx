@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test } from "vitest";
-import { TrafficDetails, TrafficPage, trafficNote, trafficExportUrl } from "./TrafficPage.tsx";
+import { TrafficDetails, TrafficPage, trafficFlowRequest, trafficNote, trafficExportUrl } from "./TrafficPage.tsx";
 import type { TrafficFlowDetail } from "../../../src/traffic-types.ts";
 
 test("traffic details escape captured markup and explain connection-only records", () => {
@@ -35,6 +35,22 @@ test("a search brought by a jump is in the search box and filters from the first
 	expect(html).toContain("导出筛选结果");
 	// Opening the page the plain way searches for nothing.
 	expect(renderToStaticMarkup(<TrafficPage project={{ id: "a", name: "A" }} />)).toContain('value=""');
+});
+
+test("an HTTP record becomes a WebFuzz request to its Host; one that is not whole says why it cannot", () => {
+	const body = { text: "GET /api HTTP/1.1\r\nHost: example.test\r\nCookie: sid=1\r\n\r\n", encoding: "utf8" as const, size: 10, truncated: false, captureTruncated: false };
+	const detail: TrafficFlowDetail = { id: "f", ts: 1, method: "GET", scheme: "https", host: "example.test", port: 443, path: "/api", query: "", status: 200, durationMs: 10, reqSize: 10, respSize: 20, error: null, note: JSON.stringify({ kind: "http" }), reqHeaders: [], respHeaders: [], request: body, response: { ...body, text: "" } };
+	// The request exactly as it was sent. Where it goes is read off its Host header, the way the WebFuzz page reads it before every send.
+	expect(trafficFlowRequest(detail)).toEqual({ raw: body.text, target: "https://example.test", route: "project", timeoutMs: 30000, insecureTLS: false, fixContentLength: true });
+	expect(() => trafficFlowRequest({ ...detail, request: { ...body, truncated: true } })).toThrow("截断");
+	// A request with no Host header has nowhere to go: said, not guessed.
+	expect(() => trafficFlowRequest({ ...detail, request: { ...body, text: "GET / HTTP/1.0\r\n\r\n" } })).toThrow("Host");
+});
+
+test("the way to the WebFuzz page is a column of its own, there only when the console has one", () => {
+	const project = { id: "a", name: "A" };
+	expect(renderToStaticMarkup(<TrafficPage project={project} />)).not.toContain("操作");
+	expect(renderToStaticMarkup(<TrafficPage project={project} onSendToWebFuzz={() => {}} />)).toContain("操作");
 });
 
 test("HTTP details display request and response together and never execute captured markup", () => {
