@@ -243,6 +243,56 @@ test("gate mode round-trips and can be changed", () => {
 	expect(store.getEngine(engine.id)?.gateMode).toBe("auto");
 });
 
+test("every gate survives being written down and read again", () => {
+	const path = join(dir, "engine-gates.db");
+	const gates = ["auto", "ai", "rule-block", "rule-ai"] as const;
+	const first = new EngineStore(path);
+	const ids = gates.map(
+		(gateMode) =>
+			first.createEngine({
+				projectId: "p5",
+				projectName: "P5",
+				name: `gate ${gateMode}`,
+				targets: [{ target: "t" }],
+				doctrines: ["standard"],
+				limits,
+				gateMode,
+			}).id,
+	);
+	first.close();
+
+	// A gate the operator chose must come back as chosen. A rule gate read as `auto`
+	// would let an engine run ungated after a restart, which is the one wrong answer.
+	const reopened = new EngineStore(path);
+	for (const [index, gateMode] of gates.entries()) {
+		expect(reopened.getEngine(ids[index] ?? "")?.gateMode).toBe(gateMode);
+	}
+	reopened.close();
+});
+
+test("a gate an earlier build stored as `rule` reads as the judging rule gate, never as auto", () => {
+	const path = join(dir, "engine-earlier-rule.db");
+	const first = new EngineStore(path);
+	const engine = first.createEngine({
+		projectId: "p5",
+		projectName: "P5",
+		name: "earlier rule gate",
+		targets: [{ target: "t" }],
+		doctrines: ["standard"],
+		limits,
+		gateMode: "auto",
+	});
+	first.close();
+
+	const raw = openSqliteDatabase(path);
+	raw.prepare("UPDATE engines SET gate_mode = ? WHERE id = ?").run("rule", engine.id);
+	raw.close();
+
+	const reopened = new EngineStore(path);
+	expect(reopened.getEngine(engine.id)?.gateMode).toBe("rule-ai");
+	reopened.close();
+});
+
 test("a database written before gate_mode existed is migrated to auto", () => {
 	// The pre-change schema: same table, no gate_mode column.
 	const legacyPath = join(dir, "legacy.db");

@@ -62,9 +62,9 @@ For batch testing. It uses a commander architecture for multi-task orchestration
 
 ## Approval
 
-Assign the Gatekeeper role under Settings → Models, using an endpoint with sufficient request capacity. AI Approval judges supported calls; failures and timeouts allow execution. See [security boundaries](security.en.md#section-2) for coverage.
+Assign the Gatekeeper role under Settings → Models, using an endpoint with sufficient request capacity. AI Approval judges supported calls; failures and timeouts allow execution. The three rule modes only handle commands that match a dangerous-command rule: a hit under Block does not run — the model is told that its operation triggered risk control; a hit under AI Approval reuses the same Gatekeeper; a hit under Ask the operator goes into the approval queue. Rules are maintained under Settings → Rule mode, and the bottom of that page tries a command and lists the rules it matches. See [security boundaries](security.en.md#section-2) for coverage.
 
-The "Approval" item in the sidebar has two tabs. "AI Approval" is the Gatekeeper decision log (verdict, reason, duration, model). "Auto Approval" is the log of calls that no one judged: Auto mode, manual allow/block in Approval mode, and tools not covered by the Gatekeeper (read / edit / write, or when the MCP switch is off). Every bash, MCP, and plugin call leaves one record. Together the two tabs cover every call exactly once and support filtering by project, session, source, time, and keyword.
+The "Approval" item in the sidebar has two tabs. "AI Approval" is the Gatekeeper decision log (verdict, reason, duration, model). "Auto Approval" is the log of calls that no one judged: Auto mode, manual allow/block in Approval mode, commands blocked directly by a rule in the rule modes (listed separately as "Rule blocks"), and tools not covered by the Gatekeeper (read / edit / write, or when the MCP switch is off). Every bash, MCP, and plugin call leaves one record. Together the two tabs cover every call exactly once and support filtering by project, session, source, time, and keyword.
 
 ![Approval and tool-call audit](../images/screenshots/approvals.png)
 

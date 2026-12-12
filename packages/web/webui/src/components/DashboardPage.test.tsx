@@ -131,6 +131,14 @@ describe("DashboardPage", () => {
 		expect(html).toContain("批量注入会写入生产库");
 	});
 
+	test("a rule's block in rule mode is not badged 自动放行", () => {
+		const html = render({
+			gateDecisions: [decision({ approval: "auto", decision: "block", reason: "规则「破坏文件系统」" })],
+		});
+		expect(html).toContain("规则拦截");
+		expect(html).not.toContain("自动放行");
+	});
+
 	test("neither stream shows more than ten rows", () => {
 		const vulns = Array.from({ length: 12 }, (_, index) =>
 			vuln({ id: `v${index}`, label: `PAY-${String(index).padStart(4, "0")}`, number: index }),

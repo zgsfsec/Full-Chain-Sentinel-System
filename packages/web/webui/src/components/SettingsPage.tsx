@@ -6,6 +6,7 @@ import { Page } from "../ui/Page.tsx";
 import {
 	AssetIcon,
 	EnvironmentIcon,
+	GateIcon,
 	HostsIcon,
 	LockIcon,
 	McpIcon,
@@ -29,6 +30,11 @@ const PAGES: Record<SettingsPageId, { title: string; description: string; icon: 
 		title: "权限",
 		description: "管理各类 Agent 的工具权限与插件访问范围。",
 		icon: ShieldIcon,
+	},
+	"settings.rules": {
+		title: "规则模式",
+		description: "决定规则模式下哪些命令算危险命令。命中后怎么处理由规则模式的「命中后」决定。",
+		icon: GateIcon,
 	},
 	"settings.presets": { title: "预设 Agent", description: "维护可复用的身份、背景与任务指令。", icon: SubagentIcon },
 	"settings.pocs": { title: "POC 订阅", description: "管理模板订阅源、同步计划与更新记录。", icon: PocIcon },

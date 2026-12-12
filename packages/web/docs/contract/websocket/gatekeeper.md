@@ -1,6 +1,8 @@
 # 守门配置与守门审计
 
-守门员在 AI 审批模式下判断每条 bash 命令能不能执行。本域管它的配置、端点测试和判定流水（守门审计）。判定失败或超时一律放行并记为「请求失败」，所以守门员掉线时等同于自动执行。
+守门员在 AI 审批模式下判断每条 bash 命令能不能执行；规则·AI 审批模式下只判命中危险命令规则的那条。本域管它的配置、端点测试和判定流水（守门审计）。判定失败或超时一律放行并记为「请求失败」，所以守门员掉线时等同于自动执行。
+
+三种规则模式也在这里留痕，不另开分类：规则·AI 审批转给守门模型的命令记在「AI 审批」标签页；被规则直接拦截的命令（规则·拦截的命中，工程里还有规则·AI 审批下守门模型没答上来的命中）和规则·询问用户里操作员放行、拦截的命令记在「自动审批」标签页。规则本身见 [command-rules.md](command-rules.md)。
 
 | 项目 | 说明 |
 | --- | --- |
@@ -34,6 +36,8 @@
 ### `save_gatekeeper_config`
 
 保存守门配置，改完立即生效。
+
+`config.mode` 是新会话的默认模式，六个取值见 [session.md](session.md) 的 `set_global_mode`。切到三种规则模式都不要求已配置守门模型。
 
 | 项目 | 内容 |
 | --- | --- |
@@ -203,6 +207,8 @@
 
 守门判定记录的一页。
 
+`approval` 写这条命令是怎么通过的，`decision` 写结论。规则·拦截模式拦下的命令是 `approval: "auto"` 加 `decision: "block"`：没有人判定，也没有人被问过，理由里写着命中的规则。
+
 | 项目 | 内容 |
 | --- | --- |
 | 字段 | `page`：SentinelGatePage |
@@ -244,6 +250,10 @@
 | 字段 | `stats`：SentinelGateStats；`tabCounts`：Record<SentinelGateApproval, number> |
 | 发送时机 | 回复 `gate_audit_stats` 时，只发给发出消息的连接 |
 
+`stats` 里的数字都带着请求的筛选条件，`tabCounts` 除外：它去掉了筛选条件里的 `approval`，这样标签页上的数量在另一个标签页打开时也不会归零。
+
+`stats.ruleBlocks` 是被规则直接拦截的条数（见 `gate_audit`）。这些记录同时算在 `byApproval.auto` 和 `byDecision.block` 里，所以「自动审批」页用 `ruleBlocks` 把它们从自动放行和人工拦截里拿出来单列。
+
 ```json
 {
 	"type": "gate_audit_stats",
@@ -264,6 +274,7 @@
 		"totalTokens": 2,
 		"last24h": 2,
 		"failures": 2,
+		"ruleBlocks": 2,
 		"lastFailureAt": 1763973000000,
 		"lastSuccessAt": 1763973000000,
 		"lastError": "示例错误信息"

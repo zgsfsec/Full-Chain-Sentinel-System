@@ -77,6 +77,16 @@ import { AssetStore, assetsDbPath } from "./asset-store.ts";
 import { type AssetQueryReport, type AssetToolContext, createAssetTools, writeAssetEvidence } from "./asset-tool.ts";
 import { createCaptureTools, DROID_CAPTURE_TOOL_NAMES, HTTP_EVIDENCE_TOOL_NAMES } from "./capture-tool.ts";
 import { CaptureStore, capturesDbPath } from "./captures.ts";
+import {
+	commandRulesConfigFromRules,
+	commandRulesView,
+	evaluateCommandRules,
+	isRuleMode,
+	ruleLevelLabel,
+	ruleModeAction,
+	severestRuleHit,
+} from "./command-rules.ts";
+import { readCommandRulesConfig, writeCommandRulesConfig } from "./command-rules-config.ts";
 import { readContainerNetwork } from "./container-network.ts";
 import { recordConsoleFileWrite } from "./container-security.ts";
 import { CredentialStore } from "./credential-store.ts";
@@ -234,8 +244,12 @@ import type {
 	SentinelBuiltinChannel,
 	SentinelBuiltinModelDefaults,
 	SentinelBuiltinModelPreset,
+	SentinelCommandRuleHit,
+	SentinelCommandRules,
+	SentinelCommandRuleTestResult,
 	SentinelEngine,
 	SentinelEngineCapabilities,
+	SentinelEngineGateMode,
 	SentinelEngineSupervision,
 	SentinelFileEntry,
 	SentinelFilePreview,
@@ -584,9 +598,11 @@ export interface TaskSessionOptions {
 	taskId: string;
 	/**
 	 * The engine's gate for this task's commands. A worker never waits for a
-	 * human, so `ai` routes its commands through the gatekeeper instead.
+	 * human: `ai` routes its commands through the gatekeeper, and the rule gates
+	 * apply the dangerous-command rules, a match that would need a person
+	 * blocking the command instead (see `passRuleGate`).
 	 */
-	gateMode: "auto" | "ai";
+	gateMode: SentinelEngineGateMode;
 	/**
 	 * The engine's supervision settings at the moment this task starts. When
 	 * enabled, the worker session is armed right away: engineering mode has no
@@ -620,6 +636,54 @@ interface BashGateContext {
 	projectId: string | null;
 	projectName: string | null;
 	sessionId: () => string | null;
+	/** A task session has nobody to ask, so a rule that would ask blocks instead. */
+	unattended?: boolean;
+}
+
+/** What a rule mode decided about one command: run it (possibly edited), or do not and tell the model why. */
+type RuleGateOutcome = { ok: true; command: string } | { ok: false; message: string };
+
+/** Who issued a command that reaches a gate, for its audit rows. */
+interface RuleGateAudit {
+	label: () => string;
+	projectId: string | null;
+	projectName: string | null;
+	sessionId: () => string | null;
+}
+
+/** One command entering a rule mode, from any of the surfaces that have a gate. */
+interface RuleGateInput {
+	command: string;
+	tool: string;
+	cwd: string | null;
+	label: string;
+	projectId: string | null;
+	projectName: string | null;
+	sessionId: string | null;
+	signal?: AbortSignal;
+	/** A task session has nobody to ask, so a command that would ask blocks instead. */
+	unattended: boolean;
+}
+
+/**
+ * What the model is told when a rule mode stops its command: the fixed line of
+ * risk control, then the rule and what matched, so it can choose another way.
+ *
+ * `insteadOfAsking` is set when the command would have gone to a person — the
+ * mode asks, or the judge could not answer — but this is a worker's session, so
+ * the text says why it was blocked instead.
+ */
+function ruleBlockedMessage(hit: SentinelCommandRuleHit, insteadOfAsking: boolean): string {
+	const detail = { title: hit.title, level: ruleLevelLabel(hit.level), reason: hit.reason };
+	return insteadOfAsking
+		? t(
+				"您的操作触发风险控制：命令命中规则「{title}」（{level}），未执行。原因：{reason}。工程任务不等待人工审批，这条命令按拦截处理；确需执行时向操作员说明。",
+				detail,
+			)
+		: t(
+				"您的操作触发风险控制：命令命中规则「{title}」（{level}），未执行。原因：{reason}。请改用不触发这条规则的方式；确需执行时向操作员说明，由操作员切换模式或调整规则。",
+				detail,
+			);
 }
 
 /** Largest artifact a plugin frontend may read in one bridge call. */
@@ -953,7 +1017,7 @@ export class SentinelRuntime {
 			cwd,
 			// A console session follows its own override or the console-wide default;
 			// a task session follows its engine's gate, never the console's.
-			modeOf: task ? () => (task.gateMode === "ai" ? "ai" : "auto") : () => this.effectiveMode(managed),
+			modeOf: task ? () => task.gateMode : () => this.effectiveMode(managed),
 			// A reopened conversation keeps the mode it was left in.
 			modeOverride: readSessionMode(manager.getBranch()),
 			// A worker gets what its engine was created with, never what a
@@ -990,6 +1054,7 @@ export class SentinelRuntime {
 			projectId: managed.projectId,
 			projectName: managed.projectName,
 			sessionId: () => manager.getSessionId(),
+			unattended: task !== undefined,
 		};
 		const bash = this.createGatedBash(
 			manager.getCwd(),
@@ -1533,13 +1598,128 @@ export class SentinelRuntime {
 		}
 	}
 
+	/**
+	 * The rule modes, in one place for every command surface (container bash,
+	 * device shells). The rules are read per command; a command that matches
+	 * none runs. A match is then blocked, judged or asked about as the mode says.
+	 *
+	 * Two things are deliberately stricter than the modes this borrows from.
+	 * A match is never waved through by the operator's prefix allow-list, which
+	 * was allowed for ordinary commands. A match the judge is to decide does
+	 * not fail open: with no judge configured, or when the judgment fails, the
+	 * command goes to the operator instead of running, because a rule has
+	 * already called it dangerous. A worker's session has nobody to ask, so
+	 * there every command that would have gone to a person is blocked and said so.
+	 */
+	private async passRuleGate(input: RuleGateInput, mode: SentinelMode): Promise<RuleGateOutcome> {
+		const audit = {
+			label: () => input.label,
+			projectId: input.projectId,
+			projectName: input.projectName,
+			sessionId: () => input.sessionId,
+		};
+		const hit = severestRuleHit(evaluateCommandRules(input.command, readCommandRulesConfig(this.agentDir)));
+		if (hit === null) {
+			this.recordUnjudged({
+				tool: input.tool,
+				command: input.command,
+				cwd: input.cwd,
+				approval: "auto",
+				context: audit,
+			});
+			return { ok: true, command: input.command };
+		}
+		// Only a rule mode comes here. Were another mode to, the command stays blocked:
+		// a rule has called it dangerous, and letting it run would be the one wrong answer.
+		const action = ruleModeAction(mode) ?? "block";
+		if (action === "block") return this.blockByRule(input, audit, hit);
+		// A worker cannot wait for a person, so for it asking is refusing — whether the
+		// mode asks outright, or only does because the judge could not answer.
+		const ask = (): Promise<RuleGateOutcome> | RuleGateOutcome =>
+			input.unattended ? this.blockByRule(input, audit, hit, true) : this.askForRule(input, audit, hit);
+		if (action === "ask") return ask();
+		// The judge fails open in AI mode. Here that would run a command a rule has
+		// just called dangerous, so a judge that cannot answer hands over to the operator.
+		if (this.gatekeeper.resolve().config === null) return ask();
+		const outcome = await this.gatekeeper.guard({
+			command: input.command,
+			cwd: input.cwd ?? "/work",
+			source: input.label,
+			projectId: input.projectId,
+			projectName: input.projectName,
+			sessionId: input.sessionId,
+			...(input.signal ? { signal: input.signal } : {}),
+		});
+		if (outcome.kind === "allow") return { ok: true, command: input.command };
+		if (outcome.kind === "block") return { ok: false, message: outcome.message };
+		if (outcome.kind === "failed") return ask();
+		return { ok: false, message: "Command not executed: aborted" };
+	}
+
+	/**
+	 * Refuse a matched command, record it, and tell the model which rule it hit.
+	 * `insteadOfAsking` is for a worker, where nobody can be asked: the text then
+	 * says the command was blocked for that reason.
+	 */
+	private blockByRule(
+		input: RuleGateInput,
+		audit: RuleGateAudit,
+		hit: SentinelCommandRuleHit,
+		insteadOfAsking = false,
+	): RuleGateOutcome {
+		this.recordUnjudged({
+			tool: input.tool,
+			command: input.command,
+			cwd: input.cwd,
+			approval: "auto",
+			decision: "block",
+			reason: `${t("规则「{title}」", { title: hit.title })}：${hit.reason}`,
+			context: audit,
+		});
+		return { ok: false, message: ruleBlockedMessage(hit, insteadOfAsking) };
+	}
+
+	/** Put a matched command to the operator, naming the rule on the card. */
+	private async askForRule(
+		input: RuleGateInput,
+		audit: RuleGateAudit,
+		hit: SentinelCommandRuleHit,
+	): Promise<RuleGateOutcome> {
+		const outcome = await this.approvals.request(
+			input.command,
+			input.cwd ?? "/work",
+			input.signal,
+			input.label,
+			input.projectId,
+			{
+				id: hit.id,
+				title: hit.title,
+				level: hit.level,
+			},
+		);
+		const reason = t("规则「{title}」", { title: hit.title });
+		this.recordUnjudged({
+			tool: input.tool,
+			command: outcome.command ?? input.command,
+			cwd: input.cwd,
+			approval: "human",
+			...(outcome.approved ? { reason } : { decision: "block", reason: `${reason}：${t("操作员拒绝")}` }),
+			context: audit,
+		});
+		if (outcome.approved && outcome.command !== undefined) return { ok: true, command: outcome.command };
+		return {
+			ok: false,
+			message: t("您的操作触发风险控制：操作员拒绝执行命中规则「{title}」的命令。", { title: hit.title }),
+		};
+	}
+
 	/** Bash tool whose every command passes the gate the session's mode selects. */
 	private createGatedBash(cwd: string, operations: BashOperations, context: BashGateContext) {
 		const gatedOps: BashOperations = {
 			exec: (command, commandCwd, options) => {
 				const mode = context.modeOf();
 				const workCwd = containerWorkPath(commandCwd, context.hostWorkDir);
-				// The three branches below are the only place a bash call can be let
+				// The branches below are the only place a bash call can be let
 				// through without the judge, so they are also where 「自动审批」 gets
 				// its rows. The `ai` branch records inside `gatekeeper.guard`.
 				if (mode === "auto") {
@@ -1572,6 +1752,26 @@ export class SentinelRuntime {
 								? operations.exec(outcome.command, commandCwd, options)
 								: Promise.reject(new Error(`Command not executed: ${outcome.reason ?? "rejected"}`));
 						});
+				}
+				if (isRuleMode(mode)) {
+					return this.passRuleGate(
+						{
+							command,
+							tool: "bash",
+							cwd: workCwd,
+							label: context.label(),
+							projectId: context.projectId,
+							projectName: context.projectName,
+							sessionId: context.sessionId(),
+							...(options?.signal ? { signal: options.signal } : {}),
+							unattended: context.unattended === true,
+						},
+						mode,
+					).then((outcome) =>
+						outcome.ok
+							? operations.exec(outcome.command, commandCwd, options)
+							: Promise.reject(new Error(outcome.message)),
+					);
 				}
 				// ai: the operator's prefix allow-list does not apply. Every command is
 				// judged, so "this prefix is fine" can never widen the judge's answer.
@@ -3139,6 +3339,24 @@ export class SentinelRuntime {
 				throw new Error(outcome.reason ?? t("已拒绝"));
 			});
 		}
+		if (isRuleMode(mode)) {
+			return this.passRuleGate(
+				{
+					command,
+					tool: "droid_shell",
+					cwd: "/work",
+					label,
+					projectId: managed.projectId,
+					projectName: managed.projectName,
+					sessionId: managed.manager.getSessionId(),
+					unattended: managed.taskSession === true,
+				},
+				mode,
+			).then((outcome) => {
+				if (outcome.ok) return outcome.command;
+				throw new Error(outcome.message);
+			});
+		}
 		return this.gatekeeper
 			.guard({
 				command,
@@ -3206,9 +3424,11 @@ export class SentinelRuntime {
 	}
 
 	/**
-	 * The approval chain for actions that reach the target, the same three modes
+	 * The approval chain for actions that reach the target, the same modes
 	 * container bash goes through. The payload — the raw packet — is what the
 	 * approval card shows and may edit, and what the judge sees as the command.
+	 * Rule mode lets it through as `auto` does: the rules read shell commands,
+	 * and a packet is not one.
 	 */
 	private guardReplayCommand(
 		managed: ManagedSession,
@@ -3224,7 +3444,8 @@ export class SentinelRuntime {
 			projectName: managed.projectName,
 			sessionId: () => managed.manager.getSessionId(),
 		};
-		if (mode === "auto") {
+		// A replay packet is not a shell command, so every rule mode treats it like 自动执行.
+		if (mode === "auto" || isRuleMode(mode)) {
 			this.recordUnjudged({ tool, command: payload, cwd: "/work", approval: "auto", context: auditContext });
 			return Promise.resolve(payload);
 		}
@@ -3397,6 +3618,24 @@ export class SentinelRuntime {
 				});
 				if (outcome.approved && outcome.command !== undefined) return outcome.command;
 				throw new Error(outcome.reason ?? t("已拒绝"));
+			});
+		}
+		if (isRuleMode(mode)) {
+			return this.passRuleGate(
+				{
+					command,
+					tool: "ios_shell",
+					cwd: "/work",
+					label,
+					projectId: managed.projectId,
+					projectName: managed.projectName,
+					sessionId: managed.manager.getSessionId(),
+					unattended: managed.taskSession === true,
+				},
+				mode,
+			).then((outcome) => {
+				if (outcome.ok) return outcome.command;
+				throw new Error(outcome.message);
 			});
 		}
 		return this.gatekeeper
@@ -3817,7 +4056,7 @@ export class SentinelRuntime {
 		const active = this.active;
 		if (!active) throw new Error(t("会话尚未就绪，请重新选择项目"));
 		if (this.effectiveMode(active) === "review") {
-			throw new Error(t("持续目标只在自动执行或 AI 审批模式下可用：审批模式下命令要等人放行"));
+			throw new Error(t("审批模式下不能启动持续目标：命令要等人放行，请先切换模式"));
 		}
 		if (!active.session.isIdle) throw new Error(t("Agent 正在运行，请先中止或等本轮结束再启动目标"));
 		const text = objective.trim();
@@ -3928,7 +4167,7 @@ export class SentinelRuntime {
 		if (!active || !managedGoal) throw new Error(t("当前会话没有持续目标"));
 		if (managedGoal.goal.status === "completed") throw new Error(t("目标已完成，请清除后新建目标"));
 		if (this.effectiveMode(active) === "review") {
-			throw new Error(t("持续目标只在自动执行或 AI 审批模式下可用：请先切到非审批模式"));
+			throw new Error(t("审批模式下不能继续持续目标：命令要等人放行，请先切换模式"));
 		}
 		if (!active.session.isIdle || managedGoal.running || managedGoal.stopping)
 			throw new Error(t("Agent 正在运行，请先中止再继续目标"));
@@ -4232,19 +4471,24 @@ export class SentinelRuntime {
 	/**
 	 * Set the viewed session's own mode; null makes it follow the global default.
 	 *
-	 * The two consequences are enforced here rather than left to the caller:
-	 * leaving `review` rejects whatever was waiting for a human, and entering
-	 * `review` pauses an active goal. A goal parked on a queue nobody is watching
-	 * is worse than one that pauses and says why.
+	 * `ai` needs a judge: with none every command would run ungated. The rule
+	 * modes do not, because only 规则·AI 审批 uses one, and that degrades to
+	 * asking the operator.
+	 *
+	 * The consequences are enforced here rather than left to the caller: leaving
+	 * a mode that waits for people (`review`, `rule-ask`) rejects whatever was
+	 * waiting, and entering `review` pauses an active goal. A goal parked on a
+	 * queue nobody is watching is worse than one that pauses and says why.
 	 */
 	setMode(mode: SentinelMode | null): void {
 		const active = this.active;
 		if (!active) throw new Error(t("会话尚未就绪，请重新选择项目"));
 		if (active.modeOverride === mode) return;
 		if (mode === "ai") this.requireJudgeEndpoint();
+		const previous = this.effectiveMode(active);
 		active.modeOverride = mode;
 		active.manager.appendCustomEntry(SESSION_MODE_CUSTOM_TYPE, mode ? { mode, at: Date.now() } : null);
-		this.applyModeConsequences(active);
+		this.applyModeConsequences(active, previous);
 		this.hooks.onStateChange();
 	}
 
@@ -4254,17 +4498,27 @@ export class SentinelRuntime {
 		if (config.mode === mode) return;
 		if (mode === "ai") this.requireJudgeEndpoint();
 		writeGatekeeperConfig(this.agentDir, { ...config, mode });
-		for (const managed of this.sessions.values()) this.applyModeConsequences(managed);
+		for (const managed of this.sessions.values())
+			this.applyModeConsequences(managed, managed.modeOverride ?? config.mode);
 		this.hooks.onStateChange();
 	}
 
-	private applyModeConsequences(managed: ManagedSession): void {
-		if (this.effectiveMode(managed) === "review") {
+	/**
+	 * Apply what a change of a session's effective mode from `previous` entails.
+	 * A session whose mode did not change is left alone: in particular an
+	 * approval 规则·询问用户 asked for stays valid when the gatekeeper settings
+	 * are saved while the session is still in that mode.
+	 */
+	private applyModeConsequences(managed: ManagedSession, previous: SentinelMode): void {
+		const mode = this.effectiveMode(managed);
+		if (mode === previous) return;
+		if (mode === "review") {
 			this.pauseGoalOf(managed, "manual", t("已切回审批模式，目标自动暂停"));
 			return;
 		}
-		// Nothing may still be waiting for a human once the mode stops asking one.
-		this.approvals.rejectAll(t("已切到非审批模式"));
+		// Nothing may still be waiting for a human once the mode stops asking. 审批模式
+		// and 规则·询问用户 both ask, so moving from one to the other keeps what is waiting.
+		if (mode !== "rule-ask") this.approvals.rejectAll(t("已切到非审批模式"));
 	}
 
 	/**
@@ -4286,16 +4540,33 @@ export class SentinelRuntime {
 	}
 
 	saveGatekeeperConfig(config: SentinelGatekeeperConfig): void {
+		const previous = readGatekeeperConfig(this.agentDir).mode;
 		writeGatekeeperConfig(this.agentDir, config);
 		// A mode saved here is the global default, so it applies to every session
 		// without an override right away.
-		for (const managed of this.sessions.values()) this.applyModeConsequences(managed);
+		for (const managed of this.sessions.values())
+			this.applyModeConsequences(managed, managed.modeOverride ?? previous);
 		this.hooks.onStateChange();
 	}
 
 	/** Which endpoint the judge would use, for the settings screen and the mode guard. */
 	resolveJudge(): ResolvedJudgeEndpoint {
 		return this.gatekeeper.resolve();
+	}
+
+	/** The rules of the rule modes as the settings page edits them. */
+	getCommandRules(): SentinelCommandRules {
+		return commandRulesView(readCommandRulesConfig(this.agentDir));
+	}
+
+	/** Store what the settings page sent. Rules are read per command, so this reaches running sessions at once. */
+	saveCommandRules(rules: SentinelCommandRules): void {
+		writeCommandRulesConfig(this.agentDir, commandRulesConfigFromRules(rules));
+	}
+
+	/** The rules a command matches under the stored settings. Nothing is executed. */
+	testCommandRules(command: string): SentinelCommandRuleTestResult {
+		return { hits: evaluateCommandRules(command, readCommandRulesConfig(this.agentDir)) };
 	}
 
 	// -----------------------------------------------------------------------

@@ -85,6 +85,11 @@ export const DOMAINS = {
 		["get_gatekeeper_config", "save_gatekeeper_config", "test_judge", "gate_audit_query", "gate_audit_stats"],
 		["gatekeeper_config", "judge_test_result", "gate_audit", "gate_audit_stats"],
 	),
+	"command-rules": domain(
+		"规则模式的危险命令规则",
+		["get_command_rules", "save_command_rules", "test_command_rules"],
+		["command_rules", "command_rules_test_result"],
+	),
 	"permissions-presets": domain(
 		"权限、通知、预设 Agent 与指挥思路",
 		[

@@ -55,6 +55,7 @@ import { SecurityPanel } from "./components/SecurityPanel.tsx";
 import { NetworkSecurityPanel } from "./components/NetworkSecurityPanel.tsx";
 import { NetworkToolsPanel } from "./components/NetworkToolsPanel.tsx";
 import { ContainerHostsPanel } from "./components/ContainerHostsPanel.tsx";
+import { CommandRulesPanel } from "./components/CommandRulesPanel.tsx";
 import { SettingsPage } from "./components/SettingsPage.tsx";
 import { SettingsPanel } from "./components/SettingsPanel.tsx";
 import { SubagentPanel } from "./components/SubagentPanel.tsx";
@@ -102,6 +103,8 @@ import type {
 	SentinelCodeMonitor,
 	SentinelCodeMonitorDetail,
 	SentinelCodeMonitorInput,
+	SentinelCommandRuleTestResult,
+	SentinelCommandRules,
 	SentinelDoctrineView,
 	SentinelEngine,
 	SentinelEngineSupervisionView,
@@ -633,6 +636,8 @@ export function App() {
 		// Matches the server's defaults: MCP tools judged, plugin tools not.
 		mcpTools: { enabled: true, includePlugins: false },
 	});
+	/** Rule mode's rules; null until the settings page's first read has answered. */
+	const [commandRules, setCommandRules] = useState<SentinelCommandRules | null>(null);
 	const [gateItems, setGateItems] = useState<SentinelGateDecision[]>([]);
 	/**
 	 * The landing page's command stream: the active project's ten latest
@@ -671,6 +676,7 @@ export function App() {
 	const assetTestResolverRef = useRef<((result: SentinelTestResult | null) => void) | null>(null);
 	const mcpTestResolverRef = useRef<((result: SentinelMcpTestResult | null) => void) | null>(null);
 	const judgeTestResolverRef = useRef<((result: { result: SentinelTestResult; raw?: string } | null) => void) | null>(null);
+	const commandRulesTestResolverRef = useRef<((result: SentinelCommandRuleTestResult | null) => void) | null>(null);
 	const judgeLoadResolverRef = useRef<((outcome: { result: SentinelTestResult; load?: SentinelJudgeLoadReport } | null) => void) | null>(
 		null,
 	);
@@ -1012,6 +1018,15 @@ export function App() {
 				case "gatekeeper_config":
 					setGatekeeperConfig(message.config);
 					break;
+				case "command_rules":
+					setCommandRules(message.rules);
+					break;
+				case "command_rules_test_result": {
+					const resolve = commandRulesTestResolverRef.current;
+					commandRulesTestResolverRef.current = null;
+					resolve?.(message.result);
+					break;
+				}
 				case "judge_test_result":
 					if (judgeTestResolverRef.current) {
 						const resolve = judgeTestResolverRef.current;
@@ -2452,6 +2467,11 @@ export function App() {
 				// The plugin rows are owned by the plugin center, so they come from its view.
 				loadPlugins();
 				break;
+			case "settings.rules":
+				// The opening read is the effect above; this is the refresh button,
+				// for rules another window changed while the page stayed open.
+				send({ type: "get_command_rules" });
+				break;
 			case "settings.mcp":
 				// Also pushed on connect; this refreshes after another window changed it.
 				send({ type: "get_mcp_servers" });
@@ -2562,6 +2582,16 @@ export function App() {
 	useEffect(() => {
 		if (page !== "settings.pocs" || !connected) return;
 		send({ type: "list_poc_sources" });
+	}, [page, connected, send]);
+
+	/**
+	 * The rules are not pushed on connect either, so opening the page is what
+	 * reads them. Without this the page has nothing to show and stays on its
+	 * loading line until the operator presses refresh.
+	 */
+	useEffect(() => {
+		if (page !== "settings.rules" || !connected) return;
+		send({ type: "get_command_rules" });
 	}, [page, connected, send]);
 
 	// Pinned plugin pages live in the sidebar, so the plugin list has to load on
@@ -3077,7 +3107,7 @@ export function App() {
 		: envReport && !envReport.ok
 			? t("Docker 环境不可用，无法启动目标")
 			: mode === "review"
-				? t("持续目标只在自动执行或 AI 审批模式下可用：请先切换模式")
+				? t("审批模式下不能启动持续目标：命令要等人放行，请先切换模式")
 				: streaming
 					? t("Agent 正在运行，等本轮结束或中止后再启动")
 					: snapshot?.compacting
@@ -3263,9 +3293,15 @@ export function App() {
 							closable
 							className="console-banner"
 							onClose={() => setDismissedGateFailure(gatekeeper?.lastFailureAt ?? null)}
-							title={t("守门模型不可用，已放行 {count} 次判定（AI 审批模式下命令未经过拦截直接执行）。", {
-								count: gatekeeper?.failures ?? 0,
-							})}
+							title={
+								mode === "rule-ai"
+									? t("守门模型不可用，最近 {count} 次转给它的命令已改为询问操作员。", {
+											count: gatekeeper?.failures ?? 0,
+										})
+									: t("守门模型不可用，已放行 {count} 次判定（AI 审批模式下命令未经过拦截直接执行）。", {
+											count: gatekeeper?.failures ?? 0,
+										})
+							}
 							description={
 								<span>
 									{gatekeeper?.lastError ? `${t("最近错误：{error}", { error: gatekeeper.lastError })} ` : ""}
@@ -4221,9 +4257,29 @@ export function App() {
 								</div>
 							)}
 						</SettingsPage>
-					) : page === "settings.environment" ? (
-						<SettingsPage page={page}>
-							<EnvironmentPanel
+		) : page === "settings.rules" ? (
+			<SettingsPage page={page}>
+				<CommandRulesPanel
+					rules={commandRules}
+					onSave={(rules) => send({ type: "save_command_rules", rules })}
+					onTest={async (command) => {
+						// Evaluating a command is local and quick; this only guards a lost reply.
+						return await new Promise<SentinelCommandRuleTestResult | null>((resolve) => {
+							commandRulesTestResolverRef.current = resolve;
+							connectionRef.current?.send({ type: "test_command_rules", command });
+							window.setTimeout(() => {
+								if (commandRulesTestResolverRef.current === resolve) {
+									commandRulesTestResolverRef.current = null;
+									resolve(null);
+								}
+							}, 10000);
+						});
+					}}
+				/>
+			</SettingsPage>
+		) : page === "settings.environment" ? (
+			<SettingsPage page={page}>
+				<EnvironmentPanel
 								report={envReport}
 								building={imageBuilding}
 								buildLog={buildLog}

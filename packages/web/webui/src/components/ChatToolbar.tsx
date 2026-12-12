@@ -22,18 +22,29 @@ import {
 	TeamOutlined,
 } from "@ant-design/icons";
 import { Badge, Button, Dropdown, Input, Modal, Segmented, Select, Tag, Tooltip, Typography } from "antd";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { t } from "../i18n.ts";
 import type {
 	SentinelMode,
+	SentinelModeFamily,
 	SentinelModelLibraryView,
 	SentinelProjectInfo,
+	SentinelRuleMode,
 	SentinelSessionPresetView,
 	SentinelSessionStatus,
 	SentinelThinkingLevel,
 	SentinelStateSnapshot,
 } from "../types.ts";
-import { SENTINEL_MODE_LABELS, SENTINEL_MODES } from "../types.ts";
+import {
+	DEFAULT_RULE_MODE,
+	SENTINEL_MODE_FAMILIES,
+	SENTINEL_MODE_FAMILY_LABELS,
+	SENTINEL_MODE_LABELS,
+	SENTINEL_RULE_MODES,
+	SENTINEL_RULE_MODE_ACTION_LABELS,
+	isRuleMode,
+	modeFamily,
+} from "../types.ts";
 import { SESSION_STATUS_LABELS } from "./SessionStatusControl.tsx";
 import { ChatModelPicker } from "./ChatModelPicker.tsx";
 import "./chat-toolbar.css";
@@ -61,8 +72,18 @@ const THINKING_LABELS: Record<SentinelThinkingLevel, string> = {
 };
 
 const MODE_HINT = t(
-	"审批模式：每条命令执行前等人放行；AI 审批：每条命令先交给守门模型判定，拦截时把理由回给 Agent；自动执行：不做任何拦截。切换只影响本会话",
+	"审批模式：每条命令执行前等人放行；AI 审批：每条命令先交给守门模型判定，拦截时把理由回给 Agent；自动执行：不做任何拦截；规则模式：只有命中危险命令规则的命令才处理，按「命中后」拦截、交给守门模型或询问用户，其余直接执行。切换只影响本会话",
 );
+
+const FAMILY_OPTIONS = SENTINEL_MODE_FAMILIES.map((family) => ({
+	value: family,
+	label: SENTINEL_MODE_FAMILY_LABELS[family],
+}));
+
+const RULE_MODE_OPTIONS = SENTINEL_RULE_MODES.map((ruleMode) => ({
+	value: ruleMode,
+	label: SENTINEL_RULE_MODE_ACTION_LABELS[ruleMode],
+}));
 
 const STATUS_COLORS: Record<SentinelSessionStatus, string> = {
 	todo: "gold",
@@ -164,6 +185,15 @@ export function ChatToolbar({
 		(level) => ({ value: level, label: THINKING_LABELS[level] ?? level }),
 	);
 
+	// The rule mode the 规则模式 entry leads to: the last one this switch set
+	// during the life of the page, else the console default when that is a rule
+	// mode, else the shared default.
+	const lastRuleMode = useRef<SentinelRuleMode | null>(null);
+	useEffect(() => {
+		if (isRuleMode(mode)) lastRuleMode.current = mode;
+	}, [mode]);
+	const ruleModeFallback = lastRuleMode.current ?? (isRuleMode(globalMode) ? globalMode : DEFAULT_RULE_MODE);
+
 	return (
 		<div className="chat-toolbar chat-controls">
 			<div className="chat-controls__configuration" role="group" aria-label={t("模式")}>
@@ -171,14 +201,31 @@ export function ChatToolbar({
 					<Tooltip title={MODE_HINT}>
 						<Segmented
 							size="small"
-							value={mode}
-							onChange={(value) => onSetMode(value as SentinelMode)}
-							options={SENTINEL_MODES.map((item) => ({
-								value: item,
-								label: SENTINEL_MODE_LABELS[item],
-							}))}
+							value={modeFamily(mode)}
+							onChange={(family) => {
+								if (family !== "rule") {
+									onSetMode(family as Exclude<SentinelModeFamily, "rule">);
+									return;
+								}
+								// 规则模式 chosen while already in a rule mode: nothing to change.
+								if (isRuleMode(mode)) return;
+								onSetMode(ruleModeFallback);
+							}}
+							options={FAMILY_OPTIONS}
 						/>
 					</Tooltip>
+					{isRuleMode(mode) ? (
+						<>
+							<Text type="secondary">{t("命中后")}</Text>
+							<Segmented
+								size="small"
+								aria-label={t("命中后")}
+								value={mode}
+								onChange={(ruleMode) => onSetMode(ruleMode as SentinelRuleMode)}
+								options={RULE_MODE_OPTIONS}
+							/>
+						</>
+					) : null}
 					{sessionOverride === null ? (
 						<Tooltip
 							title={t("本会话跟随全局默认（{mode}）。点任一模式可为本会话单独设定", {

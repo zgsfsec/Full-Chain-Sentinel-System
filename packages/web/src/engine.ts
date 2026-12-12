@@ -43,7 +43,7 @@ import {
 	normalizeSchedule,
 	SCHEDULE_START_GRACE_MS,
 } from "./engine-schedule.ts";
-import { EngineStore, normalizeCapabilities, normalizeEngineSupervision } from "./engine-store.ts";
+import { EngineStore, isEngineGateMode, normalizeCapabilities, normalizeEngineSupervision } from "./engine-store.ts";
 import { type EngineSubmission, prepareSubmissionInput, submissionBrief } from "./engine-submission.ts";
 import { EngineSupervisor } from "./engine-supervisor.ts";
 import { resolveJudgeEndpoint } from "./gatekeeper.ts";
@@ -473,7 +473,9 @@ export class EngineManager {
 		if (doctrines.length === 0) throw new Error(t("请至少选择一个指挥思路"));
 		// An engine that judges its commands needs somewhere to send them; refusing
 		// here beats creating an engine whose gate silently fails open on every task.
-		const gateMode: SentinelEngineGateMode = input.gateMode === "ai" ? "ai" : "auto";
+		// The rule gates need no judge: 规则·AI 裁判 is the only one that uses one, and
+		// it blocks a worker's command when no judge answers.
+		const gateMode: SentinelEngineGateMode = isEngineGateMode(input.gateMode) ? input.gateMode : "auto";
 		if (gateMode === "ai" && !this.judgeAvailable()) {
 			throw new Error(
 				t("未配置守门模型：请在 设置 → 模型 给「守门模型」选一条模型（或让它跟随主模型）后再选「AI 裁判」"),

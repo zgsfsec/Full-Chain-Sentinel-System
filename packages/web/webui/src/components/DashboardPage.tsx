@@ -14,12 +14,11 @@ import type {
 	SessionInfoView,
 } from "../types.ts";
 import {
-	SENTINEL_GATE_APPROVAL_LABELS,
 	SENTINEL_GATE_DECISION_LABELS,
 	SENTINEL_VULN_SEVERITIES,
 	SENTINEL_VULN_SEVERITY_LABELS,
 } from "../types.ts";
-import { DECISION_COLORS } from "./GateAuditPage.tsx";
+import { approvalLabel, DECISION_COLORS } from "./GateAuditPage.tsx";
 import { ReviewChip, SEVERITY_COLORS } from "./VulnPage.tsx";
 import "./dashboard.css";
 
@@ -119,7 +118,7 @@ const commandColumns: TableColumnsType<SentinelGateDecision> = [
 		title: t("方式"),
 		key: "approval",
 		width: 96,
-		render: (_, row) => <Tag variant="filled">{SENTINEL_GATE_APPROVAL_LABELS[row.approval]}</Tag>,
+		render: (_, row) => <Tag variant="filled">{approvalLabel(row)}</Tag>,
 	},
 	{
 		/* The verdict and the reason share a column: a red tag, then why it was blocked. */

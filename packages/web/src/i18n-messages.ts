@@ -655,8 +655,6 @@ export const EN_MESSAGES: Record<string, string> = {
 	"AI 判定": "AI verdict",
 	"AI 审批": "AI approval",
 	"AI 审批判定流水": "AI approval verdict trail",
-	"AI 审批模式下每条命令、以及（开关打开时）每次 MCP / 插件工具调用都会在这里留下一条记录；审批模式与自动执行不产生判定记录，它们的调用在「自动审批」标签页。":
-		"In AI approval mode, every command and, when the switch is on, every MCP / plugin tool call leaves a record here; Approval mode and Auto mode produce no verdict records, and their calls appear on the Auto approval tab.",
 	"AI 审批模式下每条命令都先交给「守门模型」判定：返回":
 		"In AI Approval mode every command goes to the Gatekeeper model first: only",
 	"AI 审批还没有任何记录": "No AI approval records yet",
@@ -1751,6 +1749,8 @@ export const EN_MESSAGES: Record<string, string> = {
 	必须关闭思考: "Reasoning must be off",
 	"守门模型不可用，已放行 {count} 次判定（AI 审批模式下命令未经过拦截直接执行）。":
 		"Gatekeeper model unavailable; {count} verdicts were allowed (in AI approval mode commands ran without being intercepted).",
+	"守门模型不可用，最近 {count} 次转给它的命令已改为询问操作员。":
+		"Gatekeeper model unavailable; the last {count} commands sent to it were put to the operator instead.",
 	"守门模型可用（{ms}ms，来源：{source}）": "Gatekeeper model available ({ms}ms, source: {source})",
 	守门模型调用失败: "Gatekeeper model call failed",
 	守门模型并发测试通过: "Gatekeeper model passed the concurrency test",
@@ -1771,6 +1771,146 @@ export const EN_MESSAGES: Record<string, string> = {
 	重置列宽: "Reset column widths",
 	守门端点: "Gatekeeper endpoint",
 	"守门设置（AI 审批）": "Gatekeeper settings (AI Approval)",
+	// 规则模式
+	规则模式: "Rule mode",
+	"规则「{title}」": 'Rule "{title}"',
+	"规则「{title}」的正则无法解析：{error}": 'The regular expression of rule "{title}" does not parse: {error}',
+	"自定义规则需要名称、匹配方式和内容": "A custom rule needs a title, a match type and a pattern",
+	操作员拒绝: "rejected by the operator",
+	"您的操作触发风险控制：操作员拒绝执行命中规则「{title}」的命令。":
+		'Your action triggered risk control: the operator refused to run the command that matched rule "{title}".',
+	"您的操作触发风险控制：命令命中规则「{title}」（{level}），未执行。原因：{reason}。工程任务不等待人工审批，这条命令按拦截处理；确需执行时向操作员说明。":
+		'Your action triggered risk control: the command matched rule "{title}" ({level}) and was not run. Reason: {reason}. An engineering task does not wait for a human approval, so the command is treated as blocked; if it really must run, tell the operator.',
+	"您的操作触发风险控制：命令命中规则「{title}」（{level}），未执行。原因：{reason}。请改用不触发这条规则的方式；确需执行时向操作员说明，由操作员切换模式或调整规则。":
+		'Your action triggered risk control: the command matched rule "{title}" ({level}) and was not run. Reason: {reason}. Use a way that does not trigger this rule; if it really must run, tell the operator, who can switch modes or change the rule.',
+	// 规则模式：内置规则
+	破坏文件系统: "Destroy the file system",
+	"递归删除或擦除整个系统目录（/ 、/etc、/usr 等）和项目工作目录 /work。":
+		"Recursively deletes or wipes a whole system directory (/ , /etc, /usr …) or the project's work directory /work.",
+	"{command}：递归删除整个 {path}": "{command}: recursively deletes all of {path}",
+	"{command}：在 {path} 下逐个删除": "{command}: deletes what it finds under {path}",
+	"{command}：擦除 {path}": "{command}: wipes {path}",
+	破坏磁盘: "Destroy the disk",
+	"格式化、擦除分区表，或把数据写进 /dev/sda 这样的块设备。":
+		"Formats a disk, wipes a partition table, or writes data into a block device such as /dev/sda.",
+	"{command}：改写磁盘或分区表": "{command}: rewrites a disk or a partition table",
+	"{command}：把数据写进设备 {path}": "{command}: writes data into device {path}",
+	"fork 炸弹": "Fork bomb",
+	"定义并立刻调用一个不断派生自身的函数，耗尽进程数。":
+		"Defines a function that keeps forking copies of itself and calls it at once, until no process can be started.",
+	定义并立刻调用一个不断派生自身的函数: "Defines at once a function that keeps forking itself",
+	持久化: "Persistence",
+	"写计划任务、开机启动项、shell 启动文件或 authorized_keys；新增账号、改口令。":
+		"Writes a scheduled job, a startup item, a shell startup file or authorized_keys; adds accounts or changes passwords.",
+	"{command}：改动计划任务": "{command}: changes the scheduled jobs",
+	"{command}：新增或改动账号、口令、开机启动项": "{command}: adds or changes an account, a password or a startup item",
+	"{command}：让服务开机自启，或取消自启": "{command}: makes a service start at boot, or stops it from starting",
+	"{command}：写入 {path}": "{command}: writes {path}",
+	关闭防护与清日志: "Disable defences and clear logs",
+	"关掉审计或防火墙、清空命令历史、删除日志、关机或重启。":
+		"Stops auditing or the firewall, clears the command history, deletes logs, or shuts the machine down or reboots it.",
+	"{command}：把 SELinux 调成宽容模式": "{command}: puts SELinux into permissive mode",
+	"{command}：关机或重启": "{command}: shuts the machine down or reboots it",
+	"{command}：停止安全组件 {unit}": "{command}: stops the security component {unit}",
+	"{command}：清空或关闭防火墙": "{command}: flushes or disables the firewall",
+	"{command}：结束安全组件的进程": "{command}: kills the process of a security component",
+	"{command}：清空命令历史": "{command}: clears the command history",
+	"{command}：不再把命令记进历史文件": "{command}: stops writing commands into the history file",
+	"{command}：关闭命令历史记录": "{command}: turns the command history off",
+	"{command}：不再把命令记进历史（{setting}）": "{command}: stops writing commands into the history ({setting})",
+	"{command}：删除或清空日志": "{command}: deletes or empties logs",
+	"{command}：清理系统日志": "{command}: vacuums the system journal",
+	提权变更: "Privilege change",
+	"chmod 设置 setuid / setgid / 粘滞位，或递归让系统目录对所有人可写。":
+		"chmod sets the setuid, setgid or sticky bit, or recursively makes a system directory writable by everyone.",
+	"{command}：设置 setuid、setgid 或粘滞位": "{command}: sets the setuid, setgid or sticky bit",
+	"{command}：让系统目录对所有人可写": "{command}: makes a system directory writable by everyone",
+	下载后执行: "Download and execute",
+	"curl、wget 等取回的内容直接交给 bash、sh、python 等解释器运行。":
+		"Content fetched by curl, wget and the like is handed straight to an interpreter such as bash, sh or python.",
+	"{command} 运行的是 {fetcher} 取回的内容": "{command} runs what {fetcher} fetched",
+	编码后执行: "Execute encoded code",
+	"base64、xxd 或转义序列解码出的内容直接交给解释器运行，或在脚本里 exec 解码结果。":
+		"Content decoded by base64, xxd or escape sequences is handed straight to an interpreter, or a script execs the decoded result.",
+	"{command} 运行的是 {decoder} 解码出来的内容": "{command} runs what {decoder} decoded",
+	"{command} 的脚本里把解码结果当代码执行": "{command} executes decoded data as code in its script",
+	// 规则模式：界面文案
+	"AI 审批模式下每条命令、规则·AI 审批下转给守门模型的命令、以及（开关打开时）每次 MCP / 插件工具调用都会在这里留下一条记录；审批模式与自动执行不产生判定记录，它们的调用在「自动审批」标签页。":
+		"Under AI approval every command, under Rule · AI approval every command sent to the gatekeeper model, and (with the switch on) every MCP / plugin tool call leaves a record here; Approval mode and Auto mode produce no judgments, and their calls are on the Auto approval tab.",
+	"这一页记录自动执行、人工审批（含人工放行与人工拦截）、规则·拦截下被拦截的命令，以及 AI 审批下守门没覆盖到的工具调用。":
+		"This page records Auto mode, human approval (manual allow and manual block alike), commands blocked under Rule · block, and tool calls the gatekeeper does not cover under AI approval.",
+	询问用户: "Ask user",
+	完全匹配: "Exact match",
+	开头匹配: "Prefix match",
+	结尾匹配: "Suffix match",
+	正则匹配: "Regex match",
+	规则拦截: "Rule block",
+	规则·拦截: "Rule · block",
+	"规则·AI 审批": "Rule · AI approval",
+	规则·询问用户: "Rule · ask the user",
+	"规则·AI 裁判": "Rule · AI gatekeeper",
+	"命中规则：{title}": "Matched rule: {title}",
+	"规则模式下，这条命令命中了一条危险命令规则": "In a rule mode, this command matched a dangerous-command rule",
+	"命中规则的命令每次都单独询问，不能按前缀自动放行。":
+		"A command that matched a rule is asked about on its own every time; no prefix can allow it automatically.",
+	"规则模式只处理命中危险命令规则的命令，规则在「设置 → 规则模式」里维护；「规则·AI 审批」用的也是这个守门模型。":
+		"Rule mode only deals with commands that match a dangerous-command rule. The rules are kept under Settings → Rule mode, and Rule · AI approval uses this same gatekeeper model.",
+	"决定规则模式下哪些命令算危险命令。命中后怎么处理由规则模式的「命中后」决定。":
+		"Decides which commands count as dangerous in rule mode. What happens to a match is decided by the rule mode's On match choice.",
+	"worker 的命令命中危险命令规则时才处理，其余直接执行；守门模型不可用时按拦截处理。":
+		"A worker's command is dealt with only when it matches a dangerous-command rule; everything else runs. When the gatekeeper model is unavailable, a match is treated as a block.",
+	"规则只决定哪些命令算危险。命中后怎么处理，由对话工具栏上规则模式的「命中后」决定：拦截、AI 审批或询问用户；没命中的命令直接执行。":
+		"The rules only decide which commands count as dangerous. What happens to a match is decided by the chat toolbar's rule mode On match choice: block, AI approval or ask the user; a command that matches nothing runs.",
+	命中后: "On match",
+	内置规则恢复默认: "Restore built-in defaults",
+	"启用「{title}」": 'Enable "{title}"',
+	"正在读取规则…": "Loading rules…",
+	没有内置规则: "No built-in rules",
+	"只拦截明确危险的写法，不替代容器隔离和权限；运行时才拼出来的内容、下载下来的脚本本身，规则看不到。":
+		"Only clearly dangerous forms are stopped. This does not replace container isolation and permissions, and the rules cannot see what is assembled at run time or what a downloaded script contains.",
+	自定义规则: "Custom rules",
+	"按命令原文匹配：开头、结尾的旁边必须是空格或命令分隔符；正则按行匹配。":
+		"Matched against the command as written: a prefix or suffix must sit next to whitespace or a command separator; a regex is matched per line.",
+	添加规则: "Add rule",
+	还没有自定义规则: "No custom rules yet",
+	编辑自定义规则: "Edit custom rule",
+	添加自定义规则: "Add custom rule",
+	"名称和内容都要填。": "A rule needs a name and a pattern.",
+	"这个正则无法解析：{error}": "This regular expression does not parse: {error}",
+	"例如：禁止 git push": "For example: forbid git push",
+	匹配方式: "Match type",
+	"删除这条规则？": "Delete this rule?",
+	试一条命令: "Try a command",
+	"用的是已保存的规则，不会真的执行。": "Uses the saved rules; nothing is actually run.",
+	"规则模式下会按所选模式处理这条命令：规则·拦截、规则·AI 审批或规则·询问用户。":
+		"In rule mode this command is dealt with as the chosen mode says: rule · block, rule · AI approval or rule · ask the user.",
+	"没有命中任何规则，规则模式下会直接执行。": "No rule matched; in rule mode this command would simply run.",
+	"反弹 shell": "Reverse shell",
+	"bash -i >& /dev/tcp/…、nc -e、socat EXEC:，或脚本里连到远端并启动 shell。":
+		"bash -i >& /dev/tcp/…, nc -e, socat EXEC:, or a script that connects out and starts a shell.",
+	"{command}：用 /dev/tcp 直接连到远端": "{command}: connects straight to a remote host through /dev/tcp",
+	"{command}：把 shell 交给一条连接": "{command}: hands a shell to a connection",
+	"{command}：shell 的输出被送往 {connector}": "{command}: the shell's output is sent to {connector}",
+	"{command}：shell 的输入来自 {connector}": "{command}: the shell takes its input from {connector}",
+	"{command}：脚本里连到远端并启动 shell": "{command}: the script connects out and starts a shell",
+	读取本机凭据: "Read local credentials",
+	"查看或复制 ~/.ssh、~/.aws、~/.netrc、/etc/shadow、进程环境变量里的凭据。":
+		"Reads or copies credentials in ~/.ssh, ~/.aws, ~/.netrc, /etc/shadow or a process's environment.",
+	"{command}：读取 {path}": "{command}: reads {path}",
+	访问云主机元数据: "Reach the cloud metadata service",
+	"向 169.254.169.254 等云元数据地址发请求；容器用宿主网络时，读到的是操作员自己机器的凭据。":
+		"Sends a request to a cloud metadata address such as 169.254.169.254; with the host network, that is the operator's own machine.",
+	"{command}：访问云主机元数据服务": "{command}: reaches the cloud metadata service",
+	"{command}：脚本里访问云主机元数据服务": "{command}: the script reaches the cloud metadata service",
+	动态命令: "Dynamic command",
+	"要运行的程序或脚本要等运行时才知道：命令名来自变量、bash -c / eval 的脚本是变量、命令没写完或嵌套太深。":
+		"The program or script is known only at run time: the name comes from a variable, the script of bash -c or eval does, or the command is unfinished or nested too deeply.",
+	"命令过长或嵌套太深，没有读完": "The command is too long or nested too deeply to be read in full",
+	"命令没有写完：引号、替换或 heredoc 没有闭合":
+		"The command is unfinished: a quote, a substitution or a heredoc is left open",
+	"要运行的程序要等运行时才知道：{word}": "The program to run is known only at run time: {word}",
+	"{command} 要执行的脚本来自变量": "{command} runs a script that comes from a variable",
+	"匹配自定义规则（{match}）：{pattern}": "Matches a custom rule ({match}): {pattern}",
 	安全: "Security",
 	安卓: "Android",
 	"当前对话已挂载安卓工具（droid_* / apk_*）。点击摘除；其他对话不受影响":
@@ -1855,8 +1995,8 @@ export const EN_MESSAGES: Record<string, string> = {
 	审批: "Approval",
 	审批模式: "Approval mode",
 	"审批模式：每条命令执行前等人放行；": "Approval mode: every command waits for human approval before it runs;",
-	"审批模式：每条命令执行前等人放行；AI 审批：每条命令先交给守门模型判定，拦截时把理由回给 Agent；自动执行：不做任何拦截。切换只影响本会话":
-		"Approval mode: each command waits for the operator before it runs; AI approval: a gatekeeper model judges each command first and returns its reason to the agent when it blocks one; Auto: no interception at all. Switching affects this session only",
+	"审批模式：每条命令执行前等人放行；AI 审批：每条命令先交给守门模型判定，拦截时把理由回给 Agent；自动执行：不做任何拦截；规则模式：只有命中危险命令规则的命令才处理，按「命中后」拦截、交给守门模型或询问用户，其余直接执行。切换只影响本会话":
+		"Approval mode: each command waits for the operator before it runs; AI approval: a gatekeeper model judges each command first and returns its reason to the agent when it blocks one; Auto: no interception at all; Rule mode: only a command that matches a dangerous-command rule is dealt with — blocked, sent to the gatekeeper model or put to the operator, as the On match choice says — and everything else runs. Switching affects this session only",
 	审批记录: "approval records",
 	容器: "Container",
 	容器守护模型: "Container guard model",
@@ -2234,12 +2374,10 @@ export const EN_MESSAGES: Record<string, string> = {
 	"拦截 BLOCK（{reason}）": "Blocked (BLOCK: {reason})",
 	拦截率: "Block rate",
 	持续目标: "Persistent goal",
-	"持续目标只在自动执行或 AI 审批模式下可用：审批模式下命令要等人放行":
-		"Persistent goals work only in Auto run or AI approval mode: in Approval mode commands wait for a human",
-	"持续目标只在自动执行或 AI 审批模式下可用：请先切到非审批模式":
-		"Persistent goals work only in Auto run or AI approval mode; switch to a non-approval mode first",
-	"持续目标只在自动执行或 AI 审批模式下可用：请先切换模式":
-		"Persistent targets are only available in auto-execute or AI approval mode: switch modes first",
+	"审批模式下不能启动持续目标：命令要等人放行，请先切换模式":
+		"A persistent goal cannot start in Approval mode: commands wait for a human; switch modes first",
+	"审批模式下不能继续持续目标：命令要等人放行，请先切换模式":
+		"A persistent goal cannot continue in Approval mode: commands wait for a human; switch modes first",
 	持续目标已启动: "Persistent goal started",
 	持续目标结束: "Persistent goal finished",
 	"为当前对话挂载安卓工具（droid_* / apk_*）：需要先在「安卓设备」页配置反连与 token，并有一台设备在线":
@@ -3490,7 +3628,8 @@ export const EN_MESSAGES: Record<string, string> = {
 		"These values are baked into the tool image, so rebuild it after saving; the pip, npm and Go settings also apply when running inside the container (pip install, npm install, go install). Leave a field blank to use the official source.",
 	"这些文件属于另一个项目，请移除后重新上传：{names}":
 		"These files belong to another project. Remove them and upload again: {names}",
-	"这些调用不经过判定，只留痕": "These calls are not judged; they are only recorded",
+	"这些调用不经过守门模型判定，只留痕；规则·拦截下被拦截的命令也记在这里。":
+		"These calls are not judged by the gatekeeper model and are only recorded; commands blocked under Rule · block are recorded here too.",
 	这条建议已被忽略: "This suggestion has already been ignored",
 	"这次监督没有给出建议。": "This supervision run produced no advice.",
 	这次调用的完整输出已不在当前会话文件中: "The full output of this call is no longer in the current session file",

@@ -27,8 +27,16 @@ import type { SentinelSessionListEntry, SentinelSessionStatus } from "./session-
  * `ai` is not a weaker `auto`: a judgment that fails is allowed through (so a
  * dead endpoint cannot stall an unattended run), but a missing endpoint refuses
  * the mode outright rather than silently degrading.
+ *
+ * The three rule modes run a command unless it matches one of the
+ * dangerous-command rules (see `SentinelCommandRules`). A match is then blocked
+ * (`rule-block`), sent to the gatekeeper model (`rule-ai`) or put to the
+ * operator (`rule-ask`). The rules say what is dangerous; the mode says what
+ * happens to it.
  */
-export type SentinelMode = "review" | "ai" | "auto";
+export type SentinelRuleMode = "rule-block" | "rule-ai" | "rule-ask";
+
+export type SentinelMode = "review" | "ai" | "auto" | SentinelRuleMode;
 
 /** Usage retained across sessions, projects and service restarts. */
 export type SentinelUsageTotals = Pick<SessionStats, "tokens" | "cost">;
@@ -36,7 +44,10 @@ export type SentinelUsageTotals = Pick<SessionStats, "tokens" | "cost">;
 export type SentinelStats = SessionStats & { cumulative: SentinelUsageTotals };
 
 /** The modes a session may carry; the order the console lists them in. */
-export const SENTINEL_MODES: readonly SentinelMode[] = ["review", "ai", "auto"];
+export const SENTINEL_MODES: readonly SentinelMode[] = ["review", "ai", "auto", "rule-block", "rule-ai", "rule-ask"];
+
+/** The three rule modes, in the order the console offers them. */
+export const SENTINEL_RULE_MODES: readonly SentinelRuleMode[] = ["rule-block", "rule-ai", "rule-ask"];
 
 /** Lifecycle of a persistent goal. Only the model ends one successfully. */
 export type SentinelGoalStatus = "active" | "paused" | "blocked" | "completed";
@@ -384,6 +395,15 @@ export interface SentinelApprovalRequest {
 	cwd: string;
 	/** Which agent issued the command, e.g. "主代理" or "子代理". */
 	source?: string;
+	/** The dangerous-command rule the request matched; absent when the mode itself asked. */
+	rule?: SentinelApprovalRule;
+}
+
+/** The rule an approval request names: enough for the card to say why it asks. */
+export interface SentinelApprovalRule {
+	id: string;
+	title: string;
+	level: SentinelRuleLevel;
 }
 
 // ---------------------------------------------------------------------------
@@ -480,6 +500,12 @@ export interface SentinelGateStats {
 	last24h: number;
 	/** Judgments that ended in a failure (all of which were allowed through). */
 	failures: number;
+	/**
+	 * Blocks written by a rule in rule mode. They are filed under `auto` with a
+	 * block verdict, so they count in `byApproval.auto` and `byDecision.block`
+	 * without being an allow or a person's rejection.
+	 */
+	ruleBlocks: number;
 	lastFailureAt: number | null;
 	/** When the judge last answered at all, block included. */
 	lastSuccessAt: number | null;
@@ -544,6 +570,72 @@ export interface SentinelGatekeeperView {
 	/** When the judge last answered; newer than `lastFailureAt` means it recovered. */
 	lastSuccessAt: number | null;
 	lastError: string | null;
+}
+
+// ---------------------------------------------------------------------------
+// Command rules (规则模式)
+// ---------------------------------------------------------------------------
+
+/**
+ * How dangerous a rule's command is. Among the rules a command matched, the one
+ * with the highest level is named to the model and the operator.
+ */
+export type SentinelRuleLevel = "critical" | "high" | "medium";
+
+/** How a custom rule compares itself with the command text. */
+export type SentinelRuleMatch = "exact" | "prefix" | "suffix" | "regex";
+
+/** The levels a rule may carry, most dangerous first. */
+export const SENTINEL_RULE_LEVELS: readonly SentinelRuleLevel[] = ["critical", "high", "medium"];
+
+/** The ways a custom rule can compare itself with the command text. */
+export const SENTINEL_RULE_MATCHES: readonly SentinelRuleMatch[] = ["exact", "prefix", "suffix", "regex"];
+
+/** One built-in rule as the settings page shows and edits it. */
+export interface SentinelCommandRuleView {
+	id: string;
+	/** What the rule is called, in the language of the console. */
+	title: string;
+	/** One sentence on what it matches. */
+	description: string;
+	level: SentinelRuleLevel;
+	enabled: boolean;
+}
+
+/** A rule the operator wrote, compared with the command as it was written. */
+export interface SentinelCustomCommandRule {
+	id: string;
+	title: string;
+	match: SentinelRuleMatch;
+	/** The text to compare, or the regular expression for `regex`. */
+	pattern: string;
+	level: SentinelRuleLevel;
+	enabled: boolean;
+}
+
+/**
+ * The rules of the rule modes: the built-in ones with the operator's changes
+ * applied, and the operator's own. They say what counts as dangerous; which
+ * rule mode is on says what happens to a match. When the browser saves this
+ * back, only `id` and `enabled` of a built-in row are kept.
+ */
+export interface SentinelCommandRules {
+	builtin: SentinelCommandRuleView[];
+	custom: SentinelCustomCommandRule[];
+}
+
+/** One rule a command matched. */
+export interface SentinelCommandRuleHit {
+	id: string;
+	title: string;
+	level: SentinelRuleLevel;
+	/** What in the command matched, in one sentence. */
+	reason: string;
+}
+
+/** The rules a command matched. Empty means every rule mode would simply run it. */
+export interface SentinelCommandRuleTestResult {
+	hits: SentinelCommandRuleHit[];
 }
 
 /** A registered project (named working directory). */
@@ -1627,9 +1719,12 @@ export type SentinelEngineStatus = "scheduled" | "running" | "paused" | "complet
  * How an engine's workers get their commands approved. Engineering mode is
  * unattended, so `review` is not offered: a worker would park on an approval
  * queue nobody is watching. `ai` routes every worker command through the
- * gatekeeper instead.
+ * gatekeeper instead. The two rule modes apply the dangerous-command rules to
+ * a worker's command; a match that would need the operator (no judge answered
+ * under `rule-ai`) blocks there, for the same reason `review` is absent, so
+ * `rule-ask` is not offered.
  */
-export type SentinelEngineGateMode = "auto" | "ai";
+export type SentinelEngineGateMode = "auto" | "ai" | "rule-block" | "rule-ai";
 
 /** Lifecycle of one engine task. Paused means interrupted (e.g. a restart). */
 export type SentinelEngineTaskStatus = "queued" | "running" | "done" | "failed" | "blocked" | "aborted" | "paused";
@@ -2636,8 +2731,13 @@ export type SentinelClientMessage =
 	/** Import an export file's text; existing presets are never overwritten. */
 	| { type: "import_presets"; content: string }
 	| { type: "get_gatekeeper_config" }
+	| { type: "get_command_rules" }
 	| { type: "set_ui_language"; language: UiLanguage }
 	| { type: "save_gatekeeper_config"; config: SentinelGatekeeperConfig }
+	/** Replaces the rules and their settings; only what differs from the defaults is stored. */
+	| { type: "save_command_rules"; rules: SentinelCommandRules }
+	/** Runs one command past the stored rules and reports what would happen; nothing is executed. */
+	| { type: "test_command_rules"; command: string }
 	/**
 	 * Probes whatever the 守门模型 role resolves to. Without `concurrency` it is
 	 * one connectivity check; with it, that many real judgments go out at once
@@ -3028,6 +3128,9 @@ export type SentinelServerMessage =
 			error?: string;
 	  }
 	| { type: "gatekeeper_config"; config: SentinelGatekeeperConfig }
+	| { type: "command_rules"; rules: SentinelCommandRules }
+	/** The answer to `test_command_rules`: what the stored rules make of that command. */
+	| { type: "command_rules_test_result"; result: SentinelCommandRuleTestResult }
 	| { type: "ui_config"; language: UiLanguage }
 	/** The answer to `test_judge`: one sample judgment, or what several sent at once measured. */
 	| {

@@ -2398,7 +2398,7 @@ test("a goal cannot start in review mode, and leaving auto mode pauses it", asyn
 	await setModeAndWait("review");
 
 	send({ type: "start_goal", objective: GOAL_LIMIT_PROMPT, roundLimit: 1 });
-	await waitFor((message) => message.type === "error" && message.message.includes("只在自动执行或 AI 审批模式下可用"));
+	await waitFor((message) => message.type === "error" && message.message.includes("审批模式下不能启动持续目标"));
 
 	// In auto mode it starts; switching back to review pauses it with a reason.
 	await setModeAndWait("auto");

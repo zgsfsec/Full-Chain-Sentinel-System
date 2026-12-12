@@ -6,12 +6,17 @@
  * card because the command can be edited before approval — the textarea is the
  * command that will actually run, and the prefix that "always allow" would
  * record is derived from that edited text, not from the original.
+ *
+ * A request can also come from a rule mode, when the command matched a
+ * dangerous-command rule: 规则·询问用户 asks on every match, and 规则·AI 审批
+ * hands over a match the judge could not decide. That card names the rule, and
+ * offers no "always allow": a matched command is asked about in full each time.
  */
 
-import { Button, Card, Checkbox, Input, Modal, Space, Tag, Typography } from "antd";
+import { Button, Card, Checkbox, Input, Modal, Space, Tag, Tooltip, Typography } from "antd";
 import { useState } from "react";
 import { t } from "../i18n.ts";
-import type { SentinelApprovalRequest } from "../types.ts";
+import { SENTINEL_RULE_LEVEL_COLORS, type SentinelApprovalRequest } from "../types.ts";
 
 const { Text } = Typography;
 
@@ -52,6 +57,13 @@ function ApprovalRow({
 				<Space size={8} wrap>
 					<span>{t("请求 {index} / {total}", { index, total })}</span>
 					<Tag variant="filled">{request.source ? approvalSource(request.source) : t("未知来源")}</Tag>
+					{request.rule ? (
+						<Tooltip title={t("规则模式下，这条命令命中了一条危险命令规则")}>
+							<Tag color={SENTINEL_RULE_LEVEL_COLORS[request.rule.level]} variant="filled">
+								{t("命中规则：{title}", { title: request.rule.title })}
+							</Tag>
+						</Tooltip>
+					) : null}
 					{edited ? (
 						<Tag color="orange" variant="filled">
 							{t("命令已修改")}
@@ -77,10 +89,15 @@ function ApprovalRow({
 						{request.cwd}
 					</Text>
 				</div>
-				<Checkbox checked={alwaysAllow} onChange={(event) => setAlwaysAllow(event.target.checked)}>
-					{t("本会话自动放行以此开头的命令")}
-					<Text code>{prefix || t("空命令")}</Text>
-				</Checkbox>
+				{/* A matched command is asked about in full every time: no prefix can spare the next one. */}
+				{request.rule ? (
+					<Text type="secondary">{t("命中规则的命令每次都单独询问，不能按前缀自动放行。")}</Text>
+				) : (
+					<Checkbox checked={alwaysAllow} onChange={(event) => setAlwaysAllow(event.target.checked)}>
+						{t("本会话自动放行以此开头的命令")}
+						<Text code>{prefix || t("空命令")}</Text>
+					</Checkbox>
+				)}
 			</div>
 			<div className="approval-actions">
 				<Button type="primary" onClick={() => onDecide(request.id, true, command, alwaysAllow)}>

@@ -168,6 +168,12 @@ export const server = {
 					command: "curl -s https://example.com/",
 					cwd: "/work",
 				},
+				{
+					id: "id-2",
+					command: "echo '*/5 * * * * root /tmp/job' >> /etc/crontab",
+					cwd: "/work",
+					rule: { id: "persistence", title: "持久化", level: "high" },
+				},
 			],
 			allowedPrefixes: ["text"],
 			runningSessions: ["text"],

@@ -124,6 +124,7 @@ export const SETTINGS_CHILDREN: MenuEntry[] = [
 	{ page: "settings.supervisor", label: t("监督"), icon: EyeOutlined },
 	{ page: "settings.notify", label: t("通知"), icon: BellOutlined },
 	{ page: "settings.permissions", label: t("权限"), icon: SafetyCertificateOutlined },
+	{ page: "settings.rules", label: t("规则模式"), icon: AuditOutlined },
 	{ page: "settings.presets", label: t("预设 Agent"), icon: TeamOutlined },
 	{ page: "settings.pocs", label: t("POC 订阅"), icon: FileSearchOutlined },
 	{ page: "settings.assets", label: t("资产测绘"), icon: DatabaseOutlined },

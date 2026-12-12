@@ -1,6 +1,7 @@
 import type { SentinelClientMessage, SentinelServerMessage } from "../../../src/protocol.ts";
 import * as assets from "./assets.ts";
 import * as code_intel from "./code-intel.ts";
+import * as command_rules from "./command-rules.ts";
 import * as connection from "./connection.ts";
 import * as credentials_mcp from "./credentials-mcp.ts";
 import * as devices from "./devices.ts";
@@ -42,6 +43,7 @@ export const CLIENT_EXAMPLES = {
 	...devices.client,
 	...credentials_mcp.client,
 	...code_intel.client,
+	...command_rules.client,
 	...engine.client,
 	...plugins.client,
 	...supervisor.client,
@@ -67,6 +69,7 @@ export const SERVER_EXAMPLES = {
 	...devices.server,
 	...credentials_mcp.server,
 	...code_intel.server,
+	...command_rules.server,
 	...engine.server,
 	...plugins.server,
 	...supervisor.server,

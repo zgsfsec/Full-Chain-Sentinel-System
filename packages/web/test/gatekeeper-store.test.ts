@@ -220,6 +220,22 @@ describe("stats", () => {
 		expect(store.stats({ approval: ["auto", "human"] }).byApproval).toEqual({ ai: 0, human: 1, auto: 1 });
 	});
 
+	test("counts a rule's block apart from a person's rejection", () => {
+		// Rule mode files its blocks under `auto`, because nobody was asked. They
+		// land in `byApproval.auto` and `byDecision.block` all the same, so the
+		// audit page needs this count to keep them out of 自动放行 and 人工拦截.
+		record({ approval: "auto", decision: "block", reason: "规则「破坏文件系统」", projectId: "p1" });
+		record({ approval: "auto", decision: "block", reason: "规则「破坏磁盘」", projectId: "p2" });
+		record({ approval: "human", decision: "block", reason: "已拒绝", projectId: "p1" });
+		record({ decision: "block" });
+		expect(store.stats()).toMatchObject({ ruleBlocks: 2, byDecision: { block: 4 }, byApproval: { auto: 2 } });
+		// Narrowed by the filter like every other figure.
+		expect(store.stats({ approval: ["auto", "human"] }).ruleBlocks).toBe(2);
+		expect(store.stats({ approval: ["ai"] }).ruleBlocks).toBe(0);
+		expect(store.stats({ approval: ["auto", "human"], decision: "allow" }).ruleBlocks).toBe(0);
+		expect(store.stats({ projectId: "p1" }).ruleBlocks).toBe(1);
+	});
+
 	test("reports the failure count, the newest failure, and its message", () => {
 		record({ decision: "failed", error: "旧错误" });
 		record({ decision: "failed", error: "新错误" });

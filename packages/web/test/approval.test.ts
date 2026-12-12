@@ -43,3 +43,17 @@ test("a prefix never covers a compound command in any project", () => {
 	gate.allowPrefix("nmap", "project-a");
 	expect(gate.isAutoAllowed("nmap -sV 10.0.0.1 && id", "project-a")).toBe(false);
 });
+
+test("a request made for a matched rule is never waved through by a prefix, and adds none", async () => {
+	const gate = new ApprovalGate(() => {});
+	gate.allowPrefix("crontab", "project-a");
+	const rule = { id: "persistence", title: "持久化", level: "high" as const };
+	// The prefix would skip the queue for this command; the rule asks anyway.
+	const pending = gate.request("crontab /work/jobs", "/work", undefined, "主代理", "project-a", rule);
+	const request = gate.listPending()[0];
+	expect(request?.rule).toEqual(rule);
+	expect(gate.decide(request?.id ?? "", true, undefined, true)).toBe(true);
+	await expect(pending).resolves.toEqual({ approved: true, command: "crontab /work/jobs" });
+	// "Always allow this prefix" recorded nothing for it.
+	expect(gate.getAllowedPrefixes("project-a")).toEqual(["crontab"]);
+});

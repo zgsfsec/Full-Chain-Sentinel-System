@@ -6,9 +6,13 @@
  * approve an edited command, or reject). Commands whose first word matches an
  * operator-allowed prefix (e.g. "nmap") execute without a prompt, unless the
  * command is compound (&&, ;, |, substitution) — those always require a human.
+ *
+ * Rule mode uses the same queue for a command that matched a rule set to ask.
+ * Such a request names the rule on the card, and no prefix ever waves it
+ * through: a prefix was allowed for ordinary commands, not for this one.
  */
 
-import type { SentinelApprovalRequest } from "./protocol.ts";
+import type { SentinelApprovalRequest, SentinelApprovalRule } from "./protocol.ts";
 
 export interface ApprovalOutcome {
 	approved: boolean;
@@ -20,6 +24,8 @@ export interface ApprovalOutcome {
 
 interface PendingEntry {
 	request: SentinelApprovalRequest;
+	/** The rule the command matched; present only when the rule is what asked. */
+	rule: SentinelApprovalRule | undefined;
 	/** The project the command was issued in, so an allow-list entry lands there. */
 	projectId: string | null;
 	finalize: (outcome: ApprovalOutcome) => void;
@@ -94,20 +100,25 @@ export class ApprovalGate {
 		return [...(this.allowedPrefixes.get(this.bucketOf(projectId)) ?? [])];
 	}
 
-	/** Wait for an operator decision on `command`. Prefix hits and aborts resolve immediately. */
+	/**
+	 * Wait for an operator decision on `command`. Prefix hits and aborts resolve
+	 * immediately; a request made for a matched rule is never auto-allowed.
+	 */
 	async request(
 		command: string,
 		cwd: string,
 		signal: AbortSignal | undefined,
 		source = "主代理",
 		projectId: string | null = null,
+		rule?: SentinelApprovalRule,
 	): Promise<ApprovalOutcome> {
-		if (this.isAutoAllowed(command, projectId)) return { approved: true, command };
+		if (rule === undefined && this.isAutoAllowed(command, projectId)) return { approved: true, command };
 		return new Promise<ApprovalOutcome>((resolve) => {
 			const id = `approval-${Date.now().toString(36)}-${++this.counter}`;
 			const settle = (outcome: ApprovalOutcome): void => resolve(outcome);
 			const entry: PendingEntry = {
-				request: { id, command, cwd, source },
+				request: { id, command, cwd, source, ...(rule ? { rule } : {}) },
+				rule,
 				projectId,
 				signal,
 				abortListener: () => settle({ approved: false, reason: "aborted" }),
@@ -130,7 +141,9 @@ export class ApprovalGate {
 		this.pending.delete(id);
 		entry.signal?.removeEventListener("abort", entry.abortListener);
 		const command = approved ? (editedCommand?.trim() ? editedCommand : entry.request.command) : undefined;
-		if (approved && alwaysAllowPrefix && command) this.allowPrefix(commandPrefix(command), entry.projectId);
+		// "Always allow this prefix" is for ordinary commands; a rule match asks every time.
+		if (approved && alwaysAllowPrefix && command && entry.rule === undefined)
+			this.allowPrefix(commandPrefix(command), entry.projectId);
 		this.onChange();
 		entry.finalize(approved ? { approved: true, command } : { approved: false, reason: "rejected by operator" });
 		return true;

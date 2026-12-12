@@ -10,20 +10,21 @@
 
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test } from "vitest";
-import type { SentinelGatekeeperConfig, SentinelMcpToolGate, SentinelResolvedModelView } from "../types.ts";
+import type { SentinelGatekeeperConfig, SentinelMcpToolGate, SentinelMode, SentinelResolvedModelView } from "../types.ts";
 import { GatekeeperPanel } from "./GatekeeperPanel.tsx";
 
-function config(mcpTools: SentinelMcpToolGate): SentinelGatekeeperConfig {
-	return { mode: "review", timeoutMs: 15000, concurrency: 0, mcpTools };
+function config(mode: SentinelMode, mcpTools: SentinelMcpToolGate): SentinelGatekeeperConfig {
+	return { mode, timeoutMs: 15000, concurrency: 0, mcpTools };
 }
 
 function render(options: {
+	mode?: SentinelMode;
 	mcpTools?: SentinelMcpToolGate;
 	/** A reply from a console that predates the switches. */
 	omitMcpTools?: boolean;
 	judge?: SentinelResolvedModelView | null;
 }): string {
-	const base = config(options.mcpTools ?? { enabled: true, includePlugins: false });
+	const base = config(options.mode ?? "review", options.mcpTools ?? { enabled: true, includePlugins: false });
 	const withoutSwitches = { ...base } as Partial<SentinelGatekeeperConfig>;
 	if (options.omitMcpTools) delete withoutSwitches.mcpTools;
 	return renderToStaticMarkup(
@@ -81,4 +82,20 @@ test("saves one draft carrying the mode, the limits and both switches", () => {
 	expect(html).toContain("保存守门配置");
 	expect(html).toContain("判定超时（毫秒）");
 	expect(html).toContain("并发上限");
+});
+
+test("the global default picks a family first, and a rule family adds the handling switch", () => {
+	/** The label each Segmented on the page has selected. */
+	const selectedLabels = (html: string): string[] =>
+		[...html.matchAll(/ant-segmented-item-selected[^>]*>.*?ant-segmented-item-label"[^>]*>([^<]+)</g)].map(
+			(match) => match[1] ?? "",
+		);
+	// A non-rule default has only the family switch.
+	const review = render({ mode: "review" });
+	expect(selectedLabels(review)).toEqual(["审批模式"]);
+	expect(review).not.toContain('aria-label="命中后"');
+	// A rule-mode default opens the handling switch beside the family one.
+	const ruleAi = render({ mode: "rule-ai" });
+	expect(ruleAi).toContain('aria-label="命中后"');
+	expect(selectedLabels(ruleAi)).toEqual(["规则模式", "AI 审批"]);
 });

@@ -22,6 +22,7 @@ const STATS: SentinelGateStats = {
 	totalTokens: 3612,
 	last24h: 3,
 	failures: 0,
+	ruleBlocks: 0,
 	lastFailureAt: null,
 	lastSuccessAt: 1_700_000_000_000,
 	lastError: null,
@@ -74,11 +75,15 @@ const SESSIONS: SessionInfoView[] = [
 /** The tab strip's numbers: global counts under the non-approval filters. */
 const TAB_COUNTS = { ai: 44, human: 1, auto: 7 };
 
-function render(filter: SentinelGateFilter, items: SentinelGateDecision[] = [decision()]): string {
+function render(
+	filter: SentinelGateFilter,
+	items: SentinelGateDecision[] = [decision()],
+	stats: SentinelGateStats = STATS,
+): string {
 	return renderToStaticMarkup(
 		<GateAuditPage
 			items={items}
-			stats={STATS}
+			stats={stats}
 			tabCounts={TAB_COUNTS}
 			total={items.length}
 			page={1}
@@ -110,7 +115,7 @@ describe("GateAuditPage", () => {
 		expect(html).toContain("方式");
 		expect(html).toContain("会话");
 		expect(html).not.toContain(">判定<");
-		expect(html).toContain("这些调用不经过判定，只留痕");
+		expect(html).toContain("这些调用不经过守门模型判定，只留痕");
 	});
 
 	test("the toolbar offers the project, session and time filters", () => {
@@ -155,5 +160,34 @@ describe("GateAuditPage", () => {
 		expect(auto).toContain("自动放行");
 		const human = render({ approval: ["human", "auto"] }, [decision({ approval: "human", decision: "block" })]);
 		expect(human).toContain("人工拦截");
+	});
+
+	test("a rule's block in rule mode is badged as the rule's, not as a person's rejection", () => {
+		// The row is filed under `auto` with a block verdict, because nobody was
+		// asked. The regression this guards: every block on this tab read 人工拦截.
+		const html = render({ approval: ["auto", "human"] }, [
+			decision({ approval: "auto", decision: "block", reason: "规则「破坏文件系统」" }),
+		]);
+		expect(html).toMatch(/ant-tag-red[^>]*>规则拦截</);
+	});
+
+	test("the tiles take a rule's block out of 自动放行 and 人工拦截, and then add up", () => {
+		const html = render(
+			{ approval: ["auto", "human"] },
+			[decision()],
+			{
+				...STATS,
+				total: 5,
+				byApproval: { ai: 0, human: 2, auto: 3 },
+				byDecision: { allow: 3, block: 2, failed: 0 },
+				ruleBlocks: 1,
+			},
+		);
+		// Three `auto` rows, one of them a rule's block: two were allowed through.
+		expect(html).toMatch(/自动放行<\/dt><dd[^>]*>2<\/dd>/);
+		// Two `human` rows, one of them a rejection: one was allowed.
+		expect(html).toMatch(/人工放行<\/dt><dd[^>]*>1<\/dd>/);
+		expect(html).toMatch(/人工拦截<\/dt><dd[^>]*>1<\/dd>/);
+		expect(html).toMatch(/规则拦截<\/dt><dd[^>]*>1<\/dd>/);
 	});
 });

@@ -7,12 +7,12 @@
 | 上行消息 | 10 种 |
 | 下行消息 | 5 种 |
 | 处理代码 | `packages/web/src/server.ts` 第 2400–2457行 |
-| 运行时方法 | `packages/web/src/sentinel-session.ts` 的 `getModelLibrary` 到 `setReviewerAuto`，第 4740–4857行 |
+| 运行时方法 | `packages/web/src/sentinel-session.ts` 的 `getModelLibrary` 到 `setReviewerAuto`，第 5201–5314行 |
 | 存取函数 | `packages/web/src/model-library.ts` |
 
 字段形状以两份类型文件为准，本域涉及的类型在两边结构一致：
 
-- 服务端视角：`packages/web/src/protocol.ts` 的 `SentinelModelLibraryView`、`SentinelModelEntryView`、`SentinelBuiltinModelDefaults`、`SentinelBuiltinChannel`、`SentinelBuiltinModelPreset`、`SentinelTestResult`（第 225–366行）。
+- 服务端视角：`packages/web/src/protocol.ts` 的 `SentinelModelLibraryView`、`SentinelModelEntryView`、`SentinelBuiltinModelDefaults`、`SentinelBuiltinChannel`、`SentinelBuiltinModelPreset`、`SentinelTestResult`（第 236–377行）。
 - 浏览器视角：`packages/web/webui/src/types.ts` 里的同名类型。
 
 通用约定见 [README](README.md)。每个上行消息下面的表里：

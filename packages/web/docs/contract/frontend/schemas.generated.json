@@ -6026,6 +6026,8 @@
 					"description": "Defaults to `auto` when omitted, which is what engines predating it used.",
 					"enum": [
 						"auto",
+						"rule-block",
+						"rule-ai",
 						"ai"
 					]
 				},
@@ -8149,6 +8151,10 @@
 				"id": {
 					"type": "string"
 				},
+				"rule": {
+					"$ref": "#/$defs/SentinelApprovalRule",
+					"description": "The dangerous-command rule the request matched; absent when the mode itself asked."
+				},
 				"source": {
 					"type": "string",
 					"description": "Which agent issued the command, e.g. \"主代理\" or \"子代理\"."
@@ -8158,6 +8164,26 @@
 				"id",
 				"command",
 				"cwd"
+			]
+		},
+		"SentinelApprovalRule": {
+			"type": "object",
+			"description": "The rule an approval request names: enough for the card to say why it asks.",
+			"properties": {
+				"id": {
+					"type": "string"
+				},
+				"level": {
+					"$ref": "#/$defs/SentinelRuleLevel"
+				},
+				"title": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"id",
+				"title",
+				"level"
 			]
 		},
 		"SentinelAsset": {
@@ -10526,11 +10552,136 @@
 				"read"
 			]
 		},
+		"SentinelCommandRuleHit": {
+			"type": "object",
+			"description": "One rule a command matched.",
+			"properties": {
+				"id": {
+					"type": "string"
+				},
+				"level": {
+					"$ref": "#/$defs/SentinelRuleLevel"
+				},
+				"reason": {
+					"type": "string",
+					"description": "What in the command matched, in one sentence."
+				},
+				"title": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"id",
+				"title",
+				"level",
+				"reason"
+			]
+		},
+		"SentinelCommandRules": {
+			"type": "object",
+			"description": "The rules of the rule modes: the built-in ones with the operator's changes applied, and the operator's own. They say what counts as dangerous; which rule mode is on says what happens to a match. When the browser saves this back, only `id` and `enabled` of a built-in row are kept.",
+			"properties": {
+				"builtin": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/SentinelCommandRuleView"
+					}
+				},
+				"custom": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/SentinelCustomCommandRule"
+					}
+				}
+			},
+			"required": [
+				"builtin",
+				"custom"
+			]
+		},
+		"SentinelCommandRuleTestResult": {
+			"type": "object",
+			"description": "The rules a command matched. Empty means every rule mode would simply run it.",
+			"properties": {
+				"hits": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/SentinelCommandRuleHit"
+					}
+				}
+			},
+			"required": [
+				"hits"
+			]
+		},
+		"SentinelCommandRuleView": {
+			"type": "object",
+			"description": "One built-in rule as the settings page shows and edits it.",
+			"properties": {
+				"description": {
+					"type": "string",
+					"description": "One sentence on what it matches."
+				},
+				"enabled": {
+					"type": "boolean"
+				},
+				"id": {
+					"type": "string"
+				},
+				"level": {
+					"$ref": "#/$defs/SentinelRuleLevel"
+				},
+				"title": {
+					"type": "string",
+					"description": "What the rule is called, in the language of the console."
+				}
+			},
+			"required": [
+				"id",
+				"title",
+				"description",
+				"level",
+				"enabled"
+			]
+		},
 		"SentinelContainerNetwork": {
 			"description": "How a project container joins the network. `host` shares the host's namespace, so listeners inside the container are reachable from the target and `127.0.0.1` means the host; `bridge` keeps Docker's own address and publishes nothing. A project with a proxy gets neither: its container shares the network namespace of that project's sing-box sidecar, so every packet takes the tunnel.",
 			"enum": [
 				"host",
 				"bridge"
+			]
+		},
+		"SentinelCustomCommandRule": {
+			"type": "object",
+			"description": "A rule the operator wrote, compared with the command as it was written.",
+			"properties": {
+				"enabled": {
+					"type": "boolean"
+				},
+				"id": {
+					"type": "string"
+				},
+				"level": {
+					"$ref": "#/$defs/SentinelRuleLevel"
+				},
+				"match": {
+					"$ref": "#/$defs/SentinelRuleMatch"
+				},
+				"pattern": {
+					"type": "string",
+					"description": "The text to compare, or the regular expression for `regex`."
+				},
+				"title": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"id",
+				"title",
+				"match",
+				"pattern",
+				"level",
+				"enabled"
 			]
 		},
 		"SentinelDoctrine": {
@@ -10837,6 +10988,8 @@
 					"description": "Defaults to `auto` when omitted, which is what engines predating it used.",
 					"enum": [
 						"auto",
+						"rule-block",
+						"rule-ai",
 						"ai"
 					]
 				},
@@ -10898,9 +11051,11 @@
 			]
 		},
 		"SentinelEngineGateMode": {
-			"description": "How an engine's workers get their commands approved. Engineering mode is unattended, so `review` is not offered: a worker would park on an approval queue nobody is watching. `ai` routes every worker command through the gatekeeper instead.",
+			"description": "How an engine's workers get their commands approved. Engineering mode is unattended, so `review` is not offered: a worker would park on an approval queue nobody is watching. `ai` routes every worker command through the gatekeeper instead. The two rule modes apply the dangerous-command rules to a worker's command; a match that would need the operator (no judge answered under `rule-ai`) blocks there, for the same reason `review` is absent, so `rule-ask` is not offered.",
 			"enum": [
 				"auto",
+				"rule-block",
+				"rule-ai",
 				"ai"
 			]
 		},
@@ -11942,6 +12097,9 @@
 					"description": "The active session's own choice; null means it follows the global default.",
 					"enum": [
 						"auto",
+						"rule-block",
+						"rule-ai",
+						"rule-ask",
 						"review",
 						"ai",
 						null
@@ -12032,6 +12190,10 @@
 					],
 					"description": "When the judge last answered at all, block included."
 				},
+				"ruleBlocks": {
+					"type": "number",
+					"description": "Blocks written by a rule in rule mode. They are filed under `auto` with a block verdict, so they count in `byApproval.auto` and `byDecision.block` without being an allow or a person's rejection."
+				},
 				"total": {
 					"type": "number"
 				},
@@ -12049,6 +12211,7 @@
 				"totalTokens",
 				"last24h",
 				"failures",
+				"ruleBlocks",
 				"lastFailureAt",
 				"lastSuccessAt",
 				"lastError"
@@ -12733,9 +12896,11 @@
 			]
 		},
 		"SentinelMode": {
-			"description": "Who decides whether a bash command may run. `review` asks the operator, `ai` asks the gatekeeper model, `auto` runs it. `ai` is not a weaker `auto`: a judgment that fails is allowed through (so a dead endpoint cannot stall an unattended run), but a missing endpoint refuses the mode outright rather than silently degrading.",
 			"enum": [
 				"auto",
+				"rule-block",
+				"rule-ai",
+				"rule-ask",
 				"review",
 				"ai"
 			]
@@ -15113,6 +15278,23 @@
 				"entryName",
 				"modelId",
 				"followedMain"
+			]
+		},
+		"SentinelRuleLevel": {
+			"description": "How dangerous a rule's command is. Among the rules a command matched, the one with the highest level is named to the model and the operator.",
+			"enum": [
+				"high",
+				"medium",
+				"critical"
+			]
+		},
+		"SentinelRuleMatch": {
+			"description": "How a custom rule compares itself with the command text.",
+			"enum": [
+				"regex",
+				"prefix",
+				"exact",
+				"suffix"
 			]
 		},
 		"SentinelSessionEngineRef": {
@@ -20264,6 +20446,17 @@
 				"type"
 			]
 		},
+		"Ws.client.get_command_rules": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "get_command_rules"
+				}
+			},
+			"required": [
+				"type"
+			]
+		},
 		"Ws.client.get_environment": {
 			"type": "object",
 			"properties": {
@@ -21621,6 +21814,21 @@
 				"platform"
 			]
 		},
+		"Ws.client.save_command_rules": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "save_command_rules"
+				},
+				"rules": {
+					"$ref": "#/$defs/SentinelCommandRules"
+				}
+			},
+			"required": [
+				"type",
+				"rules"
+			]
+		},
 		"Ws.client.save_doctrine": {
 			"type": "object",
 			"properties": {
@@ -22120,6 +22328,9 @@
 				"mode": {
 					"enum": [
 						"auto",
+						"rule-block",
+						"rule-ai",
+						"rule-ask",
 						"review",
 						"ai",
 						null
@@ -22905,6 +23116,21 @@
 				"platform"
 			]
 		},
+		"Ws.client.test_command_rules": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "test_command_rules"
+				},
+				"command": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"type",
+				"command"
+			]
+		},
 		"Ws.client.test_judge": {
 			"type": "object",
 			"properties": {
@@ -23654,6 +23880,36 @@
 			"required": [
 				"type",
 				"monitors"
+			]
+		},
+		"Ws.server.command_rules": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "command_rules"
+				},
+				"rules": {
+					"$ref": "#/$defs/SentinelCommandRules"
+				}
+			},
+			"required": [
+				"type",
+				"rules"
+			]
+		},
+		"Ws.server.command_rules_test_result": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "command_rules_test_result"
+				},
+				"result": {
+					"$ref": "#/$defs/SentinelCommandRuleTestResult"
+				}
+			},
+			"required": [
+				"type",
+				"result"
 			]
 		},
 		"Ws.server.container_network_saved": {
@@ -26506,6 +26762,9 @@
 		"Ws.client.get_code_monitor_import": {
 			"$ref": "#/$defs/Ws.client.get_code_monitor_import"
 		},
+		"Ws.client.get_command_rules": {
+			"$ref": "#/$defs/Ws.client.get_command_rules"
+		},
 		"Ws.client.get_environment": {
 			"$ref": "#/$defs/Ws.client.get_environment"
 		},
@@ -26743,6 +27002,9 @@
 		"Ws.client.save_asset_platform": {
 			"$ref": "#/$defs/Ws.client.save_asset_platform"
 		},
+		"Ws.client.save_command_rules": {
+			"$ref": "#/$defs/Ws.client.save_command_rules"
+		},
 		"Ws.client.save_doctrine": {
 			"$ref": "#/$defs/Ws.client.save_doctrine"
 		},
@@ -26929,6 +27191,9 @@
 		"Ws.client.test_asset_platform": {
 			"$ref": "#/$defs/Ws.client.test_asset_platform"
 		},
+		"Ws.client.test_command_rules": {
+			"$ref": "#/$defs/Ws.client.test_command_rules"
+		},
 		"Ws.client.test_judge": {
 			"$ref": "#/$defs/Ws.client.test_judge"
 		},
@@ -27042,6 +27307,12 @@
 		},
 		"Ws.server.code_monitors": {
 			"$ref": "#/$defs/Ws.server.code_monitors"
+		},
+		"Ws.server.command_rules": {
+			"$ref": "#/$defs/Ws.server.command_rules"
+		},
+		"Ws.server.command_rules_test_result": {
+			"$ref": "#/$defs/Ws.server.command_rules_test_result"
 		},
 		"Ws.server.container_network_saved": {
 			"$ref": "#/$defs/Ws.server.container_network_saved"
@@ -27366,7 +27637,7 @@
 		}
 	},
 	"typesSource": {
-		"hash": "701a53532d27b45f1ffccb2f91a89d7687535b60d6ef4db05993802028548f25",
+		"hash": "d0fe8dce432527b243de58462037be1018c613bdcf39ba3b896137d0068ac1c1",
 		"files": [
 			"packages/agent/src/agent-loop.ts",
 			"packages/agent/src/agent.ts",
@@ -27932,6 +28203,8 @@
 			"packages/web/src/captures.ts",
 			"packages/web/src/code-reproduction.ts",
 			"packages/web/src/code-vuln-tags.ts",
+			"packages/web/src/command-rules-config.ts",
+			"packages/web/src/command-rules.ts",
 			"packages/web/src/commander-tools.ts",
 			"packages/web/src/consent.ts",
 			"packages/web/src/container-hosts.ts",
@@ -28070,6 +28343,7 @@
 			"packages/web/src/session-title-tool.ts",
 			"packages/web/src/session-usage-store.ts",
 			"packages/web/src/share-link.ts",
+			"packages/web/src/shell-structure.ts",
 			"packages/web/src/singbox.ts",
 			"packages/web/src/sourcemodels.ts",
 			"packages/web/src/sources.ts",

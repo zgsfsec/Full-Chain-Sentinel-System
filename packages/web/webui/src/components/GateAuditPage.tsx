@@ -53,6 +53,19 @@ export const DECISION_COLORS: Record<string, string> = {
 	failed: "orange",
 };
 
+/**
+ * How a row got through, for the row badge, the drawer and the landing page's
+ * stream. A block needs naming by who refused: a person rejected it, or — filed
+ * under `auto`, because nobody was asked — a rule in rule mode stopped it.
+ */
+export function approvalLabel(row: Pick<SentinelGateDecision, "approval" | "decision">): string {
+	if (row.decision === "block") {
+		if (row.approval === "auto") return t("规则拦截");
+		if (row.approval === "human") return t("人工拦截");
+	}
+	return SENTINEL_GATE_APPROVAL_LABELS[row.approval];
+}
+
 /** Row form: date plus clock, without the year. */
 function formatClock(at: number): string {
 	return new Date(at).toLocaleString(getLanguage() === "zh" ? "zh-CN" : "en-US", {
@@ -197,6 +210,11 @@ export function GateAuditPage({
 	const aiCount = tabCounts?.ai ?? stats?.byApproval.ai ?? 0;
 	const autoCount =
 		(tabCounts?.auto ?? stats?.byApproval.auto ?? 0) + (tabCounts?.human ?? stats?.byApproval.human ?? 0);
+	// A rule's block is filed under `auto`, so the four tiles below take it out of
+	// the two counts it would otherwise land in. What is left of the blocks is a
+	// person's rejection, and the tiles then add up to the tab's own count.
+	const ruleBlocks = stats?.ruleBlocks ?? 0;
+	const humanBlocks = (stats?.byDecision.block ?? 0) - ruleBlocks;
 
 	const columns: ProColumns<SentinelGateDecision>[] = [
 		{
@@ -217,7 +235,7 @@ export function GateAuditPage({
 					</Tag>
 				) : (
 					<Tag color={item.decision === "block" ? "red" : "green"} variant="filled">
-						{item.decision === "block" ? t("人工拦截") : SENTINEL_GATE_APPROVAL_LABELS[item.approval]}
+						{approvalLabel(item)}
 					</Tag>
 				),
 		},
@@ -327,15 +345,20 @@ export function GateAuditPage({
 					{ label: t("最近成功"), value: stats?.lastSuccessAt ? formatShort(stats.lastSuccessAt) : t("从未") },
 				]
 			: [
-					{ label: t("自动放行"), value: stats?.byApproval.auto ?? 0 },
-					{ label: t("人工放行"), value: stats?.byApproval.human ?? 0 },
-					{
-						label: t("人工拦截"),
-						value: stats?.byDecision.block ?? 0,
-						tone: (stats?.byDecision.block ?? 0) > 0 ? "danger" : undefined,
-					},
-					{ label: t("24 小时"), value: stats?.last24h ?? 0 },
-				];
+				{ label: t("自动放行"), value: (stats?.byApproval.auto ?? 0) - ruleBlocks },
+				{ label: t("人工放行"), value: (stats?.byApproval.human ?? 0) - humanBlocks },
+				{
+					label: t("人工拦截"),
+					value: humanBlocks,
+					tone: humanBlocks > 0 ? "danger" : undefined,
+				},
+				{
+					label: t("规则拦截"),
+					value: ruleBlocks,
+					tone: ruleBlocks > 0 ? "danger" : undefined,
+				},
+				{ label: t("24 小时"), value: stats?.last24h ?? 0 },
+			];
 
 	return (
 		<Page
@@ -391,7 +414,10 @@ export function GateAuditPage({
 				]}
 			/>
 
-			<MetricStrip items={statItems} note={tab === "auto" ? t("这些调用不经过判定，只留痕") : undefined} />
+			<MetricStrip
+				items={statItems}
+				note={tab === "auto" ? t("这些调用不经过守门模型判定，只留痕；规则·拦截下被拦截的命令也记在这里。") : undefined}
+			/>
 
 			{exportError ? (
 				<Alert type="error" showIcon className="ui-page__alert" title={exportError} closable onClose={() => setExportError(null)} />
@@ -519,10 +545,10 @@ export function GateAuditPage({
 									<div className="gatehub-empty-hint">
 										{tab === "ai"
 											? t(
-													"AI 审批模式下每条命令、以及（开关打开时）每次 MCP / 插件工具调用都会在这里留下一条记录；审批模式与自动执行不产生判定记录，它们的调用在「自动审批」标签页。",
+													"AI 审批模式下每条命令、规则·AI 审批下转给守门模型的命令、以及（开关打开时）每次 MCP / 插件工具调用都会在这里留下一条记录；审批模式与自动执行不产生判定记录，它们的调用在「自动审批」标签页。",
 												)
 											: t(
-													"这一页记录自动执行、人工审批（含人工放行与人工拦截）、以及 AI 审批下守门没覆盖到的工具调用。",
+													"这一页记录自动执行、人工审批（含人工放行与人工拦截）、规则·拦截下被拦截的命令，以及 AI 审批下守门没覆盖到的工具调用。",
 												)}
 									</div>
 								</>
@@ -548,7 +574,7 @@ export function GateAuditPage({
 				{detailItem ? (
 					<div className="gatehub-detail">
 						<div>{t("调用：{tool}", { tool: detailItem.tool })}</div>
-						<div>{t("方式：{mode}", { mode: SENTINEL_GATE_APPROVAL_LABELS[detailItem.approval] })}</div>
+						<div>{t("方式：{mode}", { mode: approvalLabel(detailItem) })}</div>
 						{detailItem.reason ? <div>{t("理由：{reason}", { reason: detailItem.reason })}</div> : null}
 						{detailItem.error ? (
 							<div className="gatehub-detail__error">

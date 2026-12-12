@@ -801,8 +801,8 @@ function engineFromRow(row: EngineRow, tasks: SentinelEngineTask[]): SentinelEng
 		// A row written before the column existed reads as optional, which is how it ran.
 		presetOptional: row.preset_optional !== 0,
 		limits: parseJson(row.limits, null) as unknown as SentinelEngineLimits,
-		// A row written before the column existed reads as `auto`, which is how it ran.
-		gateMode: row.gate_mode === "ai" ? "ai" : "auto",
+		// See `gateModeFromRow` for the values an earlier build left behind.
+		gateMode: gateModeFromRow(row.gate_mode),
 		capabilities: capabilitiesFromRow(row.capabilities),
 		supervision: supervisionFromRow(row.supervision),
 		// A row written before the column existed reads as off, which is how it ran.
@@ -873,6 +873,23 @@ export function normalizeEngineSupervision(value: unknown): SentinelEngineSuperv
 		strategies,
 		note: typeof record.note === "string" ? record.note.slice(0, 200) : "",
 	};
+}
+
+/** Whether a value from the wire names a gate an engine can have. */
+export function isEngineGateMode(value: unknown): value is SentinelEngineGateMode {
+	return value === "auto" || value === "ai" || value === "rule-block" || value === "rule-ai";
+}
+
+/**
+ * The gate of a row as it is used again. A row written before the column existed
+ * ran ungated and reads as `auto`. `rule` is what an earlier build stored for its
+ * rule gate, which sent a match to the judge: it reads as that gate, not as the
+ * loosest one.
+ */
+function gateModeFromRow(raw: unknown): SentinelEngineGateMode {
+	if (isEngineGateMode(raw)) return raw;
+	if (raw === "rule") return "rule-ai";
+	return "auto";
 }
 
 /** Supervision settings read back from a row. */

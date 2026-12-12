@@ -15,10 +15,20 @@ import type {
 	SentinelGatekeeperConfig,
 	SentinelMcpToolGate,
 	SentinelMode,
+	SentinelModeFamily,
 	SentinelResolvedModelView,
+	SentinelRuleMode,
 	SentinelTestResult,
 } from "../types.ts";
-import { SENTINEL_MODE_LABELS, SENTINEL_MODES } from "../types.ts";
+import {
+	DEFAULT_RULE_MODE,
+	SENTINEL_MODE_FAMILIES,
+	SENTINEL_MODE_FAMILY_LABELS,
+	SENTINEL_RULE_MODES,
+	SENTINEL_RULE_MODE_ACTION_LABELS,
+	isRuleMode,
+	modeFamily,
+} from "../types.ts";
 
 const { Text } = Typography;
 
@@ -63,6 +73,15 @@ export function GatekeeperPanel({
 		setConcurrency(String(gatekeeperConfig.concurrency));
 		setMcpTools(gatekeeperConfig.mcpTools ?? DEFAULT_MCP_TOOLS);
 	}, [gatekeeperConfig]);
+
+	// The rule mode the 规则模式 family leads to: the last one chosen in this
+	// panel, else the saved default when that is a rule mode, else the shared default.
+	const lastRuleMode = useRef<SentinelRuleMode | null>(null);
+	useEffect(() => {
+		if (isRuleMode(globalMode)) lastRuleMode.current = globalMode;
+	}, [globalMode]);
+	const ruleModeFallback = lastRuleMode.current
+		?? (isRuleMode(gatekeeperConfig.mode) ? gatekeeperConfig.mode : DEFAULT_RULE_MODE);
 
 	const settingsDraft = useMemo<SentinelGatekeeperConfig>(
 		() => ({
@@ -116,6 +135,9 @@ export function GatekeeperPanel({
 					{t("端点在「角色分配 → 守门模型」里选择。")}
 				</SettingsNote>
 			</details>
+			<SettingsNote>
+				{t("规则模式只处理命中危险命令规则的命令，规则在「设置 → 规则模式」里维护；「规则·AI 审批」用的也是这个守门模型。")}
+			</SettingsNote>
 
 			<div className="settings-field">
 				<span className="settings-field__label">{t("当前生效端点")}</span>
@@ -139,10 +161,30 @@ export function GatekeeperPanel({
 					<span className="settings-field__label">{t("全局默认模式")}</span>
 					<div>
 						<Segmented
-							value={globalMode}
-							onChange={(value) => setGlobalMode(value as SentinelMode)}
-							options={SENTINEL_MODES.map((item) => ({ value: item, label: SENTINEL_MODE_LABELS[item] }))}
+							value={modeFamily(globalMode)}
+							onChange={(family) => {
+								if (family !== "rule") {
+									setGlobalMode(family as Exclude<SentinelModeFamily, "rule">);
+									return;
+								}
+								// Already a rule mode: the switch itself has nothing to change.
+								if (isRuleMode(globalMode)) return;
+								setGlobalMode(ruleModeFallback);
+							}}
+							options={SENTINEL_MODE_FAMILIES.map((item) => ({ value: item, label: SENTINEL_MODE_FAMILY_LABELS[item] }))}
 						/>
+						{isRuleMode(globalMode) ? (
+							<Segmented
+								style={{ marginLeft: 12 }}
+								aria-label={t("命中后")}
+								value={globalMode}
+								onChange={(ruleMode) => setGlobalMode(ruleMode as SentinelRuleMode)}
+								options={SENTINEL_RULE_MODES.map((item) => ({
+									value: item,
+									label: SENTINEL_RULE_MODE_ACTION_LABELS[item],
+								}))}
+							/>
+						) : null}
 					</div>
 					<span className="settings-field__hint">
 						{t("新建会话跟随它；已有会话可在对话工具栏单独设定或点「跟随全局」回到默认。")}

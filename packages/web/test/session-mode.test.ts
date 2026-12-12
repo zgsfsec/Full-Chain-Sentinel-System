@@ -9,9 +9,11 @@ import { isSessionMode, readSessionMode, SESSION_MODE_CUSTOM_TYPE, sessionModeFr
 const modeEntry = (data: unknown) => ({ type: "custom", customType: SESSION_MODE_CUSTOM_TYPE, data });
 
 describe("isSessionMode", () => {
-	test("accepts exactly the three modes", () => {
-		for (const mode of ["review", "ai", "auto"]) expect(isSessionMode(mode)).toBe(true);
-		for (const value of ["", "yolo", null, undefined, 3, {}]) expect(isSessionMode(value)).toBe(false);
+	test("accepts exactly the six modes, and no longer the single rule mode of an earlier build", () => {
+		for (const mode of ["review", "ai", "auto", "rule-block", "rule-ai", "rule-ask"]) {
+			expect(isSessionMode(mode)).toBe(true);
+		}
+		for (const value of ["", "yolo", "rule", null, undefined, 3, {}]) expect(isSessionMode(value)).toBe(false);
 	});
 });
 

@@ -352,6 +352,19 @@ export class GatekeeperStore {
 		const failureRow = this.db
 			.prepare(`SELECT COUNT(*) AS n, MAX(at) AS last_at FROM gate_decisions ${failureWhere.sql}`)
 			.get(...failureWhere.params) as unknown as { n: number; last_at: number | null } | undefined;
+		// A rule's block (rule mode) is the one row filed under `auto` with a block
+		// verdict: nobody judged it and nobody was asked. Counted apart so the audit
+		// page does not add it to a person's rejections. The caller's own approval
+		// and decision filters still apply: a view that shows neither cannot hold one.
+		const admitsRuleBlocks =
+			(!filter?.approval || filter.approval.length === 0 || filter.approval.includes("auto")) &&
+			(filter?.decision === undefined || filter.decision === "block");
+		const ruleBlockWhere = admitsRuleBlocks ? whereFor({ ...filter, approval: ["auto"], decision: "block" }) : null;
+		const ruleBlockRow = ruleBlockWhere
+			? (this.db
+					.prepare(`SELECT COUNT(*) AS n FROM gate_decisions ${ruleBlockWhere.sql}`)
+					.get(...ruleBlockWhere.params) as unknown as { n: number } | undefined)
+			: undefined;
 		const lastErrorRow = this.db
 			.prepare(`SELECT error, reason FROM gate_decisions ${failureWhere.sql} ORDER BY at DESC, rowid DESC LIMIT 1`)
 			.get(...failureWhere.params) as unknown as { error: string | null; reason: string | null } | undefined;
@@ -374,6 +387,7 @@ export class GatekeeperStore {
 			totalTokens: Number(aggregate?.tokens ?? 0),
 			last24h: Number(recentRow?.n ?? 0),
 			failures: Number(failureRow?.n ?? 0),
+			ruleBlocks: Number(ruleBlockRow?.n ?? 0),
 			lastFailureAt: failureRow?.last_at ?? null,
 			lastSuccessAt: successRow?.last_at ?? null,
 			lastError: lastErrorRow?.error ?? lastErrorRow?.reason ?? null,

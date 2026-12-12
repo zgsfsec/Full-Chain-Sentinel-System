@@ -115,6 +115,7 @@ export const server = {
 			totalTokens: 2,
 			last24h: 2,
 			failures: 2,
+			ruleBlocks: 2,
 			lastFailureAt: 1763973000000,
 			lastSuccessAt: 1763973000000,
 			lastError: "示例错误信息",

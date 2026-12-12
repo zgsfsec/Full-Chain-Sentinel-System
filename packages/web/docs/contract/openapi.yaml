@@ -582,7 +582,7 @@ paths:
       summary: 健康检查
       responses:
         "200":
-          description: "`ok` 总是 `true`。`sessionId` 是当前选中的对话的 ID，没有时是 `null`。`mode` 是命令执行的审批方式：`review` 由操作员审批，`ai` 由守门模型判定，`auto` 直接执行。"
+          description: "`ok` 总是 `true`。`sessionId` 是当前选中的对话的 ID，没有时是 `null`。`mode` 是命令执行的审批方式：`review` 由操作员审批，`ai` 由守门模型判定，`auto` 直接执行，三种规则模式先过危险命令规则——`rule-block` 拦下命中的命令，`rule-ai` 把命中交给守门模型，`rule-ask` 把命中放进审批队列。"
           content:
             application/json:
               schema:
@@ -591,7 +591,7 @@ paths:
                 properties:
                   ok: { type: boolean }
                   sessionId: { type: [string, "null"] }
-                  mode: { type: string, enum: [review, ai, auto] }
+                  mode: { type: string, enum: [review, ai, auto, rule-block, rule-ai, rule-ask] }
               example: { ok: true, sessionId: null, mode: review }
 
   /api/upload:

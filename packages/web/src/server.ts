@@ -4854,6 +4854,19 @@ export async function startSentinelServer(
 						tabCounts: runtime.getGateBuckets(message.filter),
 					});
 					return;
+				case "get_command_rules":
+					sendTo(socket, { type: "command_rules", rules: runtime.getCommandRules() });
+					return;
+				case "save_command_rules":
+					runtime.saveCommandRules(message.rules);
+					sendTo(socket, { type: "command_rules", rules: runtime.getCommandRules() });
+					return;
+				case "test_command_rules":
+					sendTo(socket, {
+						type: "command_rules_test_result",
+						result: runtime.testCommandRules(message.command),
+					});
+					return;
 				case "supervisor_arm": {
 					const view = runtime.armSupervisor(
 						message.mode,

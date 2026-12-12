@@ -153,10 +153,10 @@
 
 | 方向 | 谁发 | 消息种类 | 文档里的叫法 |
 | --- | --- | --- | --- |
-| 浏览器 → 服务端 | 前端 | 238 种 | 上行消息 |
-| 服务端 → 浏览器 | 后端 | 129 种 | 下行消息 |
+| 浏览器 → 服务端 | 前端 | 241 种 | 上行消息 |
+| 服务端 → 浏览器 | 后端 | 131 种 | 下行消息 |
 
-上行消息里的 `type` 不是这 238 种之一时，服务端回 `error`，文案是 `未知消息类型: {type}`。JSON 解析不了时回 `error`，文案是 `无法解析的消息格式`。
+上行消息里的 `type` 不是这 241 种之一时，服务端回 `error`，文案是 `未知消息类型: {type}`。JSON 解析不了时回 `error`，文案是 `无法解析的消息格式`。
 
 ### 回复和广播
 
@@ -248,6 +248,8 @@
 
 待审批的命令放在 `snapshot` 的 `pendingApprovals` 里，所有控制台都收得到，任何一个都能审批。审批请求已经被别的窗口处理过时，再发 `decide` 会回 `error`。`gate_decision` 是判定记录：`decision` 是 `allow`、`block` 或 `failed`，`approval` 是放行方 `human`、`ai` 或 `auto`。细节见 [session.md](websocket/session.md)。
 
+规则·询问用户模式下走这条流程：`pendingApprovals` 里那条带 `rule`，写着命中的规则。规则·拦截模式拦下的命令不进队列：模型直接收到「您的操作触发风险控制」，审计里记 `approval: "auto"`、`decision: "block"`。细节见 [command-rules.md](websocket/command-rules.md)。
+
 ### 4. 会话被顶替
 
 ```text
@@ -273,7 +275,7 @@
 | `packages/web/src/protocol.ts` | 服务端：后端读什么、发什么 | 下行消息以它为准 |
 | `packages/web/webui/src/types.ts` | 浏览器：前端发什么、读什么 | 上行消息以它为准 |
 
-两份是手工保持一致的镜像。编译器会检查它们：238 种上行消息结构上完全一致；下行有 11 种存在已知差异，每一处的取舍写在 [type-alignment.md](websocket/type-alignment.md)。
+两份是手工保持一致的镜像。编译器会检查它们：241 种上行消息结构上完全一致；下行有 11 种存在已知差异，每一处的取舍写在 [type-alignment.md](websocket/type-alignment.md)。
 
 注意两类类型文件不等于线上的情况：
 

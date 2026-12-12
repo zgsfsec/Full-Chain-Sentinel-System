@@ -105,6 +105,9 @@ const MODE_COLORS: Record<SentinelMode, string> = {
 	review: "default",
 	ai: "purple",
 	auto: "blue",
+	"rule-block": "gold",
+	"rule-ai": "gold",
+	"rule-ask": "gold",
 };
 
 function entryToItem(entry: MenuEntry, badge: ReactNode): NonNullable<MenuProps["items"]>[number] {

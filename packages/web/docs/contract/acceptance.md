@@ -131,6 +131,7 @@ node scripts/contract-proxy.mjs --target "https://10.0.0.5:7770/AbCdEfGhIjKl" \
 | 子代理（需要模型和 Docker） | 触发一次派发，查看过程，中止一个 | 过程按轮次展示，可中止、可追加指令 | [subagents.md](websocket/subagents.md) |
 | 模型 | 增、改、复制、删一条模型；换各角色；测试连接；拉取远端模型列表 | 角色解析结果随之变化；被角色使用的模型删不掉 | [models.md](websocket/models.md) |
 | 守门 | 改守门配置；测试判定；打开守门审计 | 改完立即生效；审计页逐条显示 | [gatekeeper.md](websocket/gatekeeper.md) |
+| 规则模式（需要模型和 Docker） | 在「设置 → 规则模式」停用一条内置规则、加一条自定义规则、试一条命令；对话切到规则·拦截、规则·AI 审批、规则·询问用户，各触发一条命中规则的命令和一条普通命令；工程的命令守门选「规则·拦截」和「规则·AI 裁判」，各触发一条命中规则的命令 | 保存后立即生效；试跑列出命中的规则；规则·拦截下被拦截的命令不执行，模型收到「您的操作触发风险控制」；规则·AI 审批下的命中进 AI 审批判定，守门模型不可用时改为询问操作员；规则·询问用户的弹出审批，卡片上有命中的规则；普通命令直接执行；工程里守门模型答不上来的按拦截处理；审计页把规则拦截单列 | [command-rules.md](websocket/command-rules.md) |
 | 权限、预设、通知、指挥思路 | 各保存一次；发一条测试通知 | 保存后重建会话；通知结果回显 | [permissions-presets.md](websocket/permissions-presets.md) |
 | 环境 | 复检；改构建源和容器网络；构建镜像后中止 | 检查项逐条更新；构建日志滚动 | [environment.md](websocket/environment.md) |
 | 代理 | 新建、编辑、删除档案；切换节点；测试连通 | 运行中的项目可以切节点 | [proxy.md](websocket/proxy.md) |

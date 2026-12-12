@@ -9,16 +9,62 @@ import type { ProjectStorageUsage } from "../../src/project-storage-types.ts";
 import type { AnyReportTemplateSnapshot, ReportTemplateKind } from "../../src/report-types.ts";
 import { t } from "./i18n.ts";
 
-export type SentinelMode = "review" | "ai" | "auto";
+export type SentinelRuleMode = "rule-block" | "rule-ai" | "rule-ask";
 
-/** The three modes in the order the toolbar offers them. */
-export const SENTINEL_MODES: readonly SentinelMode[] = ["review", "ai", "auto"];
+export type SentinelMode = "review" | "ai" | "auto" | SentinelRuleMode;
+
+/** The modes a session may carry; the order the console lists them in. */
+export const SENTINEL_MODES: readonly SentinelMode[] = [
+	"review",
+	"ai",
+	"auto",
+	"rule-block",
+	"rule-ai",
+	"rule-ask",
+];
+
+/** The three rule modes, in the order the console offers them. */
+export const SENTINEL_RULE_MODES: readonly SentinelRuleMode[] = ["rule-block", "rule-ai", "rule-ask"];
 
 export const SENTINEL_MODE_LABELS: Record<SentinelMode, string> = {
 	review: t("审批模式"),
 	ai: t("AI 审批"),
 	auto: t("自动执行"),
+	"rule-block": t("规则·拦截"),
+	"rule-ai": t("规则·AI 审批"),
+	"rule-ask": t("规则·询问用户"),
 };
+
+/** What a rule mode does with a command that matched, as the switch under 规则模式 says. */
+export const SENTINEL_RULE_MODE_ACTION_LABELS: Record<SentinelRuleMode, string> = {
+	"rule-block": t("拦截"),
+	"rule-ai": t("AI 审批"),
+	"rule-ask": t("询问用户"),
+};
+
+/** The rule mode 规则模式 leads to when nothing more specific is known. */
+export const DEFAULT_RULE_MODE: SentinelRuleMode = "rule-block";
+
+/** The four entries of the mode switch; the three rule modes sit under `rule`. */
+export type SentinelModeFamily = "review" | "ai" | "auto" | "rule";
+
+export const SENTINEL_MODE_FAMILIES: readonly SentinelModeFamily[] = ["review", "ai", "auto", "rule"];
+
+export const SENTINEL_MODE_FAMILY_LABELS: Record<SentinelModeFamily, string> = {
+	review: t("审批模式"),
+	ai: t("AI 审批"),
+	auto: t("自动执行"),
+	rule: t("规则模式"),
+};
+
+export function isRuleMode(mode: SentinelMode | null | undefined): mode is SentinelRuleMode {
+	return mode === "rule-block" || mode === "rule-ai" || mode === "rule-ask";
+}
+
+/** Which entry of the mode switch a mode sits under. */
+export function modeFamily(mode: SentinelMode): SentinelModeFamily {
+	return isRuleMode(mode) ? "rule" : mode;
+}
 
 /**
  * Every page the console can show in the content area. The sider navigates
@@ -52,6 +98,7 @@ export type SentinelPageId =
 	| "settings.supervisor"
 	| "settings.notify"
 	| "settings.permissions"
+	| "settings.rules"
 	| "settings.environment"
 	| "settings.network-tools"
 	| "settings.hosts"
@@ -392,6 +439,15 @@ export interface SentinelApprovalRequest {
 	command: string;
 	cwd: string;
 	source?: string;
+	/** The dangerous-command rule the request matched; absent when the mode itself asked. */
+	rule?: SentinelApprovalRule;
+}
+
+/** The rule an approval request names: enough for the card to say why it asks. */
+export interface SentinelApprovalRule {
+	id: string;
+	title: string;
+	level: SentinelRuleLevel;
 }
 
 export interface SentinelProjectInfo {
@@ -504,6 +560,12 @@ export interface SentinelGateStats {
 	totalTokens: number;
 	last24h: number;
 	failures: number;
+	/**
+	 * Blocks written by a rule in rule mode. They are filed under `auto` with a
+	 * block verdict, so they count in `byApproval.auto` and `byDecision.block`
+	 * without being an allow or a person's rejection.
+	 */
+	ruleBlocks: number;
 	lastFailureAt: number | null;
 	lastSuccessAt: number | null;
 	lastError: string | null;
@@ -542,6 +604,92 @@ export interface SentinelGatekeeperView {
 	/** When the judge last answered; newer than `lastFailureAt` means it recovered. */
 	lastSuccessAt: number | null;
 	lastError: string | null;
+}
+
+// ---------------------------------------------------------------------------
+// Command rules (规则模式)
+// ---------------------------------------------------------------------------
+
+/**
+ * How dangerous a rule's command is. Among the rules a command matched, the one
+ * with the highest level is named to the model and the operator.
+ */
+export type SentinelRuleLevel = "critical" | "high" | "medium";
+
+/** How a custom rule compares itself with the command text. */
+export type SentinelRuleMatch = "exact" | "prefix" | "suffix" | "regex";
+
+/** The levels a rule may carry, most dangerous first. */
+export const SENTINEL_RULE_LEVELS: readonly SentinelRuleLevel[] = ["critical", "high", "medium"];
+
+/** The ways a custom rule can compare itself with the command text. */
+export const SENTINEL_RULE_MATCHES: readonly SentinelRuleMatch[] = ["exact", "prefix", "suffix", "regex"];
+
+export const SENTINEL_RULE_LEVEL_LABELS: Record<SentinelRuleLevel, string> = {
+	critical: t("严重"),
+	high: t("高危"),
+	medium: t("中危"),
+};
+
+/** Severity colours of the levels, for the tags on the rule table and the approval card. */
+export const SENTINEL_RULE_LEVEL_COLORS: Record<SentinelRuleLevel, string> = {
+	critical: "red",
+	high: "orange",
+	medium: "gold",
+};
+
+export const SENTINEL_RULE_MATCH_LABELS: Record<SentinelRuleMatch, string> = {
+	exact: t("完全匹配"),
+	prefix: t("开头匹配"),
+	suffix: t("结尾匹配"),
+	regex: t("正则匹配"),
+};
+
+/** One built-in rule as the settings page shows and edits it. */
+export interface SentinelCommandRuleView {
+	id: string;
+	/** What the rule is called, in the language of the console. */
+	title: string;
+	/** One sentence on what it matches. */
+	description: string;
+	level: SentinelRuleLevel;
+	enabled: boolean;
+}
+
+/** A rule the operator wrote, compared with the command as it was written. */
+export interface SentinelCustomCommandRule {
+	id: string;
+	title: string;
+	match: SentinelRuleMatch;
+	/** The text to compare, or the regular expression for `regex`. */
+	pattern: string;
+	level: SentinelRuleLevel;
+	enabled: boolean;
+}
+
+/**
+ * The rules of the rule modes: the built-in ones with the operator's changes
+ * applied, and the operator's own. They say what counts as dangerous; which
+ * rule mode is on says what happens to a match. When the browser saves this
+ * back, only `id` and `enabled` of a built-in row are kept.
+ */
+export interface SentinelCommandRules {
+	builtin: SentinelCommandRuleView[];
+	custom: SentinelCustomCommandRule[];
+}
+
+/** One rule a command matched. */
+export interface SentinelCommandRuleHit {
+	id: string;
+	title: string;
+	level: SentinelRuleLevel;
+	/** What in the command matched, in one sentence. */
+	reason: string;
+}
+
+/** The rules a command matched. Empty means every rule mode would simply run it. */
+export interface SentinelCommandRuleTestResult {
+	hits: SentinelCommandRuleHit[];
 }
 
 export const SENTINEL_GATE_DECISION_LABELS: Record<SentinelGateDecisionKind, string> = {
@@ -2262,8 +2410,13 @@ export type SentinelClientMessage =
 	| { type: "export_presets"; ids?: string[] }
 	| { type: "import_presets"; content: string }
 	| { type: "get_gatekeeper_config" }
+	| { type: "get_command_rules" }
 	| { type: "set_ui_language"; language: UiLanguage }
 	| { type: "save_gatekeeper_config"; config: SentinelGatekeeperConfig }
+	/** Replaces the rules and their settings; only what differs from the defaults is stored. */
+	| { type: "save_command_rules"; rules: SentinelCommandRules }
+	/** Runs one command past the stored rules and reports what would happen; nothing is executed. */
+	| { type: "test_command_rules"; command: string }
 	| { type: "test_judge"; concurrency?: number }
 	| { type: "gate_audit_query"; filter?: SentinelGateFilter; page?: number; pageSize?: number }
 	| { type: "gate_audit_stats"; filter?: SentinelGateFilter }
@@ -2548,6 +2701,9 @@ export type SentinelServerMessage =
 			error?: string;
 	  }
 	| { type: "gatekeeper_config"; config: SentinelGatekeeperConfig }
+	| { type: "command_rules"; rules: SentinelCommandRules }
+	/** The answer to `test_command_rules`: what the stored rules make of that command. */
+	| { type: "command_rules_test_result"; result: SentinelCommandRuleTestResult }
 	| { type: "ui_config"; language: UiLanguage }
 	| { type: "judge_test_result"; result: SentinelTestResult; raw?: string; load?: SentinelJudgeLoadReport }
 	| { type: "gate_audit"; page: SentinelGatePage }
@@ -3281,9 +3437,10 @@ export type SentinelEngineStatus = "scheduled" | "running" | "paused" | "complet
 
 /**
  * How an engine's workers get their commands approved. Engineering mode is
- * unattended, so `review` is not offered.
+ * unattended, so `review` is not offered; a match that would need the operator
+ * blocks, so `rule-ask` is not offered either.
  */
-export type SentinelEngineGateMode = "auto" | "ai";
+export type SentinelEngineGateMode = "auto" | "ai" | "rule-block" | "rule-ai";
 
 export type SentinelEngineTaskStatus = "queued" | "running" | "done" | "failed" | "blocked" | "aborted" | "paused";
 

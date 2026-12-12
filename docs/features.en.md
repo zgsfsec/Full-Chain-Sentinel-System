@@ -6,7 +6,7 @@
 
 - [Methodology-driven penetration workflow](#section-1)
 - [Bilingual web console](#section-2)
-- [Three execution modes](#section-3)
+- [Four execution modes](#section-3)
 - [Containerized workspace](#section-4)
 - [Vulnerability hub](#section-5)
 - [Folder download](#section-6)
@@ -38,9 +38,9 @@ reconnaissance → enumeration → vulnerability mapping → validation → expl
 
 <a id="section-3"></a>
 
-## Three execution modes
+## Four execution modes
 
-Approval (default; every bash command can be edited before it is allowed or rejected), Auto, and AI Approval (a Gatekeeper model returns `ALLOW` / `BLOCK` for each command; failures and timeouts fail open). The approval chain covers bash and Android shell commands (`droid_shell`). Frida, packet capture, APK analysis, and the file panel call the container directly and bypass approval.
+Approval (default; every bash command can be edited before it is allowed or rejected), Auto, AI Approval (a Gatekeeper model returns `ALLOW` / `BLOCK` for each command; failures and timeouts fail open), and Rule mode (commands first pass the 12 dangerous-command rules, and commands that match nothing run directly; after picking Rule mode a second "on match" switch selects one of the three rule modes: Block stops a matching command, AI Approval sends it to the Gatekeeper model, Ask the operator puts it into the approval queue). Rules are maintained under Settings → Rule mode, where built-in rules can be disabled one by one and custom rules added. The approval chain covers bash, Android shell commands (`droid_shell`), and iOS shell (`ios_shell`). Frida, packet capture, APK analysis, and the file panel call the container directly and bypass approval.
 
 <a id="section-4"></a>
 

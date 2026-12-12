@@ -73,9 +73,11 @@ import type {
 	SentinelEngineTaskStatus,
 	SentinelPresetView,
 	SentinelProjectInfo,
+	SentinelRuleMode,
 	SentinelSubagentEvent,
 	SentinelSupervisorStrategyRef,
 } from "../types.ts";
+import { isRuleMode } from "../types.ts";
 import { EngineSupervisionPanel } from "./EngineSupervisionPanel.tsx";
 import "./doctrine-manager.css";
 import "./engine-workspace.css";
@@ -791,6 +793,12 @@ function EngineStats({
 	const vulns = engine.tasks.reduce((sum, task) => sum + task.vulns, 0);
 	// Task sessions capture their gate mode when created, so an active worker locks it.
 	const busy = engine.tasks.some((task) => task.status === "running" || task.status === "queued");
+	// The rule mode the 规则 entry lands on when the current gate is not a rule one:
+	// the last one this drawer set, else 规则·拦截. Engines offer no 询问用户.
+	const lastRuleGate = useRef<Exclude<SentinelRuleMode, "rule-ask">>("rule-block");
+	useEffect(() => {
+		if (isRuleMode(engine.gateMode)) lastRuleGate.current = engine.gateMode;
+	}, [engine.gateMode]);
 	return (
 		<>
 			<div className="engine-workspace__summary">
@@ -841,16 +849,37 @@ function EngineStats({
 				/>
 				<Form layout="vertical" requiredMark={false}>
 					<Form.Item label={t("命令守门")} extra={busy ? t("有任务正在运行或排队，等它们结束再改") : undefined}>
-						<Segmented
-							size="small"
-							value={engine.gateMode}
-							disabled={busy}
-							onChange={(gateMode) => onSend({ type: "engine_set_gate_mode", id: engine.id, gateMode })}
-							options={[
-								{ value: "auto", label: t("自动执行") },
-								{ value: "ai", label: t("AI 裁判"), disabled: !judgeAvailable },
-							]}
-						/>
+						<Space size={12} wrap>
+							<Segmented
+								size="small"
+								value={isRuleMode(engine.gateMode) ? "rule" : engine.gateMode}
+								disabled={busy}
+								onChange={(family) => {
+									const gateMode = family === "rule" ? lastRuleGate.current : (family as Exclude<SentinelEngineGateMode, SentinelRuleMode>);
+									onSend({ type: "engine_set_gate_mode", id: engine.id, gateMode });
+								}}
+								options={[
+									{ value: "auto", label: t("自动执行") },
+									{ value: "rule", label: t("规则") },
+									{ value: "ai", label: t("AI 裁判"), disabled: !judgeAvailable },
+								]}
+							/>
+							{isRuleMode(engine.gateMode) ? (
+								<Segmented
+									size="small"
+									aria-label={t("命中后")}
+									value={engine.gateMode}
+									disabled={busy}
+									onChange={(gateMode) =>
+										onSend({ type: "engine_set_gate_mode", id: engine.id, gateMode: gateMode as Exclude<SentinelRuleMode, "rule-ask"> })
+									}
+									options={[
+										{ value: "rule-block", label: t("规则·拦截") },
+										{ value: "rule-ai", label: t("规则·AI 裁判") },
+									]}
+								/>
+							) : null}
+						</Space>
 					</Form.Item>
 				</Form>
 			</Drawer>
@@ -1491,6 +1520,12 @@ function CreateEngineForm(props: {
 	const [tokenLimit, setTokenLimit] = useState("");
 	const [timeLimitMin, setTimeLimitMin] = useState("");
 	const [gateMode, setGateMode] = useState<SentinelEngineGateMode>("auto");
+	// The rule mode the 规则 card lands on from a non-rule gate: the last one
+	// chosen in this wizard, else 规则·拦截. Engines offer no 询问用户.
+	const lastRuleGate = useRef<Exclude<SentinelRuleMode, "rule-ask">>("rule-block");
+	useEffect(() => {
+		if (isRuleMode(gateMode)) lastRuleGate.current = gateMode;
+	}, [gateMode]);
 	const [startMode, setStartMode] = useState<"now" | "scheduled">("now");
 	const [scheduleDraft, setScheduleDraft] = useState<ScheduleDraft>(() => emptyScheduleDraft());
 	const [formError, setFormError] = useState<string | null>(null);
@@ -1885,11 +1920,24 @@ function CreateEngineForm(props: {
 									</SettingsGroup>
 
 									<SettingsGroup title={t("命令守门")} note={getLanguage() === "en" ? "Whether a worker's command is judged first" : "worker 的命令要不要先过一遍"}>
-										<Radio.Group className="enginewiz-options" value={gateMode} onChange={(event) => setGateMode(event.target.value as SentinelEngineGateMode)}>
+										<Radio.Group
+											className="enginewiz-options"
+											value={isRuleMode(gateMode) ? "rule" : gateMode}
+											onChange={(event) => {
+												const family = event.target.value as Exclude<SentinelEngineGateMode, SentinelRuleMode> | "rule";
+												setGateMode(family === "rule" ? lastRuleGate.current : family);
+											}}
+										>
 											<Radio value="auto" className={gateMode === "auto" ? "enginewiz-card is-on" : "enginewiz-card"}>
-												<Text strong>{t("自动执行")}</Text>
+											<Text strong>{t("自动执行")}</Text>
+											<Text type="secondary" className="enginewiz-card__text">
+												{t("worker 的命令直接执行，不做拦截（最快）。")}
+											</Text>
+										</Radio>
+											<Radio value="rule" className={isRuleMode(gateMode) ? "enginewiz-card is-on" : "enginewiz-card"}>
+												<Text strong>{t("规则")}</Text>
 												<Text type="secondary" className="enginewiz-card__text">
-													{t("worker 的命令直接执行，不做拦截（最快）。")}
+													{t("worker 的命令命中危险命令规则时才处理，其余直接执行；守门模型不可用时按拦截处理。")}
 												</Text>
 											</Radio>
 											<Radio
@@ -1905,6 +1953,21 @@ function CreateEngineForm(props: {
 												</Text>
 											</Radio>
 										</Radio.Group>
+										{isRuleMode(gateMode) ? (
+											<div className="enginewiz-inline" style={{ marginTop: 8 }}>
+												<Text type="secondary">{t("命中后")}</Text>
+												<Segmented
+													size="small"
+													aria-label={t("命中后")}
+													value={gateMode}
+													onChange={(value) => setGateMode(value as Exclude<SentinelRuleMode, "rule-ask">)}
+													options={[
+														{ value: "rule-block", label: t("规则·拦截") },
+														{ value: "rule-ai", label: t("规则·AI 裁判") },
+													]}
+												/>
+											</div>
+										) : null}
 									</SettingsGroup>
 
 									<SettingsGroup title={t("工程监督")} note={getLanguage() === "en" ? "Who watches the tasks and when it speaks up" : "谁在盯任务、什么时候给建议"} wide>
