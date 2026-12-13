@@ -26,7 +26,7 @@ func New(cli *chains.CLI, history *History) *Server {
 	s := &Server{cli: cli, history: history}
 	s.srv = server.NewMCPServer(
 		"java-chains",
-		"0.2.0",
+		"0.2.1",
 		server.WithToolCapabilities(false),
 		server.WithToolHandlerMiddleware(history.Middleware()),
 		server.WithInstructions(

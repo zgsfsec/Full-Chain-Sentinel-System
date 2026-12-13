@@ -203,8 +203,15 @@ export function listPluginRecords(dataDir: string): StoredPluginRecord[] {
 
 export function deletePluginRecord(dataDir: string, id: string, purge: boolean): void {
 	const dir = pluginDir(dataDir, id);
-	if (purge) rmSync(dir, { recursive: true, force: true });
-	else {
+	if (purge) {
+		// The two directories the container writes into go first. They are the ones
+		// that can resist being removed (a container that ran as root leaves files the
+		// host's own user cannot delete), and until they are gone the record stays: a
+		// purge that failed leaves a plugin to purge again, not half of one.
+		rmSync(pluginDataDir(dataDir, id), { recursive: true, force: true });
+		rmSync(pluginArtifactsDir(dataDir, id), { recursive: true, force: true });
+		rmSync(dir, { recursive: true, force: true });
+	} else {
 		// Keep /data and /artifacts: reinstalling should not silently discard evidence.
 		rmSync(pluginManifestPath(dataDir, id), { force: true });
 		rmSync(pluginRecordPath(dataDir, id), { force: true });

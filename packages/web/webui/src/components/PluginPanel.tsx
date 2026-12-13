@@ -999,10 +999,15 @@ export function PluginPanel({
 									key: "source",
 									label: t("源码"),
 									span: 2,
+									// The link is whatever the manifest says: nothing checks that it is where
+									// the code about to be installed comes from.
 									children: (
-										<a href={manifest?.source} target="_blank" rel="noreferrer">
-											{manifest?.source}
-										</a>
+										<Space size={6}>
+											<a href={manifest?.source} target="_blank" rel="noreferrer">
+												{manifest?.source}
+											</a>
+											<Tag>{t("未验证")}</Tag>
+										</Space>
 									),
 								},
 							]}
@@ -1022,6 +1027,9 @@ export function PluginPanel({
 								privileged {manifest?.permissions.privileged ? t("是") : t("否")}
 							</Tag>
 						</Space>
+
+						{/* Said where the install is decided, not only in the note under the list. */}
+						<Text type="secondary">{t("该插件的工具会被 Agent 在自动执行模式下直接调用，不经逐条审批。")}</Text>
 
 						<Checkbox
 							className="pluginhub-ack"

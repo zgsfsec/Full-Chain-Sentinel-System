@@ -8,7 +8,7 @@
 | --- | --- |
 | 上行消息 | 4 种 |
 | 下行消息 | 2 种 |
-| 处理代码 | `packages/web/src/server.ts` 第 4870–4872、4873–4875、4876–4878、4879–4884行 |
+| 处理代码 | `packages/web/src/server.ts` 第 4927–4929、4930–4932、4933–4935、4936–4941行 |
 | 运行时方法 | `packages/web/src/sentinel-session.ts` 的 `getPlaybooks` 到 `testPlaybooks`，第 4607–4629行 |
 | 打法卡本体 | `packages/web/src/playbooks.ts`（存取与校验）、`packages/web/src/playbook-cue.ts`（内置信号与匹配）、`packages/web/src/playbook-tool.ts`（Agent 用的 `playbook_search`、`playbook_read`）、`packages/web/src/playbook-builtins.ts`（内置的三张卡） |
 

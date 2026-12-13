@@ -11,7 +11,7 @@ export const PLUGIN_DEV_GUIDE_ZH = `# 哨兵插件开发任务
 
 你要为一个「全链哨兵」社区插件写代码。严格按下面的契约产出，不要引入未说明的机制。
 最终交付：一个 zip 包，里面有 plugin.json、Dockerfile 和构建上下文。安装在哨兵的插件主机上
-执行 docker build，然后直接运行——不需要任何镜像仓库，也不需要 digest。
+执行 docker build，然后直接运行——不需要任何镜像仓库。
 
 ## 1. 包结构
 
@@ -90,6 +90,9 @@ my-plugin/
 - 所有镜像源必须使用中国大陆可访问的源：Docker 用 docker.1ms.run/library/... 或 ghcr.nju.edu.cn/...，
   apk 用 mirrors.tuna.tsinghua.edu.cn，npm 用 registry.npmmirror.com，pip 用 pypi.tuna.tsinghua.edu.cn，
   Go 用 goproxy.cn，Maven 用 maven.aliyun.com。不要依赖 Docker Hub、npmjs、pypi.org 直连。
+- 镜像站和代理只是下载通道，不是信任来源。基础镜像钉 @sha256: digest，构建时下载的文件校验 sha256：
+  digest 用 \`docker buildx imagetools inspect <镜像:tag>\` 查，校验和取自上游的官方发布页，检查写成
+  \`echo "<sha256>  文件" | sha256sum -c -\`。digest 是内容寻址的，经过镜像站也无法被替换。升级时 tag、digest 和校验和一起换。
 - 不要把依赖放在宿主机路径里，构建上下文就是你包里能 COPY 到的所有东西。
 - 容器里必须启动 MCP server，监听 0.0.0.0:<mcp.port>；只绑 127.0.0.1 会导致端口映射不可达。
 - 需要 JDK/JRE、Python、Node 的，自己在 Dockerfile 里装；不要假设宿主有。
@@ -100,7 +103,7 @@ my-plugin/
 最小示例：
 
 ~~~dockerfile
-FROM docker.1ms.run/library/node:22-alpine
+FROM docker.1ms.run/library/node:22-alpine@sha256:<digest>
 WORKDIR /app
 COPY server.mjs .
 COPY ui ./ui
@@ -294,6 +297,7 @@ curl http://127.0.0.1:7801/healthz
 - [ ] GET /healthz 返回 2xx
 - [ ] initialize / tools/list / tools/call 都能返回合法 JSON-RPC
 - [ ] 容器在 startupTimeoutMs 内启动完成
+- [ ] 基础镜像钉了 digest，构建时下载的文件校验了 sha256
 - [ ] 密钥只来自 PLUGIN_<KEY>，没有硬编码、没有写日志
 - [ ] 大输出写 /artifacts，工具返回值只有摘要
 - [ ] 有界面时：资源用相对路径，只通过 sdk.js 拿数据，没有访问外网
@@ -316,7 +320,7 @@ export const PLUGIN_DEV_GUIDE_EN = `# Sentinel Plugin Development Task
 
 You are writing code for a "Full-Chain Sentinel" community plugin. Produce it exactly according to the contract below; do not introduce mechanisms that are not described here.
 Final deliverable: one zip package containing plugin.json, a Dockerfile, and the build context. Installation runs
-docker build on the Sentinel plugin host and then starts it directly — no image registry and no digest is needed.
+docker build on the Sentinel plugin host and then starts it directly — no image registry is needed.
 
 ## 1. Package structure
 
@@ -395,6 +399,9 @@ Hard rules:
 - All image sources must use registries reachable from mainland China: for Docker use docker.1ms.run/library/... or ghcr.nju.edu.cn/...,
   for apk use mirrors.tuna.tsinghua.edu.cn, for npm use registry.npmmirror.com, for pip use pypi.tuna.tsinghua.edu.cn,
   for Go use goproxy.cn, for Maven use maven.aliyun.com. Do not depend on direct connections to Docker Hub, npmjs, or pypi.org.
+- Mirrors and proxies are download routes, not sources of trust. Pin base images by @sha256: digest and verify the sha256 of every file the build downloads:
+  look a digest up with \`docker buildx imagetools inspect <image:tag>\`, take checksums from the upstream project's official release, and check them with
+  \`echo "<sha256>  <file>" | sha256sum -c -\`. A digest is content-addressed, so a mirror cannot substitute it. When upgrading, change the tag, the digest, and the checksum together.
 - Do not put dependencies on host paths; the build context is everything you can COPY from inside your package.
 - The container must start the MCP server listening on 0.0.0.0:<mcp.port>; binding only to 127.0.0.1 makes the port mapping unreachable.
 - If you need a JDK/JRE, Python, or Node, install it yourself in the Dockerfile; do not assume the host has it.
@@ -405,7 +412,7 @@ Hard rules:
 Minimal example:
 
 ~~~dockerfile
-FROM docker.1ms.run/library/node:22-alpine
+FROM docker.1ms.run/library/node:22-alpine@sha256:<digest>
 WORKDIR /app
 COPY server.mjs .
 COPY ui ./ui
@@ -599,6 +606,7 @@ curl http://127.0.0.1:7801/healthz
 - [ ] GET /healthz returns 2xx
 - [ ] initialize / tools/list / tools/call all return valid JSON-RPC
 - [ ] the container finishes starting within startupTimeoutMs
+- [ ] base images are pinned by digest and every file the build downloads is checked against a sha256
 - [ ] secrets come only from PLUGIN_<KEY>, with no hardcoding and no logging
 - [ ] large output goes to /artifacts and tool return values contain only summaries
 - [ ] with an interface: assets use relative paths, data comes only through sdk.js, and there is no external network access

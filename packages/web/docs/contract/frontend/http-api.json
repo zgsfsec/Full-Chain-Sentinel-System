@@ -172,6 +172,14 @@
 				"responses": {
 					"200": {
 						"description": "图标本身。",
+						"headers": {
+							"Content-Security-Policy": {
+								"schema": {
+									"type": "string"
+								},
+								"description": "固定值 `default-src 'none'; style-src 'unsafe-inline'; sandbox`。图标是插件提供的文件：放在 `<img>` 里时 SVG 不执行脚本，但当成页面打开时它是控制台源下的文档，所以让它在哪里打开都是不能运行脚本的沙箱。"
+							}
+						},
 						"content": {
 							"image/svg+xml": {},
 							"image/png": {}
@@ -222,6 +230,14 @@
 				"responses": {
 					"200": {
 						"description": "插件主机返回的内容。",
+						"headers": {
+							"Content-Security-Policy": {
+								"schema": {
+									"type": "string"
+								},
+								"description": "固定值 `sandbox allow-scripts; default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'none'`。界面是插件提供的第三方脚本，却由控制台自己的源提供：沙箱不能只靠嵌入它的 iframe 的属性，这个地址被当成独立页面打开时同样是沙箱，读不到控制台的 Cookie；它只加载本站的文件，不请求别的主机。"
+							}
+						},
 						"content": {
 							"application/octet-stream": {}
 						}

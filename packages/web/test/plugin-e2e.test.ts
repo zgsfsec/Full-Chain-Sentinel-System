@@ -12,20 +12,31 @@ import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, expect, test } from "vitest";
+import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import { WebSocket } from "ws";
 import { loadSentinelMcpConfig } from "../src/mcp-config.ts";
 import { pluginAllowed, readPermissionsConfig } from "../src/permissions.ts";
 import { startPluginHost } from "../src/plugin-host/server.ts";
 import type { DockerRunner } from "../src/plugin-host/types.ts";
+import { deleteHost, saveHost } from "../src/plugin-service.ts";
 import type { SentinelServerMessage } from "../src/protocol.ts";
 import { startSentinelServer } from "../src/server.ts";
 
 const TOKEN = "sph_e2e";
 const PLUGIN_ID = "com.example.recon";
 
+interface FakeContainer {
+	running: boolean;
+	exitCode: number;
+	restartCount: number;
+	network: string;
+	/** The loopback port Docker handed out at the last start. */
+	hostPort: number | null;
+}
+
 interface FakeState {
-	containers: Map<string, { running: boolean; exitCode: number; restartCount: number }>;
+	containers: Map<string, FakeContainer>;
+	/** The loopback port the next start of a bridge container publishes. */
 	hostPort: number;
 }
 
@@ -41,15 +52,21 @@ function fakeDocker(state: FakeState): DockerRunner {
 			return { code: 0, stdout: "", stderr: "" };
 		}
 		if (command === "create") {
-			const name = args[args.indexOf("--name") + 1] ?? "";
-			state.containers.set(name, { running: false, exitCode: 0, restartCount: 0 });
+			state.containers.set(args[args.indexOf("--name") + 1] ?? "", {
+				running: false,
+				exitCode: 0,
+				restartCount: 0,
+				network: args[args.indexOf("--network") + 1] ?? "",
+				hostPort: null,
+			});
 			return { code: 0, stdout: "", stderr: "" };
 		}
 		if (command === "start") {
-			const name = args[args.length - 1] ?? "";
-			const container = state.containers.get(name);
+			const container = state.containers.get(args[args.length - 1] ?? "");
 			if (!container) return { code: 1, stdout: "", stderr: "no such container" };
 			container.running = true;
+			// Like Docker, a bridge container gets its loopback port when it starts.
+			container.hostPort = container.network === "bridge" ? state.hostPort : null;
 			return { code: 0, stdout: "", stderr: "" };
 		}
 		if (command === "stop") {
@@ -61,15 +78,18 @@ function fakeDocker(state: FakeState): DockerRunner {
 			const from = args[1] ?? "";
 			const to = args[2] ?? "";
 			const container = state.containers.get(from);
-			if (!container) return { code: 1, stdout: "", stderr: "no such container" };
+			if (!container) return { code: 1, stdout: "", stderr: "" };
 			state.containers.delete(from);
 			state.containers.set(to, container);
 			return { code: 0, stdout: "", stderr: "" };
 		}
-		if (command === "port") return { code: 0, stdout: `127.0.0.1:${state.hostPort}\n`, stderr: "" };
 		if (command === "inspect") {
 			const container = state.containers.get(args[args.length - 1] ?? "");
 			if (!container) return { code: 1, stdout: "", stderr: "no such object" };
+			const published =
+				container.running && container.network === "bridge" && container.hostPort !== null
+					? { "7801/tcp": [{ HostIp: "127.0.0.1", HostPort: String(container.hostPort) }] }
+					: {};
 			return {
 				code: 0,
 				stdout: JSON.stringify({
@@ -79,6 +99,7 @@ function fakeDocker(state: FakeState): DockerRunner {
 						ExitCode: container.exitCode,
 					},
 					RestartCount: container.restartCount,
+					NetworkSettings: { Ports: published },
 				}),
 				stderr: "",
 			};
@@ -101,6 +122,13 @@ function startFakePlugin(): Promise<{ server: Server; port: number }> {
 				response.end("<!doctype html><title>plugin ui</title><p>hello from the plugin</p>");
 				return;
 			}
+			if (request.url === "/ui/icon.svg") {
+				response.writeHead(200, { "content-type": "image/svg+xml" });
+				response.end(
+					'<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8"/></svg>',
+				);
+				return;
+			}
 			if (request.url === "/mcp" && request.method === "POST") {
 				let body = "";
 				request.on("data", (chunk: Buffer) => {
@@ -108,6 +136,11 @@ function startFakePlugin(): Promise<{ server: Server; port: number }> {
 				});
 				request.on("end", () => {
 					const message = JSON.parse(body) as { id?: number; method?: string; params?: { name?: string } };
+					// A tool call the test answers later: it stands for a tool that runs long.
+					if (message.params?.name === "hold") {
+						held.push({ id: message.id ?? 0, response });
+						return;
+					}
 					const result =
 						message.method === "initialize"
 							? { protocolVersion: "2025-03-26", capabilities: {}, serverInfo: { name: "fake", version: "1" } }
@@ -130,6 +163,22 @@ function startFakePlugin(): Promise<{ server: Server; port: number }> {
 			resolve({ server, port: address.port });
 		});
 	});
+}
+
+/** Tool calls the fake plugin has not answered yet. */
+const held: Array<{ id: number; response: ServerResponse }> = [];
+
+function releaseHeld(): void {
+	for (const entry of held.splice(0)) {
+		entry.response.writeHead(200, { "content-type": "application/json" });
+		entry.response.end(
+			JSON.stringify({
+				jsonrpc: "2.0",
+				id: entry.id,
+				result: { content: [{ type: "text", text: "held" }], _meta: {} },
+			}),
+		);
+	}
 }
 
 const manifest = {
@@ -274,6 +323,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+	releaseHeld();
 	ws?.close();
 	consoleServer?.close();
 	await pluginHost?.close();
@@ -394,11 +444,30 @@ test("serves the plugin frontend through a capability URL", async () => {
 	expect(response.status).toBe(200);
 	expect(await response.text()).toContain("hello from the plugin");
 	expect(response.headers.get("access-control-allow-origin")).toBe("*");
+	// The iframe's sandbox attribute belongs to the embedding page. As a header, the
+	// sandbox belongs to the document: opened as a page of its own, it is still one,
+	// and it still loads nothing from another host.
+	expect(response.headers.get("content-security-policy")).toBe(
+		"sandbox allow-scripts; default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; " +
+			"img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data: blob:; " +
+			"connect-src 'self'; object-src 'none'; base-uri 'none'",
+	);
 
 	const denied = await fetch(
 		`${consoleServer?.url ?? ""}/plugin-ui/not-a-token/${localHostId}/${PLUGIN_ID}/index.html`,
 	);
 	expect(denied.status).toBe(404);
+});
+
+test("serves a plugin icon as a document that cannot run script", async () => {
+	const response = await fetch(`${consoleServer?.url ?? ""}/plugin-icon/${localHostId}/${PLUGIN_ID}/icon.svg`);
+	expect(response.status).toBe(200);
+	expect(response.headers.get("content-type")).toBe("image/svg+xml");
+	// In an <img> the SVG is inert. Opened as a page it is a document of the console's
+	// origin, so it is made a sandbox, and one without scripts.
+	expect(response.headers.get("content-security-policy")).toBe(
+		"default-src 'none'; style-src 'unsafe-inline'; sandbox",
+	);
 });
 
 test("switching the plugin off removes it from the mount cache", async () => {
@@ -469,6 +538,59 @@ test("answers bridge calls from the plugin frontend", async () => {
 	});
 	const refused = await denied;
 	expect(refused.type === "plugin_ui_result" ? refused.ok : true).toBe(false);
+});
+
+test("refuses an interface's fifth call while four are still running", async () => {
+	const list = await requestPlugins();
+	const plugin = list.view.plugins[0];
+	expect(plugin).toBeDefined();
+	if (!plugin) return;
+	const call = (requestId: string, name: string): void => {
+		send({
+			type: "plugin_ui_call",
+			requestId,
+			hostId: plugin.hostId,
+			pluginId: PLUGIN_ID,
+			method: "tool.call",
+			params: { name, arguments: {} },
+		});
+	};
+	const answer = async (requestId: string) => {
+		const entry = await waitFor((item) => item.type === "plugin_ui_result" && item.requestId === requestId);
+		return entry.type === "plugin_ui_result" ? entry : null;
+	};
+
+	// Four tool calls the plugin has not answered yet.
+	for (const requestId of ["held-1", "held-2", "held-3", "held-4"]) call(requestId, "hold");
+	await vi.waitFor(() => expect(held).toHaveLength(4));
+	// Each call runs a tool in the plugin's container, so a page that fires without
+	// waiting cannot pile them up there.
+	call("fifth", "hello_echo");
+	const refused = await answer("fifth");
+	expect(refused?.ok).toBe(false);
+	expect(refused?.error).toContain("4");
+
+	releaseHeld();
+	for (const requestId of ["held-1", "held-2", "held-3", "held-4"]) expect((await answer(requestId))?.ok).toBe(true);
+	// With those answered, the interface can call again.
+	call("sixth", "hello_echo");
+	expect((await answer("sixth"))?.ok).toBe(true);
+});
+
+test("lists every host, keeping each in its place when one does not answer", async () => {
+	const down = saveHost(agentDir, { name: "down", url: "http://127.0.0.1:1", token: "sph_x" });
+	try {
+		const message = await requestPlugins();
+		const byName = new Map(message.view.hosts.map((host) => [host.name, host]));
+		expect(byName.get("本机插件主机")?.status.ok).toBe(true);
+		expect(byName.get("down")?.status.ok).toBe(false);
+		// The plugin that could be listed still is, and the silent host is one line.
+		expect(message.view.plugins.map((plugin) => plugin.hostId)).toEqual([localHostId]);
+		expect(message.view.problems).toHaveLength(1);
+		expect(message.view.problems[0]).toContain("down");
+	} finally {
+		deleteHost(agentDir, down.id);
+	}
 });
 
 test("reads logs and uninstalls", async () => {

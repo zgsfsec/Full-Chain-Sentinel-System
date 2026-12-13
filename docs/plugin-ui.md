@@ -12,7 +12,7 @@
 | 2 | 能力范围 | 完整：context、artifact.read、tool.call、config.write、storage |
 | 3 | 资源位置 | 插件镜像内的 `/ui/`，与本地构建的插件版本同源 |
 | 4 | 模板约束 | 固定入口与 SDK 协议，框架不限；官方提供 vanilla 与 React 两个模板 |
-| 5 | 外网访问 | 默认禁止；iframe 内不能直接 fetch 外网 |
+| 5 | 外网访问 | 默认禁止，由控制台下发的 CSP 强制：界面只加载本站的文件，不请求别的主机 |
 
 ## 2. 为什么用沙箱 iframe
 
@@ -153,11 +153,12 @@ GET /plugins/<id>/ui/<path>     → 容器 <ui base>/<path>
 新增：
 
 ```
-GET /plugin-ui/<hostId>/<pluginId>/<path>   需要控制台会话
+GET /plugin-ui/<token>/<hostId>/<pluginId>/<path>   由路径里的令牌鉴权
 ```
 
 - 读取 host token，转发到 host 的 `/plugins/<id>/ui/<path>`；token 不到达 iframe。
 - 响应头：`access-control-allow-origin: *`（模块脚本从 opaque origin 加载需要 CORS）、`x-content-type-options: nosniff`、`cache-control: no-store`。
+- 响应头 `content-security-policy: sandbox allow-scripts; default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'none'`。iframe 的 `sandbox` 属性属于嵌入它的页面，同一个地址被浏览器当成独立页面打开（右键「在新标签页中打开框架」）时就没有这层保护，插件脚本会以控制台的源运行。写成响应头后沙箱属于文档本身，在哪里打开都成立。其余指令把「不访问外网」落到实处：本站的文件、内联脚本和样式、`data:` 与 `blob:` 图片可以，别的主体不行。
 - 路径穿越与 host/plugin 存在性校验在控制台和 host 各做一次。
 - 不缓存到磁盘；UI 随镜像版本更新。
 
@@ -234,12 +235,13 @@ host 用 host token 保护，向容器 `/mcp` 发 `initialize` + `tools/call`，
 
 1. iframe 永远 `sandbox="allow-scripts"`，代码里禁止出现 `allow-same-origin`。
 2. 反代只提供静态文件，不转发 `/api`、不注入 Cookie。
-3. UI 资源响应带 `nosniff`、`no-store`、`ACAO: *`。
-4. iframe 外层始终保留控制台自己的栏：插件名、id、host、关闭；防止插件画假登录页。
-5. 桥的每个方法按 manifest 能力放行；未声明即拒绝。
-6. `tool.call`、`config.save`、`artifact.read`、打开界面都写审计。
-7. 首次打开界面时显示一次性提示：界面由第三方插件提供，不要在其中输入控制台密码。
-8. UI 代码不能读宿主机 token、不能读控制台会话、不能读其他插件的数据。
+3. UI 资源响应带 `nosniff`、`no-store`、`ACAO: *`，以及 5.3 的 CSP：界面地址在哪里打开都是沙箱，且只加载本站文件。
+4. 侧栏图标 `/plugin-icon/*` 是插件提供的 SVG，响应带 `default-src 'none'; style-src 'unsafe-inline'; sandbox`：当成页面打开时其中的脚本不会运行。
+5. iframe 外层始终保留控制台自己的栏：插件名、id、host、关闭；防止插件画假登录页。
+6. 桥的每个方法按 manifest 能力放行；未声明即拒绝。
+7. `tool.call`、`config.save`、`artifact.read`、打开界面都写审计。
+8. 首次打开界面时显示一次性提示：界面由第三方插件提供，不要在其中输入控制台密码。
+9. UI 代码不能读宿主机 token、不能读控制台会话、不能读其他插件的数据。
 
 ## 9. 模板
 

@@ -40,12 +40,12 @@ import type { DockerContext } from "./docker.ts";
 import {
 	ALLOWED_CAPS,
 	buildPluginImage,
-	containerHostPort,
 	containerLogs,
 	createContainer,
 	dockerVersion,
 	imageExists,
 	inspectContainer,
+	pluginPort,
 	probeHealth,
 	removeContainer,
 	removeImage,
@@ -282,7 +282,13 @@ export async function startPluginHost(options: PluginHostOptions): Promise<Runni
 
 	async function viewOf(record: StoredPluginRecord): Promise<PluginView> {
 		const state = await inspectContainer(docker, record.containerName);
-		const port = record.hostPort ?? (await containerHostPort(docker, record.containerName, record.manifest.mcp.port));
+		const port = pluginPort(record, state);
+		if (port !== record.hostPort) {
+			// The container moved since the record was written. Keep the port the host
+			// falls back to when Docker cannot be asked, and the one the page shows, true.
+			record.hostPort = port;
+			writePluginRecord(options.dataDir, record);
+		}
 		const health =
 			state?.running === true
 				? await probeHealth(port, record.manifest.healthcheck.path, record.manifest.healthcheck.timeoutMs)
@@ -337,11 +343,8 @@ export async function startPluginHost(options: PluginHostOptions): Promise<Runni
 			throw new HttpError(502, started);
 		}
 		// Docker assigns the random loopback port on start, not on create.
-		const hostPort =
-			manifest.permissions.network === "bridge"
-				? await containerHostPort(docker, candidateName, manifest.mcp.port)
-				: manifest.mcp.port;
-		if (manifest.permissions.network === "bridge" && hostPort === null) {
+		const hostPort = pluginPort(candidate, await inspectContainer(docker, candidateName));
+		if (hostPort === null) {
 			// A container that exited during entrypoint validation has no published
 			// port. Surface its output instead of the misleading "started" error.
 			const logs = await containerLogs(docker, candidateName, 20);
@@ -437,10 +440,13 @@ export async function startPluginHost(options: PluginHostOptions): Promise<Runni
 		mkdirSync(dirname(buildLog), { recursive: true });
 		// A previous attempt may have completed the image but lost the record
 		// (console disconnect, host restart). Reuse the exact tag instead of
-		// downloading the 190MB CLI again. Bump the manifest version to force a
-		// rebuild when the package changes.
+		// downloading the 190MB CLI again. A record that was written from another
+		// package under this tag is the opposite case: the package changed without
+		// a version bump, and building again is the only way the change arrives.
+		const hash = packageHash(buffer);
+		const reusable = (await imageExists(docker, imageTag)) && (!existing || existing.packageHash === hash);
 		let build: { ok: boolean; output: string; error?: string };
-		if (await imageExists(docker, imageTag)) {
+		if (reusable) {
 			writeFileSync(buildLog, `# reuse existing image ${imageTag}\n`);
 			build = { ok: true, output: `reuse ${imageTag}` };
 		} else {
@@ -469,7 +475,7 @@ export async function startPluginHost(options: PluginHostOptions): Promise<Runni
 			containerName: containerNameFor(manifest.id),
 			hostPort: null,
 			imageTag,
-			packageHash: packageHash(buffer),
+			packageHash: hash,
 			lastError: null,
 		};
 		try {
@@ -544,7 +550,9 @@ export async function startPluginHost(options: PluginHostOptions): Promise<Runni
 		}
 		const error = await startContainer(docker, record.containerName);
 		if (error) throw new HttpError(502, error);
-		const port = await containerHostPort(docker, record.containerName, record.manifest.mcp.port);
+		// The same rule as deploy: a bridge container is on the port Docker just picked
+		// for it, a host-network one on the port its manifest names.
+		const port = pluginPort(record, await inspectContainer(docker, record.containerName));
 		const health = await waitHealthy(docker, record, port);
 		record.hostPort = port;
 		record.lastError = health.ok ? null : (health.error ?? t("健康检查未通过"));
@@ -557,11 +565,15 @@ export async function startPluginHost(options: PluginHostOptions): Promise<Runni
 		const url = new URL(request.url ?? "/", "http://localhost");
 		const id = url.pathname.split("/")[3] ?? "";
 		const record = loadRecord(id);
-		await removeContainer(docker, record.containerName);
-		if (record.imageTag) await removeImage(docker, record.imageTag);
 		const purge = url.searchParams.get("purge") === "1";
+		// The container goes first, so that nothing writes into the directories while
+		// they are removed. The image goes last: deleting the data can fail (a
+		// container that ran as root leaves files the host's user cannot remove), and
+		// a purge that failed should leave a plugin to purge again, not half of one.
+		await removeContainer(docker, record.containerName);
 		if (purge) rmSync(join(options.dataDir, "packages", id), { recursive: true, force: true });
 		deletePluginRecord(options.dataDir, id, purge);
+		if (record.imageTag) await removeImage(docker, record.imageTag);
 		log(`uninstalled ${id}`);
 		sendJson(response, 200, { ok: true });
 	}
@@ -624,7 +636,7 @@ export async function startPluginHost(options: PluginHostOptions): Promise<Runni
 		const args = asRecord(body.arguments);
 		const state = await inspectContainer(docker, record.containerName);
 		if (!state?.running) throw new HttpError(503, t("插件未运行"));
-		const port = record.hostPort ?? (await containerHostPort(docker, record.containerName, record.manifest.mcp.port));
+		const port = pluginPort(record, state);
 		if (port === null) throw new HttpError(503, t("插件没有可用的端口"));
 		let outcome: Awaited<ReturnType<typeof callPluginTool>>;
 		try {
@@ -786,8 +798,7 @@ export async function startPluginHost(options: PluginHostOptions): Promise<Runni
 			if (!record.manifest.ui) throw new HttpError(404, t("该插件没有界面"));
 			const state = await inspectContainer(docker, record.containerName);
 			if (!state?.running) throw new HttpError(503, t("插件未运行"));
-			const port =
-				record.hostPort ?? (await containerHostPort(docker, record.containerName, record.manifest.mcp.port));
+			const port = pluginPort(record, state);
 			if (port === null) throw new HttpError(503, t("插件没有可用的端口"));
 			const segments = uiPathSegments(parts.slice(3));
 			if (!segments) throw new HttpError(400, t("界面路径非法"));
@@ -827,8 +838,7 @@ export async function startPluginHost(options: PluginHostOptions): Promise<Runni
 			if (!record) throw new HttpError(404, t("未安装插件"));
 			const state = await inspectContainer(docker, record.containerName);
 			if (!state?.running) throw new HttpError(503, t("插件未运行"));
-			const port =
-				record.hostPort ?? (await containerHostPort(docker, record.containerName, record.manifest.mcp.port));
+			const port = pluginPort(record, state);
 			if (port === null) throw new HttpError(503, t("插件没有可用的端口"));
 			proxyToPlugin({ request, response, port, path: record.manifest.mcp.path + url.search });
 			return;

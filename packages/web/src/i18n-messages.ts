@@ -3142,6 +3142,7 @@ export const EN_MESSAGES: Record<string, string> = {
 		"Move findings of the current project's vulnerability hub to the recycle bin with a reason (the operator can restore or erase them there)",
 	申请地址: "Apply at",
 	界面: "UI",
+	"界面同时最多 {count} 个未完成的调用": "At most {count} interface calls can be waiting at once",
 	"界面在 12 秒内没有连上控制台。常见原因：入口页没有引入 sdk.js、脚本报错，或入口文件路径不对。":
 		"The UI did not connect to the console within 12 seconds. Common causes: the entry page does not include sdk.js, a script error, or a wrong entry file path.",
 	"界面文件超过 20MB 上限": "The UI file exceeds the 20MB limit",
@@ -3505,6 +3506,8 @@ export const EN_MESSAGES: Record<string, string> = {
 	"该思路不存在（内置思路不能修改）": "This doctrine does not exist (built-in doctrines cannot be edited)",
 	"该思路不存在（内置思路不能删除）": "This doctrine does not exist (built-in doctrines cannot be deleted)",
 	该插件没有界面: "This plugin has no UI",
+	"该插件的工具会被 Agent 在自动执行模式下直接调用，不经逐条审批。":
+		"The plugin's tools are called directly by the agent in auto-run mode, without per-call approval",
 	"该插件需要公网出口，只能装在远端 host 上":
 		"This plugin needs outbound internet access, so it can only be installed on a remote host",
 	"该插件需要本地网络视角，只能装在本地 host 上":
@@ -4501,6 +4504,7 @@ export const EN_MESSAGES: Record<string, string> = {
 	"删除订阅源「{name}」？已导入的模板不会被删除。": 'Delete source "{name}"? Templates already imported are kept.',
 	删除预设: "Delete preset",
 	插件目录有问题: "The plugin directory has problems",
+	未验证: "Unverified",
 	新建: "New",
 	"Agent 上报的资产与测试记录在侧栏「资产库」。":
 		"Assets and test records reported by the agent live under Asset library in the sider.",

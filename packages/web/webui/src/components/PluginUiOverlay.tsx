@@ -119,6 +119,10 @@ export function PluginUiOverlay({
 					.current(method, data.params)
 					.then((answer) => {
 						target.postMessage({ kind: "sentinel-ui:result", id, ...answer }, "*");
+						// Saving the config rebuilt the container behind the page. The page is
+						// told this happens ("the UI reconnects after saving"), so reload it instead
+						// of leaving it on a container that is gone.
+						if (method === "config.save" && answer.ok) setAttempt((value) => value + 1);
 					})
 					.catch((error: unknown) => {
 						target.postMessage(

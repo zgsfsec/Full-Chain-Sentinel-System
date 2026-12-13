@@ -61,6 +61,10 @@ zip -r memshell-party.zip .
 
 `APK_MIRROR` 只影响构建时安装 JRE 的 Alpine 源，运行镜像里没有额外依赖。
 
+基础镜像钉了 digest，`app.jar` 在构建时校验 sha256（`e2943af5…e757ce`，取自 GitHub
+上的 v2.10.0 发布文件）。镜像站和代理只是下载通道：`JAR_URL` 可以换成任何能下到同一个
+文件的地址，换到别的文件时构建会失败；升级 jar 时校验和要一起换。
+
 `Dockerfile.offline` 是给本机 `docker build` 用的离线构建文件（需要先放
 `download/boot.jar`）。它不适合走插件页上传：插件包上限 8MB，装不下 72MB 的 jar。
 `download/` 已在 `.gitignore` 里，不要把 jar 提交进仓库。

@@ -474,7 +474,7 @@ async function handleRpc(message) {
 			result: {
 				protocolVersion: typeof requested === "string" ? requested : PROTOCOL_VERSION,
 				capabilities: { tools: {} },
-				serverInfo: { name: "sentinel-memshell-party", version: "0.1.0" },
+				serverInfo: { name: "sentinel-memshell-party", version: "0.1.1" },
 			},
 		};
 	}

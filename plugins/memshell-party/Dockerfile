@@ -6,7 +6,11 @@
 #     --build-arg APK_MIRROR=mirrors.tuna.tsinghua.edu.cn \
 #     --build-arg JAR_URL=https://ghfast.top/https://github.com/... \
 #     -t ... .
-ARG BASE_IMAGE=node:22-alpine
+#
+# The base image is pinned by digest and the jar by sha256. A mirror or a proxy is
+# only a download route: the build accepts another one without editing these
+# lines, and none of them can hand over a different file.
+ARG BASE_IMAGE=node:22-alpine@sha256:2dcba0c1231f6aeb65339ab6c76a46f4c1e5f697de5a48243abdcbf50edbc498
 ARG JAR_URL=https://github.com/ReaJason/MemShellParty/releases/download/v2.10.0/boot-2.10.0.jar
 
 FROM ${BASE_IMAGE}
@@ -21,8 +25,9 @@ RUN if [ "$APK_MIRROR" != "dl-cdn.alpinelinux.org" ]; then \
 	&& mkdir -p /app
 
 WORKDIR /app
+# boot-2.10.0.jar as GitHub serves it: 75,393,088 bytes.
 RUN curl -fL --retry 3 --retry-delay 2 --max-time 900 --connect-timeout 20 -o app.jar "$JAR_URL" \
-	&& test -s app.jar
+	&& echo "e2943af510a4460000c209334fb7a63134210d098faaacfe06793611fce757ce  app.jar" | sha256sum -c -
 
 COPY server.mjs entrypoint.sh ./
 COPY ui ./ui

@@ -1,5 +1,6 @@
 # syntax=docker/dockerfile:1
-FROM node:22-alpine
+# Pinned by digest, as the developer guide asks: a mirror is a download route.
+FROM docker.1ms.run/library/node:22-alpine@sha256:2dcba0c1231f6aeb65339ab6c76a46f4c1e5f697de5a48243abdcbf50edbc498
 
 WORKDIR /app
 COPY server.mjs .

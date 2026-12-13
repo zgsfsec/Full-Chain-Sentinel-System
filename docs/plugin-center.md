@@ -225,8 +225,8 @@ npm run plugin-host -- --help
 - 命名 `sentinel-plugin-<id 的点与下划线转横线>`，标签 `sentinel.plugin.id`、`sentinel.plugin.version`。
 - `restart: unless-stopped`；重启次数超过 5 次后状态标为 `failed`（Docker 仍会按策略重启，需要人工停用）。
 - 日志走 json-file，创建时设置 `max-size=10m`、`max-file=3`。
-- 默认 `bridge`，端口发布到 `127.0.0.1::<容器端口>`，host 用 `docker port` 读回实际端口再反代。
-- `host` 网络时必须 `allowHostNetwork=true`，UI 单独确认。
+- 默认 `bridge`，端口发布到 `127.0.0.1::<容器端口>`，host 反代。Docker 在容器每次启动时重新分配这个端口（崩溃后被重启策略拉起、Docker 重启、机器重启都会换），所以 host 每次请求都从容器状态读当前端口；`record.json` 里的 `hostPort` 只在 Docker 答不上来时兜底，发现变化时会改写。
+- `host` 网络时必须 `allowHostNetwork=true`，UI 单独确认。host 网络的容器没有端口映射，直接监听清单里的 `mcp.port`；部署和手动启动都按这个规则取端口。
 - 挂载固定两个：`/data` 持久化，`/artifacts` 产物。
 - 容器内不挂 docker socket；`privileged` 默认禁止。
 - 配置以 `PLUGIN_<KEY>` 环境变量注入，密钥不进 manifest、不进日志、不进审计参数。

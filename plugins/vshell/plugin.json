@@ -2,7 +2,7 @@
 	"schema": 1,
 	"id": "com.sentinel.vshell",
 	"name": "VShell 控制台",
-	"version": "0.3.1",
+	"version": "0.3.2",
 	"description": "把 VShell 管理平台的命令控制、文件管理、隧道、监听与客户端生成接入 Agent；前端只提供主机/文件/隧道操作台，其他能力仍通过 MCP 工具调用。仅限已授权测试。",
 	"author": "github:zgsfsec",
 	"source": "https://github.com/zgsfsec/Full-Chain-Sentinel-System/tree/main/plugins/vshell",

@@ -265,27 +265,54 @@ export async function listPlugins(agentDir: string): Promise<PluginListView> {
 	const problems: string[] = [];
 	const plugins: PluginView[] = [];
 	const known: Array<{ hostId: string; pluginId: string; state: string; timeoutSeconds: number }> = [];
-	for (const host of hosts) {
-		try {
-			const payload = await hostJson<{ plugins: HostPluginView[] }>(host, "/v1/plugins");
-			for (const plugin of payload.plugins) {
-				plugins.push(toPluginView(agentDir, host, plugin));
-				known.push({
-					hostId: host.id,
-					pluginId: plugin.manifest.id,
-					state: plugin.state,
-					timeoutSeconds: Math.ceil(plugin.manifest.mcp.requestTimeoutMs / 1000),
-				});
+	// Asked at the same time: a host that does not answer holds the request for its
+	// whole timeout, and asked one after the other each would add its own.
+	// Spelled out rather than inferred: an inferred union gives each shape the other's
+	// property as optional, and `"error" in answer` then narrows nothing.
+	type Answer =
+		| { host: PluginHostRecord; payload: { plugins: HostPluginView[] } }
+		| { host: PluginHostRecord; error: string };
+	const answers = await Promise.all(
+		hosts.map(async (host): Promise<Answer> => {
+			try {
+				return { host, payload: await hostJson<{ plugins: HostPluginView[] }>(host, "/v1/plugins") };
+			} catch (error) {
+				return { host, error: error instanceof Error ? error.message : String(error) };
 			}
-			recordPluginHostStatus(agentDir, host.id, host.local, { at: Date.now(), ok: true });
-		} catch (error) {
-			const message = error instanceof Error ? error.message : String(error);
-			problems.push(t("{host}：{error}", { host: host.name || host.url, error: message }));
-			recordPluginHostStatus(agentDir, host.id, host.local, { at: Date.now(), ok: false, error: message });
+		}),
+	);
+	// Collected one after the other, in the order the hosts are listed: each status
+	// rewrites the same file. The page is given the status this call found, not the
+	// one from before it.
+	const statuses = new Map<string, PluginHostStatus>();
+	for (const answer of answers) {
+		const { host } = answer;
+		if ("error" in answer) {
+			problems.push(t("{host}：{error}", { host: host.name || host.url, error: answer.error }));
+			const status: PluginHostStatus = { at: Date.now(), ok: false, error: answer.error };
+			recordPluginHostStatus(agentDir, host.id, host.local, status);
+			statuses.set(host.id, status);
+			continue;
 		}
+		for (const plugin of answer.payload.plugins) {
+			plugins.push(toPluginView(agentDir, host, plugin));
+			known.push({
+				hostId: host.id,
+				pluginId: plugin.manifest.id,
+				state: plugin.state,
+				timeoutSeconds: Math.ceil(plugin.manifest.mcp.requestTimeoutMs / 1000),
+			});
+		}
+		const status: PluginHostStatus = { at: Date.now(), ok: true };
+		recordPluginHostStatus(agentDir, host.id, host.local, status);
+		statuses.set(host.id, status);
 	}
 	if (known.length > 0) rememberPluginStates(agentDir, known);
-	return { hosts: hosts.map(toHostView), plugins, problems };
+	return {
+		hosts: hosts.map((host) => ({ ...toHostView(host), status: statuses.get(host.id) ?? host.status })),
+		plugins,
+		problems,
+	};
 }
 
 /** Probe one host and persist the result, so the page shows the truth after a reload. */

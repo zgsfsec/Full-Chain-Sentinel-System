@@ -251,6 +251,14 @@ export function webuiDistDir(): string {
 const PLUGIN_UI_TOKEN_TTL_MS = 12 * 60 * 60 * 1000;
 const pluginUiTokens = new Map<string, { hostId: string; pluginId: string; expiresAt: number }>();
 
+/**
+ * Interface calls each connection has waiting for an answer. Messages are handled
+ * as they arrive, and every call runs something in the plugin's container, so a
+ * page that fires without waiting would pile work up there.
+ */
+const MAX_PLUGIN_UI_CALLS_IN_FLIGHT = 4;
+const pluginUiCallsInFlight = new WeakMap<WebSocket, number>();
+
 function issuePluginUiToken(hostId: string, pluginId: string): string {
 	const now = Date.now();
 	for (const [token, entry] of pluginUiTokens) {
@@ -260,6 +268,14 @@ function issuePluginUiToken(hostId: string, pluginId: string): string {
 	pluginUiTokens.set(token, { hostId, pluginId, expiresAt: now + PLUGIN_UI_TOKEN_TTL_MS });
 	return token;
 }
+
+/**
+ * A plugin's icon is a file the plugin wrote. In an <img> an SVG is inert, but its
+ * URL is an ordinary one: opened as a page ("open image in new tab"), a script
+ * inside it would run with the console's origin and the operator's session. The
+ * header makes the document a sandbox wherever it is opened, whatever opens it.
+ */
+const PLUGIN_ICON_CSP = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
 
 /** A plugin's sidebar icon, proxied through the console session (same-origin <img>). */
 async function servePluginIcon(
@@ -282,12 +298,39 @@ async function servePluginIcon(
 			"content-length": String(asset.data.length),
 			"cache-control": "private, max-age=60",
 			"x-content-type-options": "nosniff",
+			"content-security-policy": PLUGIN_ICON_CSP,
 		});
 		response.end(asset.data);
 	} catch {
 		sendJson(response, { error: t("没有这个图标") }, 404);
 	}
 }
+
+/**
+ * The plugin page is third-party script served from the console's own origin.
+ *
+ * The iframe's sandbox attribute is what keeps it away from the console, but the
+ * attribute belongs to the embedding page: the same URL opened as a page of its
+ * own (the browser's "open frame in new tab") runs with the console's origin and
+ * cookies. Delivered as a header, the sandbox belongs to the document and holds
+ * wherever it is opened.
+ *
+ * The rest is what the plugin contract already asks of an interface, made hard to
+ * break: its own files, inline script and style, data and blob images, and nothing
+ * loaded or fetched from another host.
+ */
+const PLUGIN_UI_CSP = [
+	"sandbox allow-scripts",
+	"default-src 'self'",
+	"script-src 'self' 'unsafe-inline'",
+	"style-src 'self' 'unsafe-inline'",
+	"img-src 'self' data: blob:",
+	"font-src 'self' data:",
+	"media-src 'self' data: blob:",
+	"connect-src 'self'",
+	"object-src 'none'",
+	"base-uri 'none'",
+].join("; ");
 
 /**
  * Serve a plugin's frontend through the console's own origin.
@@ -367,6 +410,7 @@ async function servePluginUi(agentDir: string, request: IncomingMessage, respons
 		"x-content-type-options": "nosniff",
 		// A module script loaded from a sandboxed (opaque) origin is a CORS request.
 		"access-control-allow-origin": "*",
+		"content-security-policy": PLUGIN_UI_CSP,
 	});
 	response.end(body);
 }
@@ -3200,6 +3244,17 @@ export async function startSentinelServer(
 					return;
 				}
 				case "plugin_ui_call": {
+					const inFlight = (pluginUiCallsInFlight.get(socket) ?? 0) + 1;
+					if (inFlight > MAX_PLUGIN_UI_CALLS_IN_FLIGHT) {
+						sendTo(socket, {
+							type: "plugin_ui_result",
+							requestId: message.requestId,
+							ok: false,
+							error: t("界面同时最多 {count} 个未完成的调用", { count: MAX_PLUGIN_UI_CALLS_IN_FLIGHT }),
+						} satisfies SentinelServerMessage);
+						return;
+					}
+					pluginUiCallsInFlight.set(socket, inFlight);
 					try {
 						const result = await runtime.pluginUiCall(
 							message.hostId,
@@ -3220,6 +3275,8 @@ export async function startSentinelServer(
 							ok: false,
 							error: error instanceof Error ? error.message : String(error),
 						} satisfies SentinelServerMessage);
+					} finally {
+						pluginUiCallsInFlight.set(socket, (pluginUiCallsInFlight.get(socket) ?? 1) - 1);
 					}
 					return;
 				}

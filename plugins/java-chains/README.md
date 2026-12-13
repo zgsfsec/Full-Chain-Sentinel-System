@@ -15,7 +15,7 @@ Agent / 插件界面 ──streamable HTTP MCP──> :7801（Go adapter）
 ```
 
 - 不启动 Java Chains 的 8011 Web 和 8 个协议端口；需要完整平台时用第二个插件。
-- CLI jar 使用 v2.0.0-beta7（190MB），构建时下载；可用 `CHAINS_CLI_URL` 换镜像源。
+- CLI jar 使用 v2.0.0-beta7（190MB），构建时下载；可用 `CHAINS_CLI_URL` 换镜像源。下载的 tarball 在构建时校验 sha256，两个基础镜像钉了 digest，所以镜像站和代理只是下载通道，换不掉文件。
 - 生成的 payload 写入 `/artifacts`，在插件详情或「产物」区取。
 - preset 优先走远端；如果远端 generate 权限不可用，会用远端 preset 元数据展开成本地自由链再生成。
 

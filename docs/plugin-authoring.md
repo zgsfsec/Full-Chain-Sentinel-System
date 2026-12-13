@@ -1,6 +1,6 @@
 # 插件作者指南
 
-一个插件是一个 zip 包：`plugin.json` + `Dockerfile` + 构建上下文。安装时插件主机解压、执行 `docker build`、起容器，控制台把它的工具挂给 Agent。不需要镜像仓库，也不需要 digest。
+一个插件是一个 zip 包：`plugin.json` + `Dockerfile` + 构建上下文。安装时插件主机解压、执行 `docker build`、起容器，控制台把它的工具挂给 Agent。镜像一律在插件主机上构建，不需要镜像仓库。
 
 ## 最小结构
 
@@ -109,6 +109,16 @@ zip -r my-plugin.zip my-plugin/
 
 Dockerfile 里显式写镜像源，或者在 `build.args` 里传进去；`Dockerfile` 的默认值也要是大陆源，不能只在 CI 里覆盖。
 
+镜像站和代理只是下载通道，不是信任来源。基础镜像钉 `@sha256:` digest，构建时下载的文件校验 sha256：
+
+```dockerfile
+FROM docker.1ms.run/library/node:22-alpine@sha256:<digest>
+RUN curl -fsSL -o app.jar "$JAR_URL" \
+  && echo "<sha256>  app.jar" | sha256sum -c -
+```
+
+digest 用 `docker buildx imagetools inspect <镜像:标签>` 查，校验和取自上游的官方发布页。digest 是内容寻址的，经过镜像站也无法被替换。升级时标签、digest 和校验和一起换。
+
 ## 本地调试
 
 镜像发布前，可以绕过插件主机直接跑 server：
@@ -188,6 +198,7 @@ npm run plugin-host -- --local --data-dir /tmp/sph-dev
 - [ ] Dockerfile 在本机能 `docker build` 成功，容器监听 `0.0.0.0`
 - [ ] zip 里的 Dockerfile 与 `build.context` 路径和 manifest 一致
 - [ ] `/healthz` 在容器启动后 20 秒内可用
+- [ ] 基础镜像钉了 digest，构建时下载的文件校验了 sha256
 - [ ] 工具描述能让模型看懂什么时候调用
 - [ ] 密钥走 `config`，没有硬编码
 - [ ] 大输出写 `/artifacts`，返回值只有摘要

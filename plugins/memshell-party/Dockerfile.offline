@@ -1,5 +1,6 @@
 # Offline build: put boot-2.10.0.jar at download/boot.jar first.
-ARG BASE_IMAGE=node:22-alpine
+# The base image is pinned by digest and the jar by sha256, the same pins as Dockerfile.
+ARG BASE_IMAGE=node:22-alpine@sha256:2dcba0c1231f6aeb65339ab6c76a46f4c1e5f697de5a48243abdcbf50edbc498
 FROM ${BASE_IMAGE}
 
 ARG APK_MIRROR=dl-cdn.alpinelinux.org
@@ -11,7 +12,9 @@ RUN if [ "$APK_MIRROR" != "dl-cdn.alpinelinux.org" ]; then \
 	&& mkdir -p /app
 
 WORKDIR /app
+# boot-2.10.0.jar as GitHub serves it: 75,393,088 bytes.
 COPY download/boot.jar /app/app.jar
+RUN echo "e2943af510a4460000c209334fb7a63134210d098faaacfe06793611fce757ce  /app/app.jar" | sha256sum -c -
 COPY server.mjs entrypoint.sh ./
 COPY ui ./ui
 

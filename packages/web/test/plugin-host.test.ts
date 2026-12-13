@@ -8,7 +8,7 @@
  * whether a path can escape the plugin's directory.
  */
 
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import type { Server } from "node:http";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -19,6 +19,7 @@ import { readPluginRecord } from "../src/plugin-host/store.ts";
 import type { DockerRunner } from "../src/plugin-host/types.ts";
 
 const TOKEN = "sph_test_token";
+const OK = { code: 0, stdout: "", stderr: "" };
 
 function manifest(overrides: Record<string, unknown> = {}): Record<string, unknown> {
 	return {
@@ -87,18 +88,59 @@ function installBody(manifestValue: Record<string, unknown>, extras: Record<stri
 	return JSON.stringify({ manifest: manifestValue, package: zip.toString("base64"), allowBuild: true, ...extras });
 }
 
+interface FakeContainer {
+	running: boolean;
+	exitCode: number;
+	restartCount: number;
+	network: string;
+	/** The container port named in -p, or null when none is. */
+	containerPort: number | null;
+	/** The loopback port Docker handed out at the last start. */
+	hostPort: number | null;
+}
+
 interface FakeDockerState {
-	containers: Map<string, { running: boolean; exitCode: number; restartCount: number }>;
+	containers: Map<string, FakeContainer>;
+	/** Image tags built so far: like Docker, a tag exists only once something built it. */
+	images: Set<string>;
+	/** The loopback port the next start of a bridge container publishes. */
 	hostPort: number;
 	calls: string[];
+}
+
+/**
+ * What `docker start` does, and what the restart policy does behind the host's
+ * back: a bridge container is given a fresh loopback port every time.
+ */
+function startFakeContainer(state: FakeDockerState, name: string): FakeContainer | undefined {
+	const container = state.containers.get(name);
+	if (!container) return undefined;
+	container.running = true;
+	container.hostPort = container.network === "bridge" ? state.hostPort : null;
+	return container;
+}
+
+/** The mapping `docker inspect` reports: nothing while stopped, nothing for host networking. */
+function fakePorts(container: FakeContainer | undefined): Record<string, unknown> {
+	if (!container || !container.running || container.network !== "bridge") return {};
+	if (container.hostPort === null || container.containerPort === null) return {};
+	return { [`${container.containerPort}/tcp`]: [{ HostIp: "127.0.0.1", HostPort: String(container.hostPort) }] };
 }
 
 function fakeRunner(state: FakeDockerState): DockerRunner {
 	return async (args) => {
 		state.calls.push(args.join(" "));
 		const [command] = args;
-		if (command === "build") return { code: 0, stdout: "built", stderr: "" };
-		if (command === "rmi") return { code: 0, stdout: "", stderr: "" };
+		if (command === "build") {
+			state.images.add(args[args.indexOf("-t") + 1] ?? "");
+			return { code: 0, stdout: "built", stderr: "" };
+		}
+		if (command === "rmi") {
+			state.images.delete(args[1] ?? "");
+			return { code: 0, stdout: "", stderr: "" };
+		}
+		if (command === "image")
+			return state.images.has(args[2] ?? "") ? OK : { code: 1, stdout: "", stderr: "No such image" };
 		if (command === "version") return { code: 0, stdout: "27.0.0\n", stderr: "" };
 		if (command === "rm") {
 			const name = args[args.length - 1];
@@ -106,15 +148,22 @@ function fakeRunner(state: FakeDockerState): DockerRunner {
 			return { code: 0, stdout: name, stderr: "" };
 		}
 		if (command === "create") {
-			const name = args[args.indexOf("--name") + 1];
-			state.containers.set(name, { running: false, exitCode: 0, restartCount: 0 });
+			const name = args[args.indexOf("--name") + 1] ?? "";
+			const publish = args.indexOf("-p");
+			const mapping = publish >= 0 ? (args[publish + 1] ?? "") : "";
+			state.containers.set(name, {
+				running: false,
+				exitCode: 0,
+				restartCount: 0,
+				network: args[args.indexOf("--network") + 1] ?? "",
+				containerPort: mapping ? Number(mapping.split(":").at(-1)) : null,
+				hostPort: null,
+			});
 			return { code: 0, stdout: `${name}\n`, stderr: "" };
 		}
 		if (command === "start") {
-			const name = args[args.length - 1];
-			const container = state.containers.get(name);
-			if (!container) return { code: 1, stdout: "", stderr: "no such container" };
-			container.running = true;
+			const name = args[args.length - 1] ?? "";
+			if (!startFakeContainer(state, name)) return { code: 1, stdout: "", stderr: "no such container" };
 			return { code: 0, stdout: name, stderr: "" };
 		}
 		if (command === "stop") {
@@ -123,7 +172,6 @@ function fakeRunner(state: FakeDockerState): DockerRunner {
 			if (container) container.running = false;
 			return { code: 0, stdout: name, stderr: "" };
 		}
-		if (command === "port") return { code: 0, stdout: `127.0.0.1:${state.hostPort}\n`, stderr: "" };
 		if (command === "rename") {
 			const from = args[1] ?? "";
 			const to = args[2] ?? "";
@@ -146,6 +194,7 @@ function fakeRunner(state: FakeDockerState): DockerRunner {
 						ExitCode: container.exitCode,
 					},
 					RestartCount: container.restartCount,
+					NetworkSettings: { Ports: fakePorts(container) },
 				}),
 				stderr: "",
 			};
@@ -236,7 +285,7 @@ async function api(path: string, init: RequestInit = {}): Promise<Response> {
 beforeEach(async () => {
 	root = mkdtempSync(join(tmpdir(), "sentinel-plugin-host-"));
 	plugin = await startFakePlugin();
-	dockerState = { containers: new Map(), hostPort: plugin.port, calls: [] };
+	dockerState = { containers: new Map(), images: new Set(), hostPort: plugin.port, calls: [] };
 	host = await startPluginHost({
 		dataDir: join(root, "host"),
 		token: TOKEN,
@@ -291,6 +340,30 @@ describe("plugin host API", () => {
 			body: installBody(manifest({ permissions: { network: "host" } })),
 		});
 		expect(response.status).toBe(403);
+	});
+
+	test("builds again when the package changed under the same version", async () => {
+		const builds = () => dockerState.calls.filter((call) => call.startsWith("build ")).length;
+		const install = (dockerfile: string) =>
+			api("/v1/plugins", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: installBody(manifest(), {
+					package: buildZip([
+						{ name: "Dockerfile", data: Buffer.from(dockerfile) },
+						{ name: "plugin.json", data: Buffer.from(JSON.stringify(manifest())) },
+					]).toString("base64"),
+				}),
+			});
+		expect((await install("FROM scratch\n")).status).toBe(200);
+		// The same package again is the interrupted-install case: the image is reused.
+		expect((await install("FROM scratch\n")).status).toBe(200);
+		expect(builds()).toBe(1);
+		// A fix shipped without a version bump is another package: the image is built again.
+		const changed = await install("FROM scratch\nLABEL fixed=yes\n");
+		expect(changed.status).toBe(200);
+		expect(((await changed.json()) as { plugin: { state: string } }).plugin.state).toBe("running");
+		expect(builds()).toBe(2);
 	});
 
 	test("refuses a capability outside the allowlist", async () => {
@@ -360,6 +433,63 @@ describe("plugin host API", () => {
 		expect(stopped.status).toBe(200);
 		const proxied = await api("/plugins/com.example.recon/mcp", { method: "POST", body: "{}" });
 		expect(proxied.status).toBe(503);
+	});
+
+	test("a container Docker restarted on another port is still reached", async () => {
+		await api("/v1/plugins", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: installBody(manifest()),
+		});
+		const again = await startFakePlugin();
+		try {
+			// The container crashed and the restart policy brought it back while nobody was
+			// watching. Docker gives out the loopback port at each start, so it moved, and
+			// nothing answers on the old one any more.
+			if (plugin) plugin.state.failHealth = true;
+			dockerState.hostPort = again.port;
+			startFakeContainer(dockerState, "sentinel-plugin-com-example-recon");
+
+			const list = (await (await api("/v1/plugins")).json()) as {
+				plugins: Array<{ state: string; healthy: boolean; hostPort: number }>;
+			};
+			expect(list.plugins[0]).toMatchObject({ state: "running", healthy: true, hostPort: again.port });
+			// What the host falls back to when Docker cannot be asked is corrected too.
+			expect(readPluginRecord(join(root, "host"), "com.example.recon")?.hostPort).toBe(again.port);
+
+			const response = await api("/plugins/com.example.recon/mcp", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ jsonrpc: "2.0", method: "tools/list" }),
+			});
+			expect(response.status).toBe(200);
+			// The plugin answered from where it runs now; the old port was not asked.
+			expect(again.seen).toHaveLength(1);
+			expect(plugin?.seen).toHaveLength(0);
+		} finally {
+			await closeServer(again.server);
+		}
+	});
+
+	test("a host-network plugin starts again after it was stopped", async () => {
+		// A host-network container publishes no port: it listens on the manifest's own.
+		const hostNetwork = manifest({
+			permissions: { network: "host" },
+			mcp: { transport: "http", port: plugin?.port ?? 0, path: "/mcp", startupTimeoutMs: 3000 },
+		});
+		const installed = await api("/v1/plugins", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: installBody(hostNetwork, { allowHostNetwork: true }),
+		});
+		expect(installed.status).toBe(200);
+
+		const stopped = await api("/v1/plugins/com.example.recon/stop", { method: "POST" });
+		expect(stopped.status).toBe(200);
+		const started = await api("/v1/plugins/com.example.recon/start", { method: "POST" });
+		expect(started.status).toBe(200);
+		const body = (await started.json()) as { plugin: { state: string; hostPort: number } };
+		expect(body.plugin).toMatchObject({ state: "running", hostPort: plugin?.port });
 	});
 
 	test("keeps a stored secret when a config update omits it", async () => {
@@ -492,6 +622,33 @@ describe("plugin host API", () => {
 		const response = await api("/v1/plugins/com.example.recon", { method: "DELETE" });
 		expect(response.status).toBe(200);
 		expect(readPluginRecord(join(root, "host"), "com.example.recon")).toBeNull();
+	});
+
+	test("a purge that cannot delete the data leaves a plugin to purge again", async () => {
+		await api("/v1/plugins", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: installBody(manifest()),
+		});
+		// What a container that ran as root leaves on a Linux host: a directory the
+		// host's own user cannot empty.
+		const locked = join(root, "host", "plugins", "com.example.recon", "data", "locked");
+		mkdirSync(locked, { recursive: true });
+		writeFileSync(join(locked, "result.txt"), "evidence");
+		chmodSync(locked, 0o500);
+		try {
+			const failed = await api("/v1/plugins/com.example.recon?purge=1", { method: "DELETE" });
+			expect(failed.status).toBe(500);
+			// What can still be removed is still there: the record and the image.
+			expect(readPluginRecord(join(root, "host"), "com.example.recon")).not.toBeNull();
+			expect(dockerState.images.has("sentinel-plugin/com.example.recon:0.1.0")).toBe(true);
+		} finally {
+			chmodSync(locked, 0o700);
+		}
+		const retried = await api("/v1/plugins/com.example.recon?purge=1", { method: "DELETE" });
+		expect(retried.status).toBe(200);
+		expect(readPluginRecord(join(root, "host"), "com.example.recon")).toBeNull();
+		expect(dockerState.images.has("sentinel-plugin/com.example.recon:0.1.0")).toBe(false);
 	});
 
 	test("serves the plugin frontend from the container with the sandbox headers", async () => {

@@ -2,7 +2,7 @@
 	"schema": 1,
 	"id": "com.sentinel.memshell-party",
 	"name": "MemShellParty 内存马",
-	"version": "0.1.0",
+	"version": "0.1.1",
 	"description": "生成 Java 内存马与探测马（Tomcat/Jetty/Spring 等），输出 Base64/JSP/Agent 等格式。仅限已授权的渗透测试与安全研究。",
 	"author": "github:zgsfsec",
 	"source": "https://github.com/zgsfsec/Full-Chain-Sentinel-System/tree/main/plugins/memshell-party",

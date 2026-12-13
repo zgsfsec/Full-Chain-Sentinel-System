@@ -16,6 +16,7 @@ Agent / 插件界面 ──streamable HTTP MCP──> :7801（Go 适配器）
 - 命令控制走 v_shell 的 `/api/terminal/ws`，文件/隧道/监听/客户端走 REST API。
 - 插件主机必须能访问 `VSHELL_URL`；如果 v_shell 在内网，就把插件装在内网可达的 host 上。
 - 控制台通过容器内的 `/ui/*` 读取前端，所以镜像必须包含 `ui/`，Go 适配器也必须在 MCP 端口上提供静态文件；只注册 `/mcp` 会让界面资源全部 404。
+- 两个基础镜像钉了 digest，镜像站只是下载通道。换到新的构建时，用 `docker buildx imagetools inspect <image>` 查出 digest，和 tag 一起改。
 
 ## 配置
 

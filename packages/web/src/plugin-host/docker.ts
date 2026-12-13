@@ -9,7 +9,8 @@
  *
  * - Published ports bind to 127.0.0.1 only. The console reaches the container
  *   through the host's reverse proxy; the container itself is never on a public
- *   interface, even when the host runs on a VPS.
+ *   interface, even when the host runs on a VPS. The number is not stable: read
+ *   it from the container's state (`pluginPort`), never from a stored record.
  * - Host networking is applied only when the record says the operator approved
  *   it. The manifest asks; it never decides.
  * - Capabilities are filtered against a small allowlist. A manifest that asks
@@ -195,21 +196,6 @@ export async function createContainer(
 	return undefined;
 }
 
-/** The loopback port Docker assigned, or null when the port is not published. */
-export async function containerHostPort(
-	context: DockerContext,
-	name: string,
-	containerPort: number,
-): Promise<number | null> {
-	const result = await runnerOf(context)(["port", name, `${containerPort}/tcp`], { timeoutMs: TIMEOUT.inspect });
-	if (result.code !== 0) return null;
-	const line = result.stdout.trim().split("\n")[0] ?? "";
-	const match = /:(\d+)$/.exec(line.trim());
-	if (!match) return null;
-	const port = Number(match[1]);
-	return Number.isInteger(port) && port > 0 ? port : null;
-}
-
 export async function startContainer(context: DockerContext, name: string): Promise<string | undefined> {
 	const result = await runnerOf(context)(["start", name], { timeoutMs: TIMEOUT.start });
 	return result.code === 0
@@ -237,6 +223,24 @@ export interface ContainerState {
 	status: string;
 	exitCode: number;
 	restartCount: number;
+	/**
+	 * The host port published for each container port while the container runs,
+	 * e.g. `7801/tcp` → 32793. Docker reports none for a stopped container and
+	 * none for one on the host's network.
+	 */
+	published: Record<string, number>;
+}
+
+/** `docker inspect`'s port map, `{"7801/tcp":[{"HostIp":"127.0.0.1","HostPort":"32793"}]}`. */
+function publishedPorts(ports: unknown): Record<string, number> {
+	const published: Record<string, number> = {};
+	if (!ports || typeof ports !== "object" || Array.isArray(ports)) return published;
+	for (const [containerPort, bindings] of Object.entries(ports as Record<string, unknown>)) {
+		const first = Array.isArray(bindings) ? (bindings[0] as { HostPort?: unknown } | undefined) : undefined;
+		const port = Number(first?.HostPort);
+		if (Number.isInteger(port) && port > 0) published[containerPort] = port;
+	}
+	return published;
 }
 
 export async function inspectContainer(context: DockerContext, name: string): Promise<ContainerState | null> {
@@ -248,6 +252,7 @@ export async function inspectContainer(context: DockerContext, name: string): Pr
 		const raw = JSON.parse(result.stdout.trim()) as {
 			State?: Partial<{ Running: boolean; Status: string; ExitCode: number }>;
 			RestartCount?: number;
+			NetworkSettings?: { Ports?: unknown };
 		};
 		const state = raw.State ?? {};
 		return {
@@ -255,6 +260,7 @@ export async function inspectContainer(context: DockerContext, name: string): Pr
 			status: typeof state.Status === "string" ? state.Status : "",
 			exitCode: typeof state.ExitCode === "number" ? state.ExitCode : 0,
 			restartCount: typeof raw.RestartCount === "number" ? raw.RestartCount : 0,
+			published: publishedPorts(raw.NetworkSettings?.Ports),
 		};
 	} catch {
 		return null;
@@ -275,6 +281,27 @@ export function runtimeState(state: ContainerState | null, healthy: boolean): Pl
 	if (state.status === "created") return "stopped";
 	if (state.exitCode !== 0) return "failed";
 	return "stopped";
+}
+
+/**
+ * The port the plugin answers on now.
+ *
+ * Docker hands a bridge container a new loopback port every time it starts, so
+ * one that crashed and was restarted by its restart policy, or one that came
+ * back after a Docker restart, is not on the port its record was written with.
+ * The mapping Docker reports therefore wins. The record is what is left when
+ * Docker cannot say, because the daemon does not answer or the container is
+ * gone. A host-network container publishes nothing: it listens on the manifest's
+ * port on the host itself.
+ */
+export function pluginPort(record: StoredPluginRecord, state: ContainerState | null): number | null {
+	const { manifest } = record;
+	if (manifest.permissions.network === "host") return manifest.mcp.port;
+	if (state?.running) {
+		const live = state.published[`${manifest.mcp.port}/tcp`];
+		if (live !== undefined) return live;
+	}
+	return record.hostPort;
 }
 
 /** HTTP health probe against the loopback port the host published. */
