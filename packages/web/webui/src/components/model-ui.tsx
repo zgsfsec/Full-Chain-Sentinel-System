@@ -43,9 +43,24 @@ export const ROLE_HINTS: Record<SentinelModelRoleName, string> = {
 	reviewer: t("建议使用按量付费 API；提交漏洞后自动校准等级与 CVSS；改完立即生效"),
 	supervisor: t("建议使用按量付费 API；观察模式每 20 次调用或异常时总结；介入模式只给建议，不阻断工具调用"),
 	commander: t("建议使用按量付费 API；工程模式的指挥官；跟随主模型时共用主模型端点"),
-	monitor: t("开源情报判断每个新提交是否为安全修复；改完下一次检查生效"),
-	workprocess: "根据对话和工程记录分析目标、步骤与转向原因；每个对象单独手动开启",
-	guard: t("建议使用按量付费 API；容器安全监控里判断规则解释不了的进程是不是反制植入；只在开启了监控的项目上调用"),
+	monitor: t("必须使用按量付费 API；开源情报判断每个新提交是否为安全修复；改完下一次检查生效"),
+	workprocess: "必须使用按量付费 API；根据对话和工程记录分析目标、步骤与转向原因；每个对象单独手动开启",
+	guard: t("必须使用按量付费 API；容器安全监控里判断规则解释不了的进程是不是反制植入；只在开启了监控的项目上调用"),
+};
+
+/**
+ * Whether a role has to run on a pay-as-you-go API, or only should. It decides
+ * the tag beside the role's name, and each role's hint above starts with the
+ * same wording. 主模型 has no requirement: a plan is what it is usually run on.
+ */
+export const ROLE_BILLING: Partial<Record<SentinelModelRoleName, "must" | "should">> = {
+	judge: "must",
+	monitor: "must",
+	workprocess: "must",
+	guard: "must",
+	reviewer: "should",
+	supervisor: "should",
+	commander: "should",
 };
 
 export const ROLE_SHORT: Record<SentinelModelRoleName, string> = {
@@ -163,6 +178,19 @@ export function JudgeLoadTestReport({ outcome }: { outcome: JudgeLoadTestOutcome
 				)
 			}
 		/>
+	);
+}
+
+/** The requirement tags beside a role's name on 设置 → 模型 · 角色分配; nothing for a role without one. */
+export function RoleRequirementTags({ role }: { role: SentinelModelRoleName }) {
+	const billing = ROLE_BILLING[role];
+	if (!billing) return null;
+	return (
+		<Space size={4} wrap>
+			{billing === "must" ? <Tag color="orange" variant="filled">{t("必须按量 API")}</Tag> : null}
+			{role === "judge" ? <Tag color="red" variant="filled">{t("必须关闭思考")}</Tag> : null}
+			{billing === "should" ? <Tag variant="filled">{t("建议按量 API")}</Tag> : null}
+		</Space>
 	);
 }
 

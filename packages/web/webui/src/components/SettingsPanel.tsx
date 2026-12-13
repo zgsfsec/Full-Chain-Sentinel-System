@@ -59,6 +59,7 @@ import {
 	ROLE_LABELS,
 	ROLE_ORDER,
 	ROLE_SHORT,
+	RoleRequirementTags,
 	testDetail,
 	testState,
 	UsageTags,
@@ -1291,6 +1292,10 @@ export function SettingsPanel({
 								<strong>{t("守门模型必须关闭思考，否则可能导致守门判定错误。")}</strong>{" "}
 								{t("到模型库编辑该模型，在「模型能力」中关闭思考。")}
 							</div>
+							<div>
+								<strong>{t("监测模型、工作链路模型、容器守护模型必须使用按量付费 API。")}</strong>{" "}
+								{t("它们在后台成批调用模型（判定新提交、反推工作链路、核对可疑进程），计划 API 的限流和排队会让结果迟迟不出。")}
+							</div>
 							<div>{t("指挥端点、监督模型、漏洞评审建议使用按量付费 API，减少计划额度竞争和排队对任务推进的影响。")}</div>
 						</Space>
 					}
@@ -1310,14 +1315,7 @@ export function SettingsPanel({
 											{ROLE_LABELS[role]}
 										</Tag>
 										<Text type="secondary">{ROLE_SHORT[role]}</Text>
-										{role === "judge" ? (
-											<Space size={4} wrap>
-												<Tag color="orange" variant="filled">{t("必须按量 API")}</Tag>
-												<Tag color="red" variant="filled">{t("必须关闭思考")}</Tag>
-											</Space>
-										) : role === "commander" || role === "supervisor" || role === "reviewer" ? (
-											<Tag variant="filled">{t("建议按量 API")}</Tag>
-										) : null}
+										<RoleRequirementTags role={role} />
 									</div>
 									<div className="modelhub-role-row__model">
 										<Text strong ellipsis title={entry?.name ?? t("未选择模型")}>

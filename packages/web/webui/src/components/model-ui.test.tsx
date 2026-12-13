@@ -1,15 +1,19 @@
 /**
- * The 守门模型 concurrency test's result on 设置 → 模型 · 角色分配.
+ * 设置 → 模型 · 角色分配: the 守门模型 concurrency test's result, and the
+ * requirement tags beside each role's name.
  *
- * The operator reads it to decide whether the model can gate commands in AI
- * approval mode, so it has to show the two things the test measures, and a
- * failure has to say what is at stake and why each judgment failed.
+ * The operator reads the concurrency result to decide whether the model can
+ * gate commands in AI approval mode, so it has to show the two things the test
+ * measures, and a failure has to say what is at stake and why each judgment
+ * failed. The tags say which API billing a role needs, and they have to agree
+ * with the role's hint, which is the sentence shown in the picker.
  */
 
 import type { ComponentProps } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test } from "vitest";
-import { JudgeLoadTestReport } from "./model-ui.tsx";
+import type { SentinelModelRoleName } from "../types.ts";
+import { JudgeLoadTestReport, ROLE_BILLING, ROLE_HINTS, ROLE_ORDER, RoleRequirementTags } from "./model-ui.tsx";
 
 const HINT = "您配置的模型可能无法成功进行 AI 审批守门";
 
@@ -74,4 +78,38 @@ test("an answer without a report, such as no model behind the role, still shows 
 	expect(html).toContain("测试失败 · 没有可用的守门模型");
 	expect(html).toContain("选一条模型，或让它跟随主模型");
 	expect(html).not.toContain("成功率");
+});
+
+test("every role but 主模型 states its billing requirement, and its hint starts with the same words", () => {
+	for (const role of ROLE_ORDER) {
+		const hint = ROLE_HINTS[role];
+		if (role === "main") {
+			// A plan is what the main model is usually run on.
+			expect(ROLE_BILLING[role]).toBeUndefined();
+			expect(hint).not.toContain("按量");
+			continue;
+		}
+		const wording = ROLE_BILLING[role] === "must" ? "必须使用按量付费 API；" : "建议使用按量付费 API；";
+		expect(hint.startsWith(wording), role).toBe(true);
+	}
+});
+
+test("the tags beside a role's name show the requirement: must in orange, the judge's thinking rule in red, should plain", () => {
+	const tags = (role: SentinelModelRoleName): string => renderToStaticMarkup(<RoleRequirementTags role={role} />);
+	for (const role of ["monitor", "workprocess", "guard"] as const) {
+		expect(tags(role), role).toContain("必须按量 API");
+		expect(tags(role), role).toContain("ant-tag-orange");
+		expect(tags(role), role).not.toContain("建议按量 API");
+	}
+	// The judge is told both rules.
+	const judge = tags("judge");
+	expect(judge).toContain("必须按量 API");
+	expect(judge).toContain("必须关闭思考");
+	expect(judge).toContain("ant-tag-red");
+	for (const role of ["reviewer", "supervisor", "commander"] as const) {
+		expect(tags(role), role).toContain("建议按量 API");
+		expect(tags(role), role).not.toContain("必须按量 API");
+		expect(tags(role), role).not.toContain("ant-tag-orange");
+	}
+	expect(tags("main")).toBe("");
 });
