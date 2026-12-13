@@ -101,3 +101,29 @@ test("running-call summaries redact secrets without treating intended requests a
 test("redact leaves ordinary text alone", () => {
 	expect(redact("nmap -sV 10.0.0.1")).toBe("nmap -sV 10.0.0.1");
 });
+
+test("a cookie keeps its name and loses its value", () => {
+	// The name is what says Shiro, or Java; the value is a session, and is what gets hidden.
+	// With the whole pair blanked, the supervisor was asked to judge the Shiro card by `Set-Cookie: [REDACTED]`.
+	expect(redact("Set-Cookie: rememberMe=deleteMe; Path=/; Max-Age=0; HttpOnly")).toBe(
+		"Set-Cookie: rememberMe=[REDACTED]; Path=/; Max-Age=0; HttpOnly",
+	);
+	expect(redact("Cookie: JSESSIONID=8E0A2B1C; rememberMe=1")).toBe(
+		"Cookie: JSESSIONID=[REDACTED]; rememberMe=[REDACTED]",
+	);
+	// A quoted value, as a header carries it and as the arguments serialise it.
+	expect(redact('Set-Cookie: sid="a b"; Path=/')).toBe("Set-Cookie: sid=[REDACTED]; Path=/");
+	expect(redact(`{"command":"curl -H 'Cookie: sid=abc' http://target/"}`)).toBe(
+		`{"command":"curl -H 'Cookie: sid=[REDACTED]' http://target/"}`,
+	);
+	// A value with no name in front of it is hidden whole.
+	expect(redact("Cookie: abc123")).toBe("Cookie: [REDACTED]");
+	// A response cookie quoted whole has no name to show.
+	expect(redact('Set-Cookie: "sid=abc"')).toBe("Set-Cookie: [REDACTED]");
+	expect(redact('Set-Cookie: \\"sid=abc\\"')).toBe("Set-Cookie: [REDACTED]");
+	// A cookie under another header name is a cookie still.
+	expect(redact("X-Cookie: sid=abc")).toBe("X-Cookie: sid=[REDACTED]");
+	// Nothing else changed.
+	expect(redact("password: hunter2")).toBe("password: [REDACTED]");
+	expect(redact("https://user:pass@host/")).toBe("https://user:[REDACTED]@host/");
+});

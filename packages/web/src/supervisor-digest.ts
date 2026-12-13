@@ -21,13 +21,42 @@ const FINDING_TOOLS = new Set(["vuln_submit", "api_model_submit", "source_model_
 /** A successful edit/write changes project state, so it is progress even without a new URL. */
 const STATE_CHANGE_TOOLS = new Set(["edit", "write"]);
 
-const SECRET_PATTERNS: Array<[RegExp, string]> = [
+/** A rule hides one kind of secret: with a fixed replacement that keeps the key it names, or with a function where the value has a structure of its own. */
+type SecretRule = [RegExp, string | ((match: string, ...groups: string[]) => string)];
+
+/** Every `name=value` pair in a cookie list, with the value hidden; a quote ends the value, so a shell quote around the header stays. */
+const COOKIE_PAIR = /([^\s=;,]+)=([^\s;'"\\]*)/g;
+
+const SECRET_PATTERNS: SecretRule[] = [
 	// Bearer first: the generic header rule would otherwise consume the word
 	// "Bearer" and leave the token itself in the text.
 	[/\bBearer\s+[A-Za-z0-9._~+/=-]+/gi, "Bearer [REDACTED]"],
 	[/\bsk-[A-Za-z0-9_-]{10,}\b/g, "sk-[REDACTED]"],
+	// Cookies keep their names. `rememberMe=[REDACTED]; Max-Age=0` still says Shiro,
+	// where a blanked value left the supervisor with nothing to judge a card by.
+	// A response cookie quoted whole has no name to keep.
+	[/(\bset-cookie\s*[:=]\s*)\\?"[^"\r\n]*\\?"/gi, "$1[REDACTED]"],
+	// A response cookie is one pair followed by its attributes, which stay; the
+	// value may be quoted, in the text or escaped as JSON quotes it.
+	[/(\bset-cookie\s*[:=]\s*)([^\s"';=]*)=(?:\\?"(?:[^"\\]|\\.)*\\?"|'[^']*'|[^\s"';,]*)/gi, "$1$2=[REDACTED]"],
+	// A request cookie is a list of pairs, or a bare value; each value is hidden.
+	// The list ends at a line break, or at the quote that closes the JSON string it sits in.
+	// `set-cookie` is left to the rules above, which keep its attributes.
 	[
-		/((?:authorization|cookie|set-cookie|x-api-key|api[-_]?key|access[-_]?token|refresh[-_]?token|token|password|passwd|secret)\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s"',;]+)/gi,
+		/(?<!\w)(?<!set-)(cookie\s*[:=]\s*)("[^"\r\n]*"|'[^'\r\n]*'|[^\r\n"]*)/gi,
+		(_match, lead: string, list: string) => {
+			if (list === "") return _match;
+			const quote = list.startsWith('"') || list.startsWith("'") ? list[0] : "";
+			const inner = quote === "" ? list : list.slice(1, -1);
+			// A value without a name in front of it is a secret whole.
+			const masked = /[^\s=;,]+=[^\s;'"\\]*/.test(inner)
+				? inner.replace(COOKIE_PAIR, "$1=[REDACTED]")
+				: "[REDACTED]";
+			return `${lead}${quote}${masked}${quote}`;
+		},
+	],
+	[
+		/((?:authorization|x-api-key|api[-_]?key|access[-_]?token|refresh[-_]?token|token|password|passwd|secret)\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s"',;]+)/gi,
 		"$1[REDACTED]",
 	],
 	[/\b(https?:\/\/)([^/\s:@]+):([^@\s/]+)@/gi, "$1$2:[REDACTED]@"],
@@ -67,7 +96,11 @@ function stripAnsi(text: string): string {
 
 export function redact(text: string): string {
 	let output = text;
-	for (const [pattern, replacement] of SECRET_PATTERNS) output = output.replace(pattern, replacement);
+	for (const [pattern, replacement] of SECRET_PATTERNS) {
+		// Apart, or the two overloads of `replace` do not accept a rule's either kind of replacement.
+		output =
+			typeof replacement === "string" ? output.replace(pattern, replacement) : output.replace(pattern, replacement);
+	}
 	return output;
 }
 
