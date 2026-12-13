@@ -89,6 +89,7 @@ describe("engineering target attachments", () => {
 test.each([
 	{ id: "ctf-jeopardy", name: "CTF 竞赛-夺旗" },
 	{ id: "code-audit", name: "代码审计" },
+	{ id: "impersonation-mapping", name: "仿冒资产网站测绘" },
 ])("$name is a protected built-in alongside custom command doctrines", ({ id, name }) => {
 	const root = mkdtempSync(join(tmpdir(), "engine-doctrines-"));
 	roots.push(root);

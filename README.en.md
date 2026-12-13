@@ -179,7 +179,7 @@ Connect test devices through DroidBridge or SentinelBridge, manage reverse-conne
 
 ### 11. Engagements and task orchestration
 
-Paste an authorized target list and choose a doctrine so the commander can organize test tasks. Track status, progress, and submitted results. Engagement mode supports batch work and remains experimental.
+Paste an authorized target list and choose a doctrine so the commander can organize test tasks. Track status, progress, and submitted results. The built-in counterfeit site mapping doctrine covers brand protection: the target list holds the organisation's own identifiers, such as its company name and domains, and the commander dispatches tasks that use asset mapping and web search to find systems impersonating the organisation and look-alike phishing sites. Each one is verified read-only, recorded in the asset library, and listed in the report. Asset mapping or web search has to be enabled in Settings first. Engagement mode supports batch work and remains experimental.
 
 <details>
 <summary>View screenshots</summary>

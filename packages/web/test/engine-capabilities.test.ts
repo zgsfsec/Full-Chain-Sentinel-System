@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AgentSessionEvent, SessionManager } from "@earendil-works/pi-coding-agent";
 import { afterEach, expect, test, vi } from "vitest";
+import { ASSET_TOOL_NAME_LIST } from "../src/asset-tool.ts";
 import { CREDENTIAL_TOOL_NAMES } from "../src/credential-tool.ts";
 import { listDoctrines, saveDoctrine } from "../src/doctrines.ts";
 import { DROID_TOOL_NAMES } from "../src/droid-tool.ts";
@@ -28,6 +29,7 @@ import type {
 } from "../src/protocol.ts";
 import { SentinelRuntime, type TaskSessionOptions } from "../src/sentinel-session.ts";
 import { openSqliteDatabase } from "../src/sqlite.ts";
+import { WEBSEARCH_TOOL_NAMES } from "../src/websearch-tool.ts";
 import type { EngineWorker, WorkerSession } from "../src/worker.ts";
 import { writeTestModel } from "./model-fixtures.ts";
 
@@ -368,6 +370,23 @@ test("every built-in doctrine carries both hints, and only the web playbook sugg
 	});
 	for (const doctrine of builtins.filter((item) => item.id !== "attack-defense-web"))
 		expect(doctrine.defaultCapabilities).toBeUndefined();
+});
+
+test("the impersonation mapping doctrine asks for the organisation's identifiers and names only tools the workers hold", () => {
+	const doctrine = listDoctrines(tempDir("sentinel-capabilities-impersonation-")).find(
+		(item) => item.id === "impersonation-mapping",
+	);
+	// The wizard's card and the doctrine page show the first line alone, so it says what the run does.
+	expect(doctrine?.text.split("\n")[0]).toContain("仿冒");
+	// The target list holds what identifies the organisation, not hosts to test.
+	expect(doctrine?.targetsHint).toContain("公司全称");
+	expect(doctrine?.targetsHint).toContain("官方域名");
+	// The commander holds none of these; the text has to send it to the workers that do.
+	const tools = [...ASSET_TOOL_NAME_LIST, ...WEBSEARCH_TOOL_NAMES].sort();
+	for (const tool of tools) expect(doctrine?.text).toContain(tool);
+	// A name the text invents would send the commander looking for a tool that does not exist.
+	const named = [...new Set(doctrine?.text.match(/\b[a-z]+_(?:search|extract)\b/g) ?? [])].sort();
+	expect(named).toEqual(tools);
 });
 
 test("a custom doctrine keeps its hints and defaults, and clearing a hint removes it", () => {
