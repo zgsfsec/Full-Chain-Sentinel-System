@@ -63,3 +63,21 @@ test("raw response keeps wire framing and never fabricates an original for older
 	expect(webFuzzResponseText(legacy, "raw", false)).toContain("未保存原始响应");
 	expect(webFuzzResponseText(legacy, "raw", false)).not.toContain("HTTP/1.1");
 });
+
+test("an HTTP/2 answer is shown with its own version and header names as received", () => {
+	const h2 = {
+		...result,
+		request: { ...result.request, raw: "GET / HTTP/2" },
+		response: {
+			...result.response!,
+			proto: "HTTP/2",
+			headers: [{ name: "content-type", value: "text/html" }],
+			rawText: "HTTP/2 200 OK\r\ncontent-type: text/html\r\n\r\n<script>alert(1)</script>",
+		},
+		warnings: ["HTTP/2 要求请求头名为小写，已转换"],
+	};
+	expect(webFuzzResponseText(h2, "headers", false)).toBe("HTTP/2 200 OK\r\ncontent-type: text/html");
+	const html = renderToStaticMarkup(createElement(WebFuzzResponse, { result: h2 }));
+	expect(html).toContain("HTTP/2 200 OK");
+	expect(html).toContain("&lt;script&gt;");
+});

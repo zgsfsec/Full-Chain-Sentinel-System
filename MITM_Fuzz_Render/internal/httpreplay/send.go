@@ -78,6 +78,11 @@ type Options struct {
 	DisableAutoHost  bool // 缺 Host 时不自动补
 	DisableAutoClose bool // 缺 Connection 时不自动补 close
 	DisableAutoCL    bool // 有 body 但缺 CL/TE 时不自动补 Content-Length
+
+	// 按一条 HTTP/2 连接发送，而不是把字节当 HTTP/1.1 写出去（见 http2.go）。
+	// 只有重放接口会打开它，且只在请求行写明 HTTP/2 时。代理不打开：它把收到的
+	// 响应字节原样转给下游，而 HTTP/2 的响应没有这样的字节。
+	HTTP2 bool
 }
 
 func (o *Options) defaults() {
@@ -134,6 +139,9 @@ func (c *Client) Send(ctx context.Context, raw []byte, opts Options) Result {
 	if ip, ok := opts.Resolve[address]; ok {
 		address = ip
 	}
+	if opts.HTTP2 {
+		return c.sendHTTP2(ctx, req, target, address, opts, start)
+	}
 
 	// ---- 连接（含上游代理）----
 	conn, connectMS, perr := c.dial(ctx, address, target, opts)
@@ -147,7 +155,7 @@ func (c *Client) Send(ctx context.Context, raw []byte, opts Options) Result {
 
 	// ---- TLS ----
 	if target.Scheme == "https" {
-		tlsConn, tlsMS, terr := c.upgradeTLS(ctx, conn, target, opts)
+		tlsConn, tlsMS, terr := c.upgradeTLS(ctx, conn, target, opts, "http/1.1")
 		if terr != nil {
 			res.Err = terr
 			res.Timings.TotalMS = msSince(start)
@@ -340,7 +348,7 @@ func (c *Client) DialTunnel(ctx context.Context, target Target, opts Options, fo
 		return nil, err
 	}
 	if target.Scheme == "https" {
-		tc, _, tlsErr := c.upgradeTLS(ctx, conn, target, opts)
+		tc, _, tlsErr := c.upgradeTLS(ctx, conn, target, opts, "http/1.1")
 		if tlsErr != nil {
 			_ = conn.Close()
 			return nil, tlsErr
@@ -386,13 +394,13 @@ func usingHTTPProxy(opts Options, target Target) (bool, string) {
 	return scheme == "http" || scheme == "https", scheme
 }
 
-// upgradeTLS 把 TCP 连接升级为 TLS。
-func (c *Client) upgradeTLS(ctx context.Context, conn net.Conn, target Target, opts Options) (net.Conn, int64, *Error) {
+// upgradeTLS 把 TCP 连接升级为 TLS；alpn 是这次连接要说的协议。
+func (c *Client) upgradeTLS(ctx context.Context, conn net.Conn, target Target, opts Options, alpn string) (*tls.Conn, int64, *Error) {
 	start := time.Now()
 	cfg := &tls.Config{
 		ServerName:         opts.SNI,
 		InsecureSkipVerify: opts.InsecureTLS,
-		NextProtos:         []string{"http/1.1"},
+		NextProtos:         []string{alpn},
 	}
 	if cfg.ServerName == "" {
 		cfg.ServerName = target.Host
@@ -410,6 +418,10 @@ func (c *Client) upgradeTLS(ctx context.Context, conn net.Conn, target Target, o
 	hsCtx, cancel := context.WithTimeout(ctx, opts.ConnectTimeout)
 	defer cancel()
 	if err := tc.HandshakeContext(hsCtx); err != nil {
+		// 只报 h2 时，不支持它的服务端有的是直接中止握手，而不是退回别的协议。
+		if alpn == "h2" && strings.Contains(err.Error(), "no application protocol") {
+			return nil, 0, errCode("tls_alpn", "目标未启用 HTTP/2：TLS 握手时没有谈拢 ALPN 协议", true)
+		}
 		return nil, 0, classifyError(err, "tls")
 	}
 	return tc, msSince(start), nil

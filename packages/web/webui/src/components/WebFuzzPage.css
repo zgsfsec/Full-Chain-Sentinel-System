@@ -85,6 +85,9 @@
 	width: 136px;
 	flex-shrink: 0;
 }
+.webfuzz-addressbar .ant-segmented {
+	flex-shrink: 0;
+}
 .webfuzz-addressbar input {
 	font-family: var(--mono);
 }

@@ -176,6 +176,11 @@ func (s *Server) doReplay(ctx context.Context, in replayRequest, sc *store.Scrip
 	sctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
+	// 用哪种协议写在请求行里（脚本可能改过它），与大家熟悉的文本编辑器一致。
+	if parsed, perr := httpreplay.ParseRequest(sendRaw, fallback); perr == nil {
+		opts.HTTP2 = strings.EqualFold(parsed.Proto, "HTTP/2")
+	}
+
 	res := s.replay.Send(sctx, sendRaw, opts)
 	out.Timings = res.Timings
 	out.DurationMS = res.Timings.TotalMS

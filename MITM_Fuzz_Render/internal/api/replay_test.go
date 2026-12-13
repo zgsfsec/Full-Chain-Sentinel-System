@@ -102,6 +102,83 @@ func TestReplayRoundTrip(t *testing.T) {
 	}
 }
 
+func TestReplayHTTP2(t *testing.T) {
+	srv, ts, token := newTestServer(t)
+
+	// 目标服务同时说两种协议：请求行写哪种，它看到的 r.Proto 就是哪种。
+	upstream := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, "%s %s %s proto=%s connection=%q", r.Method, r.URL.RequestURI(), r.Header.Get("X-Upper"), r.Proto, r.Header.Get("Connection"))
+	}))
+	upstream.EnableHTTP2 = true
+	upstream.StartTLS()
+	defer upstream.Close()
+
+	send := func(raw string, save bool) replayResponse {
+		t.Helper()
+		payload, err := json.Marshal(replayRequest{
+			Raw:    raw,
+			Target: replayTarget{Scheme: "https", Host: upstream.Listener.Addr().String()},
+			Opts:   replayOptions{InsecureTLS: true},
+			Save:   &save,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		req, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/replay", strings.NewReader(string(payload)))
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := ts.Client().Do(req)
+		if err != nil {
+			t.Fatalf("POST /api/replay: %v", err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		var out replayResponse
+		if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+			t.Fatalf("解析响应: %v", err)
+		}
+		return out
+	}
+
+	// 请求行写的是 HTTP/2：按 HTTP/2 发出，去掉的连接级头被报告出来。
+	out := send("GET /p?q=1 HTTP/2\r\nHost: whatever\r\nConnection: close\r\nX-Upper: m2\r\n\r\n", true)
+	if out.Error != nil {
+		t.Fatalf("引擎错误: %+v", out.Error)
+	}
+	if out.Response == nil || out.Response.Proto != "HTTP/2" {
+		t.Fatalf("Response = %+v", out.Response)
+	}
+	if want := `GET /p?q=1 m2 proto=HTTP/2.0 connection=""`; out.Response.BodyText != want {
+		t.Errorf("BodyText = %q, want %q", out.Response.BodyText, want)
+	}
+	// 去掉的 connection、转成小写的 X-Upper，各报告一条。
+	codes := make([]string, len(out.Request.Warnings))
+	for i, w := range out.Request.Warnings {
+		codes[i] = w.Code
+	}
+	if strings.Join(codes, ",") != "h2_connection_header,h2_lowercase" {
+		t.Errorf("Warnings = %+v", out.Request.Warnings)
+	}
+	flows, _, err := srv.store.ListFlows(context.Background(), store.Filter{Source: "replay"})
+	if err != nil || len(flows) != 1 || flows[0].ID != out.FlowID {
+		t.Fatalf("落库: %d 条, err=%v, flowId=%q", len(flows), err, out.FlowID)
+	}
+	if flows[0].HTTPVersion != "HTTP/2" {
+		t.Errorf("flow 的 HTTPVersion = %q, want HTTP/2", flows[0].HTTPVersion)
+	}
+
+	// 同一个目标，请求行写 HTTP/1.1 就照旧按 HTTP/1.1 发。
+	out = send("GET /p HTTP/1.1\r\nHost: whatever\r\nConnection: close\r\nX-Upper: m1\r\n\r\n", false)
+	if out.Error != nil || out.Response == nil || out.Response.Proto != "HTTP/1.1" {
+		t.Fatalf("HTTP/1.1: Error=%+v Response=%+v", out.Error, out.Response)
+	}
+	if want := `GET /p m1 proto=HTTP/1.1 connection="close"`; out.Response.BodyText != want {
+		t.Errorf("BodyText = %q, want %q", out.Response.BodyText, want)
+	}
+	if out.FlowID != "" || len(out.Request.Warnings) != 0 {
+		t.Errorf("save=false 或没有改动时不该留下东西: flowId=%q warnings=%+v", out.FlowID, out.Request.Warnings)
+	}
+}
+
 func TestReplayBadRequest(t *testing.T) {
 	_, ts, token := newTestServer(t)
 	client := ts.Client()

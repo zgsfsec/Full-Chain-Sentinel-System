@@ -6,6 +6,7 @@ import { execInContainer, runDocker, SENTINEL_IMAGE } from "./docker.ts";
 import { MitmError } from "./mitm-store.ts";
 import { readReplaydBinary, replaydArchFromUname, replaydBinaryHint } from "./replayd-binary.ts";
 import { openSqliteDatabase } from "./sqlite.ts";
+import { webFuzzProtocol } from "./webfuzz-protocol.ts";
 import { webFuzzTarget } from "./webfuzz-target.ts";
 import type { WebFuzzRequest, WebFuzzResult, WebFuzzState, WebFuzzTab } from "./webfuzz-types.ts";
 
@@ -72,8 +73,8 @@ export function prepareWebFuzzRaw(input: WebFuzzRequest): string {
 	const body = split ? input.raw.slice(split.index + split[0].length) : "";
 	let lines = (split ? head : head.replace(/\r?\n$/, "")).split(/\r?\n/);
 	const match = /^(\S+)\s+(\S+)\s+(HTTP\/\d(?:\.\d)?)$/.exec(lines[0] ?? "");
-	if (!match || match[3] !== "HTTP/1.1")
-		throw new MitmError("首版仅支持 HTTP/1.1，请使用「方法 路径 HTTP/1.1」请求行。");
+	if (!match || (match[3] !== "HTTP/1.1" && match[3] !== "HTTP/2"))
+		throw new MitmError("仅支持 HTTP/1.1 与 HTTP/2：请使用「方法 路径 HTTP/1.1」或「方法 路径 HTTP/2」请求行。");
 	const target = new URL(validateWebFuzzRequest(input).target);
 	if (match[1].toUpperCase() === "CONNECT") throw new MitmError("请勾选 HTTPS，WebFuzz 不支持手动 CONNECT 隧道。");
 	// An absolute request line must agree with Host and the selected protocol.
@@ -86,10 +87,15 @@ export function prepareWebFuzzRaw(input: WebFuzzRequest): string {
 		}
 		if (absolute.origin !== target.origin || absolute.username || absolute.password || absolute.hash)
 			throw new MitmError("请求行地址与 Host 或 HTTPS 选项不一致。");
-		lines[0] = `${match[1]} ${absolute.pathname}${absolute.search} HTTP/1.1`;
+		lines[0] = `${match[1]} ${absolute.pathname}${absolute.search} ${match[3]}`;
 	} else if (!match[2].startsWith("/") && match[2] !== "*") {
 		throw new MitmError("请求路径应以 / 开始。");
 	}
+	// HTTP/2 has no chunked transfer. The engine refuses it too, but only after the worker has started.
+	if (match[3] === "HTTP/2" && lines.some((line) => /^transfer-encoding:/i.test(line)))
+		throw new MitmError(
+			"HTTP/2 没有 Transfer-Encoding：请去掉这个请求头，用 Content-Length 说明正文长度，或把请求行改回 HTTP/1.1。",
+		);
 	if (input.fixContentLength && !lines.some((line) => /^transfer-encoding:/i.test(line))) {
 		const hadLength = lines.some((line) => /^content-length:/i.test(line));
 		lines = lines.filter((line) => !/^content-length:/i.test(line));
@@ -203,7 +209,7 @@ with tempfile.TemporaryDirectory() as data:
             request = urllib.request.Request(origin + "/api/replay", data=json.dumps(payload).encode(), headers={"Authorization": "Bearer " + token.read().strip(), "Content-Type": "application/json"})
         with opener.open(request, timeout=payload["options"]["totalTimeoutMs"] / 1000 + 5) as response:
             result = json.load(response)
-        result.pop("request", None)
+        result["requestWarnings"] = (result.pop("request", None) or {}).get("warnings") or []
         if result.get("response"):
             view = result["response"]
             headers = []
@@ -335,21 +341,41 @@ export async function sendWebFuzz(
 		});
 		context.signal?.throwIfAborted();
 		if (result.code !== 0) throw new MitmError("发包失败、超时或响应过大，请检查目标、出口及超时设置。", 502);
+		const http2 = webFuzzProtocol(request.raw) === "HTTP/2";
 		const view = JSON.parse(result.stdout) as {
 			response?: WebFuzzResult["response"];
 			timings?: WebFuzzResult["timings"];
-			error?: { message?: string };
+			error?: { message?: string; detail?: string };
+			requestWarnings?: { message?: string }[];
 		};
+		// An engine built before HTTP/2 existed sends the request line as plain HTTP/1.1 bytes.
+		if (http2 && view.response && view.response.proto !== "HTTP/2")
+			throw new MitmError(
+				"当前发包引擎不支持 HTTP/2：请在 MITM_Fuzz_Render 目录执行 make dist 重新构建 replayd。",
+				503,
+			);
+		// The engine's reason, then what the peer actually answered when there is such a detail.
+		const error = view.error
+			? ([view.error.message, view.error.detail].filter(Boolean).join("：") || "发送失败").slice(0, 2000)
+			: undefined;
 		return {
 			id: randomUUID(),
 			at: Date.now(),
 			request,
 			response: view.response ?? null,
 			timings: view.timings ?? { connectMs: 0, tlsMs: 0, ttfbMs: 0, totalMs: 0 },
-			...(view.error ? { error: (view.error.message ?? "发送失败").slice(0, 2000) } : {}),
+			...(error ? { error } : {}),
 			warnings: [
 				...(request.raw !== input.raw
 					? ["请求头已规范为 CRLF；按当前选项更新 Content-Length，正文保持不变。"]
+					: []),
+				// What the engine had to change about the request, such as headers HTTP/2 cannot carry.
+				...(view.requestWarnings ?? []).flatMap((warning) => {
+					const message = typeof warning?.message === "string" ? warning.message.slice(0, 500) : "";
+					return message ? [message] : [];
+				}),
+				...(http2 && view.response
+					? ["HTTP/2 是二进制分帧的，「报文」视图由状态行、头和正文还原，不是线上字节。"]
 					: []),
 				...(view.response?.truncated
 					? [view.error ? "响应未完整接收，已保留收到的部分。" : "响应达到引擎接收上限，内容不完整。"]

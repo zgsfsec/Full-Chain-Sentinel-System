@@ -16,7 +16,7 @@
 | P4 | 原始与视图分离 | 永远保存 raw bytes；解码/格式化只发生在展示层，且可关闭 |
 | P5 | 一套解析器两用 | 重放（客户端角色）与 MITM（服务端角色）共用，通过 `Mode` 切换宽松度 |
 
-**明确不做**：HTTP/2 帧级重放（M5 仅代理侧转译）、HTTP/3、WebSocket 帧级重放、连接池。重放默认**一请求一连接**（`Connection: close`），与 Burp Repeater 行为一致。
+**明确不做**：HTTP/2 的 `Upgrade: h2c`、请求 trailer 与 chunked 正文、一条连接上的并发请求，h2 MITM（M5）、HTTP/3、WebSocket 帧级重放、连接池。HTTP/2 重放本身已支持，规则见 §3.5。重放默认**一请求一连接**（`Connection: close`），与 Burp Repeater 行为一致。
 
 ---
 
@@ -69,6 +69,7 @@
 输入文本
   → 解析（宽容）→ 目标解析(scheme/host/port) → 连接（可选上游代理）
   → 可选 TLS（SNI / 版本 / 校验开关 / ALPN http/1.1 / 客户端证书）
+  → 请求行是 HTTP/2 且调用方打开了 Options.HTTP2：走 http2.go（§3.5）；否则：
   → 写入原始字节（一次 write，避免拆包）
   → 读取响应（三段超时）
   → 解析响应 + 保留 raw
@@ -96,7 +97,7 @@
 | TLS 最低版本 | 1.2（默认 1.3 优先） | 锁定 1.2 / 1.3 |
 | 证书校验 | **默认校验**；不安全开关需显式打开并红色警示 | 开/关 |
 | SNI | 默认 = host | 可覆盖（虚拟主机测试） |
-| ALPN | `http/1.1` | 可关闭（`--no-alpn`） |
+| ALPN | `http/1.1`；HTTP/2 请求只报 `h2`（§3.5） | 可关闭（`--no-alpn`） |
 | 客户端证书 | 无 | mTLS（M5） |
 
 ### 3.3 上游链路
@@ -116,6 +117,34 @@
 | 取消 | 立即 | UI 取消 → 关闭 socket → 结果标记 `canceled`，已收到部分仍落库并标记 `partial` |
 
 无自动重试。用户点"再发一次"即新请求、新 flow。
+
+---
+
+### 3.5 HTTP/2
+
+HTTP/2 是二进制分帧的，没有可以逐字节保真的"请求报文"。编辑器里仍是与 HTTP/1.1 相同的文本，由 `http2.go` 把它搬到帧上。
+
+**开启方式**：调用方设置 `Options.HTTP2`，且请求行写 `HTTP/2`。只有 `/api/replay` 这样做（按最终发出的请求行判断）。代理不打开它：代理把收到的响应字节原样转给下游，而 HTTP/2 的响应没有这样的字节。请求行恰好写着 `HTTP/2` 的请求在代理里照旧按原文转发。
+
+**不用标准库的 `http2.Transport`**：它把头放进 map（顺序会变），缺 `User-Agent` 时还会自动补一个，两点都与 P1、P2 相反。`http2.go` 用 `http2.Framer` 和 `hpack` 自己收发帧，一请求一连接一条流。
+
+**文本到帧的转换**只做 HTTP/2 强制要求的部分，每一处改动都记为请求的 Warning：
+
+| 请求文本 | 线上 |
+|---|---|
+| 请求行 `METHOD target HTTP/2` | `:method`、`:path`（origin-form 按原文；absolute-form 去掉协议和主机；没有路径时为 `/`） |
+| 连接的协议、`Host` 头 | `:scheme`、`:authority`；`Host` 不再作为普通头发送。缺 Host 时按目标补，与 HTTP/1.1 相同 |
+| `Connection`、`Keep-Alive`、`Proxy-Connection`、`Upgrade` | 不发（`h2_connection_header`） |
+| 其余头 | 名称转小写（`h2_lowercase`）；顺序、重复、值不变 |
+| 正文 | DATA 帧。缺 `Content-Length` 时补，与 HTTP/1.1 相同；写了的值原样发 |
+
+发送前拒绝、不建连接（`bad_request`）：`Transfer-Encoding`、手写的伪首部、`CONNECT`、重复的 `Host`、头名或头值含 HTTP/2 带不了的字符、经 HTTP 代理的明文请求（`:path` 没有代理需要的绝对地址；SOCKS5 和 CONNECT 隧道不受影响）。被拒绝的请求没有发出，也不带请求 Warning。不补 `User-Agent`、`Accept-Encoding`。
+
+**传输**：明文直接发 h2c 前言，不走 `Upgrade`；TLS 时 ALPN 只报 `h2`，没协商上就是 `tls_alpn`，请求不发。自己的 SETTINGS 关闭服务端推送、头表保持 4096，接收窗口开到协议上限（2^31-1），64MB 响应上限之内不必再发 WINDOW_UPDATE。发送遵守对端的窗口：窗口用完时停下来读帧。DATA 与头块都按 16KB 分帧，头块超出时接 CONTINUATION。
+
+**响应**：`proto` 为 `HTTP/2`，状态取 `:status`，原因短语按状态码的标准文案补全（线上没有）。头部按收到的顺序列出，不含 `:status`；trailer 追加在头部列表末尾；1xx 跳过。`Raw` 不是线上字节，而是解码后的文本（状态行、头、空行、正文）。超过 64MB 上限，或流没有正常结束，标记 `truncated`。
+
+**错误**：RST_STREAM 是 `protocol`（带错误码名）；对端在处理之前就 GOAWAY 也是 `protocol`；畸形帧、HPACK 解码失败、非法的 WINDOW_UPDATE 是 `protocol`。已有响应头之后断开是 `body_incomplete`，没有响应头就断开是 `protocol`。对端答的不是 HTTP/2 时（帧头的位置上是 `HTTP/…`）报 `protocol`，`detail` 带上它的状态行。三段超时与 HTTP/1.1 相同，等发送窗口时超时记 `conn_timeout`。
 
 ---
 
@@ -143,10 +172,11 @@
 | `conn_timeout` | 连接超时 | 连接超时（{ms}ms） | 是 |
 | `tls_handshake` | 握手失败 | TLS 握手失败：{detail}（可能是协议版本/套件不匹配） | 是 |
 | `tls_cert` | 证书校验失败 | 证书校验失败：{detail}。若目标是自签，请开启"忽略证书校验" | 是 |
-| `tls_alpn` | ALPN 协商失败 | ALPN 协商失败，服务端可能只支持 h2 | 是 |
+| `tls_alpn` | HTTP/2 请求的目标没有协商出 h2：握手被对方中止，或协商结果是别的协议 | 目标未启用 HTTP/2：TLS 的 ALPN 协商结果是 … | 是 |
 | `header_timeout` | 30s 未收到状态行 | 已发送，但 {ms}ms 内未收到响应首字节 | 是 |
 | `body_timeout` | body 读取超时 | 响应体读取超时 | 是 |
-| `protocol` | 响应无法解析为 HTTP | 响应不是合法 HTTP：{snippet}（可能连错端口/服务） | 是 |
+| `body_incomplete` | 响应头已到，正文没传完对端就断开 | 响应未完整接收：对端提前关闭连接 | 否 |
+| `protocol` | 响应无法解析为 HTTP；HTTP/2 时还包括对端答的不是 HTTP/2、RST_STREAM、处理前的 GOAWAY、畸形帧（§3.5） | 响应不是合法 HTTP：{snippet}（可能连错端口/服务） | 是 |
 | `upstream_connect` | 上游代理失败 | 上游代理连接失败 | 是 |
 | `upstream_auth` | 代理 407 | 上游代理认证失败 | 否 |
 | `canceled` | 用户取消 | 已取消 | 是 |
@@ -185,10 +215,15 @@
 | T09 | 响应 gzip，用户看 Raw | Raw 为压缩字节（Hex 可见），Pretty 为解压文本 |
 | T10 | 响应体是 GBK 中文 | 自动识别并正确显示；Hex 视图可切 |
 | T11 | 响应含 `Transfer-Encoding: chunked` + trailer | 正确解码，trailer 在 Headers 视图可见 |
-| T12 | 目标只支持 h2（ALPN 失败） | 错误码 `tls_alpn` + 明确提示 |
+| T12 | 目标只支持 h2（ALPN 失败） | 错误码 `tls_alpn` + 明确提示（HTTP/1.1 方向；反过来是 T18） |
 | T13 | 自签证书 + 未开忽略校验 | `tls_cert`，提示如何开启 |
 | T14 | 上游 SOCKS5 代理 | 经代理发出，错误归类为 `upstream_*` |
 | T15 | 超 64MB 响应 | 流式落盘，UI 可打开前 2MB 预览，标记 `too_large` |
+| T16 | HTTP/2：带连接级头、大写头名、重复头、正文的请求 | 线上头字段顺序与内容符合 §3.5，改掉的两类各一条 Warning（`TestH2RequestIsWhatWasWritten`） |
+| T17 | HTTP/2：正文 200KB，对端先不调窗口 | 到达 65535 字节后停下，WINDOW_UPDATE 之后发完（`TestH2BodyWaitsForTheSendWindow`） |
+| T18 | HTTP/2：对端只说 HTTP/1.1，或明文端口回 HTTP/1.x | `tls_alpn`，或 `protocol` 且 detail 带对端的状态行（`TestH2OverTLS`、`TestH2ReplyThatIsNotHTTP2`） |
+| T19 | HTTP/2：RST_STREAM、GOAWAY、中途断开 | `protocol` / `body_incomplete`，保留已收到的部分（`TestH2StreamFailures`） |
+| T20 | 请求行写 `HTTP/2` 但调用方没有打开 `Options.HTTP2` | 字节与原文完全一致（`TestH2IsOffUnlessAsked`） |
 
 ---
 

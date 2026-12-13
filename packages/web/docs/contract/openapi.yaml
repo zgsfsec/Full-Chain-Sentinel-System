@@ -2930,7 +2930,7 @@ paths:
     post:
       tags: [MITM 与 WebFuzz]
       summary: 发送一个原始 HTTP 请求
-      description: "真的会访问目标。`request` 是一个对象：`raw` 是原始 HTTP 请求报文，`target` 是目标地址（只有协议、主机和端口，路径写在请求行里），`route` 是出口（`project` 走项目容器，`direct` 直连，`mitm` 经过本项目的 MITM 代理），`timeoutMs` 是超时（1000–120000 毫秒），`insecureTLS` 是否跳过证书校验，`fixContentLength` 是否按正文重算 `Content-Length`。`password` 是走 `mitm` 出口时代理的访问密码。一个项目最多同时发 4 个请求。请求体上限 4 MB。"
+      description: "真的会访问目标。`request` 是一个对象：`raw` 是原始 HTTP 请求报文，`target` 是目标地址（只有协议、主机和端口，路径写在请求行里），`route` 是出口（`project` 走项目容器，`direct` 直连，`mitm` 经过本项目的 MITM 代理），`timeoutMs` 是超时（1000–120000 毫秒），`insecureTLS` 是否跳过证书校验，`fixContentLength` 是否按正文重算 `Content-Length`。`password` 是走 `mitm` 出口时代理的访问密码。一个项目最多同时发 4 个请求。请求体上限 4 MB。请求行写 `HTTP/1.1` 就按 HTTP/1.1 发，写 `HTTP/2` 就按 HTTP/2 发，其它版本回 `400`。HTTP/2 请求不能带 `Transfer-Encoding`，也不能走 `mitm` 出口（代理只解析 HTTP/1.1）。"
       requestBody:
         required: true
         content:
@@ -2951,7 +2951,7 @@ paths:
                 fixContentLength: true
       responses:
         "200":
-          description: "发送结果。`request` 是实际发出的请求；`response` 是响应（`proto`、`status`、`reason`、`headers`、`bodyText`、`rawText`、`truncated`、`size` 等），没有拿到响应时是 `null`；`timings` 是连接、TLS、首字节和总耗时（毫秒）；`warnings` 是警告；`error` 在失败时给出原因；`id` 和 `at`（毫秒时间戳）标识这一次发送。"
+          description: "发送结果。`request` 是实际发出的请求；`response` 是响应（`proto`、`status`、`reason`、`headers`、`bodyText`、`rawText`、`truncated`、`size` 等），没有拿到响应时是 `null`；`timings` 是连接、TLS、首字节和总耗时（毫秒）；`warnings` 是警告，包括发包引擎对请求做过的改动（例如 HTTP/2 下不发送 `Connection`、请求头名转小写）；HTTP/2 时 `response.proto` 是 `HTTP/2`，`rawText` 是由状态行、头和正文还原的文本，不是线上字节；`error` 在失败时给出原因；`id` 和 `at`（毫秒时间戳）标识这一次发送。"
           content:
             application/json:
               schema: { x-schema: Http.WebFuzzReplayResult }
@@ -4510,7 +4510,7 @@ components:
           schema: { $ref: "#/components/schemas/Error" }
           example: { error: 服务不可用。 }
     MitmInvalid:
-      description: "请求体不是 JSON 对象，或者内容无效：配置、筛选条件、隐藏的域名、游标、要删除或导入的记录不合法，确认标志不是 `true`。"
+      description: "请求体不是 JSON 对象，或者内容无效：配置、筛选条件、隐藏的域名、游标、要删除或导入的记录不合法，确认标志不是 `true`。WebFuzz 的请求报文不合法也算：没有 `HTTP/1.1` 或 `HTTP/2` 的请求行、缺 `Host`、HTTP/2 请求带了 `Transfer-Encoding` 或走了 `mitm` 出口。"
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
@@ -4528,7 +4528,7 @@ components:
           schema: { $ref: "#/components/schemas/Error" }
           example: { error: 当前项目已变更，请刷新页面。 }
     MitmUnavailable:
-      description: "后端没有配置数据目录，或者没法检查 MITM 容器（Docker 不可用）。"
+      description: "后端没有配置数据目录，或者没法检查 MITM 容器（Docker 不可用）。发包时也包括工具镜像或 `replayd` 二进制不可用，以及 `replayd` 是不支持 HTTP/2 的旧构建。"
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }

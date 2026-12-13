@@ -29,6 +29,7 @@ import {
 	validateWebFuzzRequest,
 	writeWebFuzzState,
 } from "./webfuzz.ts";
+import { webFuzzProtocol } from "./webfuzz-protocol.ts";
 import { webFuzzRequestFromFlow } from "./webfuzz-target.ts";
 import type { WebFuzzRequest, WebFuzzResult, WebFuzzState } from "./webfuzz-types.ts";
 
@@ -113,6 +114,9 @@ export class MitmCenter {
 		assertAccess: () => void,
 	): Promise<WebFuzzResult> {
 		const input = validateWebFuzzRequest(value);
+		// The proxy parses HTTP/1.1 only; refuse before a worker container is started for a send that cannot work.
+		if (input.route === "mitm" && webFuzzProtocol(input.raw) === "HTTP/2")
+			throw new MitmError("MITM 留痕出口只支持 HTTP/1.1：HTTP/2 请求请改用「项目代理」或「直连」出口。");
 		prepareWebFuzzRaw(input);
 		const project = this.project(id);
 		const active = this.replays.get(id) ?? new Set<AbortController>();

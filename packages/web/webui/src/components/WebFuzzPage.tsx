@@ -29,6 +29,7 @@ import {
 } from "antd";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { MitmStatus } from "../../../src/mitm-types.ts";
+import { setWebFuzzProtocol, webFuzzProtocol } from "../../../src/webfuzz-protocol.ts";
 import { webFuzzTarget } from "../../../src/webfuzz-target.ts";
 import type { WebFuzzRequest, WebFuzzResult, WebFuzzState, WebFuzzTab } from "../../../src/webfuzz-types.ts";
 import { getLanguage } from "../i18n.ts";
@@ -480,6 +481,8 @@ export function WebFuzzPage({
 			</Page>
 		);
 	const result = tab ? (results[tab.id] ?? null) : null;
+	// Which version goes out is whatever the request line says, so the switch follows manual edits too.
+	const protocol = tab ? webFuzzProtocol(tab.raw) : undefined;
 	let resolvedTarget = "";
 	if (tab) {
 		try {
@@ -597,6 +600,16 @@ export function WebFuzzPage({
 						>
 							HTTPS
 						</Checkbox>
+						<Segmented
+							size="small"
+							aria-label={tx("HTTP 版本", "HTTP version")}
+							value={protocol ?? "HTTP/1.1"}
+							disabled={busyTab === tab.id}
+							onChange={(version) =>
+								edit({ raw: setWebFuzzProtocol(tab.raw, version === "HTTP/2" ? "HTTP/2" : "HTTP/1.1") })
+							}
+							options={["HTTP/1.1", "HTTP/2"]}
+						/>
 						<span className="webfuzz-target" title={resolvedTarget}>
 							{resolvedTarget || tx("在请求头中填写 Host", "Enter Host in the request headers")}
 						</span>
@@ -691,7 +704,7 @@ export function WebFuzzPage({
 							<div className="webfuzz-panel__head">
 								<span>
 									<b>{tx("请求", "Request")}</b>
-									<span className="webfuzz-panel__meta">HTTP/1.1</span>
+									<span className="webfuzz-panel__meta">{protocol ?? "HTTP/1.1"}</span>
 								</span>
 								<Button
 									type="text"
@@ -720,10 +733,15 @@ export function WebFuzzPage({
 								onChange={(raw) => edit({ raw })}
 							/>
 							<div className="webfuzz-panel__foot">
-								{tx(
-									"目标取自 Host；勾选 HTTPS 启用 TLS。长行自动折行。",
-									"Target follows Host; HTTPS enables TLS. Long lines wrap automatically.",
-								)}
+								{protocol === "HTTP/2"
+									? tx(
+											"按 HTTP/2 发送：Host 用作 :authority，连接级请求头不发送，请求头名转为小写；目标仍取自 Host。",
+											"Sent as HTTP/2: Host becomes :authority, connection headers are dropped and header names are lowercased. The target still follows Host.",
+										)
+									: tx(
+											"目标取自 Host；勾选 HTTPS 启用 TLS。长行自动折行。",
+											"Target follows Host; HTTPS enables TLS. Long lines wrap automatically.",
+										)}
 							</div>
 						</section>
 						<section className="webfuzz-panel">
@@ -737,7 +755,7 @@ export function WebFuzzPage({
 												{result.response.status} {result.response.reason}
 											</Tag>
 											<span className="webfuzz-panel__meta">
-												{Math.round(result.timings.totalMs)} ms · {size(result.response.size)}
+												{result.response.proto} · {Math.round(result.timings.totalMs)} ms · {size(result.response.size)}
 											</span>
 										</>
 									) : null}

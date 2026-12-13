@@ -27973,7 +27973,7 @@
 		}
 	},
 	"typesSource": {
-		"hash": "0e3bc6522302e237471bb4326e23a13da120b17e2539e22c1dc875453ef59f93",
+		"hash": "7b1df08bdc146e0e3a1df665918069da354eb3b4169b4a22fd3634ba60235b30",
 		"files": [
 			"packages/agent/src/agent-loop.ts",
 			"packages/agent/src/agent.ts",
@@ -28712,6 +28712,7 @@
 			"packages/web/src/vuln-tool.ts",
 			"packages/web/src/vulnerabilities.ts",
 			"packages/web/src/vulnerability-markdown.ts",
+			"packages/web/src/webfuzz-protocol.ts",
 			"packages/web/src/webfuzz-target.ts",
 			"packages/web/src/webfuzz-types.ts",
 			"packages/web/src/webfuzz.ts",
