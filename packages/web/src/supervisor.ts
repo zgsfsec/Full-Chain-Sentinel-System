@@ -1051,6 +1051,11 @@ export class Supervisor {
 		overrideCalls?: SupervisorObservation[],
 	): Promise<void> {
 		if (this.closed || session.running || session.status !== "running") return;
+		// A session whose conversation or project was deleted while the model was
+		// answering is out of the map: `detach` aborts its call and leaves its status.
+		// Nothing consumes its batch then, so re-arming on the status alone ran one
+		// analysis after another, for good.
+		if (this.sessions.get(session.sessionId) !== session) return;
 		const observations = overrideCalls ?? [...session.batchCalls];
 		const calls = observations.map((entry) => entry.record);
 		if (calls.length === 0) return;

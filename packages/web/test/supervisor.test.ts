@@ -221,6 +221,29 @@ test("a batch of calls produces one episode and keeps the rolling state", async 
 	expect(states.length).toBeGreaterThan(0);
 });
 
+test("a conversation whose project is deleted mid-analysis starts no further analysis", async () => {
+	supervisor.arm("s1", "observe", "confirm");
+	supervisor.start("s1");
+	let calls = 0;
+	// Refused a tick later, as a rejected request is, and without honouring the abort.
+	supervisor.call = async () => {
+		calls += 1;
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		throw new Error("401");
+	};
+	for (let index = 0; index < 20; index += 1) {
+		supervisor.observe("s1", { record: call(index), fingerprint: `fingerprint-${index}` });
+	}
+	expect(calls).toBe(1);
+	// The project goes while the model is answering.
+	supervisor.deleteProject("p1");
+	await new Promise((resolve) => setTimeout(resolve, 60));
+	// The deleted session's batch of 20 is never consumed, so arming again on its
+	// status alone started one failing analysis after another, without end.
+	expect(calls).toBe(1);
+	expect(supervisor.view("s1")).toBeNull();
+});
+
 test("a tool still running at the configured limit triggers an intent analysis", async () => {
 	vi.useFakeTimers();
 	writeSupervisorConfig(agentDir, { ...SUPERVISOR_DEFAULTS, longToolCallMs: 15_000 });

@@ -27644,7 +27644,7 @@
 		}
 	},
 	"typesSource": {
-		"hash": "383fddbfdba1760ebe0abdc74aeabbcab787b5081c2fb8f15846545821943770",
+		"hash": "4c484ef727688912e1087cbc384ca4e427240b4101c6004e66d45edb0d34e112",
 		"files": [
 			"packages/agent/src/agent-loop.ts",
 			"packages/agent/src/agent.ts",
