@@ -81,8 +81,11 @@ export const EN_MESSAGES: Record<string, string> = {
 	"运行 POC：没有拿到退出码，用时 {duration}": "Ran the POC: no exit code, took {duration}",
 	"Agent 原始评级": "Original Agent rating",
 	漏洞评审结果: "Vulnerability review results",
-	"所有等级的漏洞在评审完成后推送；评审中、失败或跳过时不推送":
-		"Notify all severities after review completes; no notifications while reviewing, failed or skipped",
+	"评审完成后按所选等级推送；评审中、失败或跳过时不推送":
+		"Notify the selected severities once review completes; nothing while reviewing, failed or skipped",
+	"漏洞评审结果（全部等级）": "Vulnerability review results (all severities)",
+	"漏洞评审结果（{levels}）": "Vulnerability review results ({levels})",
+	未选等级: "none selected",
 	"{total} 条 · 已确认 {confirmed}": "{total} records · {confirmed} confirmed",
 	重新评审已确认: "Re-review confirmed findings",
 	确认漏洞: "Confirm finding",
@@ -181,6 +184,9 @@ export const EN_MESSAGES: Record<string, string> = {
 	通知渠道类型无效: "Invalid notification channel type",
 	通知组配置无效: "Invalid notification group configuration",
 	没有匹配的已启用通知组或机器人: "No matching enabled notification groups or robots",
+	// 通知组的「漏洞评审结果」推送哪些等级
+	漏洞等级: "Severity levels",
+	"没有勾选等级，这个组不会收到漏洞通知": "No severity is selected, so this group gets no finding notifications",
 	"动态（{n}）": "Activity ({n})",
 	监控仓库: "Watched repositories",
 	"待处理（{n}）": "Needs attention ({n})",

@@ -1781,6 +1781,7 @@ test("a finished run notifies the DingTalk group, and the composer flag can forc
 						pocs: true,
 						containerSecurity: true,
 					},
+					vulnSeverities: ["critical", "high", "medium", "low", "info"],
 					targets: [
 						{
 							id: "robot",
@@ -1875,6 +1876,7 @@ test("a finished run notifies the DingTalk group, and the composer flag can forc
 						pocs: true,
 						containerSecurity: true,
 					},
+					vulnSeverities: ["critical", "high", "medium", "low", "info"],
 					targets: [
 						{
 							id: "robot",
@@ -2003,6 +2005,7 @@ test("a critical finding reaches DingTalk only after its model review completes"
 						pocs: true,
 						containerSecurity: true,
 					},
+					vulnSeverities: ["critical", "high", "medium", "low", "info"],
 					targets: [
 						{
 							id: "robot",
@@ -2056,6 +2059,7 @@ test("a critical finding reaches DingTalk only after its model review completes"
 						pocs: true,
 						containerSecurity: true,
 					},
+					vulnSeverities: ["critical", "high", "medium", "low", "info"],
 					targets: [
 						{
 							id: "robot",

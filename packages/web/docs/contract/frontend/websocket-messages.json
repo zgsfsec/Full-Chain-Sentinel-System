@@ -1246,6 +1246,10 @@
 									"pocs": true,
 									"containerSecurity": true
 								},
+								"vulnSeverities": [
+									"critical",
+									"high"
+								],
 								"targets": [
 									{
 										"id": "id-1",
@@ -6702,6 +6706,10 @@
 									"pocs": true,
 									"containerSecurity": true
 								},
+								"vulnSeverities": [
+									"critical",
+									"high"
+								],
 								"targets": [
 									{
 										"id": "id-1",
@@ -19401,6 +19409,13 @@
 					"items": {
 						"$ref": "#/$defs/SentinelNotifyTarget"
 					}
+				},
+				"vulnSeverities": {
+					"type": "array",
+					"description": "Which levels of a reviewed finding the group is told about, highest first. Matched against the final rating; read only while `kinds.vulns` is on, and empty means no finding notification.",
+					"items": {
+						"$ref": "#/$defs/SentinelVulnSeverity"
+					}
 				}
 			},
 			"required": [
@@ -19408,6 +19423,7 @@
 				"name",
 				"enabled",
 				"kinds",
+				"vulnSeverities",
 				"targets"
 			]
 		},
@@ -19482,11 +19498,20 @@
 			]
 		},
 		"SentinelNotifyChannel": {
-			"description": "Notification settings shared by the server and browser. Groups apply globally.",
 			"enum": [
 				"dingtalk",
 				"feishu",
 				"wecom"
+			]
+		},
+		"SentinelVulnSeverity": {
+			"description": "Severity buckets of the vulnerability hub.",
+			"enum": [
+				"low",
+				"high",
+				"info",
+				"medium",
+				"critical"
 			]
 		},
 		"Ws.client.test_notify": {
@@ -21994,16 +22019,6 @@
 					"description": "Exact engineering task inside that engine."
 				}
 			}
-		},
-		"SentinelVulnSeverity": {
-			"description": "Severity buckets of the vulnerability hub.",
-			"enum": [
-				"low",
-				"high",
-				"info",
-				"medium",
-				"critical"
-			]
 		},
 		"Ws.client.get_vuln": {
 			"type": "object",

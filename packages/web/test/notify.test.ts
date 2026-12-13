@@ -46,6 +46,7 @@ import type {
 	SentinelNotifyKind,
 	SentinelNotifyKinds,
 	SentinelNotifyTarget,
+	SentinelVulnSeverity,
 } from "../src/protocol.ts";
 
 const ROBOT: SentinelNotifyChannelConfig = { enabled: true, webhook: "", secret: "", keyword: "" };
@@ -59,12 +60,21 @@ const ALL_KINDS: SentinelNotifyKinds = {
 	pocs: true,
 	containerSecurity: true,
 };
+const ALL_SEVERITIES: SentinelVulnSeverity[] = ["critical", "high", "medium", "low", "info"];
 
 function robot(id: string, patch: Partial<SentinelNotifyTarget> = {}): SentinelNotifyTarget {
 	return { ...ROBOT, id, name: id, channel: "dingtalk", webhook: `${baseUrl}&robot=${id}`, ...patch };
 }
 function group(id: string, patch: Partial<SentinelNotifyGroup> = {}): SentinelNotifyGroup {
-	return { id, name: id, enabled: true, kinds: { ...ALL_KINDS }, targets: [robot(id)], ...patch };
+	return {
+		id,
+		name: id,
+		enabled: true,
+		kinds: { ...ALL_KINDS },
+		vulnSeverities: [...ALL_SEVERITIES],
+		targets: [robot(id)],
+		...patch,
+	};
 }
 function config(groups: SentinelNotifyGroup[]): SentinelNotifyConfig {
 	return { groups, summaryLimit: 2000 };
@@ -425,6 +435,38 @@ test.each<SentinelNotifyKind>(["runs", "vulns", "codeIntel", "goals", "engines",
 	},
 );
 
+test("a finding reaches only the groups that picked its final severity; other events ignore the selection", async () => {
+	const settings = config([
+		group("highs", { vulnSeverities: ["critical", "high"] }),
+		group("lows", { vulnSeverities: ["low", "info"] }),
+		group("everything"),
+		group("muted", { kinds: { ...ALL_KINDS, vulns: false }, vulnSeverities: ["critical"] }),
+		group("unticked", { vulnSeverities: [] }),
+	]);
+	// "everything" still takes a finding of any level, so a channel exists for each.
+	for (const severity of ALL_SEVERITIES) expect(hasEnabledNotifyChannel(settings, "vulns", severity)).toBe(true);
+
+	const high = await sendNotifications(settings, "finding", "### body", "vulns", "high");
+	expect(high.ok).toBe(true);
+	expect(high.deliveries?.map((entry) => entry.groupId)).toEqual(["highs", "everything"]);
+
+	const info = await sendNotifications(settings, "finding", "### body", "vulns", "info");
+	expect(info.deliveries?.map((entry) => entry.groupId)).toEqual(["lows", "everything"]);
+
+	// The selection narrows the vulns kind only: a run report still reaches every group that takes runs.
+	const runs = await sendNotifications(settings, "run", "### body", "runs", "info");
+	expect(runs.deliveries?.map((entry) => entry.groupId)).toEqual(["highs", "lows", "everything", "muted", "unticked"]);
+});
+
+test("a severity no enabled group picked leaves no channel for the finding", () => {
+	const settings = config([
+		group("highs", { vulnSeverities: ["critical", "high"] }),
+		group("disabled", { enabled: false, vulnSeverities: ["critical", "medium"] }),
+	]);
+	expect(hasEnabledNotifyChannel(settings, "vulns", "high")).toBe(true);
+	expect(hasEnabledNotifyChannel(settings, "vulns", "medium")).toBe(false);
+});
+
 test("manual notifications reach every enabled group even if all event kinds are off", async () => {
 	const none = Object.fromEntries(Object.keys(ALL_KINDS).map((kind) => [kind, false])) as SentinelNotifyKinds;
 	const settings = config([
@@ -501,6 +543,31 @@ test("groups round-trip with independent kinds, targets and file permissions", (
 	}
 });
 
+test("severity selections save highest first, drop unknown levels, and default to every level when absent", () => {
+	const dir = mkdtempSync(join(tmpdir(), "sentinel-notify-severities-"));
+	try {
+		writeNotifyConfig(
+			dir,
+			config([group("picked", { vulnSeverities: ["low", "critical"] }), group("none", { vulnSeverities: [] })]),
+		);
+		// An unticked group stays unticked: the empty list is a choice, not a missing field.
+		expect(readNotifyConfig(dir).groups.map((entry) => entry.vulnSeverities)).toEqual([["critical", "low"], []]);
+
+		// A file written before the setting existed, next to one holding a level that is not a level.
+		const file = notificationsJsonPath(dir);
+		const stored = JSON.parse(readFileSync(file, "utf-8")) as { groups: Array<Record<string, unknown>> };
+		stored.groups[0].vulnSeverities = ["info", "made-up", "high"];
+		delete stored.groups[1].vulnSeverities;
+		writeFileSync(file, JSON.stringify(stored));
+		expect(readNotifyConfig(dir).groups.map((entry) => entry.vulnSeverities)).toEqual([
+			["high", "info"],
+			ALL_SEVERITIES,
+		]);
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
 test("old settings become a default group and preserve disabled channels and kinds", () => {
 	const dir = mkdtempSync(join(tmpdir(), "sentinel-notify-migrate-"));
 	try {
@@ -526,6 +593,8 @@ test("old settings become a default group and preserve disabled channels and kin
 			id: "default",
 			enabled: true,
 			kinds: { vulns: false, codeIntel: false, runs: true },
+			// A file from before levels could be chosen keeps pushing all of them.
+			vulnSeverities: ALL_SEVERITIES,
 		});
 		expect(saved.groups[0]?.targets).toMatchObject([
 			{ channel: "dingtalk", enabled: false, webhook: "https://example.com/d", secret: "SEC", keyword: "KW" },
@@ -549,6 +618,7 @@ test("missing legacy kinds default on and an all-disabled old config stays quiet
 		);
 		const saved = readNotifyConfig(dir);
 		expect(saved.groups[0]?.kinds).toEqual(ALL_KINDS);
+		expect(saved.groups[0]?.vulnSeverities).toEqual(ALL_SEVERITIES);
 		expect(hasEnabledNotifyChannel(saved)).toBe(false);
 	} finally {
 		rmSync(dir, { recursive: true, force: true });

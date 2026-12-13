@@ -1943,7 +1943,10 @@ export class SentinelRuntime {
 		});
 	}
 
-	/** Notify every severity only after its model review has completed. */
+	/**
+	 * Notify a finding once its model review has completed, to the groups that
+	 * picked its final severity; the other groups hear nothing about it.
+	 */
 	private notifyReviewedFinding(vuln: SentinelVulnerability): void {
 		const current = this.vulnerabilities.get(vuln.id);
 		if (
@@ -1955,7 +1958,7 @@ export class SentinelRuntime {
 		)
 			return;
 		const config = readNotifyConfig(this.agentDir);
-		if (!hasEnabledNotifyChannel(config, "vulns")) return;
+		if (!hasEnabledNotifyChannel(config, "vulns", vuln.severity)) return;
 		// A successful re-review is a new final result; repeated callbacks are deduplicated.
 		const reviewKey = `${vuln.id}:${vuln.review.at}`;
 		if (this.notifiedVulns.has(reviewKey)) return;
@@ -1963,7 +1966,7 @@ export class SentinelRuntime {
 		// The record's own project, not the one on screen: a finding submitted by a
 		// background session must not be announced under another project's name.
 		const report = buildVulnNotification(vuln, vuln.projectName, config.summaryLimit);
-		void sendNotifications(config, report.title, report.markdown, "vulns").then((result) => {
+		void sendNotifications(config, report.title, report.markdown, "vulns", vuln.severity).then((result) => {
 			this.recordNotifyStatus({ ...result, subject: report.title });
 		});
 	}

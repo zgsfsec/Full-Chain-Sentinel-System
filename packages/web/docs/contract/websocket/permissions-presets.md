@@ -130,6 +130,8 @@
 
 保存通知配置。
 
+通知组勾选了 `kinds.vulns`（漏洞评审结果）时，由 `vulnSeverities` 决定它接收哪些等级的漏洞通知；取值和缺省见下面的 `notify_config`。
+
 | 项目 | 内容 |
 | --- | --- |
 | 字段 | `config`：SentinelNotifyConfig |
@@ -157,6 +159,10 @@
 					"pocs": true,
 					"containerSecurity": true
 				},
+				"vulnSeverities": [
+					"critical",
+					"high"
+				],
 				"targets": [
 					{
 						"id": "id-1",
@@ -561,6 +567,8 @@
 
 `config.groups[].kinds` 是一个通知组接收哪些类别的推送：`runs`（运行报告）、`vulns`（漏洞评审结果）、`codeIntel`（开源情报）、`goals`（持续目标结束）、`engines`（工程完成）、`pocs`（POC 订阅失败）、`containerSecurity`（容器安全告警）。每一项缺省为 `true`，服务端保存时补齐。`containerSecurity` 由容器安全监控在产生 `push` 为 `true` 的告警时触发（见 [http-api.md](../http-api.md) 的「容器安全监控」）。
 
+`config.groups[].vulnSeverities` 是「漏洞评审结果」推哪些等级的漏洞：`critical`（严重）、`high`（高危）、`medium`（中危）、`low`（低危）、`info`（信息）。一条漏洞评审成功后按它的最终等级匹配：只发给 `kinds.vulns` 为 `true` 且 `vulnSeverities` 含这个等级的启用通知组，所以同一条漏洞可以到一个组、不到另一个组；空数组表示这个组不接收漏洞通知。字段缺失时按五个等级全选读取，早于这个字段的配置文件因此行为不变；不在这些取值里的等级被丢弃，保存时按上面列出的顺序排列。其它类别不看这个字段，输入框旁单条强制发送的通知也不看。
+
 | 项目 | 内容 |
 | --- | --- |
 | 字段 | `config`：SentinelNotifyConfig；`status`：SentinelNotifyStatus |
@@ -584,6 +592,10 @@
 					"pocs": true,
 					"containerSecurity": true
 				},
+				"vulnSeverities": [
+					"critical",
+					"high"
+				],
 				"targets": [
 					{
 						"id": "id-1",

@@ -1,4 +1,6 @@
 /** Notification settings shared by the server and browser. Groups apply globally. */
+import type { SentinelVulnSeverity } from "./protocol.ts";
+
 export type SentinelNotifyChannel = "dingtalk" | "feishu" | "wecom";
 export type SentinelNotifyKind = "runs" | "vulns" | "codeIntel" | "goals" | "engines" | "pocs" | "containerSecurity";
 export type SentinelNotifyKinds = Record<SentinelNotifyKind, boolean>;
@@ -21,6 +23,12 @@ export interface SentinelNotifyGroup {
 	name: string;
 	enabled: boolean;
 	kinds: SentinelNotifyKinds;
+	/**
+	 * Which levels of a reviewed finding the group is told about, highest first.
+	 * Matched against the final rating; read only while `kinds.vulns` is on, and
+	 * empty means no finding notification.
+	 */
+	vulnSeverities: SentinelVulnSeverity[];
 	targets: SentinelNotifyTarget[];
 }
 

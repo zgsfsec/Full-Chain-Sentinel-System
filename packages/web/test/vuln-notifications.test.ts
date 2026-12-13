@@ -3,7 +3,12 @@ import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test } from "vitest";
-import type { SentinelNotifyChannel, SentinelNotifyStatus, SentinelVulnSeverity } from "../src/protocol.ts";
+import type {
+	SentinelNotifyChannel,
+	SentinelNotifyGroup,
+	SentinelNotifyStatus,
+	SentinelVulnSeverity,
+} from "../src/protocol.ts";
 import { VulnReviewer } from "../src/reviewer.ts";
 import { SentinelRuntime } from "../src/sentinel-session.ts";
 import { writeTestModel } from "./model-fixtures.ts";
@@ -78,6 +83,7 @@ beforeEach(async () => {
 					pocs: false,
 					containerSecurity: false,
 				},
+				vulnSeverities: ["critical", "high", "medium", "low", "info"],
 				targets: (["dingtalk", "feishu", "wecom"] as SentinelNotifyChannel[]).map((channel) => ({
 					id: channel,
 					name: channel,
@@ -148,6 +154,69 @@ test("all channels wait for a successful review and send the final rating at eve
 			expect(body).toContain(`CVSS ${cvss.toFixed(1)}`);
 		}
 		expect(statuses.at(-1)?.ok).toBe(true);
+	}
+});
+
+test("a reviewed finding reaches only the groups that picked its final severity, not the agent's rating", async () => {
+	// One group per robot of the fixture, told about different levels.
+	const fixture = runtime.getNotifyConfig().groups[0]!;
+	const pick = (
+		id: string,
+		channel: SentinelNotifyChannel,
+		vulnSeverities: SentinelVulnSeverity[],
+	): SentinelNotifyGroup => ({
+		...fixture,
+		id,
+		name: id,
+		vulnSeverities,
+		targets: fixture.targets
+			.filter((target) => target.channel === channel)
+			.map((target) => ({ ...target, id, name: id })),
+	});
+	runtime.saveNotifyConfig({
+		groups: [pick("highs", "dingtalk", ["critical", "high"]), pick("lows", "feishu", ["low", "info"])],
+		summaryLimit: 2000,
+	});
+	const store = runtime.vulnerabilityStore();
+	/** The group that should hear about this level; null when the review put it in a gap both groups left. */
+	const expectations: Array<[SentinelVulnSeverity, number, string | null]> = [
+		["critical", 9.8, "highs"],
+		["high", 8, "highs"],
+		["medium", 5, null],
+		["low", 2, "lows"],
+		["info", 0, "lows"],
+	];
+	for (const [severity, cvss, hears] of expectations) {
+		// Submitted as critical every time: the reviewed rating is what the groups are matched against.
+		const vuln = store.create({
+			projectId: "p1",
+			projectName: "通知测试",
+			source: "主代理",
+			title: `最终 ${severity}`,
+			severity: "critical",
+			cvss: 9.8,
+			target: "example.test",
+			description: "d",
+			packet: "GET /",
+			poc: fixturePoc,
+		});
+		const before = deliveries.length;
+		const final = store.applyReview(vuln.id, {
+			severity,
+			cvss,
+			dubious: false,
+			reason: "最终评审",
+			model: "fixture",
+		})!;
+		runtime.notifyReviewedVuln(final);
+		if (hears) {
+			await expect.poll(() => statuses.at(-1)?.deliveries?.[0]?.groupId).toBe(hears);
+			await expect.poll(() => deliveries.length).toBe(before + 1);
+			expect(deliveries[before]).toContain(`CVSS ${cvss.toFixed(1)}`);
+		}
+		// A level nobody picked sends nothing at all. That is checked here, and the next iteration
+		// then waits for exactly one more delivery, so a straggler would fail there as well.
+		expect(deliveries).toHaveLength(before + (hears ? 1 : 0));
 	}
 });
 

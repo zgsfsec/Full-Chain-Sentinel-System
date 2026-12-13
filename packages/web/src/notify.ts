@@ -23,10 +23,12 @@ import type {
 	SentinelNotifyChannelConfig,
 	SentinelNotifyConfig,
 	SentinelNotifyDelivery,
+	SentinelNotifyGroup,
 	SentinelNotifyKind,
 	SentinelNotifyStatus,
 	SentinelTestResult,
 	SentinelVulnerability,
+	SentinelVulnSeverity,
 } from "./protocol.ts";
 import { SESSION_STATUS_LABELS, type SentinelSessionStatus } from "./session-status.ts";
 import { SENTINEL_VULN_SEVERITY_LABELS, SENTINEL_VULN_STATUS_LABELS } from "./vulnerabilities.ts";
@@ -470,17 +472,43 @@ export async function testWecom(config: SentinelNotifyChannelConfig): Promise<Se
 		: { ok: false, message: t("发送失败"), detail: status.error };
 }
 
-/** Match automatic events by group; an omitted kind is a manual broadcast. */
-export function enabledNotifyTargets(config: SentinelNotifyConfig, kind?: SentinelNotifyKind) {
+/**
+ * Whether a group takes this automatic event. A reviewed finding also has to be
+ * of a level the group picked, so the same finding can reach one group and not
+ * another; the selection plays no part in the other kinds.
+ */
+function groupTakes(
+	group: SentinelNotifyGroup,
+	kind: SentinelNotifyKind,
+	severity: SentinelVulnSeverity | undefined,
+): boolean {
+	if (!group.kinds[kind]) return false;
+	return kind !== "vulns" || severity === undefined || group.vulnSeverities.includes(severity);
+}
+
+/**
+ * Match automatic events by group; an omitted kind is a manual broadcast. A
+ * `vulns` event passes the finding's final severity for the group's selection
+ * to match.
+ */
+export function enabledNotifyTargets(
+	config: SentinelNotifyConfig,
+	kind?: SentinelNotifyKind,
+	severity?: SentinelVulnSeverity,
+) {
 	return config.groups
-		.filter((group) => group.enabled && (!kind || group.kinds[kind]))
+		.filter((group) => group.enabled && (!kind || groupTakes(group, kind, severity)))
 		.flatMap((group) =>
 			group.targets.filter((target) => target.enabled && target.webhook.trim()).map((target) => ({ group, target })),
 		);
 }
 
-export function hasEnabledNotifyChannel(config: SentinelNotifyConfig, kind?: SentinelNotifyKind): boolean {
-	return enabledNotifyTargets(config, kind).length > 0;
+export function hasEnabledNotifyChannel(
+	config: SentinelNotifyConfig,
+	kind?: SentinelNotifyKind,
+	severity?: SentinelVulnSeverity,
+): boolean {
+	return enabledNotifyTargets(config, kind, severity).length > 0;
 }
 
 /** Each robot has its own outcome, including repeated platforms in the same group. */
@@ -489,8 +517,9 @@ export async function sendNotifications(
 	title: string,
 	markdown: string,
 	kind?: SentinelNotifyKind,
+	severity?: SentinelVulnSeverity,
 ): Promise<SentinelNotifyStatus> {
-	const targets = enabledNotifyTargets(config, kind);
+	const targets = enabledNotifyTargets(config, kind, severity);
 	if (targets.length === 0) return { at: Date.now(), ok: false, error: t("没有匹配的已启用通知组或机器人") };
 	const deliveries: SentinelNotifyDelivery[] = new Array(targets.length);
 	let next = 0;

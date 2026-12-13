@@ -53,6 +53,34 @@
 	overflow-wrap: anywhere;
 }
 
+/* Levels to push, nested under the 漏洞评审结果 checkbox they belong to. */
+.notify-groups__severities {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	padding: 10px 12px;
+	border: 1px solid var(--console-border);
+	border-radius: 8px;
+}
+
+.notify-groups__severity-list {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px 20px;
+}
+
+.notify-groups__severity-list .ant-checkbox-wrapper + .ant-checkbox-wrapper {
+	margin-inline-start: 0;
+}
+
+.notify-groups__severities .ant-typography {
+	font-size: 12.5px;
+}
+
+.notify-groups__severities .ant-typography-secondary {
+	font-size: 12px;
+}
+
 @media (max-width: 560px) {
 	.notify-groups__fields {
 		grid-template-columns: minmax(0, 1fr);

@@ -84,6 +84,7 @@ export const client = {
 						pocs: true,
 						containerSecurity: true,
 					},
+					vulnSeverities: ["critical", "high"],
 					targets: [
 						{
 							id: "id-1",
@@ -322,6 +323,7 @@ export const server = {
 						pocs: true,
 						containerSecurity: true,
 					},
+					vulnSeverities: ["critical", "high"],
 					targets: [
 						{
 							id: "id-1",

@@ -13492,7 +13492,6 @@
 			]
 		},
 		"SentinelNotifyChannel": {
-			"description": "Notification settings shared by the server and browser. Groups apply globally.",
 			"enum": [
 				"dingtalk",
 				"feishu",
@@ -13572,6 +13571,13 @@
 					"items": {
 						"$ref": "#/$defs/SentinelNotifyTarget"
 					}
+				},
+				"vulnSeverities": {
+					"type": "array",
+					"description": "Which levels of a reviewed finding the group is told about, highest first. Matched against the final rating; read only while `kinds.vulns` is on, and empty means no finding notification.",
+					"items": {
+						"$ref": "#/$defs/SentinelVulnSeverity"
+					}
 				}
 			},
 			"required": [
@@ -13579,6 +13585,7 @@
 				"name",
 				"enabled",
 				"kinds",
+				"vulnSeverities",
 				"targets"
 			]
 		},
@@ -27637,7 +27644,7 @@
 		}
 	},
 	"typesSource": {
-		"hash": "d0fe8dce432527b243de58462037be1018c613bdcf39ba3b896137d0068ac1c1",
+		"hash": "c627823b3b9907484f4e14e69c45c357bbc0267c52bb74d4bf8eca148574e963",
 		"files": [
 			"packages/agent/src/agent-loop.ts",
 			"packages/agent/src/agent.ts",
