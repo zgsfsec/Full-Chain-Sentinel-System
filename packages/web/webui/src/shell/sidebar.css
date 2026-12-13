@@ -394,8 +394,7 @@
 
 @media (max-width: 575px) {
 	.console-header__left > .ant-tag,
-	.console-header__divider,
-	.console-header__right .ant-badge-status-text {
+	.console-header__divider {
 		display: none;
 	}
 }

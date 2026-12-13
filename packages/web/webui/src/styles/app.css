@@ -245,11 +245,6 @@ body {
 	flex: none;
 }
 
-.console-header__conn {
-	font-size: 12px;
-	color: #667085;
-}
-
 .console-account {
 	display: flex !important;
 	align-items: center;

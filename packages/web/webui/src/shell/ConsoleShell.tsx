@@ -65,6 +65,7 @@ import {
 } from "./navigation.tsx";
 import { ProjectEgressIp } from "./ProjectEgressIp.tsx";
 import { ProjectSwitcher } from "./ProjectSwitcher.tsx";
+import { ConnectionStatus } from "./ConnectionStatus.tsx";
 import "./sidebar.css";
 import "./console-design.css";
 
@@ -440,10 +441,7 @@ export function ConsoleShell({
 					</Dropdown>
 				) : null}
 				<ThemeToggle />
-				<Badge
-					status={connected ? "success" : "error"}
-					text={<span className="console-header__conn">{connected ? t("已连接") : t("已断开")}</span>}
-				/>
+				<ConnectionStatus connected={connected} />
 				<Tooltip title={t("刷新当前页")}>
 					<Button type="text" icon={<ReloadOutlined />} onClick={onRefresh} aria-label={t("刷新当前页")} />
 				</Tooltip>
