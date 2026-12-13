@@ -97,7 +97,7 @@ Projects isolate workspaces, containers, conversations, and findings. New projec
 
 Agent submissions require a reproducible POC: a complete script, filename, invocation, success criteria, and actual execution output. New findings start as confirmed, with separate model-review progress; there is no pending-confirmation status. The reviewer can raise or lower severity and CVSS, and its rating takes precedence while the original estimate remains available. Incomplete or failed reviews do not send finding notifications.
 
-Filter findings, inspect POCs, evidence, review reasons, and change history, and export Markdown reports. Older records without a POC remain readable. The asset library merges domains, IPs, services, and URLs per project, with tags, test notes, and linked findings.
+Filter findings, inspect POCs, evidence, review reasons, and change history, and export Markdown reports. The detail drawer keeps its review controls on top and spreads the rest over three tabs: finding information, reproduction, and other material. Older records without a POC remain readable. The asset library merges domains, IPs, services, and URLs per project, with tags, test notes, and linked findings.
 
 <details>
 <summary>View screenshots</summary>

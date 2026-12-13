@@ -5,8 +5,9 @@
  * reviewed, and the detail pane is where the operator's decision is recorded.
  * What is pinned here: the totals and severity counts, the row content, the
  * review calibration chips, the active filters as removable chips, the delete
- * confirmation's counts, the detail pane's provenance and review opinion, and
- * what the recycle bin offers in place of a review.
+ * confirmation's counts, the detail pane's provenance and review opinion, what
+ * each of the detail's three tabs holds, and what the recycle bin offers in
+ * place of a review.
  *
  * Both the delete dialog and the detail drawer render inline (`getContainer`
  * false), so a static render contains their content and this test can read it.
@@ -397,6 +398,137 @@ test("the detail pane shows provenance, review opinion and the timeline", () => 
 	expect(html).not.toContain("退回待确认");
 	// A live record can be retested from its detail as well.
 	expect(html).toContain("复测");
+});
+
+/** A finding that carries every part a submission can hold. */
+function fullVuln(): SentinelVulnerability {
+	return {
+		...summary(),
+		packet: "GET /admin HTTP/1.1",
+		poc: fixturePoc,
+		repro: "1. 不带 Cookie 请求 /admin",
+		remediation: "给 /admin 加上登录校验",
+		references: ["https://example.com/CVE-1"],
+		evidence: [{ kind: "command", command: "curl -s https://shop.example.com/admin", output: "admin panel" }],
+		notes: [{ at: "2026-01-02T00:00:00.000Z", author: "operator", text: "已确认可复现" }],
+		review: { state: "done", at: 0, verdict: "solid" },
+	};
+}
+
+function renderDetail(vuln: SentinelVulnerability, extra: { focusPoc?: boolean } = {}): string {
+	const noop = (): void => {};
+	return renderToStaticMarkup(
+		createElement(VulnDetailBody, {
+			vuln,
+			preview: null,
+			provenance: {},
+			onClose: noop,
+			onUpdate: noop,
+			onPreview: noop,
+			onRetryReview: noop,
+			onOpenAsset: noop,
+			onRestore: noop,
+			onRequestPurge: noop,
+			onRequestRetest: noop,
+			...(extra.focusPoc ? { focusPoc: true } : {}),
+		}),
+	);
+}
+
+/** The detail's tabs, in the order the tab bar lists them; the panes come in the same order. */
+const TABS = ["info", "repro", "other"];
+
+/** What one tab's pane holds: its opening tag and everything in it, up to the next pane's. */
+function pane(html: string, tab: string): string {
+	const starts: number[] = [];
+	for (let at = html.indexOf('<div role="tabpanel"'); at >= 0; at = html.indexOf('<div role="tabpanel"', at + 1)) {
+		starts.push(at);
+	}
+	const index = TABS.indexOf(tab);
+	const start = index < 0 ? undefined : starts[index];
+	if (start === undefined) throw new Error(`no pane for the ${tab} tab`);
+	return html.slice(start, starts[index + 1] ?? html.length);
+}
+
+/** The pane's opening tag, which says whether its tab is the one on screen. */
+function paneTag(html: string, tab: string): string {
+	const content = pane(html, tab);
+	return content.slice(0, content.indexOf(">") + 1);
+}
+
+test("the detail's content sits under three tabs, and the first is on screen when the detail opens", () => {
+	const html = renderDetail(fullVuln());
+	// The tab bar names the three, in the order they are read, and there is a pane for each.
+	const labels = [...html.matchAll(/class="ant-tabs-tab-btn"[^>]*>([^<]*)<\/div>/g)].map((match) => match[1]);
+	expect(labels).toEqual(["漏洞信息", "漏洞复现", "其他"]);
+	expect(html.match(/<div role="tabpanel"/g)).toHaveLength(3);
+	expect(paneTag(html, "info")).toContain('aria-hidden="false"');
+	expect(paneTag(html, "repro")).toContain('aria-hidden="true"');
+	expect(paneTag(html, "other")).toContain('aria-hidden="true"');
+	// A `//` comment between JSX elements is text, not a comment: none of the code may show on screen.
+	expect(html).not.toContain("// ");
+
+	// What the finding is.
+	const info = pane(html, "info");
+	expect(info).toContain("漏洞详情");
+	expect(info).toContain("描述");
+	expect(info).toContain("复现步骤");
+	expect(info).toContain("1. 不带 Cookie 请求 /admin");
+	expect(info).toContain("修复建议");
+	expect(info).toContain("给 /admin 加上登录校验");
+	expect(info).not.toContain("原始数据包");
+	expect(info).not.toContain("处理时间线");
+
+	// How it is reproduced.
+	const repro = pane(html, "repro");
+	expect(repro).toContain("原始数据包");
+	expect(repro).toContain("GET /admin HTTP/1.1");
+	expect(repro).toContain("一键复现 POC");
+	expect(repro).toContain("sh poc.sh");
+	expect(repro).not.toContain("复现步骤");
+
+	// What else came with it.
+	const other = pane(html, "other");
+	expect(other).toContain("证据");
+	expect(other).toContain("curl -s https://shop.example.com/admin");
+	expect(other).toContain("参考");
+	expect(other).toContain("https://example.com/CVE-1");
+	expect(other).toContain("处理时间线");
+	expect(other).toContain("已确认可复现");
+	expect(other).not.toContain("一键复现 POC");
+});
+
+test("a part the submission left empty keeps its heading and says so, so each tab lists the same things", () => {
+	const html = renderDetail({
+		...summary(),
+		packet: "",
+		evidence: [],
+		notes: [],
+		review: { state: "queued", at: 0 },
+	});
+	// No steps and no remediation: both headings are there, each over a line that says so.
+	const info = pane(html, "info");
+	expect(info).toContain("复现步骤");
+	expect(info).toContain("修复建议");
+	expect(info.match(/未提供/g)).toHaveLength(2);
+	// No packet, and no POC: the packet's card says so, and the POC is announced as missing.
+	const repro = pane(html, "repro");
+	expect(repro).toContain("原始数据包");
+	expect(repro).toContain("历史记录未提供一键复现 POC");
+	expect(repro.match(/未提供/g)).toHaveLength(2);
+	expect(repro).not.toContain("下载 POC");
+	// No evidence and no references; the timeline is still the record's own.
+	const other = pane(html, "other");
+	expect(other).toContain("证据");
+	expect(other).toContain("参考");
+	expect(other).toContain("处理时间线");
+	expect(other.match(/未提供/g)).toHaveLength(2);
+});
+
+test("back from the terminal, where its POC ran, the detail opens on the reproduction tab", () => {
+	const html = renderDetail(fullVuln(), { focusPoc: true });
+	expect(paneTag(html, "repro")).toContain('aria-hidden="false"');
+	expect(paneTag(html, "info")).toContain('aria-hidden="true"');
 });
 
 test("a recycled record opens read-only: it says who deleted it, and offers restore or erase instead of a review", () => {

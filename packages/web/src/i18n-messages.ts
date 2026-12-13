@@ -86,6 +86,10 @@ export const EN_MESSAGES: Record<string, string> = {
 	"漏洞评审结果（全部等级）": "Vulnerability review results (all severities)",
 	"漏洞评审结果（{levels}）": "Vulnerability review results ({levels})",
 	未选等级: "none selected",
+	// 漏洞中枢：详情的三个子标签页
+	漏洞信息: "Finding information",
+	漏洞复现: "Reproduction",
+	未提供: "Not provided",
 	"{total} 条 · 已确认 {confirmed}": "{total} records · {confirmed} confirmed",
 	重新评审已确认: "Re-review confirmed findings",
 	确认漏洞: "Confirm finding",

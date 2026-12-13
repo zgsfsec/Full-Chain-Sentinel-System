@@ -1,0 +1,24 @@
+/* The detail's three tabs. The bar sticks to the top of the drawer's scroll area,
+   so a long packet or script can pass under it and switching tabs never needs a
+   trip back up. It is painted with the panel's own background (the token antd
+   gives the drawer) so that nothing shows through. */
+.vulnhub-drawer .vulnhub-tabs > .ant-tabs-nav {
+	position: sticky;
+	/* A stuck bar stops below the drawer body's top padding, which would leave a
+	   strip above it where the scrolling content shows. The three lines below lift
+	   the bar by that padding and give it back inside, so its background covers
+	   the strip and the labels sit where they did. */
+	top: calc(-1 * var(--ant-padding));
+	margin-top: calc(-1 * var(--ant-padding));
+	padding-top: var(--ant-padding);
+	/* No margin under the bar: the room for the first card is the pane's padding,
+	   so nothing scrolls through a gap between the bar and what it covers. */
+	margin-bottom: 0;
+	z-index: 2;
+	background: var(--ant-color-bg-elevated);
+}
+
+.vulnhub-tabs > .ant-tabs-body-holder {
+	/* The drawer's own rhythm between cards. */
+	padding-top: 12px;
+}
