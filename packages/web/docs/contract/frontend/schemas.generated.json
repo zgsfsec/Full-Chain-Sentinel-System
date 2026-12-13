@@ -27973,7 +27973,7 @@
 		}
 	},
 	"typesSource": {
-		"hash": "72f854f8cfdbe16c4340df79fed487123c0053bccfe6efd6d49b551b108b5df3",
+		"hash": "fad48e3ba8e68662cc71ac581aea9601d1c0487d956bf5cc5f998a9681b45126",
 		"files": [
 			"packages/agent/src/agent-loop.ts",
 			"packages/agent/src/agent.ts",
@@ -28672,6 +28672,7 @@
 			"packages/web/src/security-checks.ts",
 			"packages/web/src/sentinel-session.ts",
 			"packages/web/src/session-credentials.ts",
+			"packages/web/src/session-dispose.ts",
 			"packages/web/src/session-droid.ts",
 			"packages/web/src/session-ios.ts",
 			"packages/web/src/session-mode.ts",

@@ -108,7 +108,8 @@ test("finished background tasks dispose live sessions and preserve reopenable hi
 		const disposed = vi.spyOn(handle.session, "dispose");
 		handle.release();
 		handle.release();
-		expect(disposed).toHaveBeenCalledTimes(1);
+		// A release ends the session once its extensions have shut down, which is a few ticks later.
+		await vi.waitFor(() => expect(disposed).toHaveBeenCalledTimes(1));
 		expect(file && existsSync(file)).toBe(true);
 		const resumed = await runtime.acquireTaskSession({
 			...options,
@@ -137,7 +138,7 @@ test("a delayed release from an old worker cannot dispose a continuation", async
 	first.release();
 	expect(disposed).not.toHaveBeenCalled();
 	resumed.release();
-	expect(disposed).toHaveBeenCalledTimes(1);
+	await vi.waitFor(() => expect(disposed).toHaveBeenCalledTimes(1));
 });
 
 test("viewed task history stays live until the operator switches away", async () => {
@@ -151,7 +152,7 @@ test("viewed task history stays live until the operator switches away", async ()
 	handle.release();
 	expect(disposed).not.toHaveBeenCalled();
 	await runtime.newSession();
-	expect(disposed).toHaveBeenCalledTimes(1);
+	await vi.waitFor(() => expect(disposed).toHaveBeenCalledTimes(1));
 	await runtime.switchSession(file);
 	expect(runtime.snapshot().messages.some((message) => JSON.stringify(message).includes("evidence"))).toBe(true);
 });
@@ -173,7 +174,7 @@ test("release waits for a busy session to settle", async () => {
 	isIdle.mockReturnValue(true);
 	idle();
 	await gate;
-	expect(disposed).toHaveBeenCalledTimes(1);
+	await vi.waitFor(() => expect(disposed).toHaveBeenCalledTimes(1));
 });
 
 test("concurrent sidebar requests share a scan without caching later refreshes", async () => {

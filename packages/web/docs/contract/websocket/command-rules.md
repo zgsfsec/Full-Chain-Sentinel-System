@@ -9,7 +9,7 @@
 | 上行消息 | 3 种 |
 | 下行消息 | 2 种 |
 | 处理代码 | `packages/web/src/server.ts` 第 4857–4859、4860–4863、4864–4869行 |
-| 运行时方法 | `packages/web/src/sentinel-session.ts` 的 `getCommandRules` 到 `testCommandRules`，第 4585–4597行 |
+| 运行时方法 | `packages/web/src/sentinel-session.ts` 的 `getCommandRules` 到 `testCommandRules`，第 4592–4604行 |
 | 规则本体 | `packages/web/src/command-rules.ts`（内置规则与判定）、`packages/web/src/command-rules-config.ts`（`command-rules.json` 的读写） |
 
 字段形状以 `packages/web/src/protocol.ts` 为准（浏览器视角在 `packages/web/webui/src/types.ts`）。通用约定见 [README](README.md)。「字段」一行给出字段名、类型和类型定义里的注释。

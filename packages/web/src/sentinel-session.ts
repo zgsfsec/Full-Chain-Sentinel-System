@@ -342,6 +342,7 @@ import { createReportTool } from "./report-tool.ts";
 import type { AnyReportTemplateSnapshot } from "./report-types.ts";
 import { ReportStore, reportsDbPath } from "./reports.ts";
 import { readSessionCredentials, SESSION_CREDENTIALS_CUSTOM_TYPE } from "./session-credentials.ts";
+import { disposeSession } from "./session-dispose.ts";
 import { readSessionDroid, SESSION_DROID_CUSTOM_TYPE } from "./session-droid.ts";
 import { readSessionIos, SESSION_IOS_CUSTOM_TYPE } from "./session-ios.ts";
 import { readSessionMode, SESSION_MODE_CUSTOM_TYPE } from "./session-mode.ts";
@@ -1376,7 +1377,7 @@ export class SentinelRuntime {
 		try {
 			await created.session.bindExtensions({});
 		} catch (error) {
-			created.session.dispose();
+			await disposeSession(created.session);
 			throw error;
 		}
 		managed.key = manager.getSessionId();
@@ -1531,8 +1532,10 @@ export class SentinelRuntime {
 			if (existing) {
 				if (!existing.session.isIdle) throw new Error(t("任务会话仍在运行，请先中止再续跑"));
 				existing.unsubscribe();
-				existing.session.dispose();
+				// Out of the map before anything is awaited, so a release from the old
+				// worker finds the instance gone.
 				this.sessions.delete(existing.key);
+				await disposeSession(existing.session);
 				manager = existing.manager;
 				rebuilt = true;
 			} else {
@@ -1576,8 +1579,9 @@ export class SentinelRuntime {
 			return;
 		}
 		managed.unsubscribe();
-		managed.session.dispose();
 		this.sessions.delete(managed.key);
+		// Not waited for: whoever released it has moved on, and the session is idle.
+		void disposeSession(managed.session);
 	}
 
 	private evictReleasedTaskSessions(): void {
@@ -3210,8 +3214,9 @@ export class SentinelRuntime {
 		const existing = [...this.sessions.values()].filter((managed) => !managed.taskSession);
 		const activeKey = this.activeKey;
 		for (const managed of existing) managed.unsubscribe();
-		for (const managed of existing) managed.session.dispose();
 		for (const managed of existing) this.sessions.delete(managed.key);
+		// Together: each one's servers take a moment to go, and none waits on another's.
+		await Promise.all(existing.map((managed) => disposeSession(managed.session)));
 		const order = [...existing];
 		const viewed = order.findIndex((managed) => managed.key === activeKey);
 		if (viewed !== -1) order.push(...order.splice(viewed, 1));
@@ -4235,13 +4240,15 @@ export class SentinelRuntime {
 	 * its container is gone, so nothing of it can run any more. The runtime ends
 	 * up with no project, which the console renders as the project-required state.
 	 */ async detachProject(workDir?: string): Promise<void> {
+		const dropped: ManagedSession[] = [];
 		for (const [key, managed] of [...this.sessions]) {
 			if (workDir !== undefined && managed.manager.getCwd() !== workDir) continue;
 			managed.unsubscribe();
-			managed.session.dispose();
 			this.sessions.delete(key);
+			dropped.push(managed);
 			if (this.activeKey === key) this.activeKey = undefined;
 		}
+		await Promise.all(dropped.map((managed) => disposeSession(managed.session)));
 		if (workDir === undefined || this.cwd === workDir) {
 			this.activeProjectId = undefined;
 			this.activeProjectName = undefined;
@@ -5052,8 +5059,8 @@ export class SentinelRuntime {
 		// Only the viewed session is rebuilt: every other conversation keeps its own
 		// preset, and task sessions belong to their engine.
 		active.unsubscribe();
-		active.session.dispose();
 		this.sessions.delete(active.key);
+		await disposeSession(active.session);
 		this.activeKey = await this.createSessionInto(active.manager);
 		this.hooks.onStateChange();
 	}
@@ -5187,10 +5194,11 @@ export class SentinelRuntime {
 					throw new Error(t("该会话正在运行，请先中止再删除"));
 				}
 				managed.unsubscribe();
-				managed.session.dispose();
 				this.supervisor.deleteSession(managed.key);
 				this.sessions.delete(managed.key);
 				if (this.activeKey === managed.key) this.activeKey = undefined;
+				// Waited for, so the file goes once nothing can write to it again.
+				await disposeSession(managed.session);
 				break;
 			}
 		}
@@ -5952,7 +5960,7 @@ export class SentinelRuntime {
 		for (const managed of this.sessions.values()) {
 			this.recordSessionUsage(managed);
 			managed.unsubscribe();
-			managed.session.dispose();
+			void disposeSession(managed.session);
 		}
 		this.sessions.clear();
 		this.activeKey = undefined;

@@ -32,6 +32,7 @@ import { recordConsoleFileWrite } from "./container-security.ts";
 import { toContainerWorkPath } from "./files.ts";
 import { t } from "./i18n.ts";
 import { excludeToolsFor, type SentinelPermissionSet } from "./permissions.ts";
+import { disposeSession } from "./session-dispose.ts";
 import type { SubagentRegistry } from "./subagents.ts";
 
 /** Turn budget before a sub-agent is aborted. */
@@ -264,7 +265,9 @@ export function createSubagentTool(options: SubagentToolOptions): ToolDefinition
 			const resultText = session.getLastAssistantText() ?? "";
 			if (status === "done" && aborted) status = "aborted";
 			handle.finish({ status, result: resultText, error: failure });
-			session.dispose();
+			// Not waited for: the parent is waiting on this result, and a stdio MCP
+			// server takes a moment to go. Nothing reads the session after this.
+			void disposeSession(session);
 
 			const outcome =
 				status === "error"
