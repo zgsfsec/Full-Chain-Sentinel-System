@@ -6,6 +6,10 @@
  * pure UI/audit; intervene mode injects a labelled custom message, which the
  * main agent is free to ignore. The hard safety property is that the supervisor
  * cannot stop the run: the operator remains the only one who can abort.
+ *
+ * It is also what brings a playbook card in. A tool call whose text matched a
+ * card's trigger makes the supervisor look at once; a card it judges relevant
+ * to what the agent is doing is sent as a knowledge hint, once per conversation.
  */
 
 import { randomUUID } from "node:crypto";
@@ -13,7 +17,9 @@ import type { SessionManager } from "@earendil-works/pi-coding-agent";
 import { type AuxiliaryModelConfig, completeAuxiliaryModel } from "./auxiliary-model.ts";
 import { t } from "./i18n.ts";
 import { resolveLibraryRole, toResolvedModelView } from "./model-library.ts";
+import { matchPlaybookCues } from "./playbook-cue.ts";
 import type {
+	SentinelPlaybook,
 	SentinelSupervisorAdvice,
 	SentinelSupervisorAdviceDraft,
 	SentinelSupervisorAuditItem,
@@ -40,14 +46,19 @@ import { isSupervisorStrategy, readSupervisorConfig } from "./supervisor-config.
 import {
 	digestRunningToolCall,
 	digestToolCall,
+	redact,
 	type SupervisorDigestInput,
 	type SupervisorRunningToolInput,
+	toolCallTexts,
 } from "./supervisor-digest.ts";
 import {
 	buildAdviceText,
+	buildKnowledgeHintText,
 	buildSupervisorInput,
 	buildSupervisorTestInput,
 	parseSupervisorEpisode,
+	pickedCards,
+	type SentinelSupervisorKnowledgeCandidate,
 	SUPERVISOR_STRATEGY_LABELS,
 	SUPERVISOR_SYSTEM_PROMPT,
 } from "./supervisor-prompt.ts";
@@ -111,6 +122,8 @@ interface PersistedState {
 	lastCallAt: number | null;
 	usage: SentinelSupervisorUsage;
 	lastError: string | null;
+	/** Cards this conversation already pointed the agent at, so reopening it does not repeat a hint. */
+	hintedPlaybooks?: string[];
 }
 
 interface SupervisorSession {
@@ -158,6 +171,12 @@ interface SupervisorSession {
 	lastAdviceAt: number;
 	inFlight: AbortController | null;
 	logs: SentinelSupervisorLog[];
+	/** Every playbook card this conversation has matched, by id, and where it stands. */
+	cues: Map<string, CueState>;
+	/** A card became waiting on the call being observed, which asks for an analysis at once. */
+	newCues: boolean;
+	/** Knowledge hints in confirm delivery, waiting for the advice on screen to be dealt with. */
+	queuedHints: SentinelSupervisorAdvice[];
 }
 
 interface RunningSupervisorTool {
@@ -182,6 +201,26 @@ export interface SupervisorOptions {
 	agentDir: string;
 	store: SupervisorStore;
 	hooks: SupervisorHooks;
+	/** The playbook cards the supervisor may point the agent at: the enabled ones, read when a cue is judged. */
+	playbooks?: SupervisorPlaybookSource;
+}
+
+/** What the supervisor needs of the playbook library. */
+export interface SupervisorPlaybookSource {
+	/** Enabled cards, in the stored order. */
+	list(): SentinelPlaybook[];
+}
+
+/** Where one playbook card stands in this conversation. */
+interface CueState {
+	status: "waiting" | "rejected" | "noted" | "hinted";
+	/**
+	 * The phase the card was judged not relevant, or noted, in. A different
+	 * phase asks again: a card that does not fit enumeration may fit exploitation.
+	 */
+	phase: string;
+	/** The text around the first condition that matched, shown to the supervisor and the operator. */
+	evidence: string;
 }
 
 function emptyState(): SentinelSupervisorState {
@@ -321,6 +360,7 @@ function parsePersistedState(value: unknown): Partial<PersistedState> {
 			total: asNumber(usage?.total),
 		},
 		lastError: typeof record.lastError === "string" ? record.lastError : null,
+		hintedPlaybooks: Array.isArray(record.hintedPlaybooks) ? strings(record.hintedPlaybooks) : undefined,
 	};
 }
 
@@ -381,6 +421,7 @@ export class Supervisor {
 	private readonly agentDir: string;
 	private readonly store: SupervisorStore;
 	private readonly hooks: SupervisorHooks;
+	private readonly playbooks: SupervisorPlaybookSource | undefined;
 	private readonly sessions = new Map<string, SupervisorSession>();
 	/** Analyses spent per engine in the current hour, against the hourly cap. */
 	private readonly engineBudget = new Map<string, { windowStart: number; used: number }>();
@@ -392,6 +433,7 @@ export class Supervisor {
 		this.agentDir = options.agentDir;
 		this.store = options.store;
 		this.hooks = options.hooks;
+		this.playbooks = options.playbooks;
 	}
 
 	/** Attach one live main-agent session and restore its last state from the branch. */
@@ -415,7 +457,11 @@ export class Supervisor {
 			return;
 		}
 		const persisted = this.latestState(input.manager);
-		const pendingAdvice = this.store.getPendingAdvice(input.sessionId);
+		// What still waits for the operator comes back with the conversation. An
+		// advice on screen keeps its place, as before; knowledge hints queue behind it.
+		const pending = this.store.listPendingAdvice(input.sessionId);
+		const pendingAdvice = [...pending].reverse().find((advice) => !advice.playbooks?.length) ?? pending[0] ?? null;
+		const queuedHints = pending.filter((advice) => advice.playbooks?.length && advice.id !== pendingAdvice?.id);
 		const restoredStrategies: SentinelSupervisorStrategyEntry[] =
 			Array.isArray(persisted.strategies) && persisted.strategies.length > 0
 				? persisted.strategies
@@ -471,6 +517,14 @@ export class Supervisor {
 			lastAdviceAt: pendingAdvice?.at ?? 0,
 			inFlight: null,
 			logs: this.store.listLogs(input.sessionId, MAX_LOGS),
+			cues: new Map<string, CueState>(
+				[...new Set(persisted.hintedPlaybooks ?? [])].map((id): [string, CueState] => [
+					id,
+					{ status: "hinted", phase: "", evidence: "" },
+				]),
+			),
+			newCues: false,
+			queuedHints,
 		};
 		this.sessions.set(input.sessionId, session);
 		// A waiting state restored for a conversation that already has messages
@@ -628,6 +682,7 @@ export class Supervisor {
 			this.store.setAdviceStatus(session.pendingAdvice.id, "ignored", null);
 			session.pendingAdvice = null;
 		}
+		this.ignoreQueuedHints(session);
 		session.inFlight?.abort();
 		session.inFlight = null;
 		this.persist(session);
@@ -645,6 +700,15 @@ export class Supervisor {
 		if (mode === "observe" && session.pendingAdvice) {
 			this.store.setAdviceStatus(session.pendingAdvice.id, "ignored", null);
 			session.pendingAdvice = null;
+		}
+		// Nothing is sent in observe mode, so a knowledge hint waiting for the
+		// operator is dropped like the advice on screen. In intervene mode the
+		// cards judged relevant while observing are judged again, now.
+		if (mode === "observe") {
+			this.ignoreQueuedHints(session);
+		} else if (this.offerNotedCues(session)) {
+			if (session.running) session.pendingTrigger ??= "knowledge-cue";
+			else void this.runEpisode(session, "knowledge-cue");
 		}
 		this.persist(session);
 		this.upsert(session);
@@ -719,6 +783,7 @@ export class Supervisor {
 		});
 		const observation = { record: digest.record, fingerprint: digest.fingerprint };
 		if (session.pendingLongCalls.has(input.callId)) session.pendingLongCalls.set(input.callId, observation);
+		this.matchCues(session, input);
 		this.observe(sessionId, observation);
 	}
 
@@ -776,7 +841,10 @@ export class Supervisor {
 		session.noEvidenceStreak = observation.record.newEvidence ? 0 : session.noEvidenceStreak + 1;
 		session.errorStreak = observation.record.status === "error" ? session.errorStreak + 1 : 0;
 
-		const trigger = this.triggerFor(session, config);
+		// A card this call matched is looked at at once: the next few calls may
+		// already be the agent going down the wrong path.
+		const trigger = session.newCues ? "knowledge-cue" : this.triggerFor(session, config);
+		session.newCues = false;
 		if (trigger) {
 			if (session.running) {
 				session.pendingTrigger = trigger;
@@ -861,6 +929,7 @@ export class Supervisor {
 			if (session.pendingAdvice?.id === sent.id) session.pendingAdvice = null;
 			session.lastAdviceAt = sent.sentAt ?? Date.now();
 			this.log(session, "advice-sent", sent.text.split("\n")[1] ?? t("监督建议已发送"));
+			this.promoteQueuedHint(session);
 			this.emit(session);
 		}
 		return sent;
@@ -876,6 +945,7 @@ export class Supervisor {
 		if (session) {
 			if (session.pendingAdvice?.id === ignored.id) session.pendingAdvice = null;
 			this.log(session, "advice-ignored", t("操作员忽略了监督建议"));
+			this.promoteQueuedHint(session);
 			this.emit(session);
 		}
 		return ignored;
@@ -995,6 +1065,9 @@ export class Supervisor {
 		session.errorStreak = 0;
 		session.pendingAdvice = null;
 		session.pendingTrigger = null;
+		session.cues.clear();
+		session.newCues = false;
+		session.queuedHints = [];
 		this.clearRunningTools(session);
 		session.lastAdviceAt = 0;
 	}
@@ -1056,7 +1129,18 @@ export class Supervisor {
 		// Nothing consumes its batch then, so re-arming on the status alone ran one
 		// analysis after another, for good.
 		if (this.sessions.get(session.sessionId) !== session) return;
-		const observations = overrideCalls ?? [...session.batchCalls];
+		// A card is judged against what the agent is doing. The calls the last
+		// analysis took are gone from the batch, so a cue falls back to the recent
+		// ones: without that, switching to intervene right after an analysis would
+		// ask for an episode with nothing in it, and the cards noted while
+		// observing would never be judged.
+		const batch =
+			session.batchCalls.length > 0
+				? [...session.batchCalls]
+				: trigger === "knowledge-cue"
+					? session.recentCalls.slice(-MAX_RECENT_CALLS)
+					: [];
+		const observations = overrideCalls ?? batch;
 		const calls = observations.map((entry) => entry.record);
 		if (calls.length === 0) return;
 		const config = readSupervisorConfig(this.agentDir);
@@ -1100,6 +1184,7 @@ export class Supervisor {
 			controller.abort(new Error(timeoutText));
 		}, config.timeoutMs);
 		try {
+			const candidates = this.waitingCues(session, config.redactSecrets);
 			const input = buildSupervisorInput({
 				trigger,
 				state: session.state,
@@ -1111,6 +1196,7 @@ export class Supervisor {
 				strategyInstructions: session.strategyInstructions,
 				strategies: session.strategies,
 				strategyNote: session.strategyNote,
+				...(candidates.length > 0 ? { knowledgeCandidates: candidates } : {}),
 			});
 			const reply = await this.call(
 				{ ...resolved.config, agentDir: this.agentDir, providerId: resolved.entryId },
@@ -1128,6 +1214,11 @@ export class Supervisor {
 				}
 				throw error;
 			}
+			// Only the cards this episode offered can be taken up, whatever else the model named.
+			const knowledge = pickedCards(
+				parsed.knowledge,
+				candidates.map((candidate) => candidate.id),
+			);
 			const episode: SentinelSupervisorEpisode = {
 				id: randomUUID(),
 				sessionId: session.sessionId,
@@ -1151,6 +1242,9 @@ export class Supervisor {
 				usage: reply.usage,
 				error: null,
 				durationMs: Date.now() - started,
+				...(candidates.length > 0
+					? { knowledgeCandidates: candidates.map((candidate) => candidate.id), knowledge }
+					: {}),
 			};
 			session.episodeSeq += 1;
 			session.episodeCount += 1;
@@ -1175,8 +1269,12 @@ export class Supervisor {
 			);
 			this.hooks.onEpisode(episode, calls);
 			this.maybeAdvise(session, episode);
+			// After the advice, so under confirm delivery an advice on screen keeps its place and the hint queues.
+			this.judgeCues(session, episode, candidates);
 		} catch (error) {
 			if (this.closed || !this.sessions.has(session.sessionId) || session.status !== "running") return;
+			// Asking again on every later call would only spend more failing calls.
+			this.dropCues(session);
 			const message =
 				timedOut || controller.signal.aborted
 					? timeoutText
@@ -1235,7 +1333,8 @@ export class Supervisor {
 				const observations = new Map(
 					[...session.batchCalls, ...longCalls].map((entry) => [entry.record.callId, entry]),
 				);
-				void this.runEpisode(session, pending, [...observations.values()]);
+				// With nothing new in the batch, the episode takes what `runEpisode` picks itself.
+				void this.runEpisode(session, pending, observations.size > 0 ? [...observations.values()] : undefined);
 			}
 		}
 	}
@@ -1304,6 +1403,161 @@ export class Supervisor {
 		this.emit(session);
 	}
 
+	/**
+	 * Offer every enabled card this call's text matched, unless this conversation
+	 * already settled what to do with it. A new card asks for an analysis: a cue
+	 * is worth little once the agent has moved on.
+	 */
+	private matchCues(
+		session: SupervisorSession,
+		input: Omit<SupervisorDigestInput, "redactSecrets" | "seenEndpoints" | "seenParams">,
+	): void {
+		const playbooks = this.playbooks?.list() ?? [];
+		if (playbooks.length === 0) return;
+		const cues = matchPlaybookCues(toolCallTexts({ args: input.args, result: input.result }), playbooks);
+		for (const cue of cues) {
+			const { id, name } = cue.playbook;
+			const state = session.cues.get(id);
+			if (state?.status === "hinted" || state?.status === "waiting") continue;
+			// Judged for one phase: the same phase would get the same answer.
+			if (state && state.phase === session.state.phase) continue;
+			session.cues.set(id, { status: "waiting", phase: session.state.phase, evidence: cue.evidence });
+			session.newCues = true;
+			this.log(session, "knowledge-cue", t("命中打法卡「{name}」：{evidence}", { name, evidence: cue.evidence }));
+		}
+	}
+
+	/**
+	 * The cards waiting to be judged, as the supervisor's input names them. The
+	 * operator's log keeps the evidence as it was read; what leaves for the model
+	 * has its secrets hidden, like the rest of the supervisor's input.
+	 */
+	private waitingCues(session: SupervisorSession, redactSecrets: boolean): SentinelSupervisorKnowledgeCandidate[] {
+		const playbooks = new Map((this.playbooks?.list() ?? []).map((playbook) => [playbook.id, playbook]));
+		const candidates: SentinelSupervisorKnowledgeCandidate[] = [];
+		for (const [id, state] of session.cues) {
+			if (state.status !== "waiting") continue;
+			// A card switched off since it matched is no longer offered.
+			const playbook = playbooks.get(id);
+			if (!playbook) continue;
+			candidates.push({
+				id,
+				name: playbook.name,
+				when: playbook.when,
+				evidence: redactSecrets ? redact(state.evidence) : state.evidence,
+			});
+		}
+		return candidates;
+	}
+
+	/**
+	 * Act on the supervisor's judgement of the offered cards. A card it did not
+	 * pick is asked about again only in another phase. The cards it picked become
+	 * one knowledge hint, sent now or held for the operator like any advice.
+	 */
+	private judgeCues(
+		session: SupervisorSession,
+		episode: SentinelSupervisorEpisode,
+		candidates: SentinelSupervisorKnowledgeCandidate[],
+	): void {
+		const accepted = new Set(episode.knowledge ?? []);
+		const playbooks = new Map((this.playbooks?.list() ?? []).map((playbook) => [playbook.id, playbook]));
+		const taken: SentinelPlaybook[] = [];
+		for (const candidate of candidates) {
+			const state = session.cues.get(candidate.id);
+			if (!accepted.has(candidate.id)) {
+				const rejected: CueState = { status: "rejected", phase: session.state.phase, evidence: candidate.evidence };
+				session.cues.set(candidate.id, rejected);
+				this.log(
+					session,
+					"knowledge-reject",
+					t("打法卡「{name}」与当前测试关系不大，这个阶段不提醒", { name: candidate.name }),
+				);
+				continue;
+			}
+			const playbook = playbooks.get(candidate.id);
+			if (!playbook || !state) continue;
+			taken.push(playbook);
+			// Observing only notes the card: it is asked about again should the mode become intervene.
+			const next: CueState =
+				session.mode === "intervene"
+					? { status: "hinted", phase: state.phase, evidence: state.evidence }
+					: { status: "noted", phase: session.state.phase, evidence: state.evidence };
+			session.cues.set(candidate.id, next);
+		}
+		const names = taken.map((playbook) => playbook.name).join("、");
+		if (taken.length === 0) return;
+		if (session.mode !== "intervene") {
+			this.log(session, "knowledge-observe", t("观察模式：命中打法卡「{names}」，不发送", { names }));
+			this.emit(session);
+			return;
+		}
+		this.persist(session);
+		const sendNow = session.delivery === "auto";
+		const advice: SentinelSupervisorAdvice = {
+			id: randomUUID(),
+			sessionId: session.sessionId,
+			episodeId: episode.id,
+			at: Date.now(),
+			delivery: session.delivery,
+			status: sendNow ? "sent" : "pending",
+			text: buildKnowledgeHintText(taken.map(({ id, name, summary }) => ({ id, name, summary }))),
+			sentAt: sendNow ? Date.now() : null,
+			playbooks: taken.map(({ id, name }) => ({ id, name })),
+		};
+		this.store.insertAdvice(advice);
+		if (sendNow) {
+			this.hooks.onSendAdvice(advice);
+			this.log(session, "advice-sent", t("知识库提示已发送：{names}", { names }));
+		} else if (session.pendingAdvice) {
+			// Stored as pending, so it survives a reopen; it reaches the screen once the advice on it is dealt with.
+			session.queuedHints.push(advice);
+			this.log(session, "advice-pending", t("知识库提示排队等待确认：{names}", { names }));
+		} else {
+			session.pendingAdvice = advice;
+			this.hooks.onAdvice(advice);
+			this.log(session, "advice-pending", t("知识库提示等待操作员确认：{names}", { names }));
+		}
+		this.upsert(session);
+		this.emit(session);
+	}
+
+	/** The analysis that was going to judge these cards failed; they wait for another phase. */
+	private dropCues(session: SupervisorSession): void {
+		for (const [id, state] of session.cues) {
+			if (state.status !== "waiting") continue;
+			const rejected: CueState = { ...state, status: "rejected", phase: session.state.phase };
+			session.cues.set(id, rejected);
+		}
+	}
+
+	/** Cards judged relevant while observing go back to waiting; true when any did. */
+	private offerNotedCues(session: SupervisorSession): boolean {
+		let offered = false;
+		for (const [id, state] of session.cues) {
+			if (state.status !== "noted") continue;
+			const waiting: CueState = { ...state, status: "waiting", phase: session.state.phase };
+			session.cues.set(id, waiting);
+			offered = true;
+		}
+		return offered;
+	}
+
+	/** The advice on screen was dealt with: the next knowledge hint takes its place. */
+	private promoteQueuedHint(session: SupervisorSession): void {
+		const next = session.queuedHints.shift();
+		if (!next) return;
+		session.pendingAdvice = next;
+		this.hooks.onAdvice(next);
+		const names = (next.playbooks ?? []).map((playbook) => playbook.name).join("、");
+		this.log(session, "advice-pending", t("知识库提示等待操作员确认：{names}", { names }));
+	}
+
+	private ignoreQueuedHints(session: SupervisorSession): void {
+		for (const hint of session.queuedHints) this.store.setAdviceStatus(hint.id, "ignored", null);
+		session.queuedHints = [];
+	}
+
 	private persist(session: SupervisorSession): void {
 		if (this.closed) return;
 		const data: PersistedState = {
@@ -1330,6 +1584,7 @@ export class Supervisor {
 			lastCallAt: session.lastCallAt,
 			usage: session.usage,
 			lastError: session.lastError,
+			hintedPlaybooks: [...session.cues].filter(([, state]) => state.status === "hinted").map(([id]) => id),
 		};
 		session.manager.appendCustomEntry(SUPERVISOR_STATE_CUSTOM_TYPE, data);
 	}

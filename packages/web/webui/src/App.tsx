@@ -56,6 +56,7 @@ import { NetworkSecurityPanel } from "./components/NetworkSecurityPanel.tsx";
 import { NetworkToolsPanel } from "./components/NetworkToolsPanel.tsx";
 import { ContainerHostsPanel } from "./components/ContainerHostsPanel.tsx";
 import { CommandRulesPanel } from "./components/CommandRulesPanel.tsx";
+import { PlaybooksPanel, type PlaybookActionOutcome } from "./components/PlaybooksPanel.tsx";
 import { SettingsPage } from "./components/SettingsPage.tsx";
 import { SettingsPanel } from "./components/SettingsPanel.tsx";
 import { SubagentPanel } from "./components/SubagentPanel.tsx";
@@ -126,6 +127,9 @@ import type {
 	SentinelPermissionPreset,
 	SentinelPermissionSet,
 	SentinelPermissionsConfig,
+	SentinelPlaybookSignal,
+	SentinelPlaybookTestResult,
+	SentinelPlaybookView,
 	SentinelPoc,
 	SentinelPocFilters,
 	SentinelPocImportProgress,
@@ -638,6 +642,10 @@ export function App() {
 	});
 	/** Rule mode's rules; null until the settings page's first read has answered. */
 	const [commandRules, setCommandRules] = useState<SentinelCommandRules | null>(null);
+	/** The playbook cards and the built-in signals; null until the 打法库 page's first read has answered. */
+	const [playbooks, setPlaybooks] = useState<{ playbooks: SentinelPlaybookView[]; signals: SentinelPlaybookSignal[] } | null>(
+		null,
+	);
 	const [gateItems, setGateItems] = useState<SentinelGateDecision[]>([]);
 	/**
 	 * The landing page's command stream: the active project's ten latest
@@ -677,6 +685,9 @@ export function App() {
 	const mcpTestResolverRef = useRef<((result: SentinelMcpTestResult | null) => void) | null>(null);
 	const judgeTestResolverRef = useRef<((result: { result: SentinelTestResult; raw?: string } | null) => void) | null>(null);
 	const commandRulesTestResolverRef = useRef<((result: SentinelCommandRuleTestResult | null) => void) | null>(null);
+	const playbooksTestResolverRef = useRef<((result: SentinelPlaybookTestResult | null) => void) | null>(null);
+	/** Settles a save or a delete: with the cards' reply, or with the refusal that came as an error. */
+	const playbookActionResolverRef = useRef<((outcome: PlaybookActionOutcome) => void) | null>(null);
 	const judgeLoadResolverRef = useRef<((outcome: { result: SentinelTestResult; load?: SentinelJudgeLoadReport } | null) => void) | null>(
 		null,
 	);
@@ -1027,6 +1038,20 @@ export function App() {
 					resolve?.(message.result);
 					break;
 				}
+				case "playbooks":
+					setPlaybooks({ playbooks: message.playbooks, signals: message.signals });
+					{
+						const resolve = playbookActionResolverRef.current;
+						playbookActionResolverRef.current = null;
+						resolve?.({ ok: true });
+					}
+					break;
+				case "playbooks_test_result": {
+					const resolve = playbooksTestResolverRef.current;
+					playbooksTestResolverRef.current = null;
+					resolve?.(message.result);
+					break;
+				}
 				case "judge_test_result":
 					if (judgeTestResolverRef.current) {
 						const resolve = judgeTestResolverRef.current;
@@ -1118,7 +1143,11 @@ export function App() {
 						return prev;
 					});
 					if (message.advice.status === "pending" && message.advice.sessionId === snapshotRef.current?.activeSessionId) {
-						pushError(t("监督有一条待确认的建议，请打开监督悬浮窗查看"));
+						pushError(
+							message.advice.playbooks?.length
+								? t("监督命中了一张打法卡，请打开监督悬浮窗查看")
+								: t("监督有一条待确认的建议，请打开监督悬浮窗查看"),
+						);
 					}
 					break;
 				case "supervisor_config":
@@ -1785,6 +1814,11 @@ export function App() {
 				case "error":
 					doctrineSaveResolverRef.current?.(message.message);
 					doctrineSaveResolverRef.current = null;
+					{
+						const resolve = playbookActionResolverRef.current;
+						playbookActionResolverRef.current = null;
+						resolve?.({ ok: false, error: message.message });
+					}
 					pendingInstallRef.current = null;
 					// A protocol error naming a message this server does not know means
 					// the page is newer than the process serving it: the browser keeps the
@@ -2380,6 +2414,21 @@ export function App() {
 		};
 	}, [pluginUi, pluginPage, snapshot?.project?.name]);
 
+	/** Send one change to the playbook cards; it settles with the cards, or with the refusal that came as an error. */
+	const runPlaybookAction = (
+		message: Extract<SentinelClientMessage, { type: "save_playbook" | "delete_playbook" }>,
+	): Promise<PlaybookActionOutcome> =>
+		new Promise((resolve) => {
+			playbookActionResolverRef.current = resolve;
+			connectionRef.current?.send(message);
+			// Guards a lost reply: the card's dialog must not stay on its spinner.
+			window.setTimeout(() => {
+				if (playbookActionResolverRef.current !== resolve) return;
+				playbookActionResolverRef.current = null;
+				resolve(null);
+			}, 10000);
+		});
+
 	/** Re-read whatever the active page (or overlay) is showing. */
 	const refreshPage = useCallback(() => {
 		if (filesOpen) loadFiles(filePathRef.current);
@@ -2471,6 +2520,10 @@ export function App() {
 				// The opening read is the effect above; this is the refresh button,
 				// for rules another window changed while the page stayed open.
 				send({ type: "get_command_rules" });
+				break;
+			case "playbooks":
+				// Same as the rules: the opening read is the effect below, this is the refresh button.
+				send({ type: "get_playbooks" });
 				break;
 			case "settings.mcp":
 				// Also pushed on connect; this refreshes after another window changed it.
@@ -2587,11 +2640,13 @@ export function App() {
 	/**
 	 * The rules are not pushed on connect either, so opening the page is what
 	 * reads them. Without this the page has nothing to show and stays on its
-	 * loading line until the operator presses refresh.
+	 * loading line until the operator presses refresh. The playbook cards are
+	 * read the same way.
 	 */
 	useEffect(() => {
-		if (page !== "settings.rules" || !connected) return;
-		send({ type: "get_command_rules" });
+		if (!connected) return;
+		if (page === "settings.rules") send({ type: "get_command_rules" });
+		else if (page === "playbooks") send({ type: "get_playbooks" });
 	}, [page, connected, send]);
 
 	// Pinned plugin pages live in the sidebar, so the plugin list has to load on
@@ -4272,11 +4327,32 @@ export function App() {
 									commandRulesTestResolverRef.current = null;
 									resolve(null);
 								}
-							}, 10000);
-						});
-					}}
-				/>
-			</SettingsPage>
+				}, 10000);
+			});
+				}}
+			/>
+		</SettingsPage>
+						) : page === "playbooks" ? (
+							<SettingsPage page={page}>
+								<PlaybooksPanel
+									data={playbooks}
+									onSave={(playbook) => runPlaybookAction({ type: "save_playbook", playbook })}
+									onDelete={(id) => runPlaybookAction({ type: "delete_playbook", id })}
+									onTest={async (text) => {
+										// Matching a text is local and quick; this only guards a lost reply.
+										return await new Promise<SentinelPlaybookTestResult | null>((resolve) => {
+											playbooksTestResolverRef.current = resolve;
+											connectionRef.current?.send({ type: "test_playbooks", text });
+											window.setTimeout(() => {
+												if (playbooksTestResolverRef.current === resolve) {
+													playbooksTestResolverRef.current = null;
+													resolve(null);
+												}
+											}, 10000);
+										});
+									}}
+								/>
+							</SettingsPage>
 		) : page === "settings.environment" ? (
 			<SettingsPage page={page}>
 				<EnvironmentPanel

@@ -240,7 +240,7 @@ export const server = {
 			sessionId: "session-1",
 			seq: 2,
 			at: 1763973000000,
-			trigger: "settled",
+			trigger: "knowledge-cue",
 			phase: "text",
 			intent: "text",
 			actions: ["text"],
@@ -273,6 +273,8 @@ export const server = {
 			},
 			error: "示例错误信息",
 			durationMs: 1250,
+			knowledgeCandidates: ["fastjson"],
+			knowledge: ["fastjson"],
 		},
 		calls: [
 			{
@@ -314,6 +316,7 @@ export const server = {
 			status: "pending",
 			text: "示例文本",
 			sentAt: 1763973000000,
+			playbooks: [{ id: "fastjson", name: "Fastjson 反序列化" }],
 		},
 	},
 	supervisor_call_output: {

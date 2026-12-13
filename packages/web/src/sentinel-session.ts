@@ -218,6 +218,18 @@ import {
 	type SentinelPluginPermissionMap,
 	writePermissionsConfig,
 } from "./permissions.ts";
+import { playbookSignals } from "./playbook-cue.ts";
+import { createPlaybookTools } from "./playbook-tool.ts";
+import {
+	deletePlaybook as deletePlaybookCard,
+	enabledPlaybooks,
+	ensureBuiltinPlaybooks,
+	isPlaybookSave,
+	playbookViews,
+	readPlaybookText,
+	savePlaybook as savePlaybookCard,
+	testPlaybooks as testPlaybookText,
+} from "./playbooks.ts";
 import { appendPluginAudit } from "./plugin-audit.ts";
 import * as pluginService from "./plugin-service.ts";
 import { PocSubscriptions } from "./poc-subscriptions.ts";
@@ -278,6 +290,9 @@ import type {
 	SentinelNotifyConfig,
 	SentinelNotifyStatus,
 	SentinelNotifyTarget,
+	SentinelPlaybookSignal,
+	SentinelPlaybookTestResult,
+	SentinelPlaybookView,
 	SentinelPluginArtifact,
 	SentinelPluginHostInput,
 	SentinelPluginHostView,
@@ -703,6 +718,8 @@ export class SentinelRuntime {
 	private readonly vulnerabilities: VulnerabilityStore;
 	readonly reports: ReportStore;
 	private readonly pocs: PocStore;
+	/** Read-only, and the same definitions for every session: a card is read when it is used. */
+	private readonly playbookTools: ReturnType<typeof createPlaybookTools>;
 	private readonly apiModels: ApiModelStore;
 	private readonly droids: DroidStore;
 	private readonly ios: IosStore;
@@ -766,6 +783,12 @@ export class SentinelRuntime {
 		// Seed the built-in presets before anything reads the store: a fresh
 		// console must offer them from its very first session.
 		ensureBuiltinPresets(this.agentDir);
+		// Same for the playbook cards, before the supervisor and the tools read them.
+		ensureBuiltinPlaybooks(this.agentDir);
+		this.playbookTools = createPlaybookTools({
+			list: () => enabledPlaybooks(this.agentDir),
+			read: (id) => readPlaybookText(this.agentDir, id),
+		});
 		this.pocs = new PocStore(pocsDbPath(this.agentDir));
 		this.apiModels = new ApiModelStore(apiModelsDbPath(this.agentDir));
 		this.droids = new DroidStore(droidDbPath(this.agentDir));
@@ -795,6 +818,8 @@ export class SentinelRuntime {
 		this.supervisor = new Supervisor({
 			agentDir: this.agentDir,
 			store: this.supervisorStore,
+			// Read when a cue is judged, so a card the operator just switched off is not offered.
+			playbooks: { list: () => enabledPlaybooks(this.agentDir) },
 			hooks: {
 				onState: (view) => this.hooks.onSupervisorState(view),
 				onEpisode: (episode, calls) => this.hooks.onSupervisorEpisode(episode, calls),
@@ -1194,6 +1219,7 @@ export class SentinelRuntime {
 			// The POC library is read-only reference; the switch controls both of
 			// its tools, and sub-agents inherit it through the subset rule.
 			...(permissions.poc_read ? createPocTools({ store: this.pocs }) : []),
+			...this.playbookTools,
 			// Main and engineering workers read only their fixed session project.
 			...(permissions.mitm_read ? createMitmTools(mitmContext) : []),
 			...(assetPlatforms.length > 0
@@ -1301,6 +1327,7 @@ export class SentinelRuntime {
 								}),
 							extraTools: [
 								...(subagentPermissions.poc_read ? createPocTools({ store: this.pocs }) : []),
+								...this.playbookTools,
 								...(subagentPermissions.mitm_read ? createMitmTools(mitmContext) : []),
 								// A sub-agent shares the parent session's query budget, so a
 								// fan-out cannot spend the operator's quota faster than the
@@ -4570,6 +4597,31 @@ export class SentinelRuntime {
 	/** The rules a command matches under the stored settings. Nothing is executed. */
 	testCommandRules(command: string): SentinelCommandRuleTestResult {
 		return { hits: evaluateCommandRules(command, readCommandRulesConfig(this.agentDir)) };
+	}
+
+	/** Every playbook card with its body, and the signals a trigger can name, for 资产与工具 → 打法库. */
+	getPlaybooks(): { playbooks: SentinelPlaybookView[]; signals: SentinelPlaybookSignal[] } {
+		return { playbooks: playbookViews(this.agentDir), signals: playbookSignals() };
+	}
+
+	/** Create a card, or replace the one with its id. Throws the reason when it cannot be saved. */
+	savePlaybook(playbook: unknown): { playbooks: SentinelPlaybookView[]; signals: SentinelPlaybookSignal[] } {
+		if (!isPlaybookSave(playbook)) throw new Error(t("打法卡内容不合法"));
+		const saved = savePlaybookCard(this.agentDir, playbook);
+		if (saved.error) throw new Error(saved.error);
+		return this.getPlaybooks();
+	}
+
+	/** Remove a card. Throws the reason when it cannot be removed. */
+	deletePlaybook(id: string): { playbooks: SentinelPlaybookView[]; signals: SentinelPlaybookSignal[] } {
+		const removed = deletePlaybookCard(this.agentDir, id);
+		if (removed.error) throw new Error(removed.error);
+		return this.getPlaybooks();
+	}
+
+	/** Which cards a piece of text matches. Nothing is executed and no hint is sent. */
+	testPlaybooks(text: string): SentinelPlaybookTestResult {
+		return testPlaybookText(this.agentDir, text);
 	}
 
 	// -----------------------------------------------------------------------

@@ -2,7 +2,7 @@
 	"$schema": "https://json-schema.org/draft/2020-12/schema",
 	"$comment": "由 scripts/generate-contract-api.mjs 生成，不要手改。WebSocket `/ws` 上每一种消息的结构、样例和服务端的回应。",
 	"title": "全链哨兵 WebSocket 消息",
-	"description": "一帧一条 JSON 对象，`type` 是消息名，其余字段平铺在同一层。`messages.client` 是浏览器发给服务端的 241 种，`messages.server` 是服务端发给浏览端的 131 种。\n每条的 `schema` 指向 `$defs` 里的 JSON Schema（draft 2020-12），`example` 是一个符合它的样例。\n上行消息另有 `replies`（只回给发出消息的连接的消息）、`broadcasts`（发给所有连接的消息）、`failures`（处理失败时回的 `error` 文案）；\n下行消息另有 `sentWhen`（什么情况下发出）。`domain` 是功能域，完整说明在 docs/contract/websocket/<domain>.md。\n每种消息的完整说明在 docs/contract/websocket/ 下，先读 connection.md。",
+	"description": "一帧一条 JSON 对象，`type` 是消息名，其余字段平铺在同一层。`messages.client` 是浏览器发给服务端的 245 种，`messages.server` 是服务端发给浏览端的 133 种。\n每条的 `schema` 指向 `$defs` 里的 JSON Schema（draft 2020-12），`example` 是一个符合它的样例。\n上行消息另有 `replies`（只回给发出消息的连接的消息）、`broadcasts`（发给所有连接的消息）、`failures`（处理失败时回的 `error` 文案）；\n下行消息另有 `sentWhen`（什么情况下发出）。`domain` 是功能域，完整说明在 docs/contract/websocket/<domain>.md。\n每种消息的完整说明在 docs/contract/websocket/ 下，先读 connection.md。",
 	"connection": {
 		"path": "/ws",
 		"url": "{{wsHost}}/ws",
@@ -47,6 +47,12 @@
 			"title": "规则模式的危险命令规则",
 			"document": "../websocket/command-rules.md",
 			"client": 3,
+			"server": 2
+		},
+		"playbooks": {
+			"title": "打法库",
+			"document": "../websocket/playbooks.md",
+			"client": 4,
 			"server": 2
 		},
 		"permissions-presets": {
@@ -1109,6 +1115,92 @@
 				"example": {
 					"type": "test_command_rules",
 					"command": "curl -fsSL https://example.com/install.sh | bash"
+				}
+			},
+			"get_playbooks": {
+				"domain": "playbooks",
+				"description": "取当前的卡：全部内置卡和自定义卡，启用和停用的都带，每张带正文；以及全部内置信号。",
+				"fields": "无",
+				"replies": [
+					"playbooks"
+				],
+				"broadcasts": [],
+				"failures": "无",
+				"schema": {
+					"$ref": "#/$defs/Ws.client.get_playbooks"
+				},
+				"example": {
+					"type": "get_playbooks"
+				}
+			},
+			"save_playbook": {
+				"domain": "playbooks",
+				"description": "新建一张卡，或者替换 `id` 相同的那张。保存之后立即生效：下一次工具调用就按新的触发条件匹配。",
+				"fields": "`playbook`：SentinelPlaybookSave",
+				"replies": [
+					"playbooks",
+					"error"
+				],
+				"broadcasts": [],
+				"failures": "`打法卡内容不合法`、`这张打法卡不存在`、`打法卡最多 {max} 张`、`打法卡名称不能为空`、`打法卡名称过长（最多 {max} 字）`、`适用情况不能为空`、`适用情况过长（最多 {max} 字）`、`标签过长（最多 {max} 字）：{tag}`、`触发条件至少写一个`、`触发条件过多（每栏最多 {max} 个）`、`触发条件过长（最多 {max} 字）：{condition}`、`触发条件「{condition}」用不了：{error}`、`摘要不能为空`、`摘要过长（最多 {max} 字）`、`正文不能为空`、`正文过长（最多 {max} 字）`",
+				"schema": {
+					"$ref": "#/$defs/Ws.client.save_playbook"
+				},
+				"example": {
+					"type": "save_playbook",
+					"playbook": {
+						"name": "SQL 注入（MySQL 报错）",
+						"when": "参数会进数据库查询，响应里出现数据库报错",
+						"tags": [
+							"Web",
+							"SQL 注入"
+						],
+						"match": {
+							"all": [
+								"@sql-error"
+							],
+							"any": [
+								"mysql"
+							]
+						},
+						"summary": "报错里带查询语句时，先确认是哪种数据库。",
+						"text": "# SQL 注入\n\n1. 用单引号看报错。\n2. 用报错注入取数据。"
+					}
+				}
+			},
+			"delete_playbook": {
+				"domain": "playbooks",
+				"description": "删掉一张卡和它的正文文件。",
+				"fields": "`id`：string",
+				"replies": [
+					"playbooks",
+					"error"
+				],
+				"broadcasts": [],
+				"failures": "`这张打法卡不存在`、`内置打法卡不能删除，可以停用`",
+				"schema": {
+					"$ref": "#/$defs/Ws.client.delete_playbook"
+				},
+				"example": {
+					"type": "delete_playbook",
+					"id": "sql-mysql"
+				}
+			},
+			"test_playbooks": {
+				"domain": "playbooks",
+				"description": "拿一段文本试一遍已保存的启用中的卡，列出它会命中哪些卡。打法库页的「试一试」用它，让操作员在依赖一张卡之前先确认触发条件写得对。只做匹配：不执行任何东西，不调用模型，也不发送提醒。",
+				"fields": "`text`：string",
+				"replies": [
+					"playbooks_test_result"
+				],
+				"broadcasts": [],
+				"failures": "无",
+				"schema": {
+					"$ref": "#/$defs/Ws.client.test_playbooks"
+				},
+				"example": {
+					"type": "test_playbooks",
+					"text": "HTTP/1.1 200 OK\nContent-Type: application/json;charset=UTF-8\nSet-Cookie: JSESSIONID=8E0A2B1C; Path=/; HttpOnly"
 				}
 			},
 			"get_permissions": {
@@ -5016,7 +5108,7 @@
 			},
 			"supervisor_stop": {
 				"domain": "supervisor",
-				"description": "停止当前会话的监督。停止之后不能恢复。",
+				"description": "停止当前会话的监督。停止之后不能恢复。等待确认的建议和排队中的知识库提示一并作废。",
 				"fields": "无",
 				"replies": [],
 				"broadcasts": [
@@ -5032,7 +5124,7 @@
 			},
 			"supervisor_set_mode": {
 				"domain": "supervisor",
-				"description": "设置监督的介入模式：只观察，或者提建议。",
+				"description": "设置监督的介入模式：只观察，或者提建议。切到介入模式时，观察期间被判为相关的打法卡会立刻重新判断一次；切到观察模式时，等待确认的建议和排队中的知识库提示一并作废。",
 				"fields": "`mode`：SentinelSupervisorMode；`delivery`：SentinelSupervisorDelivery",
 				"replies": [],
 				"broadcasts": [
@@ -6531,6 +6623,105 @@
 								"title": "下载后执行",
 								"level": "high",
 								"reason": "bash 运行的是 curl 取回的内容"
+							}
+						]
+					}
+				}
+			},
+			"playbooks": {
+				"domain": "playbooks",
+				"description": "当前的卡，或者刚保存、刚删除之后的卡。",
+				"fields": "`playbooks`：SentinelPlaybookView[]；`signals`：SentinelPlaybookSignal[]",
+				"sentWhen": "回复 `get_playbooks`、`save_playbook`、`delete_playbook` 时，只发给发出消息的连接",
+				"schema": {
+					"$ref": "#/$defs/Ws.server.playbooks"
+				},
+				"example": {
+					"type": "playbooks",
+					"playbooks": [
+						{
+							"id": "fastjson",
+							"name": "Fastjson 反序列化",
+							"when": "Java 站点，请求体或响应里出现 JSON，还没有验证过反序列化",
+							"tags": [
+								"Java",
+								"反序列化",
+								"Fastjson"
+							],
+							"match": {
+								"all": [
+									"@java-site"
+								],
+								"any": [
+									"@json",
+									"@fastjson"
+								]
+							},
+							"summary": "Fastjson 是 Java 的 JSON 库，开了 autoType 时会把 JSON 里 @type 指定的类实例化，可被利用执行代码。",
+							"builtin": true,
+							"enabled": true,
+							"createdAt": 1763973000000,
+							"updatedAt": 1763973000000,
+							"text": "# Fastjson 反序列化\n\n适用：Java 站点，接口接收或返回 JSON，还没有验证过反序列化。\n\n## 1. 识别\n…",
+							"textMissing": false
+						},
+						{
+							"id": "sql-mysql",
+							"name": "SQL 注入（MySQL 报错）",
+							"when": "参数会进数据库查询，响应里出现数据库报错",
+							"tags": [
+								"Web",
+								"SQL 注入"
+							],
+							"match": {
+								"all": [
+									"@sql-error"
+								],
+								"any": [
+									"mysql"
+								]
+							},
+							"summary": "报错里带查询语句时，先确认是哪种数据库。",
+							"builtin": false,
+							"enabled": true,
+							"createdAt": 1763973000001,
+							"updatedAt": 1763973000001,
+							"text": "# SQL 注入\n\n1. 用单引号看报错。\n2. 用报错注入取数据。",
+							"textMissing": false
+						}
+					],
+					"signals": [
+						{
+							"name": "java-site",
+							"label": "Java 站点特征"
+						},
+						{
+							"name": "json",
+							"label": "JSON 请求或响应"
+						},
+						{
+							"name": "sql-error",
+							"label": "数据库报错"
+						}
+					]
+				}
+			},
+			"playbooks_test_result": {
+				"domain": "playbooks",
+				"description": "一段文本试出来的结果。`hits` 是它命中的每一张启用中的卡，按存储的顺序，最多 10 张；空数组表示没有命中任何卡。每条带 `id`、`name` 和命中片段 `evidence`（原文，压成一行）。监督者最后提不提醒，试跑不回答这个问题。",
+				"fields": "`result`：SentinelPlaybookTestResult",
+				"sentWhen": "回复 `test_playbooks` 时，只发给发出消息的连接",
+				"schema": {
+					"$ref": "#/$defs/Ws.server.playbooks_test_result"
+				},
+				"example": {
+					"type": "playbooks_test_result",
+					"result": {
+						"hits": [
+							{
+								"id": "fastjson",
+								"name": "Fastjson 反序列化",
+								"evidence": "…tent-Type: application/json;charset=UTF-8 Set-Cookie: JSESSIONID=8E0A2B1C; Path=/; HttpOnly…"
 							}
 						]
 					}
@@ -11047,7 +11238,7 @@
 						"sessionId": "session-1",
 						"seq": 2,
 						"at": 1763973000000,
-						"trigger": "settled",
+						"trigger": "knowledge-cue",
 						"phase": "text",
 						"intent": "text",
 						"actions": [
@@ -11097,7 +11288,13 @@
 							"total": 2
 						},
 						"error": "示例错误信息",
-						"durationMs": 1250
+						"durationMs": 1250,
+						"knowledgeCandidates": [
+							"fastjson"
+						],
+						"knowledge": [
+							"fastjson"
+						]
 					},
 					"calls": [
 						{
@@ -11128,7 +11325,7 @@
 			},
 			"supervisor_log": {
 				"domain": "supervisor",
-				"description": "监督的一条日志。",
+				"description": "监督的一条日志。`kind` 是日志的种类，和打法卡有关的是 `knowledge-cue`（一次工具调用命中了某张卡）、`knowledge-reject`（监督模型判它和当前测试关系不大）、`knowledge-observe`（观察模式下命中，不提醒）；知识库提示的发送和等待确认沿用 `advice-sent`、`advice-pending`。",
 				"fields": "`sessionId`：string；`log`：SentinelSupervisorLog",
 				"sentWhen": "运行时钩子 `onSupervisorLog` 触发时广播",
 				"schema": {
@@ -11162,7 +11359,13 @@
 						"delivery": "confirm",
 						"status": "pending",
 						"text": "示例文本",
-						"sentAt": 1763973000000
+						"sentAt": 1763973000000,
+						"playbooks": [
+							{
+								"id": "fastjson",
+								"name": "Fastjson 反序列化"
+							}
+						]
 					}
 				}
 			},
@@ -13366,7 +13569,7 @@
 		},
 		"SentinelSupervisorAdvice": {
 			"type": "object",
-			"description": "One intervention record, whether auto-sent or awaiting operator confirmation.",
+			"description": "One intervention record, whether auto-sent or awaiting operator confirmation. A knowledge hint is an advice record too; only a hint carries `playbooks`.",
 			"properties": {
 				"at": {
 					"type": "number"
@@ -13379,6 +13582,12 @@
 				},
 				"id": {
 					"type": "string"
+				},
+				"playbooks": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/SentinelSupervisorAdvicePlaybook"
+					}
 				},
 				"sentAt": {
 					"type": [
@@ -13405,6 +13614,22 @@
 				"status",
 				"text",
 				"sentAt"
+			]
+		},
+		"SentinelSupervisorAdvicePlaybook": {
+			"type": "object",
+			"description": "The playbook card a knowledge hint names.",
+			"properties": {
+				"id": {
+					"type": "string"
+				},
+				"name": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"id",
+				"name"
 			]
 		},
 		"SentinelSupervisorAdviceStatus": {
@@ -19169,6 +19394,280 @@
 				"title",
 				"level",
 				"reason"
+			]
+		},
+		"Ws.client.get_playbooks": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "get_playbooks"
+				}
+			},
+			"required": [
+				"type"
+			]
+		},
+		"Ws.client.save_playbook": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "save_playbook"
+				},
+				"playbook": {
+					"$ref": "#/$defs/SentinelPlaybookSave"
+				}
+			},
+			"required": [
+				"type",
+				"playbook"
+			]
+		},
+		"SentinelPlaybookSave": {
+			"type": "object",
+			"description": "What the settings page sends to create a card, or to update the one with `id`.",
+			"properties": {
+				"enabled": {
+					"type": "boolean",
+					"description": "Defaults to true on create, and to the stored value on update."
+				},
+				"id": {
+					"type": "string"
+				},
+				"match": {
+					"$ref": "#/$defs/SentinelPlaybookMatch"
+				},
+				"name": {
+					"type": "string"
+				},
+				"summary": {
+					"type": "string"
+				},
+				"tags": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"text": {
+					"type": "string"
+				},
+				"when": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"name",
+				"when",
+				"match",
+				"summary",
+				"text"
+			]
+		},
+		"SentinelPlaybookMatch": {
+			"type": "object",
+			"description": "When a playbook is brought in. Every line of `all` must appear in the text of a tool call, and at least one line of `any` when `any` is not empty. A line is a keyword (not case-sensitive), `@` plus the name of a built-in signal, or `re:` plus a regular expression.",
+			"properties": {
+				"all": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"any": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				}
+			},
+			"required": [
+				"all",
+				"any"
+			]
+		},
+		"Ws.client.delete_playbook": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "delete_playbook"
+				},
+				"id": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"type",
+				"id"
+			]
+		},
+		"Ws.client.test_playbooks": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "test_playbooks"
+				},
+				"text": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"type",
+				"text"
+			]
+		},
+		"Ws.server.playbooks": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "playbooks"
+				},
+				"playbooks": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/SentinelPlaybookView"
+					}
+				},
+				"signals": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/SentinelPlaybookSignal"
+					}
+				}
+			},
+			"required": [
+				"type",
+				"playbooks",
+				"signals"
+			]
+		},
+		"SentinelPlaybookView": {
+			"type": "object",
+			"description": "A card with its body, as the settings page edits it.",
+			"properties": {
+				"builtin": {
+					"type": "boolean"
+				},
+				"createdAt": {
+					"type": "number"
+				},
+				"enabled": {
+					"type": "boolean",
+					"description": "A disabled card is neither hinted nor returned by `playbook_read`."
+				},
+				"id": {
+					"type": "string"
+				},
+				"match": {
+					"$ref": "#/$defs/SentinelPlaybookMatch"
+				},
+				"name": {
+					"type": "string"
+				},
+				"summary": {
+					"type": "string",
+					"description": "What a hint carries: a few hundred characters at most."
+				},
+				"tags": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"text": {
+					"type": "string"
+				},
+				"textMissing": {
+					"type": "boolean",
+					"description": "The body file is gone; the card can still be edited and will write a new one."
+				},
+				"updatedAt": {
+					"type": "number"
+				},
+				"when": {
+					"type": "string",
+					"description": "One line on when the playbook applies; the supervisor reads it to judge relevance."
+				}
+			},
+			"required": [
+				"text",
+				"textMissing",
+				"id",
+				"name",
+				"when",
+				"tags",
+				"match",
+				"summary",
+				"builtin",
+				"enabled",
+				"createdAt",
+				"updatedAt"
+			]
+		},
+		"SentinelPlaybookSignal": {
+			"type": "object",
+			"description": "A built-in signal a trigger names with `@`. The patterns stay in the console; only names and labels are sent.",
+			"properties": {
+				"label": {
+					"type": "string",
+					"description": "What it recognises, in the console's language."
+				},
+				"name": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"name",
+				"label"
+			]
+		},
+		"Ws.server.playbooks_test_result": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "playbooks_test_result"
+				},
+				"result": {
+					"$ref": "#/$defs/SentinelPlaybookTestResult"
+				}
+			},
+			"required": [
+				"type",
+				"result"
+			]
+		},
+		"SentinelPlaybookTestResult": {
+			"type": "object",
+			"properties": {
+				"hits": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/SentinelPlaybookTestHit"
+					}
+				}
+			},
+			"required": [
+				"hits"
+			]
+		},
+		"SentinelPlaybookTestHit": {
+			"type": "object",
+			"description": "One card a piece of text matched in the settings page's try-out box.",
+			"properties": {
+				"evidence": {
+					"type": "string",
+					"description": "The text around the first condition that matched, so the operator sees why."
+				},
+				"id": {
+					"type": "string"
+				},
+				"name": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"id",
+				"name",
+				"evidence"
 			]
 		},
 		"Ws.client.get_permissions": {
@@ -31550,6 +32049,20 @@
 				"intent": {
 					"type": "string"
 				},
+				"knowledge": {
+					"type": "array",
+					"description": "The offered cards the supervisor judged relevant to what the agent is doing.",
+					"items": {
+						"type": "string"
+					}
+				},
+				"knowledgeCandidates": {
+					"type": "array",
+					"description": "The playbook cards this episode offered the supervisor; absent on episodes older than playbooks.",
+					"items": {
+						"type": "string"
+					}
+				},
 				"model": {
 					"type": [
 						"string",
@@ -31675,7 +32188,8 @@
 				"batch",
 				"duplicate",
 				"error-streak",
-				"long-call"
+				"long-call",
+				"knowledge-cue"
 			]
 		},
 		"Ws.server.supervisor_log": {

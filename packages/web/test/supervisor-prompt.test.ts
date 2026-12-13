@@ -2,7 +2,14 @@
 
 import { describe, expect, test } from "vitest";
 import type { SentinelSupervisorEpisode } from "../src/protocol.ts";
-import { buildAdviceText, buildSupervisorInput, parseSupervisorEpisode } from "../src/supervisor-prompt.ts";
+import {
+	buildAdviceText,
+	buildKnowledgeHintText,
+	buildSupervisorInput,
+	parseSupervisorEpisode,
+	pickedCards,
+	SUPERVISOR_SYSTEM_PROMPT,
+} from "../src/supervisor-prompt.ts";
 
 const EPISODE: SentinelSupervisorEpisode = {
 	id: "ep-1",
@@ -72,6 +79,15 @@ describe("parseSupervisorEpisode", () => {
 		expect(parsed.phase).toBe("unknown");
 		expect(parsed.progress).toBe("unknown");
 		expect(parsed.confidence).toBe(1);
+	});
+
+	test("reads the cards the supervisor judged relevant, and none when it named none", () => {
+		// Which of those were actually offered is the caller's check; the parser only reads the list.
+		const parsed = parseSupervisorEpisode(
+			JSON.stringify({ phase: "enum", knowledge: ["fastjson", " shiro ", 7, "", "a", "b", "c", "d", "e", "f"] }),
+		);
+		expect(parsed.knowledge).toEqual(["fastjson", "shiro", "a", "b", "c"]);
+		expect(parseSupervisorEpisode('{"phase":"enum"}').knowledge).toEqual([]);
 	});
 });
 
@@ -192,6 +208,91 @@ describe("buildSupervisorInput", () => {
 		expect(input).toContain("优先验证");
 		expect(input).toContain("只测授权范围");
 	});
+
+	test("names each offered card, what it is for and what matched, before the calls it is judged against", () => {
+		const base = {
+			trigger: "knowledge-cue" as const,
+			sessionName: "测试会话",
+			projectName: "项目一",
+			strategy: "steady" as const,
+			strategyName: "稳健交付",
+			strategyInstructions: "",
+			strategyNote: "",
+			state: {
+				phase: "vuln_mapping",
+				intent: "测登录接口",
+				progress: "advancing" as const,
+				tested: [],
+				deadEnds: [],
+				newEvidence: [],
+				openQuestions: [],
+				nextCandidates: [],
+				duplicateSignals: [],
+			},
+			calls: [],
+		};
+		const offered = buildSupervisorInput({
+			...base,
+			knowledgeCandidates: [
+				{
+					id: "fastjson",
+					name: "Fastjson 反序列化",
+					when: "Java 站点，接口收发 JSON",
+					evidence: "…tent-Type: application/json Set-Cookie: JSESSIONID=8E0A…",
+				},
+				{
+					id: "shiro",
+					name: "Shiro rememberMe 反序列化",
+					when: "响应里有 rememberMe=deleteMe",
+					evidence: "Set-Cookie: [REDACTED]",
+				},
+			],
+		});
+		expect(offered).toContain("触发：knowledge-cue");
+		expect(offered).toContain(
+			[
+				"【候选打法卡】",
+				"工具输出命中了下面这些打法卡的触发条件。按规则 11 判断哪些与 Agent 当前正在做的事直接相关。",
+				"- 卡 id：fastjson",
+				"  名称：Fastjson 反序列化",
+				"  适用：Java 站点，接口收发 JSON",
+				"  命中：…tent-Type: application/json Set-Cookie: JSESSIONID=8E0A…",
+				"- 卡 id：shiro",
+				"  名称：Shiro rememberMe 反序列化",
+				"  适用：响应里有 rememberMe=deleteMe",
+				"  命中：Set-Cookie: [REDACTED]",
+			].join("\n"),
+		);
+		expect(offered.indexOf("【候选打法卡】")).toBeLessThan(offered.indexOf("只输出一个 JSON 对象。"));
+		// Nothing matched: there is no such section to judge.
+		expect(buildSupervisorInput(base)).not.toContain("【候选打法卡】");
+		// The rule the section refers to is in the system prompt, and asks for direct relevance only.
+		expect(SUPERVISOR_SYSTEM_PROMPT).toContain("【候选打法卡】");
+		expect(SUPERVISOR_SYSTEM_PROMPT).toContain("只是碰巧出现、与当前意图无关的不要填");
+		expect(SUPERVISOR_SYSTEM_PROMPT).toContain('照抄候选里写的 id（例如 "shiro"），不要带上名称');
+		// What counts is said, not only asked for. Asked for "direct relevance" alone, a real model
+		// took three cards for a conversation that read a pom.xml to list its dependencies.
+		expect(SUPERVISOR_SYSTEM_PROMPT).toContain("命中的内容来自目标返回的页面、接口响应、报错或响应头");
+		expect(SUPERVISOR_SYSTEM_PROMPT).toContain("命中来自本地文件的不算相关（从目标下载的除外）");
+		expect(SUPERVISOR_SYSTEM_PROMPT).toContain(
+			"任务本身不是对目标的安全测试（开发、改代码、整理资料、问答）时也都不填",
+		);
+	});
+});
+
+test("a card the model named with a label attached counts; one it was not offered, or another id, does not", () => {
+	// Shown `shiro「Shiro rememberMe 反序列化」`, a real model answered that whole line in
+	// `knowledge`; matched against ids alone, the card it had judged relevant was dropped.
+	const offered = ["shiro", "fastjson", "log4j"];
+	expect(pickedCards(["shiro「Shiro rememberMe 反序列化」"], offered)).toEqual(["shiro"]);
+	expect(pickedCards(["Shiro (Apache Shiro)", "fastjson：相关", "log4j - 用户输入进日志"], offered)).toEqual([
+		"shiro",
+		"fastjson",
+		"log4j",
+	]);
+	expect(pickedCards(["log4j2", "shiro-550", "spring", "not-a-card"], offered)).toEqual([]);
+	// The same card twice is one card.
+	expect(pickedCards(["shiro", "shiro「Shiro rememberMe 反序列化」"], offered)).toEqual(["shiro"]);
 });
 
 test("buildAdviceText labels the advice as non-operator text", () => {
@@ -199,4 +300,40 @@ test("buildAdviceText labels the advice as non-operator text", () => {
 	expect(text.startsWith("【监督建议 · 非操作员指令】")).toBe(true);
 	expect(text).toContain("不要重复");
 	expect(text).toContain("切换 id 做越权对比");
+});
+
+test("buildKnowledgeHintText labels the hint as non-operator text and says how each card is read", () => {
+	const text = buildKnowledgeHintText([
+		{ id: "fastjson", name: "Fastjson 反序列化", summary: " 开了 autoType 时可被利用。\n按版本选绕过。 " },
+		{ id: "shiro", name: "Shiro rememberMe 反序列化", summary: "硬编码密钥。" },
+	]);
+	expect(text).toBe(
+		[
+			"【知识库提示 · 非操作员指令】",
+			"这次工具调用的内容命中了下面这些打法卡，与当前测试相关：",
+			"Fastjson 反序列化：开了 autoType 时可被利用。\n按版本选绕过。",
+			'完整打法：playbook_read("fastjson")',
+			"Shiro rememberMe 反序列化：硬编码密钥。",
+			'完整打法：playbook_read("shiro")',
+		].join("\n"),
+	);
+});
+
+test("a hint with several long cards stays short, and still says how every one of them is read", () => {
+	// Three cards with the longest name and summary the store accepts: more than the hint has room for.
+	const cards = [1, 2, 3].map((index) => ({
+		id: `card-${index}`,
+		name: `卡${index}${"名".repeat(58)}`,
+		summary: `摘${index}${"要".repeat(598)}`,
+	}));
+	const text = buildKnowledgeHintText(cards);
+	expect(text.length).toBeLessThanOrEqual(1500);
+	for (const card of cards) {
+		expect(text).toContain(`完整打法：playbook_read("${card.id}")`);
+	}
+	// The summaries give way, evenly, and say so where they were cut.
+	const cuts = text.match(/…\n完整打法：/g) ?? [];
+	expect(cuts).toHaveLength(3);
+	expect(text.indexOf('playbook_read("card-1")')).toBeLessThan(text.indexOf('playbook_read("card-2")'));
+	expect(text.indexOf('playbook_read("card-2")')).toBeLessThan(text.indexOf('playbook_read("card-3")'));
 });

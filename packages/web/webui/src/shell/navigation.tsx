@@ -15,6 +15,7 @@ import {
 	AppstoreOutlined,
 	AuditOutlined,
 	BellOutlined,
+	BookOutlined,
 	BugOutlined,
 	BuildOutlined,
 	CloudDownloadOutlined,
@@ -83,6 +84,9 @@ export const NAV_GROUPS: { group: string; icon: MenuIcon; items: MenuEntry[] }[]
 			{ page: "webfuzz", label: "WebFuzz", icon: SendOutlined },
 			{ page: "apimodels", label: t("业务建模"), icon: ApartmentOutlined },
 			{ page: "pocs", label: t("POC 库"), icon: FileSearchOutlined },
+			// A library the agent reads from, like the POC library, so it sits here rather
+			// than under settings.
+			{ page: "playbooks", label: t("打法库"), icon: BookOutlined },
 			{ page: "droid", label: t("安卓设备"), icon: AndroidOutlined },
 			{ page: "ios", label: t("iOS 设备"), icon: AppleOutlined },
 		],

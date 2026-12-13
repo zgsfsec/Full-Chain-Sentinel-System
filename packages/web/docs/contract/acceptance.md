@@ -50,7 +50,7 @@ node "$(git rev-parse --show-toplevel)/node_modules/vitest/dist/cli.js" --run te
 
 - 后端用自签证书提供 HTTPS 也可以，测试不校验证书。
 - 不设后两个变量时，测试不改动后端的任何配置，除了界面语言：语言切换的用例结束时会把语言改回原值。
-- 设了 `SENTINEL_CONTRACT_DESTRUCTIVE=1`，测试会退出登录、重复登录、修改密码、开关免密登录，并发送 11 种修改配置的消息。用例结束时账号密码会被改成「原密码加 `-next`」，免密登录是关闭状态。
+- 设了 `SENTINEL_CONTRACT_DESTRUCTIVE=1`，测试会退出登录、重复登录、修改密码、开关免密登录，并发送 12 种修改配置的消息。用例结束时账号密码会被改成「原密码加 `-next`」，免密登录是关闭状态。
 
 ### 测试检查什么
 
@@ -68,8 +68,8 @@ node "$(git rev-parse --show-toplevel)/node_modules/vitest/dist/cli.js" --run te
 | 新连接先收到 `ui_config`、`snapshot`，随后是 `projects`、`engines`、`doctrines` 和五个设置页的配置 | 连接建立后的推送 |
 | 未知消息和不是 JSON 的帧各回一条 `error`，文案正确 | 出错 |
 | 一个控制台切换语言，所有控制台都收到 `ui_config`，之后服务端的文案换成新语言 | 界面语言 |
-| 36 种只读消息：把文档里的样例发过去，收到的回复是文档里列出的消息类型之一 | 各功能域文档 |
-| 11 种修改配置的消息（保存模型、权限、通知、预设、指挥思路、监督和守门配置、构建源、容器网络、MCP 服务器）：同上。只对测试自己启动的后端执行，或者设了 `SENTINEL_CONTRACT_DESTRUCTIVE=1` 时 | 各功能域文档 |
+| 38 种只读消息：把文档里的样例发过去，收到的回复是文档里列出的消息类型之一 | 各功能域文档 |
+| 12 种修改配置的消息（保存模型、权限、通知、预设、指挥思路、监督和守门配置、构建源、容器网络、MCP 服务器、打法卡）：同上。只对测试自己启动的后端执行，或者设了 `SENTINEL_CONTRACT_DESTRUCTIVE=1` 时 | 各功能域文档 |
 | 退出登录：所有连接以 `4001`、`session_expired` 关闭 | 关闭码 |
 | 再次登录：旧连接以 `4001`、`session_replaced` 关闭 | 关闭码 |
 | 修改密码：所有连接以 `4001`、`session_expired` 关闭，旧密码失效 | 关闭码 |
@@ -133,6 +133,7 @@ node scripts/contract-proxy.mjs --target "https://10.0.0.5:7770/AbCdEfGhIjKl" \
 | 守门 | 改守门配置；测试判定；打开守门审计 | 改完立即生效；审计页逐条显示 | [gatekeeper.md](websocket/gatekeeper.md) |
 | 规则模式（需要模型和 Docker） | 在「设置 → 规则模式」停用一条内置规则、加一条自定义规则、试一条命令；对话切到规则·拦截、规则·AI 审批、规则·询问用户，各触发一条命中规则的命令和一条普通命令；工程的命令守门选「规则·拦截」和「规则·AI 裁判」，各触发一条命中规则的命令 | 保存后立即生效；试跑列出命中的规则；规则·拦截下被拦截的命令不执行，模型收到「您的操作触发风险控制」；规则·AI 审批下的命中进 AI 审批判定，守门模型不可用时改为询问操作员；规则·询问用户的弹出审批，卡片上有命中的规则；普通命令直接执行；工程里守门模型答不上来的按拦截处理；审计页把规则拦截单列 | [command-rules.md](websocket/command-rules.md) |
 | 权限、预设、通知、指挥思路 | 各保存一次；发一条测试通知 | 保存后重建会话；通知结果回显 | [permissions-presets.md](websocket/permissions-presets.md) |
+| 打法库 | 在「资产与工具 → 打法库」看三张内置卡；加一张自定义卡，编辑它，停用再启用；贴一段返回内容试一试；删除自定义卡，再试着删除一张内置卡。开着监督（需要模型和 Docker）让主 Agent 访问一个带 `rememberMe=deleteMe` 的登录页 | 保存后立即生效；试跑列出命中的卡和命中片段；停用的卡不命中；自定义卡删掉后列表里消失，内置卡提示不能删除、可以停用；监督悬浮窗的日志出现「命中打法卡」，介入模式下出现一条带卡名的「知识库提示」，同一张卡不再提醒第二次，观察模式只记日志 | [playbooks.md](websocket/playbooks.md) |
 | 环境 | 复检；改构建源和容器网络；构建镜像后中止 | 检查项逐条更新；构建日志滚动 | [environment.md](websocket/environment.md) |
 | 代理 | 新建、编辑、删除档案；切换节点；测试连通 | 运行中的项目可以切节点 | [proxy.md](websocket/proxy.md) |
 | MITM 下游代理（需要 Docker） | 分别保存 HTTP、HTTPS、SOCKS5 下游；验证账号密码、运行中修改、下游停机、切换项目 | HTTP/HTTPS/Upgrade 均走指定下游；失败不直连；密码不回显、不入抓包；留空保留、清空账号删除认证；设置按项目保存；变更自动重启，失败恢复旧配置 | [openapi.yaml](openapi.yaml) |

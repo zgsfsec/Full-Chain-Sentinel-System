@@ -134,14 +134,35 @@ function AdviceCard({
 	onIgnore: (id: string) => void;
 }) {
 	const pending = advice.status === "pending";
+	// A knowledge hint is an advice record that names playbook cards; it is labelled apart from a plain advice.
+	const hint = Boolean(advice.playbooks?.length);
 	return (
 		<section className={pending ? "svfw-advice is-pending" : "svfw-advice"}>
 			<div className="svfw-advice__head">
 				<Text strong>
-					{pending ? t("待确认的监督建议") : advice.status === "sent" ? t("建议已发送") : t("建议已忽略")}
+					{pending
+						? hint
+							? t("待确认的知识库提示")
+							: t("待确认的监督建议")
+						: advice.status === "sent"
+							? hint
+								? t("知识库提示已发送")
+								: t("建议已发送")
+							: hint
+								? t("知识库提示已忽略")
+								: t("建议已忽略")}
 				</Text>
 				<Text type="secondary">{timeLabel(advice.sentAt ?? advice.at)}</Text>
 			</div>
+			{advice.playbooks?.length ? (
+				<Space size={4} wrap>
+					{advice.playbooks.map((playbook) => (
+						<Tag key={playbook.id} color="purple" variant="filled">
+							{playbook.name}
+						</Tag>
+					))}
+				</Space>
+			) : null}
 			<pre className="svfw-pre">{advice.text}</pre>
 			{pending ? (
 				<Space size={8}>
@@ -179,6 +200,17 @@ function EpisodeItem({ episode }: { episode: SentinelSupervisorEpisode }) {
 						<li key={index}>{item}</li>
 					))}
 				</ul>
+			) : null}
+			{/* The playbook cards this episode found relevant; absent on episodes older than playbooks. */}
+			{episode.knowledge?.length ? (
+				<Space size={4} wrap>
+					<Text type="secondary">{t("命中打法卡")}</Text>
+					{episode.knowledge.map((id) => (
+						<Tag key={id} color="purple" variant="filled">
+							{id}
+						</Tag>
+					))}
+				</Space>
 			) : null}
 		</Card>
 	);
@@ -334,7 +366,7 @@ export function SupervisorFloatingWindow({
 				{t("最近分析")}
 			</Text>
 			{episodes.length === 0 ? (
-				<Text type="secondary">{t("暂无分析记录。每 20 次调用或发现重复、空转后会生成一条。")}</Text>
+				<Text type="secondary">{t("暂无分析记录。每 20 次调用、发现重复或空转、命中打法卡后会生成一条。")}</Text>
 			) : (
 				<div className="svfw-episodes">
 					{[...episodes]

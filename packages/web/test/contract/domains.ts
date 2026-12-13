@@ -90,6 +90,11 @@ export const DOMAINS = {
 		["get_command_rules", "save_command_rules", "test_command_rules"],
 		["command_rules", "command_rules_test_result"],
 	),
+	playbooks: domain(
+		"打法库",
+		["get_playbooks", "save_playbook", "delete_playbook", "test_playbooks"],
+		["playbooks", "playbooks_test_result"],
+	),
 	"permissions-presets": domain(
 		"权限、通知、预设 Agent 与指挥思路",
 		[

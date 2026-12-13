@@ -23,6 +23,7 @@
 - [发包重放与界面截图插件](#section-16)
 - [OpenAI 兼容端点](#section-17)
 - [会话即审计](#section-18)
+- [打法库](#section-20)
 
 ---
 
@@ -165,3 +166,13 @@ rootless/rootful 越狱设备安装 `SentinelBridge` deb 后反连，本地控�
 - **复现**：确认后控制台先在项目容器里准备源码——令牌只通过 stdin 传给 git，不落盘、不放进 clone URL、也不进模型上下文；辅助脚本完成检出后即删除。随后按发现新建一个工程，拿到漏洞版本（父提交）与修复版本两个目录；工程按「开源 1day 复现」思路执行，要求写出 PoC/exp、在漏洞版本上触发、在修复版本上验证不再触发。构建失败（缺依赖、需要特殊环境）按任务失败处理，不伪造成功。
 - **令牌**：GitHub → Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token；Repository access 选目标仓库，Repository permissions → Contents 设为 Read-only（Metadata 自动只读），生成后复制 `github_pat_` 开头的令牌。GitHub Enterprise 路径相同，把 github.com 换成实例地址；也可用带 `repo` 权限的 classic token。
 - **限制**：只支持 GitHub 系 API（github.com 与 GitHub Enterprise，可改 API Base URL），暂不支持 GitLab/Gitea；SSH 形式的地址会用于识别仓库，但拉取仍走 HTTPS API/克隆，私有仓库需要 Contents 读权限的令牌。令牌只存控制台本机（`code-monitor-secrets.json`，0600）。
+
+<a id="section-20"></a>
+
+## 打法库
+
+（资产与工具 → 打法库）：把一类漏洞的利用方法写成「打法卡」——什么时候适用、触发条件、一段摘要和完整正文。卡不常驻主 Agent 的提示词，所以不影响它平时的能力。一次工具调用的返回内容命中某张启用中的卡的触发条件时（例如 Java 站点的登录页返回 `rememberMe=deleteMe`），监督者立刻分析一次，只判断这张卡和主 Agent 正在做的事是否相关；相关才提醒，发一条带「知识库提示」标记的消息，内容是卡的摘要和读取它的方法（`playbook_read`），读不读由主 Agent 决定。每张卡每个对话最多提醒一次；观察模式只记日志；没开监督不提醒。
+
+- **触发条件**：分「必须出现」和「至少出现一个」两栏，每行一个条件：关键词（不分大小写）、`@信号名`（内置的 20 种识别，如 Java 站点、Spring Boot、JSON、Fastjson、Shiro、数据库报错、登录表单）或 `re:` 开头的正则。
+- **内置三张卡**：Fastjson 反序列化、Log4j2 JNDI（Log4Shell）、Shiro rememberMe 反序列化。可以改、可以停用，不能删除；正文里写明验证用自己的回连地址、深入利用前先和操作员确认。
+- **页面**：表格列出全部卡，可增改、启停、删除自定义卡；底部可以贴一段工具返回内容试一试，看会命中哪些卡和命中的片段。

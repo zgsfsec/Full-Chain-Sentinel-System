@@ -7,7 +7,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, test } from "vitest";
 import { SupervisorFloatingWindow } from "./SupervisorFloatingWindow.tsx";
-import type { SentinelSupervisorAdvice, SentinelSupervisorView } from "../types.ts";
+import type { SentinelSupervisorAdvice, SentinelSupervisorEpisode, SentinelSupervisorView } from "../types.ts";
 
 function view(overrides: Partial<SentinelSupervisorView> = {}): SentinelSupervisorView {
 	return {
@@ -87,7 +87,7 @@ function advice(overrides: Partial<SentinelSupervisorAdvice> = {}): SentinelSupe
 	};
 }
 
-function render(current: SentinelSupervisorView): string {
+function render(current: SentinelSupervisorView, episode: Partial<SentinelSupervisorEpisode> = {}): string {
 	return renderToStaticMarkup(
 		<SupervisorFloatingWindow
 			view={current}
@@ -115,6 +115,7 @@ function render(current: SentinelSupervisorView): string {
 					usage: { input: 1, output: 1, total: 2 },
 					error: null,
 					durationMs: 10,
+					...episode,
 				},
 			]}
 			logs={[{ at: 4, kind: "episode", text: "episode 完成" }]}
@@ -171,6 +172,29 @@ describe("SupervisorFloatingWindow", () => {
 		expect(html).toContain("待确认的监督建议");
 		expect(html).toContain("发送给 Agent");
 		expect(html).toContain("忽略");
+	});
+
+	test("a knowledge hint is labelled apart from a plain advice and names its cards", () => {
+		const html = render(
+			view({
+				pendingAdvice: advice({
+					playbooks: [{ id: "fastjson", name: "Fastjson 反序列化" }],
+					text: '【知识库提示 · 非操作员指令】\nFastjson 反序列化：…\n完整打法：playbook_read("fastjson")',
+				}),
+			}),
+		);
+		expect(html).toContain("待确认的知识库提示");
+		expect(html).not.toContain("待确认的监督建议");
+		expect(html).toContain("Fastjson 反序列化");
+		expect(html).toContain("发送给 Agent");
+		expect(html).toContain("忽略");
+	});
+
+	test("an episode names the playbook cards it found relevant; other episodes say nothing about them", () => {
+		const hit = render(view(), { trigger: "knowledge-cue", knowledgeCandidates: ["shiro", "fastjson"], knowledge: ["shiro"] });
+		expect(hit).toContain("命中打法卡");
+		expect(hit).toContain("shiro");
+		expect(render(view())).not.toContain("命中打法卡");
 	});
 
 	test("a stopped view says so and still offers the log", () => {

@@ -13879,6 +13879,184 @@
 				"mitm_read"
 			]
 		},
+		"SentinelPlaybookMatch": {
+			"type": "object",
+			"description": "When a playbook is brought in. Every line of `all` must appear in the text of a tool call, and at least one line of `any` when `any` is not empty. A line is a keyword (not case-sensitive), `@` plus the name of a built-in signal, or `re:` plus a regular expression.",
+			"properties": {
+				"all": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"any": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				}
+			},
+			"required": [
+				"all",
+				"any"
+			]
+		},
+		"SentinelPlaybookSave": {
+			"type": "object",
+			"description": "What the settings page sends to create a card, or to update the one with `id`.",
+			"properties": {
+				"enabled": {
+					"type": "boolean",
+					"description": "Defaults to true on create, and to the stored value on update."
+				},
+				"id": {
+					"type": "string"
+				},
+				"match": {
+					"$ref": "#/$defs/SentinelPlaybookMatch"
+				},
+				"name": {
+					"type": "string"
+				},
+				"summary": {
+					"type": "string"
+				},
+				"tags": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"text": {
+					"type": "string"
+				},
+				"when": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"name",
+				"when",
+				"match",
+				"summary",
+				"text"
+			]
+		},
+		"SentinelPlaybookSignal": {
+			"type": "object",
+			"description": "A built-in signal a trigger names with `@`. The patterns stay in the console; only names and labels are sent.",
+			"properties": {
+				"label": {
+					"type": "string",
+					"description": "What it recognises, in the console's language."
+				},
+				"name": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"name",
+				"label"
+			]
+		},
+		"SentinelPlaybookTestHit": {
+			"type": "object",
+			"description": "One card a piece of text matched in the settings page's try-out box.",
+			"properties": {
+				"evidence": {
+					"type": "string",
+					"description": "The text around the first condition that matched, so the operator sees why."
+				},
+				"id": {
+					"type": "string"
+				},
+				"name": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"id",
+				"name",
+				"evidence"
+			]
+		},
+		"SentinelPlaybookTestResult": {
+			"type": "object",
+			"properties": {
+				"hits": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/SentinelPlaybookTestHit"
+					}
+				}
+			},
+			"required": [
+				"hits"
+			]
+		},
+		"SentinelPlaybookView": {
+			"type": "object",
+			"description": "A card with its body, as the settings page edits it.",
+			"properties": {
+				"builtin": {
+					"type": "boolean"
+				},
+				"createdAt": {
+					"type": "number"
+				},
+				"enabled": {
+					"type": "boolean",
+					"description": "A disabled card is neither hinted nor returned by `playbook_read`."
+				},
+				"id": {
+					"type": "string"
+				},
+				"match": {
+					"$ref": "#/$defs/SentinelPlaybookMatch"
+				},
+				"name": {
+					"type": "string"
+				},
+				"summary": {
+					"type": "string",
+					"description": "What a hint carries: a few hundred characters at most."
+				},
+				"tags": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"text": {
+					"type": "string"
+				},
+				"textMissing": {
+					"type": "boolean",
+					"description": "The body file is gone; the card can still be edited and will write a new one."
+				},
+				"updatedAt": {
+					"type": "number"
+				},
+				"when": {
+					"type": "string",
+					"description": "One line on when the playbook applies; the supervisor reads it to judge relevance."
+				}
+			},
+			"required": [
+				"text",
+				"textMissing",
+				"id",
+				"name",
+				"when",
+				"tags",
+				"match",
+				"summary",
+				"builtin",
+				"enabled",
+				"createdAt",
+				"updatedAt"
+			]
+		},
 		"SentinelPluginArtifact": {
 			"type": "object",
 			"description": "One file under a plugin's artifacts directory.",
@@ -15786,7 +15964,7 @@
 		},
 		"SentinelSupervisorAdvice": {
 			"type": "object",
-			"description": "One intervention record, whether auto-sent or awaiting operator confirmation.",
+			"description": "One intervention record, whether auto-sent or awaiting operator confirmation. A knowledge hint is an advice record too; only a hint carries `playbooks`.",
 			"properties": {
 				"at": {
 					"type": "number"
@@ -15799,6 +15977,12 @@
 				},
 				"id": {
 					"type": "string"
+				},
+				"playbooks": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/SentinelSupervisorAdvicePlaybook"
+					}
 				},
 				"sentAt": {
 					"type": [
@@ -15855,6 +16039,22 @@
 				"reason",
 				"doNotRepeat",
 				"nextActions"
+			]
+		},
+		"SentinelSupervisorAdvicePlaybook": {
+			"type": "object",
+			"description": "The playbook card a knowledge hint names.",
+			"properties": {
+				"id": {
+					"type": "string"
+				},
+				"name": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"id",
+				"name"
 			]
 		},
 		"SentinelSupervisorAdviceStatus": {
@@ -16374,6 +16574,20 @@
 				"intent": {
 					"type": "string"
 				},
+				"knowledge": {
+					"type": "array",
+					"description": "The offered cards the supervisor judged relevant to what the agent is doing.",
+					"items": {
+						"type": "string"
+					}
+				},
+				"knowledgeCandidates": {
+					"type": "array",
+					"description": "The playbook cards this episode offered the supervisor; absent on episodes older than playbooks.",
+					"items": {
+						"type": "string"
+					}
+				},
 				"model": {
 					"type": [
 						"string",
@@ -16650,7 +16864,8 @@
 				"batch",
 				"duplicate",
 				"error-streak",
-				"long-call"
+				"long-call",
+				"knowledge-cue"
 			]
 		},
 		"SentinelSupervisorUsage": {
@@ -19549,6 +19764,21 @@
 				"path"
 			]
 		},
+		"Ws.client.delete_playbook": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "delete_playbook"
+				},
+				"id": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"type",
+				"id"
+			]
+		},
 		"Ws.client.delete_plugin_host": {
 			"type": "object",
 			"properties": {
@@ -20524,6 +20754,17 @@
 			"properties": {
 				"type": {
 					"const": "get_permissions"
+				}
+			},
+			"required": [
+				"type"
+			]
+		},
+		"Ws.client.get_playbooks": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "get_playbooks"
 				}
 			},
 			"required": [
@@ -21972,6 +22213,21 @@
 				"config"
 			]
 		},
+		"Ws.client.save_playbook": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "save_playbook"
+				},
+				"playbook": {
+					"$ref": "#/$defs/SentinelPlaybookSave"
+				}
+			},
+			"required": [
+				"type",
+				"playbook"
+			]
+		},
 		"Ws.client.save_plugin_config": {
 			"type": "object",
 			"properties": {
@@ -23198,6 +23454,21 @@
 			"required": [
 				"type",
 				"target"
+			]
+		},
+		"Ws.client.test_playbooks": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "test_playbooks"
+				},
+				"text": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"type",
+				"text"
 			]
 		},
 		"Ws.client.test_plugin_host": {
@@ -24897,6 +25168,46 @@
 				"effectiveSubagent",
 				"presets",
 				"tools"
+			]
+		},
+		"Ws.server.playbooks": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "playbooks"
+				},
+				"playbooks": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/SentinelPlaybookView"
+					}
+				},
+				"signals": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/SentinelPlaybookSignal"
+					}
+				}
+			},
+			"required": [
+				"type",
+				"playbooks",
+				"signals"
+			]
+		},
+		"Ws.server.playbooks_test_result": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "playbooks_test_result"
+				},
+				"result": {
+					"$ref": "#/$defs/SentinelPlaybookTestResult"
+				}
+			},
+			"required": [
+				"type",
+				"result"
 			]
 		},
 		"Ws.server.plugin_artifact_saved": {
@@ -26601,6 +26912,9 @@
 		"Ws.client.delete_path": {
 			"$ref": "#/$defs/Ws.client.delete_path"
 		},
+		"Ws.client.delete_playbook": {
+			"$ref": "#/$defs/Ws.client.delete_playbook"
+		},
 		"Ws.client.delete_plugin_host": {
 			"$ref": "#/$defs/Ws.client.delete_plugin_host"
 		},
@@ -26789,6 +27103,9 @@
 		},
 		"Ws.client.get_permissions": {
 			"$ref": "#/$defs/Ws.client.get_permissions"
+		},
+		"Ws.client.get_playbooks": {
+			"$ref": "#/$defs/Ws.client.get_playbooks"
 		},
 		"Ws.client.get_plugin_build_log": {
 			"$ref": "#/$defs/Ws.client.get_plugin_build_log"
@@ -27030,6 +27347,9 @@
 		"Ws.client.save_permissions": {
 			"$ref": "#/$defs/Ws.client.save_permissions"
 		},
+		"Ws.client.save_playbook": {
+			"$ref": "#/$defs/Ws.client.save_playbook"
+		},
 		"Ws.client.save_plugin_config": {
 			"$ref": "#/$defs/Ws.client.save_plugin_config"
 		},
@@ -27212,6 +27532,9 @@
 		},
 		"Ws.client.test_notify": {
 			"$ref": "#/$defs/Ws.client.test_notify"
+		},
+		"Ws.client.test_playbooks": {
+			"$ref": "#/$defs/Ws.client.test_playbooks"
 		},
 		"Ws.client.test_plugin_host": {
 			"$ref": "#/$defs/Ws.client.test_plugin_host"
@@ -27450,6 +27773,12 @@
 		"Ws.server.permissions": {
 			"$ref": "#/$defs/Ws.server.permissions"
 		},
+		"Ws.server.playbooks": {
+			"$ref": "#/$defs/Ws.server.playbooks"
+		},
+		"Ws.server.playbooks_test_result": {
+			"$ref": "#/$defs/Ws.server.playbooks_test_result"
+		},
 		"Ws.server.plugin_artifact_saved": {
 			"$ref": "#/$defs/Ws.server.plugin_artifact_saved"
 		},
@@ -27644,7 +27973,7 @@
 		}
 	},
 	"typesSource": {
-		"hash": "4c484ef727688912e1087cbc384ca4e427240b4101c6004e66d45edb0d34e112",
+		"hash": "72f854f8cfdbe16c4340df79fed487123c0053bccfe6efd6d49b551b108b5df3",
 		"files": [
 			"packages/agent/src/agent-loop.ts",
 			"packages/agent/src/agent.ts",
@@ -28296,6 +28625,10 @@
 			"packages/web/src/openvpn.ts",
 			"packages/web/src/pcap-http.ts",
 			"packages/web/src/permissions.ts",
+			"packages/web/src/playbook-builtins.ts",
+			"packages/web/src/playbook-cue.ts",
+			"packages/web/src/playbook-tool.ts",
+			"packages/web/src/playbooks.ts",
 			"packages/web/src/plugin-audit.ts",
 			"packages/web/src/plugin-host/store.ts",
 			"packages/web/src/plugin-manifest.ts",

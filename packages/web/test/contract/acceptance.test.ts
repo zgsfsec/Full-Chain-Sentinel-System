@@ -58,6 +58,8 @@ const REPLAY: readonly ClientType[] = [
 	"gate_audit_stats",
 	"supervisor_audit",
 	"list_code_monitor_logs",
+	"get_playbooks",
+	"test_playbooks",
 ];
 
 /**
@@ -77,6 +79,7 @@ const REPLAY_CONFIG: readonly ClientType[] = [
 	"set_container_network",
 	"set_sources",
 	"save_mcp_server",
+	"save_playbook",
 ];
 
 /** A text the server may answer, in either language. */

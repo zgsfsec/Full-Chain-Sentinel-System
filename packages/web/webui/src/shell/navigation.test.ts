@@ -25,3 +25,10 @@ test("settings expand inside the system group and all groups can be closed", () 
 	expect(accordionOpenKeys(["settings"], ["系统", "settings"])).toEqual([]);
 	expect(accordionOpenKeys([], ["工作台"])).toEqual([]);
 });
+
+test("the playbook library sits with the tools and opens that group, not settings", () => {
+	const tools = NAV_GROUPS.find((group) => group.group === "资产与工具");
+	expect(tools?.items.map((entry) => entry.page)).toContain("playbooks");
+	// Not a settings child: opening it reveals that group alone.
+	expect(navigationOpenKeys("playbooks")).toEqual(["资产与工具"]);
+});

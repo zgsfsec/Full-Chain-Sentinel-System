@@ -379,7 +379,7 @@ function writeStored(agentDir: string, presets: SentinelPreset[]): void {
 }
 
 /** Turn a display name into a slug id; empty for a name with no ASCII at all. */
-function slugify(name: string): string {
+export function slugify(name: string): string {
 	return name
 		.toLowerCase()
 		.normalize("NFKD")

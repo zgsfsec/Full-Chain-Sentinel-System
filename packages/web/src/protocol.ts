@@ -1943,6 +1943,77 @@ export interface SentinelEngine {
 export type SentinelEngineEvent = SentinelSubagentEvent;
 
 // ---------------------------------------------------------------------------
+// Playbooks (打法库)
+// ---------------------------------------------------------------------------
+
+/**
+ * When a playbook is brought in. Every line of `all` must appear in the text of
+ * a tool call, and at least one line of `any` when `any` is not empty. A line
+ * is a keyword (not case-sensitive), `@` plus the name of a built-in signal, or
+ * `re:` plus a regular expression.
+ */
+export interface SentinelPlaybookMatch {
+	all: string[];
+	any: string[];
+}
+
+/** One playbook card: when it applies, the short hint, and the full text behind `playbook_read`. */
+export interface SentinelPlaybook {
+	id: string;
+	name: string;
+	/** One line on when the playbook applies; the supervisor reads it to judge relevance. */
+	when: string;
+	tags: string[];
+	match: SentinelPlaybookMatch;
+	/** What a hint carries: a few hundred characters at most. */
+	summary: string;
+	builtin: boolean;
+	/** A disabled card is neither hinted nor returned by `playbook_read`. */
+	enabled: boolean;
+	createdAt: number;
+	updatedAt: number;
+}
+
+/** A card with its body, as the settings page edits it. */
+export interface SentinelPlaybookView extends SentinelPlaybook {
+	text: string;
+	/** The body file is gone; the card can still be edited and will write a new one. */
+	textMissing: boolean;
+}
+
+/** What the settings page sends to create a card, or to update the one with `id`. */
+export interface SentinelPlaybookSave {
+	id?: string;
+	name: string;
+	when: string;
+	tags?: string[];
+	match: SentinelPlaybookMatch;
+	summary: string;
+	text: string;
+	/** Defaults to true on create, and to the stored value on update. */
+	enabled?: boolean;
+}
+
+/** One card a piece of text matched in the settings page's try-out box. */
+export interface SentinelPlaybookTestHit {
+	id: string;
+	name: string;
+	/** The text around the first condition that matched, so the operator sees why. */
+	evidence: string;
+}
+
+export interface SentinelPlaybookTestResult {
+	hits: SentinelPlaybookTestHit[];
+}
+
+/** A built-in signal a trigger names with `@`. The patterns stay in the console; only names and labels are sent. */
+export interface SentinelPlaybookSignal {
+	name: string;
+	/** What it recognises, in the console's language. */
+	label: string;
+}
+
+// ---------------------------------------------------------------------------
 // Supervisor (观察 / 介入)
 // ---------------------------------------------------------------------------
 
@@ -1979,7 +2050,9 @@ export type SentinelSupervisorTrigger =
 	| "error-streak"
 	| "long-call"
 	| "manual"
-	| "settled";
+	| "settled"
+	/** A tool call matched a playbook card the supervisor has not judged yet. */
+	| "knowledge-cue";
 
 export type SentinelSupervisorAdviceStatus = "pending" | "sent" | "ignored";
 
@@ -2088,9 +2161,22 @@ export interface SentinelSupervisorEpisode {
 	usage: SentinelSupervisorUsage | null;
 	error: string | null;
 	durationMs: number;
+	/** The playbook cards this episode offered the supervisor; absent on episodes older than playbooks. */
+	knowledgeCandidates?: string[];
+	/** The offered cards the supervisor judged relevant to what the agent is doing. */
+	knowledge?: string[];
 }
 
-/** One intervention record, whether auto-sent or awaiting operator confirmation. */
+/** The playbook card a knowledge hint names. */
+export interface SentinelSupervisorAdvicePlaybook {
+	id: string;
+	name: string;
+}
+
+/**
+ * One intervention record, whether auto-sent or awaiting operator confirmation.
+ * A knowledge hint is an advice record too; only a hint carries `playbooks`.
+ */
 export interface SentinelSupervisorAdvice {
 	id: string;
 	sessionId: string;
@@ -2100,6 +2186,7 @@ export interface SentinelSupervisorAdvice {
 	status: SentinelSupervisorAdviceStatus;
 	text: string;
 	sentAt: number | null;
+	playbooks?: SentinelSupervisorAdvicePlaybook[];
 }
 
 /** The rolling state, merged deterministically from episodes. */
@@ -2738,6 +2825,12 @@ export type SentinelClientMessage =
 	| { type: "save_command_rules"; rules: SentinelCommandRules }
 	/** Runs one command past the stored rules and reports what would happen; nothing is executed. */
 	| { type: "test_command_rules"; command: string }
+	| { type: "get_playbooks" }
+	/** Creates a playbook card, or replaces the one with `id`. */
+	| { type: "save_playbook"; playbook: SentinelPlaybookSave }
+	| { type: "delete_playbook"; id: string }
+	/** Runs a piece of text past the stored cards' triggers; nothing is executed and no hint is sent. */
+	| { type: "test_playbooks"; text: string }
 	/**
 	 * Probes whatever the 守门模型 role resolves to. Without `concurrency` it is
 	 * one connectivity check; with it, that many real judgments go out at once
@@ -3131,6 +3224,9 @@ export type SentinelServerMessage =
 	| { type: "command_rules"; rules: SentinelCommandRules }
 	/** The answer to `test_command_rules`: what the stored rules make of that command. */
 	| { type: "command_rules_test_result"; result: SentinelCommandRuleTestResult }
+	| { type: "playbooks"; playbooks: SentinelPlaybookView[]; signals: SentinelPlaybookSignal[] }
+	/** The answer to `test_playbooks`: the cards whose triggers the text matched. */
+	| { type: "playbooks_test_result"; result: SentinelPlaybookTestResult }
 	| { type: "ui_config"; language: UiLanguage }
 	/** The answer to `test_judge`: one sample judgment, or what several sent at once measured. */
 	| {

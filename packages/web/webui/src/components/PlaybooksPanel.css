@@ -1,0 +1,83 @@
+/**
+ * 资产与工具 → 打法库.
+ *
+ * Two flat sections under the page's own frame: the cards, and a box to try a
+ * piece of text. Only what the shared settings styles do not already give is
+ * styled here. Colours are the design system's tokens, so the dark theme needs
+ * no rules of its own.
+ */
+
+/* A card's name over the line saying when it applies: one row per card. */
+.playbooks-panel__card {
+	display: flex;
+	flex-direction: column;
+	gap: 1px;
+	min-width: 0;
+}
+
+.playbooks-panel__when {
+	font-size: 12px;
+	line-height: 1.5;
+}
+
+.playbooks-panel__test {
+	display: flex;
+	align-items: flex-start;
+	gap: 8px;
+}
+
+.playbooks-panel__text {
+	flex: 1;
+	min-width: 0;
+	font-family: var(--mono, ui-monospace, monospace);
+}
+
+.playbooks-panel__result {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	padding: 10px 12px;
+	border: 1px solid var(--border);
+	border-radius: 8px;
+	background: var(--raised);
+	color: var(--text);
+}
+
+.playbooks-panel__hits {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.playbooks-panel__hits > li {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+}
+
+/* The matched text can be long and has no spaces to break on, as JSON and HTML often do not. */
+.playbooks-panel__evidence {
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+.playbooks-panel__form {
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+}
+
+.playbooks-panel__form > label {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+
+.playbooks-panel__form > label > span {
+	font-size: 12.5px;
+	font-weight: 600;
+	color: var(--text);
+}

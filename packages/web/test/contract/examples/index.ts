@@ -13,6 +13,7 @@ import * as gatekeeper from "./gatekeeper.ts";
 import * as modeling from "./modeling.ts";
 import * as models from "./models.ts";
 import * as permissions_presets from "./permissions-presets.ts";
+import * as playbooks from "./playbooks.ts";
 import * as plugins from "./plugins.ts";
 import * as pocs from "./pocs.ts";
 import * as projects from "./projects.ts";
@@ -44,6 +45,7 @@ export const CLIENT_EXAMPLES = {
 	...credentials_mcp.client,
 	...code_intel.client,
 	...command_rules.client,
+	...playbooks.client,
 	...engine.client,
 	...plugins.client,
 	...supervisor.client,
@@ -70,6 +72,7 @@ export const SERVER_EXAMPLES = {
 	...credentials_mcp.server,
 	...code_intel.server,
 	...command_rules.server,
+	...playbooks.server,
 	...engine.server,
 	...plugins.server,
 	...supervisor.server,

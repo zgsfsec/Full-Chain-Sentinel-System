@@ -136,6 +136,8 @@ Open Intelligence → Open-source intel and add repository URLs, branches, and a
 
 Add an endpoint under Settings → Models and assign the main role. Other roles can follow the main model or use a separate endpoint. Enable supervision in the conversation to record progress and advice on the Supervision page. Open Files from the conversation toolbar for uploads, previews, and folder downloads.
 
+Playbook cards are maintained under 资产与工具 → Playbooks. When the agent meets a vulnerability class it cannot cover with a single POC, a card carries the method: when a tool's output matches a card's trigger (for example a login page that returns `rememberMe=deleteMe`), the supervisor reminds the main agent to read the card only if it is relevant to the current test. The conversation must have supervision enabled: in intervene mode the reminder goes to the main agent, at most once per card per conversation; in observe mode the supervisor window only logs that a card matched. The bottom of the page runs a pasted tool output past the triggers and shows which cards match. See the [feature reference](features.en.md#section-20).
+
 ![Model roles](../images/screenshots/model-roles.png)
 
 ![Project files](../images/screenshots/files.png)

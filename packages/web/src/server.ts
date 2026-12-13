@@ -4867,6 +4867,21 @@ export async function startSentinelServer(
 						result: runtime.testCommandRules(message.command),
 					});
 					return;
+				case "get_playbooks":
+					sendTo(socket, { type: "playbooks", ...runtime.getPlaybooks() });
+					return;
+				case "save_playbook":
+					sendTo(socket, { type: "playbooks", ...runtime.savePlaybook(message.playbook) });
+					return;
+				case "delete_playbook":
+					sendTo(socket, { type: "playbooks", ...runtime.deletePlaybook(message.id) });
+					return;
+				case "test_playbooks":
+					sendTo(socket, {
+						type: "playbooks_test_result",
+						result: runtime.testPlaybooks(message.text),
+					});
+					return;
 				case "supervisor_arm": {
 					const view = runtime.armSupervisor(
 						message.mode,

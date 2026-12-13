@@ -10,7 +10,7 @@
 | 上行消息 | 13 种 |
 | 下行消息 | 12 种 |
 | 处理代码 | `packages/web/src/server.ts` 第 3476–3628行（13 条上行消息的处理分支）、第 409–427行（`runFileAction`，五条修改文件的分支共用）、第 518–521行（终端管理器，广播 `terminal_output` 和 `terminal_exit`） |
-| 运行时方法 | `packages/web/src/sentinel-session.ts` 的 `listFiles` 到 `makeDirectory`，第 5472–5519行 |
+| 运行时方法 | `packages/web/src/sentinel-session.ts` 的 `listFiles` 到 `makeDirectory`，第 5524–5571行 |
 | 辅助代码 | `packages/web/src/files.ts`（路径检查、读写）、`packages/web/src/folder-archive.ts`（打包任务）、`packages/web/src/terminal.ts`（终端） |
 
 字段形状以两份类型文件为准，本域涉及的类型在两边结构一致：

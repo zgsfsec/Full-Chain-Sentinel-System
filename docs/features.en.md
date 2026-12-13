@@ -21,6 +21,7 @@
 - [OpenAI-compatible endpoints](#section-15)
 - [Sessions as audit records](#section-16)
 - [Project proxies](#section-17)
+- [Playbooks](#section-20)
 
 ---
 
@@ -149,3 +150,13 @@ Manage named profiles under Proxies and select a profile or subscription node pe
 - **Reproduction**: confirming first prepares the source in the project container under the console's control: the token reaches git over stdin, never on disk, in the clone URL or in the model context, and the helper script is removed once checkout finishes. Then one engineering run is created per finding with the vulnerable parent and the fixed commit checked out. The run follows the "open-source 1day reproduction" doctrine: write a PoC/exp, trigger it on the vulnerable tree, and prove it no longer triggers on the fixed tree. A failed build (missing dependency, special environment) fails the task; it is never reported as a success.
 - **Token**: GitHub → Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token; choose the repository under Repository access and set Repository permissions → Contents to Read-only (Metadata is read-only automatically), then copy the `github_pat_` token. GitHub Enterprise uses the same path with the instance host; a classic token with `repo` scope also works.
 - **Limits**: GitHub-family APIs only (github.com and GitHub Enterprise, with an optional API base). GitLab and Gitea are not supported yet. SSH addresses are parsed for the repository, but cloning still uses HTTPS, so private repositories need a token with Contents read access. Tokens stay on the console host in `code-monitor-secrets.json` (0600).
+
+<a id="section-20"></a>
+
+## Playbooks
+
+ (资产与工具 → Playbooks): each class of vulnerability can be written down as a playbook card: when it applies, its trigger, a short summary, and the full method. Cards are not part of the main agent's prompt, so its general capability is unaffected. When a tool call's output matches the trigger of an enabled card (for example a Java login page that returns `rememberMe=deleteMe`), the supervisor analyses at once and judges only whether the card is relevant to what the agent is doing. If it is, the main agent receives one message labelled as a knowledge hint, carrying the card's summary and the call that reads it (`playbook_read`); whether to read it is the agent's own decision. Each card is hinted at most once per conversation; observe mode only logs the match; nothing is hinted without supervision enabled.
+
+- **Triggers**: two columns, "must appear" and "at least one of", one condition per line: a keyword (not case-sensitive), `@signal` (one of 20 built-in detectors, such as Java site, Spring Boot, JSON, Fastjson, Shiro, database error, or login form), or a regular expression that starts with `re:`.
+- **Three built-in cards**: Fastjson deserialization, Log4j2 JNDI (Log4Shell), and Shiro rememberMe deserialization. They can be edited and switched off, not deleted; each says to verify with your own callback address and to check with the operator before going further.
+- **The page**: a table of every card, where cards can be added, edited, switched on and off, and the operator's own cards deleted. At the bottom, a pasted tool output can be run past the triggers to see which cards match and where.

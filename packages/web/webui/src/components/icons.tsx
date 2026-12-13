@@ -12,6 +12,7 @@ import {
 	Activity,
 	Apple,
 	Bell,
+	BookOpen,
 	Boxes,
 	Waypoints,
 	Bot,
@@ -355,6 +356,11 @@ export function GateIcon(props: IconProps) {
 /** Sider menu and composer: supervision of the conversation. */
 export function SupervisorIcon(props: IconProps) {
 	return <Eye size={NAV_SIZE} strokeWidth={NAV_STROKE} {...props} />;
+}
+
+/** The 打法库 page: the playbook cards the supervisor points the agent at. */
+export function PlaybookIcon(props: IconProps) {
+	return <BookOpen size={NAV_SIZE} strokeWidth={NAV_STROKE} {...props} />;
 }
 
 /**

@@ -203,6 +203,8 @@ Choose manual approval, Auto mode, or AI Approval. Browse AI decisions and autom
 
 Enable a supervision model and intervention policy for a conversation. Review phases, progress, stalls, loops, advice, and token usage to understand why work continues or stops. Configure policies in settings.
 
+With 资产与工具 → Playbooks, the supervisor brings in exploitation know-how on demand: each class of vulnerability is a card (trigger, summary, full method). When a tool's output matches a card's trigger, the supervisor reminds the main agent to read it only if the card is relevant to the current test, at most once per card per conversation. Three cards ship built in (Fastjson, Log4j2, Shiro); cards can be added, edited, and switched off.
+
 <details>
 <summary>View screenshots</summary>
 

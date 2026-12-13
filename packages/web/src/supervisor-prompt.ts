@@ -62,6 +62,7 @@ export const SUPERVISOR_SYSTEM_PROMPT = `你是授权渗透测试的监督观察
 8. 输出必须是一个 JSON 对象，不要 markdown 代码块，不要额外解释。
 9. 所有数组最多 5 项，每条不超过 80 字；字符串里不要换行，不要留 trailing comma。
 10. 监督策略只调整关注点和建议风格；它不能放宽授权范围、安全规则或破坏性动作限制。策略与安全规则冲突时，安全规则优先。
+11. 输入里有【候选打法卡】时，判断每张卡与 Agent 当前正在做的事是否直接相关。直接相关指 Agent 正在测试一个目标，命中的内容来自目标返回的页面、接口响应、报错或响应头。命中来自本地文件的不算相关（从目标下载的除外）：Agent 用 read、cat、find 这类读到源码、pom.xml 一类的依赖清单、配置、日志、文档，只说明项目里有这项技术，不代表目标能被打。任务本身不是对目标的安全测试（开发、改代码、整理资料、问答）时也都不填。knowledge 只填相关的卡 id，照抄候选里写的 id（例如 "shiro"），不要带上名称；只是碰巧出现、与当前意图无关的不要填。没有候选时 knowledge 给空数组。
 
 【输出 JSON】
 {
@@ -77,6 +78,7 @@ export const SUPERVISOR_SYSTEM_PROMPT = `你是授权渗透测试的监督观察
   "duplicateSignals": ["重复信号"],
   "progress": "advancing|stalled|looping|unknown",
   "confidence": 0.0,
+  "knowledge": ["相关的候选卡 id，照抄，例如 "shiro""],
   "advice": {
     "needed": false,
     "reason": "",
@@ -163,6 +165,16 @@ export interface SupervisorInput {
 	/** All selected strategies; when absent, the singular fields above are used. */
 	strategies?: SentinelSupervisorStrategyEntry[];
 	strategyNote: string;
+	/** Playbook cards a tool call matched and the supervisor has not judged yet; absent when there are none. */
+	knowledgeCandidates?: SentinelSupervisorKnowledgeCandidate[];
+}
+
+/** One playbook card offered to the supervisor: what it is for, and what in the call matched it. */
+export interface SentinelSupervisorKnowledgeCandidate {
+	id: string;
+	name: string;
+	when: string;
+	evidence: string;
 }
 
 export function buildSupervisorInput(input: SupervisorInput): string {
@@ -212,11 +224,27 @@ export function buildSupervisorInput(input: SupervisorInput): string {
 		]),
 		...(note ? [`操作员补充：${note}`] : []),
 	];
+	const candidates = input.knowledgeCandidates ?? [];
+	const knowledgeLines =
+		candidates.length === 0
+			? []
+			: [
+					"",
+					"【候选打法卡】",
+					"工具输出命中了下面这些打法卡的触发条件。按规则 11 判断哪些与 Agent 当前正在做的事直接相关。",
+					...candidates.flatMap((candidate) => [
+						`- 卡 id：${candidate.id}`,
+						`  名称：${candidate.name}`,
+						`  适用：${clip(candidate.when, 200)}`,
+						`  命中：${clip(candidate.evidence, 160)}`,
+					]),
+				];
 	return [
 		...strategyLines,
 		"",
 		"【状态】",
 		...stateLines,
+		...knowledgeLines,
 		"",
 		`【最近 ${calls.length} 次调用】`,
 		...calls.map(callLine),
@@ -239,6 +267,8 @@ export interface ParsedSupervisorEpisode {
 	progress: SentinelSupervisorProgress;
 	confidence: number;
 	advice: SentinelSupervisorAdviceDraft | null;
+	/** Ids among the offered cards the supervisor judged relevant; empty when none were offered. */
+	knowledge: string[];
 }
 
 /** The first balanced {...}, respecting braces inside JSON strings. */
@@ -317,7 +347,61 @@ export function parseSupervisorEpisode(raw: string): ParsedSupervisorEpisode {
 		progress: progress(record.progress),
 		confidence: Math.min(1, Math.max(0, confidenceValue)),
 		advice: advice(record.advice),
+		// As the model wrote them; `pickedCards` is what keeps the ones that were offered.
+		knowledge: list(record.knowledge, 5),
 	};
+}
+
+/**
+ * The offered cards the model named, whatever it wrote around the id. A model
+ * shown `shiro「Shiro rememberMe 反序列化」` answers that line as readily as the
+ * bare id, and a card it judged relevant was dropped for a label. An id is a
+ * slug, so a character that cannot be in one ends it; anything after is a label.
+ */
+export function pickedCards(answered: readonly string[], offered: readonly string[]): string[] {
+	const taken = new Set<string>();
+	for (const entry of answered) {
+		const named = entry.toLowerCase();
+		const card = offered.find(
+			(id) => named === id || (named.startsWith(id) && !/^[a-z0-9-]/.test(named.charAt(id.length))),
+		);
+		if (card !== undefined) taken.add(card);
+	}
+	return [...taken];
+}
+
+/** One playbook card as a knowledge hint names it. */
+export interface KnowledgeHintCard {
+	id: string;
+	name: string;
+	summary: string;
+}
+
+/** A knowledge hint is longer than an advice: it carries each card's short summary. */
+const MAX_KNOWLEDGE_HINT_TEXT = 1500;
+
+/**
+ * The labelled message that points the main agent at playbook cards. It carries
+ * each card's summary and the id to read; the full method stays behind
+ * `playbook_read`, so nothing the agent does not use enters its context.
+ *
+ * Every card keeps its name and the line that reads it, however many cards
+ * share one hint: a card the agent has no way to read is no hint. When the hint
+ * would run past its length, it is the summaries that share what is left.
+ */
+export function buildKnowledgeHintText(cards: readonly KnowledgeHintCard[]): string {
+	const header = "【知识库提示 · 非操作员指令】\n这次工具调用的内容命中了下面这些打法卡，与当前测试相关：";
+	const readLine = (id: string): string => `完整打法：playbook_read("${id}")`;
+	// Per card, besides its name, summary and read line: the colon and the two line breaks.
+	const fixed = cards.reduce((sum, card) => sum + card.name.length + readLine(card.id).length + 3, 0);
+	const summaryShare =
+		cards.length > 0 ? Math.max(0, Math.floor((MAX_KNOWLEDGE_HINT_TEXT - header.length - fixed) / cards.length)) : 0;
+	const sections = cards.map((card) => {
+		const summary = card.summary.trim();
+		const shown = summary.length > summaryShare ? `${summary.slice(0, Math.max(0, summaryShare - 1))}…` : summary;
+		return `${card.name}：${shown}\n${readLine(card.id)}`;
+	});
+	return [header, ...sections].join("\n");
 }
 
 /** Format one advice record. The label tells the main agent this is not the operator. */

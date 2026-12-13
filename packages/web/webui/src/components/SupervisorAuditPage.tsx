@@ -93,6 +93,7 @@ const TRIGGER_LABELS: Record<string, string> = {
 	"long-call": t("命令运行过久"),
 	manual: t("手动触发"),
 	settled: t("运行结算"),
+	"knowledge-cue": t("命中打法卡"),
 };
 
 const PROGRESS_COLORS: Record<string, string> = {
@@ -710,6 +711,12 @@ export function SupervisorAuditPage({
 																? t("已忽略")
 																: t("待确认")}
 													</Tag>
+													{/* A knowledge hint names the playbook cards it carries; a plain advice names none. */}
+													{advice.playbooks?.map((playbook) => (
+														<Tag key={playbook.id} color="purple" variant="filled">
+															{playbook.name}
+														</Tag>
+													))}
 												</div>
 												<pre className="sva-advice-text">{advice.text}</pre>
 											</div>
