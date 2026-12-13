@@ -31,12 +31,12 @@ function project(overrides: Partial<SentinelProjectInfo> = {}): SentinelProjectI
 	};
 }
 
-function render(projects: SentinelProjectInfo[], activeId: string | null = projects[0]?.id ?? null): string {
+function render(projects: SentinelProjectInfo[], activeId: string | null = projects[0]?.id ?? null, busy = false): string {
 	return renderToStaticMarkup(
 		createElement(ProjectsPage, {
 			projects,
 			activeProject: projects.find((entry) => entry.id === activeId) ?? null,
-			busy: false,
+			busy,
 			proxyConfig: EMPTY_PROXY_CONFIG,
 			onCreate: async () => null,
 			onRecreate: async () => null,
@@ -104,9 +104,43 @@ test("the state is labelled, including why a stopped container stopped", () => {
 	expect(exited).not.toContain("已停止（手动）");
 });
 
-test("the active project is marked in its row", () => {
+	test("the active project is marked in its row", () => {
 	const html = render([project({ id: "p1", name: "当前项目" }), project({ id: "p2", name: "别的项目" })], "p2");
 	expect(html).toContain("当前");
+});
+
+/** One project's table row, found by the name its first cell carries as a tooltip. */
+function row(html: string, name: string): string {
+	const found = html.split("<tr").filter((part) => part.includes(`title="${name}"`));
+	expect(found, name).toHaveLength(1);
+	return found[0] ?? "";
+}
+
+test("a run in the active project holds that project's row only, and never the start button", () => {
+	const rows = [
+		project({ id: "p1", name: "正在工作的项目", state: "running" }),
+		project({ id: "p2", name: "停着的别的项目", state: "stopped", manualStop: true }),
+		project({ id: "p3", name: "在跑的别的项目", state: "running" }),
+	];
+	const working = render(rows, "p1", true);
+	// The run owns its own container, so stop, the other actions and traffic audit wait for it.
+	expect(row(working, "正在工作的项目").match(/disabled=""/g)).toHaveLength(3);
+	// It reaches nothing in other projects: their containers can be started and stopped meanwhile.
+	expect(row(working, "停着的别的项目")).toContain("启动");
+	expect(row(working, "停着的别的项目")).not.toContain('disabled=""');
+	expect(row(working, "在跑的别的项目")).toContain("停止");
+	expect(row(working, "在跑的别的项目")).not.toContain('disabled=""');
+
+	// Even the streaming project's own container can be started: nothing runs without one.
+	const own = render([project({ id: "p1", name: "没容器的当前项目", state: "missing" })], "p1", true);
+	const ownRow = row(own, "没容器的当前项目");
+	expect(ownRow).toContain("启动");
+	expect(ownRow.match(/disabled=""/g)).toHaveLength(2);
+
+	// Without a run every row is available.
+	const idle = render(rows, "p1", false);
+	for (const name of ["正在工作的项目", "停着的别的项目", "在跑的别的项目"])
+		expect(row(idle, name)).not.toContain('disabled=""');
 });
 
 test("each project exposes more actions without a standalone rename button", () => {

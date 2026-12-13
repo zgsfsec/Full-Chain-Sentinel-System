@@ -82,6 +82,7 @@ export function ProjectsPage({
 }: {
 	projects: SentinelProjectInfo[];
 	activeProject: SentinelProjectInfo | null;
+	/** A run is streaming in the active project. It holds that project's container, and nothing else. */
 	busy: boolean;
 	/** Proxy profiles and the default, for creation and the row dialog. */
 	proxyConfig: SentinelProxyConfigView;
@@ -127,6 +128,14 @@ export function ProjectsPage({
 		setRenameFor(null);
 		message.success(getLanguage() === "en" ? "Project renamed" : "项目名称已修改");
 	};
+
+	/**
+	 * Whether a project's container actions have to wait. A run owns the container
+	 * of the project it works in: stopping or replacing that one fails the run,
+	 * and the server refuses a stop. The run reaches nothing in other projects,
+	 * so their rows stay available while it streams.
+	 */
+	const locked = (project: SentinelProjectInfo): boolean => actionBusy || (busy && project.id === activeProject?.id);
 
 	const run = async (work: () => Promise<string | null>): Promise<boolean> => {
 		setActionBusy(true);
@@ -274,7 +283,7 @@ export function ProjectsPage({
 			title: getLanguage() === "en" ? "Traffic audit" : "流量审计",
 			key: "trafficAudit",
 			width: 100,
-			render: (_, project) => <Switch checked={project.trafficAudit === true} disabled={busy || actionBusy}
+			render: (_, project) => <Switch checked={project.trafficAudit === true} disabled={locked(project)}
 				aria-label={`${project.name} ${getLanguage() === "en" ? "traffic audit" : "流量审计"}`}
 				checkedChildren={getLanguage() === "en" ? "On" : "开"} unCheckedChildren={getLanguage() === "en" ? "Off" : "关"}
 				onChange={(enabled) => void run(() => saveTrafficAudit(project, enabled))} />,
@@ -346,18 +355,19 @@ export function ProjectsPage({
 								size="small"
 								type="text"
 								icon={<StopOutlined />}
-								disabled={busy || actionBusy}
+								disabled={locked(project)}
 								title={stateHint(project)}
 								onClick={() => stop(project)}
 							>
 								{t("停止")}
 							</Button>
 						) : (
+							// Starting a container disturbs no run, not even the streaming project's own.
 							<Button
 								size="small"
 								type="text"
 								icon={<PlayCircleOutlined />}
-								disabled={busy || actionBusy}
+								disabled={actionBusy}
 								title={stateHint(project)}
 								onClick={() => start(project)}
 							>
@@ -367,7 +377,7 @@ export function ProjectsPage({
 						<Dropdown
 							trigger={["click"]}
 							placement="bottomRight"
-							disabled={busy || actionBusy}
+							disabled={locked(project)}
 							menu={{
 								items: [
 									{
@@ -398,7 +408,7 @@ export function ProjectsPage({
 								size="small"
 								type="text"
 								icon={<EllipsisOutlined />}
-								disabled={busy || actionBusy}
+								disabled={locked(project)}
 								aria-label={t("{name} 的更多操作", { name: project.name })}
 								aria-haspopup="menu"
 								title={t("更多操作")}
