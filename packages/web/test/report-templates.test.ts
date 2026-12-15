@@ -783,12 +783,12 @@ test("an engineering run names its template when it is created, and nothing is t
 		const restoredHtml = manager.getEngine(ofHtml.id);
 		expect(restoredMarkdown?.reportTemplate).toEqual(ofMarkdown.reportTemplate);
 		expect(restoredHtml?.reportTemplate).toEqual(ofHtml.reportTemplate);
-		const brief = buildCoordinatorBrief(restoredMarkdown!, [], [], [], "resume");
+		const brief = buildCoordinatorBrief(restoredMarkdown!, [], [], "resume");
 		expect(brief).toContain("工程总报告按以下模板撰写：");
 		expect(brief).toContain(markdown.markdown);
 		expect(brief).toContain("保留章节标题及顺序");
 		// The coordinator of an HTML run is told its chapters and its fields, not the page.
-		const htmlBrief = buildCoordinatorBrief(restoredHtml!, [], [], [], "resume");
+		const htmlBrief = buildCoordinatorBrief(restoredHtml!, [], [], "resume");
 		expect(htmlBrief).toContain("报告模板：工程交付（HTML 报告）");
 		expect(htmlBrief).toContain("正文必须包含这些二级标题");
 		expect(htmlBrief).toContain("- 结论：结论与建议");

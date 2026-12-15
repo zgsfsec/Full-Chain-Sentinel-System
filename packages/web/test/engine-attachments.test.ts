@@ -60,7 +60,7 @@ describe("engineering target attachments", () => {
 				if (!saved) throw new Error("Engine was not persisted");
 				expect(saved.targets).toEqual(targets);
 				for (const kind of ["initial", "resume"] as const) {
-					const brief = buildCoordinatorBrief(saved, resolveDoctrines(root, saved.doctrines), [], [], kind);
+					const brief = buildCoordinatorBrief(saved, resolveDoctrines(root, saved.doctrines), [], kind);
 					for (const file of files) expect(brief).toContain(file.path);
 					expect(brief).toContain("先派发附件分析任务");
 					expect(brief).toContain("CTF 竞赛-夺旗");
@@ -124,7 +124,7 @@ test("a code audit engagement retains its doctrine and injects the audit brief o
 		const engine = reopened.getEngine(id);
 		if (!engine) throw new Error("Engine was not persisted");
 		expect(engine.doctrines).toEqual(["code-audit"]);
-		const brief = buildCoordinatorBrief(engine, resolveDoctrines(root, engine.doctrines), [], [], "resume");
+		const brief = buildCoordinatorBrief(engine, resolveDoctrines(root, engine.doctrines), [], "resume");
 		expect(brief).toContain("代码审计");
 		expect(brief).toContain("你的目标是源代码审计");
 		expect(brief).toContain("第一优先级为远程命令执行 RCE");

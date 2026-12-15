@@ -1762,8 +1762,6 @@ function InspectorBody({
 					</div>
 					{member.stateDetail && <p className="swarm-inspector__note">{member.stateDetail}</p>}
 					<dl className="swarm-inspector__facts">
-						<dt>{t("模型")}</dt>
-						<dd>{member.modelLabel ?? t("跟随主模型")}</dd>
 						<dt>{t("预设")}</dt>
 						<dd>{member.presetName ?? t("默认 Agent")}</dd>
 						{member.workspace && (

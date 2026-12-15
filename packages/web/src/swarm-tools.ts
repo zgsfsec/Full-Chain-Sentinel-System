@@ -3,7 +3,7 @@
  * - Coordinator: team management, public assignments, blackboard messaging,
  *   bounded submission input reads, pause/finish. Deliberately no bash, file
  *   read/write/edit, or artifact/review submission. A member's model is chosen
- *   when the member is added; no tool changes it afterwards.
+ *   by the operator per engineering role in settings, never by a tool.
  * - Executor: blackboard collaboration, versioned candidate artifact submission,
  *   exclusive resource locking. Cannot add/remove members or spawn sub-agents.
  * - Verifier: blackboard collaboration, independent version-bound review submission.
@@ -91,7 +91,6 @@ export interface SwarmCoordinatorPort extends SwarmCommonPort {
 		role: "executor" | "verifier";
 		groupName?: string | null;
 		presetId?: string | null;
-		modelEntryId?: string | null;
 		workspace?: string | null;
 		brief: string;
 	}): MaybePromise<{ member?: SentinelSwarmMember; post?: SentinelSwarmPost; error?: string }>;
@@ -394,12 +393,6 @@ export function createSwarmCoordinatorTools(port: SwarmCoordinatorPort): ToolDef
 			preset: Type.Optional(
 				Type.String({ description: "Optional preset agent id from the available preset list." }),
 			),
-			model_entry_id: Type.Optional(
-				Type.String({
-					description:
-						"Optional model library entry id overriding the default main model. Chosen once here: a member's model cannot be changed after it is added.",
-				}),
-			),
 			workspace: Type.Optional(
 				Type.String({
 					maxLength: 80,
@@ -419,7 +412,6 @@ export function createSwarmCoordinatorTools(port: SwarmCoordinatorPort): ToolDef
 				role: params.role,
 				groupName: params.group ?? null,
 				presetId: params.preset?.trim() || null,
-				modelEntryId: params.model_entry_id?.trim() || null,
 				workspace: params.workspace?.trim() || null,
 				brief: params.brief.trim(),
 			});

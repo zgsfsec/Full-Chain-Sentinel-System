@@ -15,23 +15,30 @@ export const JUDGE_LOAD_TEST_SIZE = 10;
 
 export const FOLLOW_MAIN = "follow-main";
 
-export const ROLE_ORDER: SentinelModelRoleName[] = [
+/** Roles shown under 角色分配: the console-wide ones, apart from engineering roles. */
+export const GENERAL_ROLES: SentinelModelRoleName[] = [
 	"main",
 	"judge",
 	"reviewer",
 	"supervisor",
-	"commander",
 	"monitor",
 	"workprocess",
 	"guard",
 ];
+
+/** Engineering roles that call a model during an engagement; 操作员 and 系统 do not call a model. */
+export const ENGINEERING_ROLES: SentinelModelRoleName[] = ["commander", "executor", "verifier"];
+
+export const ROLE_ORDER: SentinelModelRoleName[] = [...GENERAL_ROLES, ...ENGINEERING_ROLES];
 
 export const ROLE_LABELS: Record<SentinelModelRoleName, string> = {
 	main: t("主模型"),
 	judge: t("守门模型"),
 	reviewer: t("漏洞评审"),
 	supervisor: t("监督模型"),
-	commander: t("协调者端点"),
+	commander: t("协调者"),
+	executor: t("执行者"),
+	verifier: t("验证者"),
 	monitor: t("监测模型"),
 	workprocess: "工作链路模型",
 	guard: t("容器守护模型"),
@@ -43,6 +50,8 @@ export const ROLE_HINTS: Record<SentinelModelRoleName, string> = {
 	reviewer: t("建议使用按量付费 API；提交漏洞后自动校准等级与 CVSS；改完立即生效"),
 	supervisor: t("建议使用按量付费 API；观察模式每 20 次调用或异常时总结；介入模式只给建议，不阻断工具调用"),
 	commander: t("建议使用按量付费 API；工程模式的协调者；跟随主模型时共用主模型端点"),
+	executor: t("建议使用按量付费 API；工程模式里执行分工、提交成果的成员；跟随主模型时共用主模型端点"),
+	verifier: t("建议使用按量付费 API；工程模式里独立复核成果的成员；跟随主模型时共用主模型端点"),
 	monitor: t("必须使用按量付费 API；开源情报判断每个新提交是否为安全修复；改完下一次检查生效"),
 	workprocess: "必须使用按量付费 API；根据普通对话记录分析目标、步骤与转向原因；每个对话单独手动开启",
 	guard: t("必须使用按量付费 API；容器安全监控里判断规则解释不了的进程是不是反制植入；只在开启了监控的项目上调用"),
@@ -61,6 +70,8 @@ export const ROLE_BILLING: Partial<Record<SentinelModelRoleName, "must" | "shoul
 	reviewer: "should",
 	supervisor: "should",
 	commander: "should",
+	executor: "should",
+	verifier: "should",
 };
 
 export const ROLE_SHORT: Record<SentinelModelRoleName, string> = {
@@ -69,6 +80,8 @@ export const ROLE_SHORT: Record<SentinelModelRoleName, string> = {
 	reviewer: t("结论复核"),
 	supervisor: t("介入判断"),
 	commander: t("工程指挥"),
+	executor: t("执行分工"),
+	verifier: t("复核成果"),
 	monitor: t("提交定级"),
 	workprocess: t("过程重建"),
 	guard: t("进程判定"),
@@ -181,7 +194,7 @@ export function JudgeLoadTestReport({ outcome }: { outcome: JudgeLoadTestOutcome
 	);
 }
 
-/** The requirement tags beside a role's name on 设置 → 模型 · 角色分配; nothing for a role without one. */
+/** The requirement tags beside a role's name on 设置 → 模型 · 角色分配 / 工程角色分配; nothing for a role without one. */
 export function RoleRequirementTags({ role }: { role: SentinelModelRoleName }) {
 	const billing = ROLE_BILLING[role];
 	if (!billing) return null;

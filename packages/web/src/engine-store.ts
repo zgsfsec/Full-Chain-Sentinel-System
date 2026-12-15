@@ -146,8 +146,6 @@ CREATE TABLE IF NOT EXISTS swarm_members (
   group_name TEXT,
   preset_id TEXT,
   preset_name TEXT,
-  model_entry_id TEXT,
-  model_label TEXT,
   workspace TEXT,
   session_id TEXT,
   status TEXT NOT NULL,
@@ -339,8 +337,6 @@ interface MemberRow {
 	group_name: string | null;
 	preset_id: string | null;
 	preset_name: string | null;
-	model_entry_id: string | null;
-	model_label: string | null;
 	workspace: string | null;
 	session_id: string | null;
 	status: string;
@@ -702,7 +698,6 @@ export class EngineStore {
 		startedAt?: number | null;
 		schedule?: SentinelEngineSchedule | null;
 		submission?: EngineSubmission;
-		coordinatorModelLabel?: string | null;
 	}): SentinelEngine {
 		if (input.submission) {
 			const existing = this.findSubmittedEngine(input.submission.source, input.submission.key);
@@ -760,11 +755,11 @@ export class EngineStore {
 					.prepare(
 						`INSERT INTO swarm_members (
 							id, engine_id, role, name, handle, group_name, preset_id, preset_name,
-							model_entry_id, model_label, workspace, session_id, status, state_reason,
+							workspace, session_id, status, state_reason,
 							state_detail, last_post_seq, usage, vulns, created_at, updated_at, removed_at
-						) VALUES (?, ?, 'coordinator', 'coordinator', 'coordinator', NULL, NULL, NULL, NULL, ?, NULL, NULL, 'waiting', 'idle', NULL, NULL, NULL, 0, ?, ?, NULL)`,
+						) VALUES (?, ?, 'coordinator', 'coordinator', 'coordinator', NULL, NULL, NULL, NULL, NULL, 'waiting', 'idle', NULL, NULL, NULL, 0, ?, ?, NULL)`,
 					)
-					.run(coordinatorId, id, input.coordinatorModelLabel ?? null, now, now);
+					.run(coordinatorId, id, now, now);
 			}
 			if (architecture === "swarm") {
 				this.ensureTargetObjects(id, input.targets);
@@ -953,8 +948,6 @@ export class EngineStore {
 		groupName?: string | null;
 		presetId?: string | null;
 		presetName?: string | null;
-		modelEntryId?: string | null;
-		modelLabel?: string | null;
 		workspace?: string | null;
 	}): SentinelSwarmMember {
 		const now = Date.now();
@@ -964,9 +957,9 @@ export class EngineStore {
 			.prepare(
 				`INSERT INTO swarm_members (
 					id, engine_id, role, name, handle, group_name, preset_id, preset_name,
-					model_entry_id, model_label, workspace, session_id, status, state_reason,
+					workspace, session_id, status, state_reason,
 					state_detail, last_post_seq, usage, vulns, created_at, updated_at, removed_at
-				) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 'waiting', 'idle', NULL, NULL, NULL, 0, ?, ?, NULL)`,
+				) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 'waiting', 'idle', NULL, NULL, NULL, 0, ?, ?, NULL)`,
 			)
 			.run(
 				id,
@@ -977,8 +970,6 @@ export class EngineStore {
 				normalizedGroup,
 				input.presetId ?? null,
 				input.presetName ?? null,
-				input.modelEntryId ?? null,
-				input.modelLabel ?? null,
 				input.workspace ?? null,
 				now,
 				now,
@@ -1011,10 +1002,7 @@ export class EngineStore {
 		return rows.map(memberFromRow);
 	}
 
-	/**
-	 * A member's model is not among the fields: it is chosen in `createMember`
-	 * and never changes afterwards.
-	 */
+	/** A member's model is not stored here: it is resolved from the member's engineering role in settings. */
 	updateMember(
 		id: string,
 		patch: Partial<
@@ -2060,8 +2048,6 @@ function memberFromRow(row: MemberRow): SentinelSwarmMember {
 		groupName: row.group_name,
 		presetId: row.preset_id,
 		presetName: row.preset_name,
-		modelEntryId: row.model_entry_id,
-		modelLabel: row.model_label,
 		workspace: row.workspace,
 		sessionId: row.session_id,
 		status: row.status as SentinelSwarmMemberStatus,

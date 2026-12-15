@@ -58,8 +58,6 @@ function member(
 		groupName: options.group ?? null,
 		presetId: null,
 		presetName: null,
-		modelEntryId: null,
-		modelLabel: null,
 		workspace: null,
 		sessionId: null,
 		status: options.status ?? "waiting",
@@ -324,7 +322,7 @@ describe("formatting", () => {
 		);
 	});
 
-	test("the roster shows role, status, a non-idle reason, group, preset, model, and findings", () => {
+	test("the roster shows role, status, a non-idle reason, group, preset, and findings", () => {
 		const text = formatSwarmRoster([
 			member("coordinator", "coordinator"),
 			member("executor", "Recon", { group: "web", stateReason: "quota_error" }),
@@ -338,13 +336,12 @@ describe("formatting", () => {
 		expect(formatSwarmRoster([])).toBe("（尚无成员）");
 	});
 
-	test("the roster explains a reason that carries a detail, and names a preset and model", () => {
+	test("the roster explains a reason that carries a detail, and names a preset", () => {
 		const waiting = member("executor", "web-1", { stateReason: "queued_slot" });
 		waiting.stateDetail = "8 个成员正在运行";
 		waiting.presetName = "Web 渗透";
-		waiting.modelLabel = "glm-5";
 		expect(formatSwarmRoster([waiting])).toBe(
-			"- @web-1 [执行者] 等待（queued_slot：8 个成员正在运行），预设：Web 渗透，模型：glm-5，漏洞：0",
+			"- @web-1 [执行者] 等待（queued_slot：8 个成员正在运行），预设：Web 渗透，漏洞：0",
 		);
 	});
 

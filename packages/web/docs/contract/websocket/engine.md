@@ -54,7 +54,7 @@
 | 字段 | `input`：SentinelEngineCreateInput |
 | 回复请求方 | `error` |
 | 广播 | `environment`、`engines`、`engine_update`、`sessions` |
-| 失败文案 | `未配置配置目录，无法使用工程模式`、`请先创建或选择一个项目，工程属于项目`、`环境检查未通过`、`Docker 环境不可用（{detail}）。请在「设置 → 环境」中修复后复检。`、`工程能力开关格式错误`、`工程名称不能为空`、`目标列表不能为空（一行一个目标，可带备注）`、`请至少选择一个指挥思路`、`未配置守门模型：请在 设置 → 模型 给「守门模型」选一条模型（或让它跟随主模型）后再选「AI 裁判」`、`请选择报告类型和模板`、`报告模板不存在或已删除，请重新选择。`、`定时计划无效`、`计划时区无效，请重新打开页面后再试`、`开始时间必须晚于当前时间`、`暂停时间和恢复时间必须同时填写，或同时留空`、`暂停时间必须晚于开始时间`、`恢复时间必须晚于暂停时间`、`最晚停止时间必须晚于最后一次计划动作`、`协调者模型未配置：请先在「设置 → 模型」配置主模型或协调者端点` |
+| 失败文案 | `未配置配置目录，无法使用工程模式`、`请先创建或选择一个项目，工程属于项目`、`环境检查未通过`、`Docker 环境不可用（{detail}）。请在「设置 → 环境」中修复后复检。`、`工程能力开关格式错误`、`工程名称不能为空`、`目标列表不能为空（一行一个目标，可带备注）`、`请至少选择一个指挥思路`、`未配置守门模型：请在 设置 → 模型 给「守门模型」选一条模型（或让它跟随主模型）后再选「AI 裁判」`、`请选择报告类型和模板`、`报告模板不存在或已删除，请重新选择。`、`定时计划无效`、`计划时区无效，请重新打开页面后再试`、`开始时间必须晚于当前时间`、`暂停时间和恢复时间必须同时填写，或同时留空`、`暂停时间必须晚于开始时间`、`恢复时间必须晚于暂停时间`、`最晚停止时间必须晚于最后一次计划动作`、`协调者模型未配置：请先在「设置 → 模型 → 工程角色分配」给「协调者」选择模型（或让它跟随主模型）` |
 
 这条消息没有成功时的直接回复。环境检查失败时广播 `environment`；工程写入后广播 `engine_update`，创建流程结束时广播 `engines`。处理中抛出的其它异常，原文作为 `error` 的文案返回。
 
@@ -231,7 +231,7 @@
 | 字段 | `id`：string |
 | 回复请求方 | `error` |
 | 广播 | 无 |
-| 失败文案 | `环境检查未通过`、`Docker 环境不可用（{detail}）。请在「设置 → 环境」中修复后复检。`、`工程不存在`、`只有已暂停的工程才能继续`、`工程还没有报告模板：请先选择报告类型和模板`、`协调者模型未配置：请先在「设置 → 模型」配置主模型或协调者端点` |
+| 失败文案 | `环境检查未通过`、`Docker 环境不可用（{detail}）。请在「设置 → 环境」中修复后复检。`、`工程不存在`、`只有已暂停的工程才能继续`、`工程还没有报告模板：请先选择报告类型和模板`、`协调者模型未配置：请先在「设置 → 模型 → 工程角色分配」给「协调者」选择模型（或让它跟随主模型）` |
 
 这条消息没有成功时的直接回复。处理中抛出的其它异常，原文作为 `error` 的文案返回。
 
@@ -369,7 +369,7 @@
 | 字段 | `id`：string；`text`：string |
 | 回复请求方 | `error` |
 | 广播 | `engine_commander_event`、`engine_post`、`engine_update`、`sessions` |
-| 失败文案 | `工程不存在`、`消息不能为空`、`只有运行中或已完成的工程可以向协调者追加要求`、`协调者模型未配置：请先在「设置 → 模型」配置主模型或协调者端点` |
+| 失败文案 | `工程不存在`、`消息不能为空`、`只有运行中或已完成的工程可以向协调者追加要求`、`协调者模型未配置：请先在「设置 → 模型 → 工程角色分配」给「协调者」选择模型（或让它跟随主模型）` |
 
 这条消息没有成功时的直接回复。处理中抛出的其它异常，原文作为 `error` 的文案返回。
 
@@ -534,7 +534,7 @@
 
 `objects` 是工作对象，代表这项工程要处理的东西：`id`、所属工程 `engineId`、开放词表类型 `kind`（默认 `general`，常见值有 `host`、`service`、`repository`、`document`、`account`、`cloud`、`process`、`dataset`，也可自定义）、可读名称 `label`、可选标识 `ref`、备注 `note`、可选的资产库条目引用 `assetId`（只是松散引用，不会自动关联资产库）、来源 `source`（`target` 来自工程目标、`assignment` 来自分工目标、`tool` 由协调者工具 `swarm_object` 创建、`manual` 其他手动创建）以及 `createdAt`、`updatedAt`。对象的去重键由规范化后的 `ref`（为空时用 `label`）得到：去除首尾空白、合并连续空白、转小写、去掉结尾的 `/`。对象不设状态，也不会被自动删除。旧版工程的 `objects` 是空数组。
 
-`members` 是团队成员，第一项是协调者。每个成员有角色 `role`（`coordinator`、`executor`、`verifier`）、名字 `name` 和用于提及的小写句柄 `handle`、可选的分组 `groupName`、可选的预设和模型（模型在添加成员时确定，之后不能更换）、对外状态 `status`（`working` 工作中、`waiting` 等待、`removed` 已移除），以及停在当前状态的细化原因 `stateReason`（`idle` 空闲、`working` 执行中、`queued_slot` 等并发槽位、`paused` 已暂停、`model_error` 模型错误、`quota_error` 额度耗尽、`budget_exhausted` 预算用尽、`removed` 已移除、`stopped` 已停止）和补充说明 `stateDetail`。`usage` 是累计用量，`vulns` 是提交到漏洞中枢的条数，`sessionId` 是成员会话的 ID。
+`members` 是团队成员，第一项是协调者。每个成员有角色 `role`（`coordinator`、`executor`、`verifier`）、名字 `name` 和用于提及的小写句柄 `handle`、可选的分组 `groupName`、可选的预设（成员按角色使用「设置 → 模型 → 工程角色分配」里的执行者或验证者模型，成员记录不单独保存模型；协调者使用该页的协调者模型）、对外状态 `status`（`working` 工作中、`waiting` 等待、`removed` 已移除），以及停在当前状态的细化原因 `stateReason`（`idle` 空闲、`working` 执行中、`queued_slot` 等并发槽位、`paused` 已暂停、`model_error` 模型错误、`quota_error` 额度耗尽、`budget_exhausted` 预算用尽、`removed` 已移除、`stopped` 已停止）和补充说明 `stateDetail`。`usage` 是累计用量，`vulns` 是提交到漏洞中枢的条数，`sessionId` 是成员会话的 ID。
 
 `assignments` 是公开分工（事项）：负责人 `ownerMemberId`、可选的独立验证者 `verifierMemberId`、范围与禁止操作 `scopeRules`、验收要求 `criteria`、是否必须独立复核 `requiresReview`，以及状态 `status`（`assigned` 已分配、`in_progress` 进行中、`submitted` 已提交成果、`in_review` 复核中、`approved` 复核通过、`rework_required` 需返工、`insufficient_evidence` 证据不足、`cancelled` 已取消）。免复核的分工在提交成果后就算结案，状态仍是 `submitted`。`objectId` 是关联的工作对象（为空表示全局事项）；`kind` 是开放词表的事项类型（默认 `general`，常见值有 `test`、`audit`、`check`、`incident`、`remediate`、`model`，也可自定义）；`sourceArtifactId` 和 `sourceReviewId` 二选一，记录这个事项是从哪份成果或哪条复核派生出来的，二者同时为空表示不是派生事项。
 
@@ -651,8 +651,6 @@
 				"groupName": "web",
 				"presetId": "preset-1",
 				"presetName": "示例文本",
-				"modelEntryId": null,
-				"modelLabel": null,
 				"workspace": "/work/web1",
 				"sessionId": "session-1",
 				"status": "waiting",
@@ -1115,8 +1113,6 @@
 					"groupName": "web",
 					"presetId": "preset-1",
 					"presetName": "示例文本",
-					"modelEntryId": null,
-					"modelLabel": null,
 					"workspace": "/work/web1",
 					"sessionId": "session-1",
 					"status": "waiting",

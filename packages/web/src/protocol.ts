@@ -226,6 +226,8 @@ export type SentinelModelRoleName =
 	| "reviewer"
 	| "supervisor"
 	| "commander"
+	| "executor"
+	| "verifier"
 	| "monitor"
 	| "workprocess"
 	| "guard";
@@ -326,6 +328,8 @@ export interface SentinelModelLibraryView {
 		reviewer: string;
 		supervisor: string;
 		commander: string;
+		executor: string;
+		verifier: string;
 		monitor: string;
 		workprocess: string;
 		guard: string;
@@ -337,6 +341,8 @@ export interface SentinelModelLibraryView {
 		reviewer: SentinelResolvedModelView | null;
 		supervisor: SentinelResolvedModelView | null;
 		commander: SentinelResolvedModelView | null;
+		executor: SentinelResolvedModelView | null;
+		verifier: SentinelResolvedModelView | null;
 		monitor: SentinelResolvedModelView | null;
 		workprocess: SentinelResolvedModelView | null;
 		guard: SentinelResolvedModelView | null;
@@ -1749,10 +1755,6 @@ export interface SentinelSwarmMember {
 	groupName: string | null;
 	presetId: string | null;
 	presetName: string | null;
-	/** Optional model library entry id overriding the default role model. */
-	modelEntryId: string | null;
-	/** Captured model display label. */
-	modelLabel: string | null;
 	/** Optional isolated workspace subdirectory under the project work dir. */
 	workspace: string | null;
 	/** Persistent pi session id, created on first start and reused across wakes. */

@@ -25,6 +25,7 @@ import { resolveDoctrines } from "../src/doctrines.ts";
 import { EngineManager, engineHasWorkInFlight, type RuntimeAcquireMemberSession } from "../src/engine.ts";
 import { EngineStore } from "../src/engine-store.ts";
 import type { EngineSubmission } from "../src/engine-submission.ts";
+import { addLibraryEntry, setLibraryRole } from "../src/model-library.ts";
 import type {
 	SentinelEngine,
 	SentinelEngineCreateInput,
@@ -559,7 +560,9 @@ describe("starting a run", () => {
 		await expect(h.manager.createEngine(project(h.dir), input())).rejects.toThrow("协调者模型未配置");
 		const engine = h.manager.listEngines()[0];
 		if (!engine) throw new Error("Missing engine");
-		expect(engine.pauseNote).toBe("启动失败：协调者模型未配置：请先在「设置 → 模型」配置主模型或协调者端点");
+		expect(engine.pauseNote).toBe(
+			"启动失败：协调者模型未配置：请先在「设置 → 模型 → 工程角色分配」给「协调者」选择模型（或让它跟随主模型）",
+		);
 		expect(engine.status).toBe("paused");
 	});
 
@@ -701,6 +704,32 @@ describe("building the team", () => {
 		expect(h.asks[0]?.appendPrompt).toContain("执行者派生由你自己负责");
 		expect(h.asks[0]?.memberTools.map((tool) => tool.name)).toContain("swarm_submit_artifact");
 		expect(h.asks[0]?.memberTools.map((tool) => tool.name)).toContain("swarm_derive_assignment");
+	});
+
+	test("a member uses the model its engineering role points at, and picks up a settings change on the next wake", async () => {
+		const h = await setup({
+			seed: (dir) => {
+				addLibraryEntry(dir, { name: "Main", baseUrl: "http://main/v1", apiKey: "", modelId: "main-model" });
+				addLibraryEntry(dir, { name: "Exec", baseUrl: "http://exec/v1", apiKey: "", modelId: "exec-model" });
+				const verify = addLibraryEntry(dir, {
+					name: "Verify",
+					baseUrl: "http://verify/v1",
+					apiKey: "",
+					modelId: "verify-model",
+				});
+				setLibraryRole(dir, "verifier", verify.id);
+			},
+		});
+		const run = h.first;
+		await addWaiting(h, run, "recon");
+		await addWaiting(h, run, "auditor", "verifier");
+		// By default the executor follows 主模型; the verifier uses the model chosen for its role.
+		expect(h.asks.find((ask) => ask.taskTitle === "@recon")?.modelEntryId).toBe("zg-model-1");
+		expect(h.asks.find((ask) => ask.taskTitle === "@auditor")?.modelEntryId).toBe("zg-model-3");
+		// The operator changes the executor role in settings; the next wake uses it.
+		setLibraryRole(h.dir, "executor", "zg-model-2");
+		await h.post(run, "@recon 再跑一轮。");
+		expect(h.asks.at(-1)).toMatchObject({ taskTitle: "@recon", modelEntryId: "zg-model-2" });
 	});
 
 	test("a finished turn returns the member to waiting and consumes what it was told", async () => {
@@ -870,10 +899,6 @@ describe("building the team", () => {
 		});
 		expect(await add({ name: "all", role: "executor", brief: "保留名" })).toEqual({
 			text: "添加成员失败：成员名称「all」为保留标识，请换一个名称",
-			isError: true,
-		});
-		expect(await add({ name: "scan", role: "executor", brief: "b", model_entry_id: "nope" })).toEqual({
-			text: "添加成员失败：模型条目「nope」不存在。可用模型：无",
 			isError: true,
 		});
 
@@ -1489,16 +1514,16 @@ describe("stopping things", () => {
 		await h.settle(run, "recon");
 		expect(memberState(h, run, "recon")).toEqual(["waiting", "idle", "-"]);
 
-		// A model error during a turn is held the same way. Nothing switches the
-		// member's model afterwards: the coordinator has no such tool, and the notice
-		// it gets offers the ways out that do exist.
+		// A model error during a turn is held the same way. The coordinator cannot
+		// switch the member's model — the operator does that in settings — and the
+		// notice it gets offers the ways out that do exist.
 		await h.post(run, "@recon 再跑一轮。");
 		await h.settle(run, "recon", { error: "model not found" });
 		expect(memberState(h, run, "recon")).toEqual(["waiting", "model_error", "model not found"]);
 		expect(h.deliveries(run, "recon").at(-1)?.status).toBe("pending");
 		expect(h.tools(run).map((tool) => tool.name)).not.toContain("swarm_set_member_model");
 		expect(await h.told(run, "成员 @recon 遇到模型错误")).toContain(
-			"成员的模型不能更换：可把分工转给其他成员，或发送新消息触发一次受控重试",
+			"成员的模型由操作员在「设置 → 模型 → 工程角色分配」控制，协调者不能更换：可把分工转给其他成员，或发送新消息触发一次受控重试",
 		);
 	});
 

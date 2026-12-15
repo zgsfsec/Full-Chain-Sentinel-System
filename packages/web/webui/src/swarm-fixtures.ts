@@ -23,8 +23,6 @@ export function member(over: Partial<SentinelSwarmMember>): SentinelSwarmMember 
 		groupName: null,
 		presetId: null,
 		presetName: null,
-		modelEntryId: null,
-		modelLabel: null,
 		workspace: null,
 		sessionId: null,
 		status: "waiting",

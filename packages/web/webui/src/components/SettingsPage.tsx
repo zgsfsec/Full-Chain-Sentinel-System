@@ -32,7 +32,7 @@ const PAGES: Record<FramedPageId, { title: string; description: string; icon: Co
 		description: "维护打法卡：什么时候适用、怎么打。工具输出命中触发条件时，由监督者提醒主 Agent。",
 		icon: PlaybookIcon,
 	},
-	"settings.model": { title: "模型", description: "管理模型库、角色分配与命令审批。", icon: ModelIcon },
+	"settings.model": { title: "模型", description: "管理模型库、角色分配、工程角色分配与命令审批。", icon: ModelIcon },
 	"settings.supervisor": { title: "监督", description: "配置监督模型、执行策略与介入规则。", icon: SupervisorIcon },
 	"settings.notify": { title: "通知", description: "连接团队通知渠道，选择需要推送的事件。", icon: NotifyIcon },
 	"settings.permissions": {

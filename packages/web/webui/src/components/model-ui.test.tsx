@@ -106,7 +106,7 @@ test("the tags beside a role's name show the requirement: must in orange, the ju
 	expect(judge).toContain("必须按量 API");
 	expect(judge).toContain("必须关闭思考");
 	expect(judge).toContain("ant-tag-red");
-	for (const role of ["reviewer", "supervisor", "commander"] as const) {
+	for (const role of ["reviewer", "supervisor", "commander", "executor", "verifier"] as const) {
 		expect(tags(role), role).toContain("建议按量 API");
 		expect(tags(role), role).not.toContain("必须按量 API");
 		expect(tags(role), role).not.toContain("ant-tag-orange");

@@ -151,8 +151,6 @@ function board(): SwarmBoardReadResult {
 				groupName: null,
 				presetId: null,
 				presetName: null,
-				modelEntryId: null,
-				modelLabel: null,
 				workspace: null,
 				sessionId: null,
 				status: "waiting",
@@ -368,7 +366,6 @@ describe("coordinator tools", () => {
 			role: "executor",
 			group: " web ",
 			preset: "  ",
-			model_entry_id: " entry-1 ",
 			workspace: " recon ",
 			brief: "  own the login surface  ",
 		});
@@ -382,7 +379,6 @@ describe("coordinator tools", () => {
 					role: "executor",
 					groupName: " web ",
 					presetId: null,
-					modelEntryId: "entry-1",
 					workspace: "recon",
 					brief: "own the login surface",
 				},
@@ -437,14 +433,14 @@ describe("coordinator tools", () => {
 		expect(failed).toEqual({ text: "移除成员失败：工程已结束", isError: true });
 	});
 
-	test("a member's model is chosen when it is added, and no tool changes it afterwards", () => {
+	test("the coordinator cannot pick or change a member's model", () => {
 		expect(names(coordinatorTools).filter((name) => /model/.test(name))).toEqual([]);
-		const parameter = (
+		const properties = (
 			byName(coordinatorTools, "swarm_add_member").parameters as {
-				properties?: Record<string, { description?: string }>;
+				properties?: Record<string, unknown>;
 			}
-		).properties?.model_entry_id;
-		expect(parameter?.description).toContain("cannot be changed after it is added");
+		).properties;
+		expect(properties?.model_entry_id).toBeUndefined();
 	});
 
 	test("swarm_assign defaults to requiring review and drops empty criteria", async () => {

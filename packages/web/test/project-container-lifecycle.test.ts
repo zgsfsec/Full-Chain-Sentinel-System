@@ -204,8 +204,6 @@ test("only engines with work in flight block a container stop", () => {
 		groupName: null,
 		presetId: null,
 		presetName: null,
-		modelEntryId: null,
-		modelLabel: null,
 		workspace: null,
 		sessionId: null,
 		status,

@@ -2435,7 +2435,6 @@ export const EN_MESSAGES: Record<string, string> = {
 	"协调者还没有动作。": "The coordinator has not acted yet.",
 	指挥已就绪: "Command ready",
 	指挥思路: "Command doctrine",
-	协调者端点: "Coordinator endpoint",
 	"按 CVSS 3.1 指标重新计算等级与分数。这条如果已被手动改过等级（或状态），也会一并覆盖，时间线里会记录":
 		"Recompute severity and score from the CVSS 3.1 metrics. Any manual severity (or status) change on this record is overwritten too; the timeline keeps a record",
 	"按字符粗略估算，用于发现过大的预设": "Rough estimate from character count, for spotting oversized presets",
@@ -4598,8 +4597,8 @@ export const EN_MESSAGES: Record<string, string> = {
 	"协调者中止失败：{error}": "Failed to abort the coordinator: {error}",
 	协调者启动: "Coordinator started",
 	协调者恢复: "Coordinator resumed",
-	"协调者模型未配置：请先在「设置 → 模型」配置主模型或协调者端点":
-		"No coordinator model configured: set up the main model or the coordinator endpoint in Settings → Models first",
+	"协调者模型未配置：请先在「设置 → 模型 → 工程角色分配」给「协调者」选择模型（或让它跟随主模型）":
+		"No coordinator model configured: in Settings → Models → Engagement roles, choose a model for Coordinator (or let it follow the Main model) first",
 	"协调者运行失败：{error}": "Coordinator run failed: {error}",
 	历史指挥官记录: "Legacy commander log",
 	只有运行中或已完成的工程可以向协调者追加要求:
@@ -4612,6 +4611,17 @@ export const EN_MESSAGES: Record<string, string> = {
 		"The whole team went quiet and the coordinator made no progress; the engagement is paused for the operator",
 	"建议使用按量付费 API；工程模式的协调者；跟随主模型时共用主模型端点":
 		"Pay-as-you-go API recommended; the coordinator for Engagement mode; shares the Main model endpoint when following the Main model",
+	"建议使用按量付费 API；工程模式里执行分工、提交成果的成员；跟随主模型时共用主模型端点":
+		"Pay-as-you-go API recommended; the executor member that carries out assignments and submits artifacts in Engagement mode; shares the Main model endpoint when following the Main model",
+	"建议使用按量付费 API；工程模式里独立复核成果的成员；跟随主模型时共用主模型端点":
+		"Pay-as-you-go API recommended; the verifier member that independently reviews artifacts in Engagement mode; shares the Main model endpoint when following the Main model",
+	工程角色分配: "Engagement roles",
+	执行分工: "Runs assignments",
+	复核成果: "Verifies artifacts",
+	"工程模式里只有协调者、执行者、验证者会调用模型；操作员和系统通知不调用模型，不在此配置。修改后对新唤醒的成员生效，协调者在下一次启动时生效":
+		"In Engagement mode only the Coordinator, Executor, and Verifier call a model; the operator and system notices do not, so they are not configured here. Changes apply to members the next time they are woken, and to the Coordinator at its next start",
+	"协调者、执行者、验证者、监督模型、漏洞评审建议使用按量付费 API，减少计划额度竞争和排队对任务推进的影响。":
+		"Pay-as-you-go API is recommended for the Coordinator, Executor, Verifier, Supervisor model, and Vulnerability reviewer to reduce plan quota contention and queueing delays.",
 	"成员会话仍在运行，无法并发执行": "The member session is still running, so it cannot run two turns at once",
 	成员会话创建失败: "Failed to create the member session",
 	"成员会话文件不存在，无法在原会话上继续":
@@ -4783,8 +4793,6 @@ export const EN_MESSAGES: Record<string, string> = {
 	"返工：复核没有通过，随后提交了新版本": "Rework: the review did not pass, and a new version followed",
 	"在消息流中查看 #{seq}": "Show #{seq} in the feed",
 	"对应的帖子不在当前的黑板快照里。": "The post is not in the current board snapshot.",
-	"添加成员时指定的模型；添加后不能更换": "Chosen when the member was added; it cannot change afterwards",
-	"跟随工程的协调者模型；添加后不能更换": "Follows the engagement's coordinator model; it cannot change afterwards",
 	暂无: "None yet",
 	"成员入队：{name}": "Member joined: {name}",
 	发布分工: "Assignment posted",

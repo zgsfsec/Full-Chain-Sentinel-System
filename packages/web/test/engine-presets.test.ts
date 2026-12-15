@@ -198,8 +198,8 @@ describe("buildCoordinatorBrief", () => {
 	const brief = (
 		presetOptional: boolean,
 		presets: Parameters<typeof buildCoordinatorBrief>[2] = [],
-		records: Parameters<typeof buildCoordinatorBrief>[5] = [],
-	) => buildCoordinatorBrief(engineFixture(presetOptional), [standard], presets, [], "initial", records);
+		records: Parameters<typeof buildCoordinatorBrief>[4] = [],
+	) => buildCoordinatorBrief(engineFixture(presetOptional), [standard], presets, "initial", records);
 
 	test("introduces board objects and member derivation", () => {
 		const withObject = engineFixture(true);
@@ -217,7 +217,7 @@ describe("buildCoordinatorBrief", () => {
 				updatedAt: 1,
 			},
 		];
-		const text = buildCoordinatorBrief(withObject, [standard], [], [], "initial", []);
+		const text = buildCoordinatorBrief(withObject, [standard], [], "initial", []);
 		expect(text).toContain("工作对象（对象 → 事项 → 结论/画像）");
 		expect(text).toContain("- obj-1 [主机] 10.0.0.1");
 		expect(text).toContain("swarm_object");
@@ -268,7 +268,7 @@ describe("buildCoordinatorBrief", () => {
 		expect(text).not.toContain("用默认 Agent。");
 	});
 
-	test("lists the available presets and the model library entries it may pick from", () => {
+	test("lists the available presets and leaves model choice to the operator", () => {
 		const withPresets = buildCoordinatorBrief(
 			engineFixture(true),
 			[standard],
@@ -284,13 +284,13 @@ describe("buildCoordinatorBrief", () => {
 					updatedAt: 1,
 				},
 			],
-			["- entry-1 · GLM (glm-5)"],
 			"resume",
 		);
 		expect(withPresets).toContain("- web-recon · Web Recon · Finds entry points · [web]");
-		expect(withPresets).toContain("- entry-1 · GLM (glm-5)");
 		expect(withPresets).toContain("（恢复运行）");
-		expect(brief(true)).toContain("- （仅默认主模型）");
+		expect(withPresets).not.toContain("模型库可选条目");
+		expect(withPresets).not.toContain("model_entry_id");
+		expect(brief(true)).not.toContain("模型库可选条目");
 	});
 
 	test("tells the coordinator what the project's business models hold and how to assign the rest", () => {
@@ -333,8 +333,6 @@ describe("formatSwarmRoster", () => {
 			groupName: null,
 			presetId: null,
 			presetName: null,
-			modelEntryId: null,
-			modelLabel: null,
 			workspace: null,
 			sessionId: null,
 			status: "waiting",

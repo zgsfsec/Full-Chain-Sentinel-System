@@ -4187,7 +4187,7 @@
 					"engine_update",
 					"sessions"
 				],
-				"failures": "`未配置配置目录，无法使用工程模式`、`请先创建或选择一个项目，工程属于项目`、`环境检查未通过`、`Docker 环境不可用（{detail}）。请在「设置 → 环境」中修复后复检。`、`工程能力开关格式错误`、`工程名称不能为空`、`目标列表不能为空（一行一个目标，可带备注）`、`请至少选择一个指挥思路`、`未配置守门模型：请在 设置 → 模型 给「守门模型」选一条模型（或让它跟随主模型）后再选「AI 裁判」`、`请选择报告类型和模板`、`报告模板不存在或已删除，请重新选择。`、`定时计划无效`、`计划时区无效，请重新打开页面后再试`、`开始时间必须晚于当前时间`、`暂停时间和恢复时间必须同时填写，或同时留空`、`暂停时间必须晚于开始时间`、`恢复时间必须晚于暂停时间`、`最晚停止时间必须晚于最后一次计划动作`、`协调者模型未配置：请先在「设置 → 模型」配置主模型或协调者端点`",
+				"failures": "`未配置配置目录，无法使用工程模式`、`请先创建或选择一个项目，工程属于项目`、`环境检查未通过`、`Docker 环境不可用（{detail}）。请在「设置 → 环境」中修复后复检。`、`工程能力开关格式错误`、`工程名称不能为空`、`目标列表不能为空（一行一个目标，可带备注）`、`请至少选择一个指挥思路`、`未配置守门模型：请在 设置 → 模型 给「守门模型」选一条模型（或让它跟随主模型）后再选「AI 裁判」`、`请选择报告类型和模板`、`报告模板不存在或已删除，请重新选择。`、`定时计划无效`、`计划时区无效，请重新打开页面后再试`、`开始时间必须晚于当前时间`、`暂停时间和恢复时间必须同时填写，或同时留空`、`暂停时间必须晚于开始时间`、`恢复时间必须晚于暂停时间`、`最晚停止时间必须晚于最后一次计划动作`、`协调者模型未配置：请先在「设置 → 模型 → 工程角色分配」给「协调者」选择模型（或让它跟随主模型）`",
 				"schema": {
 					"$ref": "#/$defs/Ws.client.engine_create"
 				},
@@ -4341,7 +4341,7 @@
 					"error"
 				],
 				"broadcasts": [],
-				"failures": "`环境检查未通过`、`Docker 环境不可用（{detail}）。请在「设置 → 环境」中修复后复检。`、`工程不存在`、`只有已暂停的工程才能继续`、`工程还没有报告模板：请先选择报告类型和模板`、`协调者模型未配置：请先在「设置 → 模型」配置主模型或协调者端点`",
+				"failures": "`环境检查未通过`、`Docker 环境不可用（{detail}）。请在「设置 → 环境」中修复后复检。`、`工程不存在`、`只有已暂停的工程才能继续`、`工程还没有报告模板：请先选择报告类型和模板`、`协调者模型未配置：请先在「设置 → 模型 → 工程角色分配」给「协调者」选择模型（或让它跟随主模型）`",
 				"schema": {
 					"$ref": "#/$defs/Ws.client.engine_resume"
 				},
@@ -4466,7 +4466,7 @@
 					"engine_update",
 					"sessions"
 				],
-				"failures": "`工程不存在`、`消息不能为空`、`只有运行中或已完成的工程可以向协调者追加要求`、`协调者模型未配置：请先在「设置 → 模型」配置主模型或协调者端点`",
+				"failures": "`工程不存在`、`消息不能为空`、`只有运行中或已完成的工程可以向协调者追加要求`、`协调者模型未配置：请先在「设置 → 模型 → 工程角色分配」给「协调者」选择模型（或让它跟随主模型）`",
 				"schema": {
 					"$ref": "#/$defs/Ws.client.engine_steer_coordinator"
 				},
@@ -6221,6 +6221,8 @@
 							"reviewer": "follow-main",
 							"supervisor": "follow-main",
 							"commander": "follow-main",
+							"executor": "follow-main",
+							"verifier": "follow-main",
 							"monitor": "follow-main",
 							"workprocess": "follow-main",
 							"guard": "follow-main"
@@ -6252,6 +6254,18 @@
 								"followedMain": true
 							},
 							"commander": {
+								"entryId": "m-1",
+								"entryName": "DeepSeek",
+								"modelId": "deepseek-chat",
+								"followedMain": true
+							},
+							"executor": {
+								"entryId": "m-1",
+								"entryName": "DeepSeek",
+								"modelId": "deepseek-chat",
+								"followedMain": true
+							},
+							"verifier": {
 								"entryId": "m-1",
 								"entryName": "DeepSeek",
 								"modelId": "deepseek-chat",
@@ -10243,8 +10257,6 @@
 								"groupName": "web",
 								"presetId": "preset-1",
 								"presetName": "示例文本",
-								"modelEntryId": null,
-								"modelLabel": null,
 								"workspace": "/work/web1",
 								"sessionId": "session-1",
 								"status": "waiting",
@@ -10685,8 +10697,6 @@
 									"groupName": "web",
 									"presetId": "preset-1",
 									"presetName": "示例文本",
-									"modelEntryId": null,
-									"modelLabel": null,
 									"workspace": "/work/web1",
 									"sessionId": "session-1",
 									"status": "waiting",
@@ -18124,10 +18134,12 @@
 			"description": "The jobs a model can be assigned to.",
 			"enum": [
 				"main",
+				"verifier",
 				"judge",
 				"reviewer",
 				"supervisor",
 				"commander",
+				"executor",
 				"monitor",
 				"workprocess",
 				"guard"
@@ -18201,6 +18213,16 @@
 								}
 							]
 						},
+						"executor": {
+							"anyOf": [
+								{
+									"$ref": "#/$defs/SentinelResolvedModelView"
+								},
+								{
+									"type": "null"
+								}
+							]
+						},
 						"guard": {
 							"anyOf": [
 								{
@@ -18261,6 +18283,16 @@
 								}
 							]
 						},
+						"verifier": {
+							"anyOf": [
+								{
+									"$ref": "#/$defs/SentinelResolvedModelView"
+								},
+								{
+									"type": "null"
+								}
+							]
+						},
 						"workprocess": {
 							"anyOf": [
 								{
@@ -18278,6 +18310,8 @@
 						"reviewer",
 						"supervisor",
 						"commander",
+						"executor",
+						"verifier",
 						"monitor",
 						"workprocess",
 						"guard"
@@ -18290,6 +18324,9 @@
 					"type": "object",
 					"properties": {
 						"commander": {
+							"type": "string"
+						},
+						"executor": {
 							"type": "string"
 						},
 						"guard": {
@@ -18313,6 +18350,9 @@
 						"supervisor": {
 							"type": "string"
 						},
+						"verifier": {
+							"type": "string"
+						},
 						"workprocess": {
 							"type": "string"
 						}
@@ -18323,6 +18363,8 @@
 						"reviewer",
 						"supervisor",
 						"commander",
+						"executor",
+						"verifier",
 						"monitor",
 						"workprocess",
 						"guard"
@@ -30317,20 +30359,6 @@
 					],
 					"description": "Short preview of this member's latest board post."
 				},
-				"modelEntryId": {
-					"type": [
-						"string",
-						"null"
-					],
-					"description": "Optional model library entry id overriding the default role model."
-				},
-				"modelLabel": {
-					"type": [
-						"string",
-						"null"
-					],
-					"description": "Captured model display label."
-				},
 				"name": {
 					"type": "string",
 					"description": "Display name shown on the board and in"
@@ -30409,8 +30437,6 @@
 				"groupName",
 				"presetId",
 				"presetName",
-				"modelEntryId",
-				"modelLabel",
 				"workspace",
 				"sessionId",
 				"status",
@@ -30428,8 +30454,8 @@
 			"description": "Role of a named member inside a Swarm engineering team.",
 			"enum": [
 				"verifier",
-				"coordinator",
-				"executor"
+				"executor",
+				"coordinator"
 			]
 		},
 		"SentinelSwarmMemberStateReason": {
@@ -31174,8 +31200,8 @@
 				"system",
 				"operator",
 				"verifier",
-				"coordinator",
-				"executor"
+				"executor",
+				"coordinator"
 			]
 		},
 		"SentinelSwarmPostKind": {

@@ -56,8 +56,6 @@ const sampleMember = {
 	groupName: "web",
 	presetId: "preset-1",
 	presetName: "示例文本",
-	modelEntryId: null,
-	modelLabel: null,
 	workspace: "/work/web1",
 	sessionId: "session-1",
 	status: "waiting" as const,

@@ -35,8 +35,6 @@ function member(sessionId: string | null): SentinelSwarmMember {
 		groupName: null,
 		presetId: null,
 		presetName: null,
-		modelEntryId: null,
-		modelLabel: null,
 		workspace: null,
 		sessionId,
 		status: "working",

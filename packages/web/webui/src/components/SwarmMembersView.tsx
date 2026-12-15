@@ -115,16 +115,6 @@ export const SwarmMembersView = memo(function SwarmMembersView({
 			},
 		},
 		{
-			title: t("模型"),
-			key: "model",
-			width: 120,
-			render: (_, member) => (
-				<Tooltip title={member.modelLabel ? t("添加成员时指定的模型；添加后不能更换") : t("跟随工程的协调者模型；添加后不能更换")}>
-					<Text className="swarm-members__sub">{member.modelLabel ?? t("跟随主模型")}</Text>
-				</Tooltip>
-			),
-		},
-		{
 			title: t("当前分工"),
 			key: "assignments",
 			render: (_, member) => {
@@ -224,7 +214,7 @@ export const SwarmMembersView = memo(function SwarmMembersView({
 				tableLayout="fixed"
 				columns={columns}
 				dataSource={[...members]}
-				scroll={{ x: 1040 }}
+				scroll={{ x: 920 }}
 			/>
 		</div>
 	);

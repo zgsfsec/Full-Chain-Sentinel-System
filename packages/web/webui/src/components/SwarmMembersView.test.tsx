@@ -30,7 +30,7 @@ test("each member shows its role, its state and, when it is held, why", () => {
 		expect(html, expected).toContain(expected);
 	// What a member runs as, and what it has to show for it.
 	expect(html).toContain("预设：Web 侦察");
-	expect(html).toContain("跟随主模型");
+	expect(html).not.toContain("模型</th>");
 	expect(html).toContain("漏洞：2");
 	expect(html).toContain("Token：1,000");
 });

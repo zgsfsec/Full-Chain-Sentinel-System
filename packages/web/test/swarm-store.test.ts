@@ -115,27 +115,16 @@ describe("runs and their coordinator", () => {
 		expect(engine.tasks).toEqual([]);
 	});
 
-	test("a member's model is chosen when the member is added and cannot be written over afterwards", () => {
+	test("a member does not store a model of its own", () => {
 		const store = storeAt();
 		const engine = run(store);
-		const recon = store.createMember({
-			engineId: engine.id,
-			role: "executor",
-			name: "recon",
-			handle: "recon",
-			modelEntryId: "entry-1",
-			modelLabel: "Recon-X",
-		});
+		const recon = store.createMember({ engineId: engine.id, role: "executor", name: "recon", handle: "recon" });
 		// The runtime state changes all the time.
 		store.updateMember(recon.id, { status: "working", stateReason: "working" });
-		// A caller that forces the field past the type still cannot change what is stored.
-		store.updateMember(recon.id, { modelEntryId: "entry-2", modelLabel: "Other" } as never);
-		expect(store.getMember(recon.id)).toMatchObject({
-			status: "working",
-			stateReason: "working",
-			modelEntryId: "entry-1",
-			modelLabel: "Recon-X",
-		});
+		const stored = store.getMember(recon.id);
+		expect(stored).toMatchObject({ status: "working", stateReason: "working" });
+		expect(stored).not.toHaveProperty("modelEntryId");
+		expect(stored).not.toHaveProperty("modelLabel");
 	});
 
 	test("a database written before Swarm existed reads back as read-only history", () => {

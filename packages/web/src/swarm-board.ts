@@ -287,13 +287,12 @@ export function formatSwarmRoster(members: readonly SentinelSwarmMember[]): stri
 		.map((member) => {
 			const group = member.groupName ? `，分组：@${member.groupName}` : "";
 			const preset = member.presetName ? `，预设：${member.presetName}` : "";
-			const model = member.modelLabel ? `，模型：${member.modelLabel}` : "";
 			const reason =
 				member.stateReason !== "idle" && member.stateReason !== "working"
 					? `（${member.stateReason}${member.stateDetail ? `：${member.stateDetail}` : ""}）`
 					: "";
 			const statusLabel = member.status === "working" ? "工作中" : member.status === "waiting" ? "等待" : "已移除";
-			return `- @${member.name} [${AUTHOR_ROLE_LABELS[member.role]}] ${statusLabel}${reason}${group}${preset}${model}，漏洞：${member.vulns}`;
+			return `- @${member.name} [${AUTHOR_ROLE_LABELS[member.role]}] ${statusLabel}${reason}${group}${preset}，漏洞：${member.vulns}`;
 		})
 		.join("\n");
 }

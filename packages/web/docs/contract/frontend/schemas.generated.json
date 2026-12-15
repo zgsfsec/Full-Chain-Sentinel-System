@@ -13065,6 +13065,16 @@
 								}
 							]
 						},
+						"executor": {
+							"anyOf": [
+								{
+									"$ref": "#/$defs/SentinelResolvedModelView"
+								},
+								{
+									"type": "null"
+								}
+							]
+						},
 						"guard": {
 							"anyOf": [
 								{
@@ -13125,6 +13135,16 @@
 								}
 							]
 						},
+						"verifier": {
+							"anyOf": [
+								{
+									"$ref": "#/$defs/SentinelResolvedModelView"
+								},
+								{
+									"type": "null"
+								}
+							]
+						},
 						"workprocess": {
 							"anyOf": [
 								{
@@ -13142,6 +13162,8 @@
 						"reviewer",
 						"supervisor",
 						"commander",
+						"executor",
+						"verifier",
 						"monitor",
 						"workprocess",
 						"guard"
@@ -13154,6 +13176,9 @@
 					"type": "object",
 					"properties": {
 						"commander": {
+							"type": "string"
+						},
+						"executor": {
 							"type": "string"
 						},
 						"guard": {
@@ -13177,6 +13202,9 @@
 						"supervisor": {
 							"type": "string"
 						},
+						"verifier": {
+							"type": "string"
+						},
 						"workprocess": {
 							"type": "string"
 						}
@@ -13187,6 +13215,8 @@
 						"reviewer",
 						"supervisor",
 						"commander",
+						"executor",
+						"verifier",
 						"monitor",
 						"workprocess",
 						"guard"
@@ -13216,10 +13246,12 @@
 			"description": "The jobs a model can be assigned to.",
 			"enum": [
 				"main",
+				"verifier",
 				"judge",
 				"reviewer",
 				"supervisor",
 				"commander",
+				"executor",
 				"monitor",
 				"workprocess",
 				"guard"
@@ -17021,8 +17053,8 @@
 				"system",
 				"operator",
 				"verifier",
-				"coordinator",
-				"executor"
+				"executor",
+				"coordinator"
 			]
 		},
 		"SentinelSwarmBoardSnapshot": {
@@ -17176,20 +17208,6 @@
 					],
 					"description": "Short preview of this member's latest board post."
 				},
-				"modelEntryId": {
-					"type": [
-						"string",
-						"null"
-					],
-					"description": "Optional model library entry id overriding the default role model."
-				},
-				"modelLabel": {
-					"type": [
-						"string",
-						"null"
-					],
-					"description": "Captured model display label."
-				},
 				"name": {
 					"type": "string",
 					"description": "Display name shown on the board and in"
@@ -17268,8 +17286,6 @@
 				"groupName",
 				"presetId",
 				"presetName",
-				"modelEntryId",
-				"modelLabel",
 				"workspace",
 				"sessionId",
 				"status",
@@ -17287,8 +17303,8 @@
 			"description": "Role of a named member inside a Swarm engineering team.",
 			"enum": [
 				"verifier",
-				"coordinator",
-				"executor"
+				"executor",
+				"coordinator"
 			]
 		},
 		"SentinelSwarmMemberStateReason": {
@@ -28477,7 +28493,7 @@
 		}
 	},
 	"typesSource": {
-		"hash": "1b5855fe774c8a2792fd93e1fc49aa69b7a19447bcce34592b8705fcee445063",
+		"hash": "51a1642a933fe90cfdca1eab2383101aa5f6adca7fe9c20b80433343479d5bfa",
 		"files": [
 			"packages/agent/src/agent-loop.ts",
 			"packages/agent/src/agent.ts",

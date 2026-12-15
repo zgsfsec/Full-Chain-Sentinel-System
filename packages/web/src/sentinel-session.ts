@@ -599,7 +599,7 @@ export interface MemberSessionOptions {
 	appendPrompt: string;
 	/** Preset agent id for this member; null means the default agent. */
 	presetId: string | null;
-	/** Optional model library entry id overriding the default main model. */
+	/** Model library entry id resolved from this member's engineering role; null uses 主模型. */
 	modelEntryId?: string | null;
 	taskTitle: string;
 	/** The engine this member belongs to, recorded on every finding it submits. */

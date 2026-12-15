@@ -375,6 +375,22 @@ describe("role assignment", () => {
 		expect(readModelLibrary(agentDir).roles.commander).toEqual({ kind: "follow-main" });
 	});
 
+	test("执行者 and 验证者 default to 跟随主模型 and can be pointed at any entry", () => {
+		expect(readModelLibrary(agentDir).roles.executor).toEqual({ kind: "follow-main" });
+		expect(readModelLibrary(agentDir).roles.verifier).toEqual({ kind: "follow-main" });
+		expect(libraryView(agentDir).roles.executor).toBe(FOLLOW_MAIN);
+		expect(libraryView(agentDir).roles.verifier).toBe(FOLLOW_MAIN);
+		expect(libraryView(agentDir).resolved.executor?.entryId).toBe("zg-endpoint");
+		expect(libraryView(agentDir).resolved.executor?.followedMain).toBe(true);
+		setLibraryRole(agentDir, "executor", "zg-judge");
+		expect(libraryView(agentDir).roles.executor).toBe("zg-judge");
+		expect(libraryView(agentDir).resolved.executor?.entryId).toBe("zg-judge");
+		expect(libraryView(agentDir).resolved.executor?.followedMain).toBe(false);
+		setLibraryRole(agentDir, "verifier", "zg-endpoint");
+		expect(resolveLibraryRole(agentDir, "verifier")?.entryId).toBe("zg-endpoint");
+		expect(resolveLibraryRole(agentDir, "verifier")?.followedMain).toBe(false);
+	});
+
 	test("the view lists which roles hold each entry", () => {
 		const view = libraryView(agentDir);
 		expect(view.entries.find((entry) => entry.id === "zg-commander")?.roles).toEqual(["reviewer", "commander"]);

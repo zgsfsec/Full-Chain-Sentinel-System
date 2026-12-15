@@ -49,6 +49,8 @@ import { ThinkingLevelEditor } from "./ThinkingLevelEditor.tsx";
 import { catalogThinkingSettings, EMPTY_MODEL_THINKING, type ModelThinkingDraft, offRequestFieldsError, offRequestFieldsText, parseOffRequestFields, requestOverridesOf } from "./model-thinking-draft.ts";
 import {
 	capabilityChips,
+	ENGINEERING_ROLES,
+	GENERAL_ROLES,
 	hostOf,
 	JUDGE_LOAD_TEST_SIZE,
 	JudgeLoadTestReport,
@@ -372,7 +374,7 @@ export function SettingsPanel({
 	onTestJudgeLoad: () => Promise<{ result: SentinelTestResult; load?: SentinelJudgeLoadReport } | null>;
 }) {
 	const [draft, setDraft] = useState<Draft | null>(null);
-	const [activeSection, setActiveSection] = useState<"models" | "roles" | "gatekeeper">("models");
+	const [activeSection, setActiveSection] = useState<"models" | "roles" | "engineering" | "gatekeeper">("models");
 	const [activeDraftTab, setActiveDraftTab] = useState<"connection" | "capabilities" | "pricing">("connection");
 	const [deleteWarn, setDeleteWarn] = useState(false);
 	const [requestHeadersExpanded, setRequestHeadersExpanded] = useState(false);
@@ -1194,6 +1196,92 @@ export function SettingsPanel({
 		},
 	];
 
+	const renderRoleRow = (role: SentinelModelRoleName) => {
+		const resolved = library.resolved[role];
+		const roleRef = role === "main" ? library.roles.main : library.roles[role];
+		const entry =
+			library.entries.find((candidate) => candidate.id === (resolved?.entryId ?? roleRef)) ?? null;
+		const state = testState(testing === entry?.id, entry ? results[entry.id] : undefined);
+		return (
+			<Fragment key={role}>
+				<div className="modelhub-role-row">
+					<div className="modelhub-role-row__name">
+						<Tag color={role === "main" ? "blue" : undefined} variant="filled">
+							{ROLE_LABELS[role]}
+						</Tag>
+						<Text type="secondary">{ROLE_SHORT[role]}</Text>
+						<RoleRequirementTags role={role} />
+					</div>
+					<div className="modelhub-role-row__model">
+						<Text strong ellipsis title={entry?.name ?? t("未选择模型")}>
+							{entry?.name ?? t("未选择模型")}
+						</Text>
+						<Text type="secondary" ellipsis title={entry?.baseUrl ?? ROLE_HINTS[role]}>
+							{entry ? `${entry.modelId} · ${hostOf(entry.baseUrl)}` : ROLE_HINTS[role]}
+						</Text>
+					</div>
+					<div className="modelhub-role-row__caps">
+						{entry ? (
+							capabilityChips(entry).map((chip) => (
+								<Tag key={chip} variant="filled">
+									{chip}
+								</Tag>
+							))
+						) : (
+							<Tag variant="filled">{t("未绑定")}</Tag>
+						)}
+					</div>
+					<div className="modelhub-role-row__status">
+						<ModelStatusTag state={state} detail={testDetail(entry ? results[entry.id] : undefined)} />
+						{role === "reviewer" ? (
+							<Tag
+								color={library.reviewerAuto ? "green" : "default"}
+								variant="filled"
+								role="button"
+								onClick={() => onSetReviewerAuto(!library.reviewerAuto)}
+								title={t("关闭后新记录不再排队，已排队的也会停止")}
+							>
+								{t("自动评审")}
+							</Tag>
+						) : null}
+					</div>
+					<div className="modelhub-role-row__actions">
+						<Button size="small" type="link" onClick={() => setPickerRole(role)}>
+							{t("更换")}
+						</Button>
+						{entry ? (
+							<Button
+								size="small"
+								type="link"
+								loading={testing === entry.id}
+								onClick={() => void runTest(entry.id)}
+							>
+								{t("测试")}
+							</Button>
+						) : null}
+						{role === "judge" ? (
+							<Button
+								size="small"
+								type="link"
+								loading={testingJudgeLoad}
+								disabled={testingJudgeLoad}
+								title={t("同时发出 {count} 次真实判定，看成功率与延迟", { count: JUDGE_LOAD_TEST_SIZE })}
+								onClick={() => void runJudgeLoadTest()}
+							>
+								{t("并发测试")}
+							</Button>
+						) : null}
+					</div>
+				</div>
+				{role === "judge" && judgeLoad !== undefined ? (
+					<div className="modelhub-role-load">
+						<JudgeLoadTestReport outcome={judgeLoad} />
+					</div>
+				) : null}
+			</Fragment>
+		);
+	};
+
 	return (
 		<>
 			<div className="modelhub-section-nav" role="tablist" aria-label={t("模型设置分区")}>
@@ -1204,6 +1292,7 @@ export function SettingsPanel({
 					options={[
 						{ value: "models", label: <span>{t("模型库")} <small>{library.entries.length}</small></span> },
 						{ value: "roles", label: t("角色分配") },
+						{ value: "engineering", label: t("工程角色分配") },
 						{ value: "gatekeeper", label: t("守门设置（AI 审批）") },
 					]}
 				/>
@@ -1296,97 +1385,19 @@ export function SettingsPanel({
 								<strong>{t("监测模型、工作链路模型、容器守护模型必须使用按量付费 API。")}</strong>{" "}
 								{t("它们在后台成批调用模型（判定新提交、反推工作链路、核对可疑进程），计划 API 的限流和排队会让结果迟迟不出。")}
 							</div>
-							<div>{t("协调者端点、监督模型、漏洞评审建议使用按量付费 API，减少计划额度竞争和排队对任务推进的影响。")}</div>
+							<div>{t("协调者、执行者、验证者、监督模型、漏洞评审建议使用按量付费 API，减少计划额度竞争和排队对任务推进的影响。")}</div>
 						</Space>
 					}
 				/>
-				<div className="modelhub-role-list">
-					{ROLE_ORDER.map((role) => {
-						const resolved = library.resolved[role];
-						const roleRef = role === "main" ? library.roles.main : library.roles[role];
-						const entry =
-							library.entries.find((candidate) => candidate.id === (resolved?.entryId ?? roleRef)) ?? null;
-						const state = testState(testing === entry?.id, entry ? results[entry.id] : undefined);
-						return (
-							<Fragment key={role}>
-								<div className="modelhub-role-row">
-									<div className="modelhub-role-row__name">
-										<Tag color={role === "main" ? "blue" : undefined} variant="filled">
-											{ROLE_LABELS[role]}
-										</Tag>
-										<Text type="secondary">{ROLE_SHORT[role]}</Text>
-										<RoleRequirementTags role={role} />
-									</div>
-									<div className="modelhub-role-row__model">
-										<Text strong ellipsis title={entry?.name ?? t("未选择模型")}>
-											{entry?.name ?? t("未选择模型")}
-										</Text>
-										<Text type="secondary" ellipsis title={entry?.baseUrl ?? ROLE_HINTS[role]}>
-											{entry ? `${entry.modelId} · ${hostOf(entry.baseUrl)}` : ROLE_HINTS[role]}
-										</Text>
-									</div>
-									<div className="modelhub-role-row__caps">
-										{entry ? (
-											capabilityChips(entry).map((chip) => (
-												<Tag key={chip} variant="filled">
-													{chip}
-												</Tag>
-											))
-										) : (
-											<Tag variant="filled">{t("未绑定")}</Tag>
-										)}
-									</div>
-									<div className="modelhub-role-row__status">
-										<ModelStatusTag state={state} detail={testDetail(entry ? results[entry.id] : undefined)} />
-										{role === "reviewer" ? (
-											<Tag
-												color={library.reviewerAuto ? "green" : "default"}
-												variant="filled"
-												role="button"
-												onClick={() => onSetReviewerAuto(!library.reviewerAuto)}
-												title={t("关闭后新记录不再排队，已排队的也会停止")}
-											>
-												{t("自动评审")}
-											</Tag>
-										) : null}
-									</div>
-									<div className="modelhub-role-row__actions">
-										<Button size="small" type="link" onClick={() => setPickerRole(role)}>
-											{t("更换")}
-										</Button>
-										{entry ? (
-											<Button
-												size="small"
-												type="link"
-												loading={testing === entry.id}
-												onClick={() => void runTest(entry.id)}
-											>
-												{t("测试")}
-											</Button>
-										) : null}
-										{role === "judge" ? (
-											<Button
-												size="small"
-												type="link"
-												loading={testingJudgeLoad}
-												disabled={testingJudgeLoad}
-												title={t("同时发出 {count} 次真实判定，看成功率与延迟", { count: JUDGE_LOAD_TEST_SIZE })}
-												onClick={() => void runJudgeLoadTest()}
-											>
-												{t("并发测试")}
-											</Button>
-										) : null}
-									</div>
-								</div>
-								{role === "judge" && judgeLoad !== undefined ? (
-									<div className="modelhub-role-load">
-										<JudgeLoadTestReport outcome={judgeLoad} />
-									</div>
-								) : null}
-							</Fragment>
-						);
-					})}
-				</div>
+				<div className="modelhub-role-list">{GENERAL_ROLES.map(renderRoleRow)}</div>
+			</SettingsSection> : null}
+
+			{activeSection === "engineering" ? <SettingsSection
+				className="settings-panel modelhub-role-section"
+				title={t("工程角色分配")}
+				description={t("工程模式里只有协调者、执行者、验证者会调用模型；操作员和系统通知不调用模型，不在此配置。修改后对新唤醒的成员生效，协调者在下一次启动时生效")}
+			>
+				<div className="modelhub-role-list">{ENGINEERING_ROLES.map(renderRoleRow)}</div>
 			</SettingsSection> : null}
 
 			{activeSection === "gatekeeper" ? (

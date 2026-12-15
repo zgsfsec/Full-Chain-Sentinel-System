@@ -239,7 +239,17 @@ export interface SentinelModelConfig {
 }
 
 /** The jobs a model can be assigned to. */
-export type SentinelModelRoleName = "main" | "judge" | "reviewer" | "supervisor" | "commander" | "monitor" | "workprocess" | "guard";
+export type SentinelModelRoleName =
+	| "main"
+	| "judge"
+	| "reviewer"
+	| "supervisor"
+	| "commander"
+	| "executor"
+	| "verifier"
+	| "monitor"
+	| "workprocess"
+	| "guard";
 
 /** One row of the model library. The key itself never leaves the server. */
 export interface SentinelModelEntryView {
@@ -325,6 +335,8 @@ export interface SentinelModelLibraryView {
 		reviewer: string;
 		supervisor: string;
 		commander: string;
+		executor: string;
+		verifier: string;
 		monitor: string;
 		workprocess: string;
 		guard: string;
@@ -336,6 +348,8 @@ export interface SentinelModelLibraryView {
 		reviewer: SentinelResolvedModelView | null;
 		supervisor: SentinelResolvedModelView | null;
 		commander: SentinelResolvedModelView | null;
+		executor: SentinelResolvedModelView | null;
+		verifier: SentinelResolvedModelView | null;
 		monitor: SentinelResolvedModelView | null;
 		workprocess: SentinelResolvedModelView | null;
 		guard: SentinelResolvedModelView | null;
@@ -3456,8 +3470,6 @@ export interface SentinelSwarmMember {
 	groupName: string | null;
 	presetId: string | null;
 	presetName: string | null;
-	modelEntryId: string | null;
-	modelLabel: string | null;
 	workspace: string | null;
 	sessionId: string | null;
 	status: SentinelSwarmMemberStatus;

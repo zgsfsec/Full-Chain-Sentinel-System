@@ -44,8 +44,8 @@ import { EngineStore, isEngineGateMode, normalizeCapabilities } from "./engine-s
 import { type EngineSubmission, prepareSubmissionInput, submissionBrief } from "./engine-submission.ts";
 import { resolveJudgeEndpoint } from "./gatekeeper.ts";
 import { t } from "./i18n.ts";
-import { modelsJsonPath, readProviderModelConfig } from "./model-config.ts";
-import { readModelLibrary, resolveLibraryRole } from "./model-library.ts";
+import { modelsJsonPath } from "./model-config.ts";
+import { resolveLibraryRole } from "./model-library.ts";
 import { buildModelingBrief, modelingRecordLine } from "./modeling.ts";
 import { hasEnabledNotifyChannel, sendNotifications } from "./notify.ts";
 import { readNotifyConfig } from "./notify-config.ts";
@@ -467,7 +467,6 @@ export class EngineManager {
 		}
 		if (!input.reportTemplateId) throw new Error(t("请选择报告类型和模板"));
 		const schedule = input.schedule ? normalizeSchedule(input.schedule, Date.now()) : null;
-		const coordinatorModel = resolveLibraryRole(this.agentDir, "commander");
 		const stored = this.store.createEngine({
 			architecture: "swarm",
 			reportTemplate: resolveReportTemplate(this.agentDir, input.reportTemplateId),
@@ -485,7 +484,6 @@ export class EngineManager {
 			startedAt: schedule ? null : Date.now(),
 			schedule,
 			submission,
-			coordinatorModelLabel: coordinatorModel?.entryName ?? null,
 		});
 		const entry = this.emptyLive(stored);
 		this.live.set(stored.id, entry);
@@ -1085,7 +1083,6 @@ export class EngineManager {
 			},
 			Date.now(),
 		);
-		const coordinatorModel = resolveLibraryRole(this.agentDir, "commander");
 		const stored = this.store.createEngine({
 			architecture: "swarm",
 			projectId: engine.projectId,
@@ -1103,7 +1100,6 @@ export class EngineManager {
 			startedAt: null,
 			schedule,
 			submission: submission ? { ...submission, key: `daily:${engine.id}:${nextStart}` } : undefined,
-			coordinatorModelLabel: coordinatorModel?.entryName ?? null,
 		});
 		const entry = this.emptyLive(stored);
 		this.live.set(stored.id, entry);
@@ -1383,7 +1379,7 @@ export class EngineManager {
 					authorName: "system",
 					authorRole: "system",
 					kind: "system",
-					body: `成员 @${currentMember.name} 遇到${outcome.kind === "quota_error" ? "额度/限流错误" : "模型错误"}，已保留待处理通知并停止自动重试：${outcome.detail ?? "未知原因"}。成员的模型不能更换：可把分工转给其他成员，或发送新消息触发一次受控重试；模型配置由操作员在「设置 → 模型」处理，需要时用 swarm_pause 暂停。`,
+					body: `成员 @${currentMember.name} 遇到${outcome.kind === "quota_error" ? "额度/限流错误" : "模型错误"}，已保留待处理通知并停止自动重试：${outcome.detail ?? "未知原因"}。成员的模型由操作员在「设置 → 模型 → 工程角色分配」控制，协调者不能更换：可把分工转给其他成员，或发送新消息触发一次受控重试；需要时用 swarm_pause 暂停。`,
 					extraRecipientIds: coordinatorIdList(entry.engine),
 				});
 				return;
@@ -1475,18 +1471,21 @@ export class EngineManager {
 		return async (input) => {
 			const latestEngine = this.store.getEngine(entry.engine.id) ?? entry.engine;
 			const latestMember = this.store.getMember(member.id) ?? member;
+			const memberRole = latestMember.role === "verifier" ? "verifier" : "executor";
+			// The operator controls each engineering role's model in settings; members just follow their role.
+			const roleModel = resolveLibraryRole(this.agentDir, memberRole);
 			const options: MemberSessionOptions = {
 				taskTitle: `@${latestMember.name}`,
 				engineId: latestEngine.id,
 				memberId: latestMember.id,
-				memberRole: latestMember.role === "verifier" ? "verifier" : "executor",
+				memberRole,
 				appendPrompt: [
-					latestMember.role === "verifier" ? VERIFIER_APPEND_PROMPT : EXECUTOR_APPEND_PROMPT,
+					memberRole === "verifier" ? VERIFIER_APPEND_PROMPT : EXECUTOR_APPEND_PROMPT,
 					...(latestMember.workspace ? [`隔离工作目录：/work/members/${latestMember.workspace}`] : []),
 					...(submission ? [submissionBrief(project, latestEngine.id, submission)] : []),
 				].join("\n\n"),
 				presetId: latestMember.presetId,
-				modelEntryId: latestMember.modelEntryId,
+				modelEntryId: roleModel?.entryId ?? null,
 				project: {
 					id: project.id,
 					name: project.name,
@@ -1866,8 +1865,6 @@ export class EngineManager {
 				if ("error" in parsed) return { error: parsed.error };
 				const choice = resolveDispatchPreset(this.agentDir, entry.engine, input.presetId ?? null);
 				if (choice.error) return { error: choice.error };
-				const modelChoice = this.resolveMemberModelChoice(input.modelEntryId ?? null);
-				if (modelChoice.error) return { error: modelChoice.error };
 
 				const members = this.store.listMembers(entry.engine.id);
 				if (members.length >= MAX_MEMBERS_PER_ENGINE) {
@@ -1888,8 +1885,6 @@ export class EngineManager {
 					groupName: input.groupName ?? null,
 					presetId: choice.preset?.id ?? null,
 					presetName: choice.preset?.name ?? null,
-					modelEntryId: modelChoice.entryId,
-					modelLabel: modelChoice.label,
 					workspace,
 				});
 				const coord = coordinator();
@@ -2385,7 +2380,10 @@ export class EngineManager {
 		const lifecycle = entry.lifecycle;
 		const project = this.projectOf(entry.engine);
 		const model = await this.resolveCoordinatorModel();
-		if (!model) throw new Error(t("协调者模型未配置：请先在「设置 → 模型」配置主模型或协调者端点"));
+		if (!model)
+			throw new Error(
+				t("协调者模型未配置：请先在「设置 → 模型 → 工程角色分配」给「协调者」选择模型（或让它跟随主模型）"),
+			);
 		if (
 			this.disposed ||
 			this.live.get(entry.engine.id) !== entry ||
@@ -2406,7 +2404,6 @@ export class EngineManager {
 			entry.engine,
 			submission?.doctrines ?? this.doctrines(),
 			allowedPresets(this.agentDir, entry.engine),
-			this.availableModelLines(),
 			kind,
 			modeling.list(),
 		);
@@ -2616,7 +2613,7 @@ export class EngineManager {
 		);
 		const hint =
 			blockedMembers.length > 0
-				? `有成员因模型/额度错误停在等待态（${blockedMembers.map((m) => `@${m.name}:${m.stateReason}`).join("、")}）；成员的模型不能更换，请把分工转给其他成员，或用 swarm_pause 暂停等待操作员处理模型配置。`
+				? `有成员因模型/额度错误停在等待态（${blockedMembers.map((m) => `@${m.name}:${m.stateReason}`).join("、")}）；成员模型由操作员在「设置 → 模型 → 工程角色分配」里控制，请把分工转给其他成员，或用 swarm_pause 暂停等待操作员处理模型配置。`
 				: unsettled.length > 0
 					? `全队当前静默，但仍有 ${unsettled.length} 项未结案分工（${unsettled.map((a) => `${a.id}[${a.status}]`).join("、")}）。请推进复核/返工或取消无意义分工。`
 					: "全队当前静默且无未结案分工。若所有目标已处理完毕，请调用 swarm_finish 提交总报告；否则继续添加成员或分工。";
@@ -2737,36 +2734,6 @@ export class EngineManager {
 		const byId = this.store.getMember(trimmed);
 		if (byId && byId.engineId === engineId) return byId;
 		return this.store.getMemberByHandle(engineId, trimmed);
-	}
-
-	private resolveMemberModelChoice(modelEntryId: string | null): {
-		entryId: string | null;
-		label: string | null;
-		error?: string;
-	} {
-		if (!modelEntryId) {
-			const main = resolveLibraryRole(this.agentDir, "main");
-			return { entryId: null, label: main ? `${main.entryName}（默认）` : null };
-		}
-		const library = readModelLibrary(this.agentDir);
-		const entry = library.entries.find((item) => item.id === modelEntryId);
-		if (!entry) {
-			const available = library.entries.map((item) => `${item.id}（${item.name}）`).join("、") || "无";
-			return { entryId: null, label: null, error: `模型条目「${modelEntryId}」不存在。可用模型：${available}` };
-		}
-		const config = readProviderModelConfig(this.agentDir, entry.id);
-		if (!config) {
-			return { entryId: null, label: null, error: `模型条目「${entry.name}」缺少端点配置` };
-		}
-		return { entryId: entry.id, label: `${entry.name} (${config.modelId})` };
-	}
-
-	private availableModelLines(): string[] {
-		const library = readModelLibrary(this.agentDir);
-		return library.entries.slice(0, 20).map((entry) => {
-			const config = readProviderModelConfig(this.agentDir, entry.id);
-			return `- ${entry.id} · ${entry.name}${config ? ` (${config.modelId})` : ""}`;
-		});
 	}
 
 	private readSubmissionInputText(
@@ -3052,7 +3019,6 @@ export function buildCoordinatorBrief(
 	engine: SentinelEngine,
 	doctrines: SentinelDoctrine[],
 	presets: readonly SentinelPreset[],
-	modelLines: readonly string[],
 	kind: "initial" | "resume",
 	modelingRecords: readonly SentinelApiModelSummary[] = [],
 ): string {
@@ -3096,9 +3062,6 @@ export function buildCoordinatorBrief(
 			engine.presetOptional ? "" : "，省略也会被拒绝"
 		}）：`,
 		presetText,
-		"",
-		"模型库可选条目（成员默认跟随主模型；只能在 swarm_add_member 添加成员时用 model_entry_id 指定，添加后不能更换，例如让独立验证者使用不同模型）：",
-		...(modelLines.length > 0 ? modelLines : ["- （仅默认主模型）"]),
 		"",
 		"工程并发与预算：",
 		`- 同时活跃成员上限：${engine.limits.concurrency}`,
