@@ -3284,7 +3284,6 @@ export function App() {
 					});
 				}}
 				connected={connected}
-				mode={mode}
 				authUser={authUser}
 				modelConfigured={snapshot?.modelConfigured ?? false}
 				pendingApprovals={pendingApprovals.length}
@@ -3292,7 +3291,6 @@ export function App() {
 				pluginPages={pluginPages}
 				projects={projects}
 				activeProject={snapshot?.project ?? null}
-				busy={streaming}
 				sessionPanel={needsProject ? undefined : {
 					sessions,
 					activeSessionId: snapshot?.activeSessionId ?? null,
@@ -3304,10 +3302,6 @@ export function App() {
 					onDelete: (path) => send({ type: "delete_session", path }),
 					onSetStatus: (path, status) => send({ type: "set_session_status", path, status }),
 				}}
-				onSwitchProject={(id) => send({ type: "switch_project", id })}
-				onCreateProject={addProject}
-				proxyConfig={proxyView}
-				onManageProjects={() => openPage("projects")}
 				onRefresh={refreshPage}
 				onLogout={() => {
 					void logout();
@@ -3398,6 +3392,11 @@ export function App() {
 					) : page === "dashboard" ? (
 						<DashboardPage
 							project={projects.find((project) => project.id === snapshot?.project?.id) ?? snapshot?.project ?? null}
+							projects={projects}
+							proxyConfig={proxyView}
+							busy={streaming}
+							mode={mode}
+							connected={connected}
 							sessions={sessions}
 							runningSessions={runningSessionIds}
 							engines={engines}
@@ -3411,6 +3410,9 @@ export function App() {
 								send({ type: "switch_session", path });
 								openPage("chat");
 							}}
+							onSwitchProject={(id) => send({ type: "switch_project", id })}
+							onCreateProject={addProject}
+							onManageProjects={() => openPage("projects")}
 						/>
 					) : page === "chat" ? (
 						<div className="chat-workspace">

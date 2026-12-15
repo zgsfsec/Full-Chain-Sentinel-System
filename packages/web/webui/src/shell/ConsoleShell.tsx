@@ -1,11 +1,12 @@
 /**
  * The console shell: navigation rail and content area.
  *
- * The top bar lives in the sidebar: the project switcher, current page, mode
- * and exit IP sit under the brand, and the account / theme / refresh / language
- * tools sit at the bottom with the connection status. One sidebar changes
- * between conversations and global navigation. Opening all features replaces
- * its contents without leaving the active conversation.
+ * The sidebar is the brand, the feature navigation and, at the bottom, the
+ * account / theme / refresh / language tools with the connection status. The
+ * project switcher, the mode tag and the exit IP live on the project overview
+ * page, which is where a project changes. One sidebar changes between
+ * conversations and global navigation. Opening all features replaces its
+ * contents without leaving the active conversation.
  */
 
 import {
@@ -31,7 +32,6 @@ import {
 	Grid,
 	Layout,
 	Menu,
-	Tag,
 	Tooltip,
 	Typography,
 } from "antd";
@@ -42,8 +42,7 @@ import { SessionPanel, type SessionPanelProps } from "../chat/SessionPanel.tsx";
 import { SentinelMark } from "../components/icons.tsx";
 import { useVersionCheck } from "../components/VersionCheck.tsx";
 import { getLanguage, t } from "../i18n.ts";
-import type { SentinelMode, SentinelPageId, SentinelProjectInfo, SentinelProxyConfigView } from "../types.ts";
-import { SENTINEL_MODE_LABELS } from "../types.ts";
+import type { SentinelPageId, SentinelProjectInfo } from "../types.ts";
 import { consoleThemes } from "../ui/theme.ts";
 import { useThemeMode } from "../ui/theme-mode.ts";
 import { ThemeToggle } from "../ui/ThemeToggle.tsx";
@@ -55,7 +54,6 @@ import { WORK_LINK_PAGE_HASH } from "../work-link-page.ts";
 import { PageBoundary } from "../components/PageBoundary.tsx";
 import {
 	NAV_GROUPS,
-	PAGE_TITLES,
 	SETTINGS_CHILDREN,
 	accordionOpenKeys,
 	navLabel,
@@ -63,8 +61,6 @@ import {
 	type MenuEntry,
 	type PluginNavEntry,
 } from "./navigation.tsx";
-import { ProjectEgressIp } from "./ProjectEgressIp.tsx";
-import { ProjectSwitcher } from "./ProjectSwitcher.tsx";
 import { ConnectionStatus } from "./ConnectionStatus.tsx";
 import "./sidebar.css";
 import "./console-design.css";
@@ -82,7 +78,6 @@ export interface ConsoleShellProps {
 	collapsed: boolean;
 	onToggleCollapse: () => void;
 	connected: boolean;
-	mode: SentinelMode;
 	authUser: string | null;
 	modelConfigured: boolean;
 	pendingApprovals: number;
@@ -90,26 +85,12 @@ export interface ConsoleShellProps {
 	pluginPages: PluginNavEntry[];
 	projects: SentinelProjectInfo[];
 	activeProject: SentinelProjectInfo | null;
-	busy: boolean;
-	proxyConfig: SentinelProxyConfigView;
 	sessionPanel?: SessionPanelProps;
-	onSwitchProject: (id: string) => void;
-	onCreateProject: (name: string, proxyId?: string | null, proxyNode?: string) => Promise<string | null>;
-	onManageProjects: () => void;
 	onRefresh: () => void;
 	onLogout: () => void;
 	onSwitchLanguage: (language: "zh" | "en") => void;
 	children: ReactNode;
 }
-
-const MODE_COLORS: Record<SentinelMode, string> = {
-	review: "default",
-	ai: "purple",
-	auto: "blue",
-	"rule-block": "gold",
-	"rule-ai": "gold",
-	"rule-ask": "gold",
-};
 
 function entryToItem(entry: MenuEntry, badge: ReactNode): NonNullable<MenuProps["items"]>[number] {
 	const Icon = entry.icon;
@@ -127,7 +108,6 @@ export function ConsoleShell({
 	collapsed,
 	onToggleCollapse,
 	connected,
-	mode,
 	authUser,
 	modelConfigured,
 	pendingApprovals,
@@ -135,12 +115,7 @@ export function ConsoleShell({
 	pluginPages,
 	projects,
 	activeProject,
-	busy,
-	proxyConfig,
 	sessionPanel,
-	onSwitchProject,
-	onCreateProject,
-	onManageProjects,
 	onRefresh,
 	onLogout,
 	onSwitchLanguage,
@@ -275,8 +250,6 @@ export function ConsoleShell({
 		</div>
 	);
 
-	const pageTitle = page.startsWith("plugin:") ? t("插件") : (PAGE_TITLES[page] ?? t("控制台"));
-
 	const menu = (
 		<Menu
 			className="console-menu"
@@ -375,35 +348,9 @@ export function ConsoleShell({
 		</div>
 	);
 
-	const contextCard = (
-		<div className="console-context">
-			<div className="console-context__project">
-				<ProjectSwitcher
-					projects={projects}
-					activeProject={activeProject}
-					busy={busy}
-					proxyConfig={proxyConfig}
-					onSwitch={onSwitchProject}
-					onCreate={onCreateProject}
-					onManage={onManageProjects}
-				/>
-			</div>
-			<div className="console-context__meta">
-				{connected ? <Tag color={MODE_COLORS[mode]}>{SENTINEL_MODE_LABELS[mode]}</Tag> : null}
-				<span className="console-context__page">{pageTitle}</span>
-			</div>
-			{activeProject ? (
-				<div className="console-context__egress">
-					<ProjectEgressIp key={activeProject.id} projectId={activeProject.id} connected={connected} />
-				</div>
-			) : null}
-		</div>
-	);
-
 	const sidebarContent = (
 		<ConfigProvider theme={consoleThemes[themeMode].sidebar}>
 			<Flex vertical className="console-sidebar">
-				{contextCard}
 				{showConversations ? (
 					<div className="console-sidebar__switch">
 						<Tooltip title={railCollapsed ? t("全部功能") : undefined} placement="right">

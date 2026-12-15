@@ -129,12 +129,6 @@
 	border-radius: 50%;
 }
 
-.console-shell .project-switcher {
-	max-width: 100%;
-	background: var(--ant-color-fill-quaternary);
-	border: 1px solid var(--ant-color-border-secondary);
-}
-
 .console-shell .project-switcher__inner {
 	min-width: 0;
 }

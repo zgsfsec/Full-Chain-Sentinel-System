@@ -1,5 +1,30 @@
-/* 项目概览：页头 → 数字条 → 三块概览 → 两栏紧凑表。
+/* 项目概览：页头（标题即项目切换器）→ 环境行 → 数字条 → 三块概览 → 两栏紧凑表。
    只写排版，颜色一律用 --ant-* 变量，卡片、表格、标签都用全局组件的默认外观。 */
+
+/* 页头标题就是项目切换器：沿用标题的字号字重，去掉按钮的外形。 */
+.console-shell .dashboard .ui-page__title .project-switcher.ant-btn {
+	height: auto;
+	padding: 0 !important;
+	border: 0;
+	background: transparent;
+	color: inherit;
+	font-size: inherit;
+	font-weight: inherit;
+	letter-spacing: inherit;
+	line-height: inherit;
+}
+.console-shell .dashboard .ui-page__title .project-switcher.ant-btn:hover {
+	background: var(--ant-color-fill-quaternary);
+}
+.console-shell .dashboard .ui-page__title .project-switcher__name {
+	max-width: 32ch;
+	color: inherit;
+	font-size: inherit;
+	font-weight: inherit;
+}
+.console-shell .dashboard .ui-page__title .project-switcher__caret {
+	font-size: 12px;
+}
 
 .dashboard__project-meta {
 	display: flex;
@@ -7,6 +32,9 @@
 	flex-wrap: wrap;
 	gap: 6px 16px;
 	font-size: 12px;
+}
+.dashboard__project-meta .ant-tag {
+	margin: 0;
 }
 .dashboard__project-meta .ant-badge-status-text {
 	font-size: 12px;
@@ -19,6 +47,9 @@
 	white-space: nowrap;
 	color: var(--ant-color-text-secondary);
 	font-size: 12px;
+}
+.dashboard__meta-sep {
+	color: var(--ant-color-text-tertiary);
 }
 
 .dashboard__cols {
