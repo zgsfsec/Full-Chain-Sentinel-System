@@ -54,7 +54,7 @@ The design goal is to use fewer tools and less context. If you do not enable the
 
 ## Engagement mode
 
-For batch testing. It uses a commander architecture for multi-task orchestration and is still experimental; try it at your own risk.
+For batch testing. It uses a Swarm team — a coordinator organizes named executors and verifiers by publishing public assignments on a shared board — and is still experimental; try it at your own risk.
 
 ![New engagement and target configuration](../images/screenshots/engagement-create.png)
 

@@ -73,8 +73,6 @@ export const client = {
 			longToolCallMs: 1250,
 			timeoutMs: 1250,
 			redactSecrets: true,
-			engineTaskEpisodesPerHour: 60,
-			engineAnalysesPerHour: 6,
 			defaultStrategy: "steady",
 			defaultStrategies: [
 				{
@@ -98,35 +96,6 @@ export const client = {
 	},
 	test_supervisor: {
 		type: "test_supervisor",
-	},
-	engine_supervision_set: {
-		type: "engine_supervision_set",
-		engineId: "engine-1",
-		supervision: {
-			enabled: true,
-			mode: "intervene",
-			delivery: "auto",
-			strategies: [
-				{
-					strategy: "steady",
-					customStrategyId: null,
-				},
-			],
-			note: "示例文本",
-		},
-	},
-	engine_supervision_run_now: {
-		type: "engine_supervision_run_now",
-		engineId: "engine-1",
-	},
-	engine_supervision_state: {
-		type: "engine_supervision_state",
-	},
-	engine_supervision_advice_action: {
-		type: "engine_supervision_advice_action",
-		engineId: "engine-1",
-		id: "id-1",
-		action: "send",
 	},
 } satisfies Partial<{ [K in SentinelClientMessage["type"]]: ClientExample<K> }>;
 
@@ -494,8 +463,6 @@ export const server = {
 			longToolCallMs: 1250,
 			timeoutMs: 1250,
 			redactSecrets: true,
-			engineTaskEpisodesPerHour: 60,
-			engineAnalysesPerHour: 6,
 			defaultStrategy: "steady",
 			defaultStrategies: [
 				{
@@ -525,66 +492,5 @@ export const server = {
 			detail: "示例文本",
 		},
 		raw: "text",
-	},
-	engine_supervision: {
-		type: "engine_supervision",
-		engineId: "engine-1",
-		view: {
-			engineId: "engine-1",
-			enabled: true,
-			mode: "intervene",
-			delivery: "auto",
-			strategies: [
-				{
-					strategy: "steady",
-					customStrategyId: null,
-				},
-			],
-			note: "示例文本",
-			status: "idle",
-			running: false,
-			lastAnalysisAt: 1763973000000,
-			analysisCount: 2,
-			usage: {
-				input: 2,
-				output: 2,
-				total: 2,
-			},
-			state: {
-				progress: "advancing",
-				summary: "示例文本",
-				findings: ["text"],
-				duplicateWork: ["text"],
-				nextActions: ["text"],
-			},
-			advice: [
-				{
-					id: "id-1",
-					engineId: "engine-1",
-					at: 1763973000000,
-					target: "task",
-					taskId: "task-1",
-					kind: "duplicate",
-					text: "示例文本",
-					status: "sent",
-					sentAt: 1763973000000,
-				},
-			],
-			lastError: "示例错误信息",
-			budget: {
-				used: 2,
-				limit: 6,
-			},
-			model: {
-				entryId: "entry-1",
-				entryName: "示例文本",
-				modelId: "model-1",
-				followedMain: true,
-			},
-		},
-	},
-	engine_supervision_list: {
-		type: "engine_supervision_list",
-		views: [],
 	},
 } satisfies Partial<{ [K in SentinelServerMessage["type"]]: ServerExample<K> }>;

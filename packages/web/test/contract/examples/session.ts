@@ -410,8 +410,6 @@ export const server = {
 				longToolCallMs: 1250,
 				timeoutMs: 1250,
 				redactSecrets: true,
-				engineTaskEpisodesPerHour: 60,
-				engineAnalysesPerHour: 6,
 				defaultStrategy: "steady",
 				defaultStrategies: [
 					{

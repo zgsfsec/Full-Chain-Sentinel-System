@@ -1,16 +1,16 @@
 # 监督
 
-监督是会话级的开关：由独立的监督模型定期读取工具调用的摘要，给出阶段、意图、进度和下一步建议。观察模式只显示，介入模式把建议发给 Agent，不阻断任何工具调用。状态、片段、日志和建议都由运行时钩子实时广播。
+监督是会话级的开关，只作用于普通对话：由独立的监督模型定期读取工具调用的摘要，给出阶段、意图、进度和下一步建议。观察模式只显示，介入模式把建议发给 Agent，不阻断任何工具调用。状态、片段、日志和建议都由运行时钩子实时广播。
 
-工程（引擎）派发的任务会话也受监督：工程页的开关一开，该工程所有任务会话立即开始采集，新派发的任务自动挂上；另有一个跨任务观察器读任务看板和各任务的监督状态，判断重复劳动、方向跑偏、该换思路和该收尾，建议发给指挥官或运行中的任务。工程级建议同样不阻断任何东西。
+工程模式不受监督：协调者会话和 Swarm 成员会话都不挂监督，也没有工程级的跨任务观察器；工程页展示的是黑板上的真实消息和成员的原始执行记录。审计里按 `engineId`、`taskId` 筛选只会命中旧版工程任务会话留下的历史记录。
 
 监督者还把打法卡带给主 Agent。一次工具调用的返回内容命中了 [playbooks.md](playbooks.md) 里某张启用中的卡的触发条件时，监督者立刻分析一次（触发原因 `knowledge-cue`），把这张卡、它的适用情况和命中片段列给监督模型，只判断一件事：它和主 Agent 正在做的事是否直接相关。直接相关指主 Agent 正在测试一个目标，命中的内容来自目标返回的页面、接口响应、报错或响应头；读本地文件（源码、依赖清单、配置、日志、文档，从目标下载的除外）命中的，或任务本身不是对目标的安全测试的，不算。相关才提醒：发一条带「知识库提示」标记的消息，内容是卡的摘要和读取它的工具调用，读不读由主 Agent 自己决定。每张卡每个对话最多提醒一次，重开对话也不重复；判为不相关的卡等到阶段变了再看一次。观察模式只记日志，不提醒。
 
 | 项目 | 说明 |
 | --- | --- |
-| 上行消息 | 15 种 |
-| 下行消息 | 11 种 |
-| 处理代码 | `packages/web/src/server.ts` 第 4942–4953、4954–4958、4959–4963、4964–4973、4974–4976、4977–4996、4997–5013、5014–5022、5023–5030、5031–5036、5037–5044、5045–5053、5054–5058、5059–5064、5065–5075行 |
+| 上行消息 | 11 种 |
+| 下行消息 | 9 种 |
+| 处理代码 | `packages/web/src/server.ts` 第 4932–4943、4944–4948、4949–4953、4954–4963、4964–4966、4967–4986、4987–5003、5004–5012、5013–5020、5021–5026、5027–5034行 |
 
 字段形状以 `packages/web/src/protocol.ts` 为准（浏览器视角在 `packages/web/webui/src/types.ts`）。通用约定见 [README](README.md)。「字段」一行给出字段名、类型和类型定义里的注释。
 
@@ -25,7 +25,7 @@
 | 字段 | `mode`：SentinelSupervisorMode；`delivery`：SentinelSupervisorDelivery；`strategy`：SentinelSupervisorStrategy；`strategies`（可选）：SentinelSupervisorStrategyRef[]。Multiple selections; takes precedence over the legacy singular fields.；`customStrategyId`（可选）：string | null。Set when the operator picked a saved custom strategy.；`note`（可选）：string。Optional operator note, capped at 200 characters. |
 | 回复请求方 | 无 |
 | 广播 | `supervisor_state` |
-| 失败文案 | `会话尚未就绪，请重新选择项目`、`工程任务的会话不能单独开启监督`、`监督功能已在 设置 → 模型 中关闭`、`自定义监督策略不存在或已被删除`、`请至少选择一个监督策略`、`本次会话的监督已停止；请在新对话重新开启`、`监督只能在开始对话前开启` |
+| 失败文案 | `会话尚未就绪，请重新选择项目`、`工程成员的会话不能单独开启监督`、`监督功能已在 设置 → 模型 中关闭`、`自定义监督策略不存在或已被删除`、`请至少选择一个监督策略`、`本次会话的监督已停止；请在新对话重新开启`、`监督只能在开始对话前开启` |
 
 这条消息没有成功时的直接回复。同时向所有控制台广播 `supervisor_state`。
 
@@ -162,7 +162,7 @@
 | 广播 | 无 |
 | 失败文案 | 无 |
 
-处理的结果通过 `supervisor_audit` 回给发出消息的连接。
+处理的结果通过 `supervisor_audit` 回给发出消息的连接。`engineId` 和 `taskId` 只对旧版工程任务会话的历史记录有效，现在的会话都不带这两个字段。
 
 ```json
 {
@@ -244,8 +244,6 @@
 		"longToolCallMs": 1250,
 		"timeoutMs": 1250,
 		"redactSecrets": true,
-		"engineTaskEpisodesPerHour": 60,
-		"engineAnalysesPerHour": 6,
 		"defaultStrategy": "steady",
 		"defaultStrategies": [
 			{
@@ -285,99 +283,6 @@
 ```json
 {
 	"type": "test_supervisor"
-}
-```
-
-### `engine_supervision_set`
-
-开启、关闭或修改一个工程的监督。开启时该工程所有正在运行的任务会话立即开始采集，之后派发的任务自动挂上；关闭时它们停止采集，跨任务观察器进入空闲。`supervision` 为 null 表示关闭。
-
-| 项目 | 内容 |
-| --- | --- |
-| 字段 | `engineId`：string；`supervision`：SentinelEngineSupervision | null。null turns it off: every worker session of the engine stops collecting and the cross-task observer goes idle. |
-| 回复请求方 | `error` |
-| 广播 | `engines`、`engine_supervision` |
-| 失败文案 | `工程不存在`、`监督功能已在 设置 → 模型 中关闭`、`未配置配置目录，无法使用工程模式` |
-
-这条消息没有成功时的直接回复。工程状态与该工程的监督视图都会广播给所有控制台。处理中抛出的其它异常，原文作为 `error` 的文案返回。
-
-```json
-{
-	"type": "engine_supervision_set",
-	"engineId": "engine-1",
-	"supervision": {
-		"enabled": true,
-		"mode": "intervene",
-		"delivery": "auto",
-		"strategies": [
-			{
-				"strategy": "steady",
-				"customStrategyId": null
-			}
-		],
-		"note": "示例文本"
-	}
-}
-```
-
-### `engine_supervision_run_now`
-
-立即对整个工程做一次跨任务分析，不受定时器与每小时预算限制。
-
-| 项目 | 内容 |
-| --- | --- |
-| 字段 | `engineId`：string |
-| 回复请求方 | 无 |
-| 广播 | `engine_supervision` |
-| 失败文案 | `这个工程没有开启监督` |
-
-这条消息没有成功时的直接回复。分析过程与结果通过 `engine_supervision` 广播。
-
-```json
-{
-	"type": "engine_supervision_run_now",
-	"engineId": "engine-1"
-}
-```
-
-### `engine_supervision_state`
-
-取所有工程的监督视图。
-
-| 项目 | 内容 |
-| --- | --- |
-| 字段 | 无 |
-| 回复请求方 | `engine_supervision_list` |
-| 广播 | 无 |
-| 失败文案 | 无 |
-
-处理的结果通过 `engine_supervision_list` 回给发出消息的连接。连接建立时服务端也会主动推一次。
-
-```json
-{
-	"type": "engine_supervision_state"
-}
-```
-
-### `engine_supervision_advice_action`
-
-处理一条等待确认的工程级建议：发给指挥官或任务，或者忽略。
-
-| 项目 | 内容 |
-| --- | --- |
-| 字段 | `engineId`：string；`id`：string；`action`："send" | "ignore" |
-| 回复请求方 | 无 |
-| 广播 | `engine_supervision` |
-| 失败文案 | `监督建议不存在`、`这条建议已处理` |
-
-这条消息没有成功时的直接回复。发送成功时还会广播 `engines`。
-
-```json
-{
-	"type": "engine_supervision_advice_action",
-	"engineId": "engine-1",
-	"id": "id-1",
-	"action": "send"
 }
 ```
 
@@ -912,8 +817,6 @@
 		"longToolCallMs": 1250,
 		"timeoutMs": 1250,
 		"redactSecrets": true,
-		"engineTaskEpisodesPerHour": 60,
-		"engineAnalysesPerHour": 6,
 		"defaultStrategy": "steady",
 		"defaultStrategies": [
 			{
@@ -958,93 +861,3 @@
 }
 ```
 
-### `engine_supervision`
-
-一个工程的监督视图发生变化。`view` 为 null 表示该工程没有开启监督。
-
-| 项目 | 内容 |
-| --- | --- |
-| 字段 | `engineId`：string；`view`：SentinelEngineSupervisionView | null |
-| 发送时机 | 处理 `engine_supervision_set`、`engine_supervision_advice_action` 时广播；跨任务观察器每次状态变化时广播 |
-
-```json
-{
-	"type": "engine_supervision",
-	"engineId": "engine-1",
-	"view": {
-		"engineId": "engine-1",
-		"enabled": true,
-		"mode": "intervene",
-		"delivery": "auto",
-		"strategies": [
-			{
-				"strategy": "steady",
-				"customStrategyId": null
-			}
-		],
-		"note": "示例文本",
-		"status": "idle",
-		"running": false,
-		"lastAnalysisAt": 1763973000000,
-		"analysisCount": 2,
-		"usage": {
-			"input": 2,
-			"output": 2,
-			"total": 2
-		},
-		"state": {
-			"progress": "advancing",
-			"summary": "示例文本",
-			"findings": [
-				"text"
-			],
-			"duplicateWork": [
-				"text"
-			],
-			"nextActions": [
-				"text"
-			]
-		},
-		"advice": [
-			{
-				"id": "id-1",
-				"engineId": "engine-1",
-				"at": 1763973000000,
-				"target": "task",
-				"taskId": "task-1",
-				"kind": "duplicate",
-				"text": "示例文本",
-				"status": "sent",
-				"sentAt": 1763973000000
-			}
-		],
-		"lastError": "示例错误信息",
-		"budget": {
-			"used": 2,
-			"limit": 6
-		},
-		"model": {
-			"entryId": "entry-1",
-			"entryName": "示例文本",
-			"modelId": "model-1",
-			"followedMain": true
-		}
-	}
-}
-```
-
-### `engine_supervision_list`
-
-所有工程的监督视图。
-
-| 项目 | 内容 |
-| --- | --- |
-| 字段 | `views`：SentinelEngineSupervisionView[] |
-| 发送时机 | 连接建立时；回复 `engine_supervision_state` 时，只发给发出消息的连接 |
-
-```json
-{
-	"type": "engine_supervision_list",
-	"views": []
-}
-```

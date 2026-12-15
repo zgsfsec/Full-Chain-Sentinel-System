@@ -2233,7 +2233,7 @@ paths:
         - $ref: "#/components/parameters/kind"
       responses:
         "200":
-          description: "指定项目里某一类的工作链路。`items` 每项有 `id`、`kind`、`title`、`intent`（这次对话或工程要做什么）、`state`（`off`、`watching`、`paused`、`analyzing`、`retrying`、`error`）、`enabled`、`active`、`nodeCount`、`pending`、`projectId`、`projectName` 和 `updatedAt`（毫秒时间戳）。"
+          description: "指定项目里普通对话的工作链路。`items` 每项有 `id`、`kind`（恒为 `session`）、`title`、`intent`（这次对话要做什么）、`state`（`off`、`watching`、`paused`、`analyzing`、`retrying`、`error`）、`enabled`、`active`、`nodeCount`、`pending`、`projectId`、`projectName` 和 `updatedAt`（毫秒时间戳）。"
           content:
             application/json:
               schema: { x-schema: Http.WorkProcessList }
@@ -3540,7 +3540,7 @@ paths:
       tags: [安全检查]
       summary: 提交一次安全检查
       description: |-
-        提交后新建一个安全检查工程并立即开始，进度和结果通过 WebSocket 的 `engines`、`engine_*` 等消息跟进。
+        提交后新建一个安全检查工程（Swarm 团队）并立即开始，进度和结果通过 WebSocket 的 `engines`、`engine_update`、`engine_post`、`engine_commander_event`、`engine_member_event` 等消息跟进。协调者用工程输入读取工具分批读取规则，再组建执行者与验证者分工执行和复核。
 
         - `projectId`：在哪个项目里检查。
         - `requestId`：调用方生成的唯一 ID。同一个 `requestId` 重复提交返回同一个工程，不会重复执行；
@@ -3549,8 +3549,7 @@ paths:
         - `input`：工程的设置，`name`（工程名称）、`limits`（`concurrency`、`roundLimit`、`maxRetries`、
           `tokenLimit`、`timeLimitMin`）和 `reportTemplateId`（总报告所用模板的 ID，Markdown 模板或 HTML 模板都可以，
           没有默认值，不传回 `400`）必填；可选 `targets`（每行一个目标）、`presetIds`、`presetOptional`、
-          `gateMode`（`auto` 或 `ai`）、`recordWorkLinks`、`syncWorkLinks`（把记录的工作链路同步给指挥官，
-          必须同时传 `recordWorkLinks: true`，否则回 `400`）和 `schedule`（定时计划）。
+          `gateMode`（`auto` 或 `ai`）和 `schedule`（定时计划）。
         - `credentials`：选中的凭据，每项带 `id` 和 `revision`，只作为本轮的检查目标。
         - `requirements`：本轮的补充要求。
 
@@ -4430,16 +4429,16 @@ components:
       name: kind
       in: query
       required: true
-      schema: { type: string, enum: [session, engine] }
+      schema: { type: string, enum: [session] }
       example: session
-      description: "工作链路属于一次对话还是一个工程。工程任务自己的对话归入所属工程链路：session 列表不单独返回这些会话；用任务会话 ID 请求详情、控制、修订或证据时，会解析到所属工程链路。"
+      description: "工作链路只属于普通对话，取值固定为 `session`；取值不是 `session` 时回 `400`，文案为「请指定项目与对话类型（工程模式已改为协作画板，不再提供工作链路反推）」。工程模式不再提供工作链路：工程页的协作画板按成员展示消息、分工、成果与复核。工程成员的会话不出现在 session 列表里，用它们的 ID 请求会回 `400` 或 `404`。"
     workId:
       name: id
       in: query
       required: true
       schema: { type: string, pattern: "^[a-zA-Z0-9._:-]{1,200}$" }
       example: session-1
-      description: 对话或工程的 ID。
+      description: 对话的 ID。
     flowId:
       name: flowId
       in: path

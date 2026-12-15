@@ -6,7 +6,7 @@
 | --- | --- |
 | 上行消息 | 1 种 |
 | 下行消息 | 2 种 |
-| 处理代码 | `packages/web/src/server.ts` 第 4877–4883行（`set_ui_language`）、第 2203行（连接后推送 `ui_config`）、第 5012–5014行（`sendError`） |
+| 处理代码 | `packages/web/src/server.ts` 第 4867–4873行（`set_ui_language`）、第 2221行（连接后推送 `ui_config`）、第 5043–5045行（`sendError`） |
 
 字段形状以 `packages/web/src/protocol.ts` 为准：`set_ui_language`、`ui_config`、`error` 三个成员，以及 `UiLanguage`（`packages/web/src/i18n-messages.ts`）。浏览器视角在 `packages/web/webui/src/types.ts`，两边结构一致。
 

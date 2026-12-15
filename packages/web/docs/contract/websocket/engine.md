@@ -1,12 +1,16 @@
 # 工程模式
 
-工程模式由一个指挥官（Agent）组织多个测试任务。工程有运行、暂停、定时等状态；任务各自有会话。工程的列表、状态和事件由工程管理器推送：`engine_update` 是状态变化，`engine_commander_event` 和 `engine_task_event` 是事件流。
+工程模式是一个 Swarm 团队：一个协调者（只做组织工作的 Agent 会话，没有任何技术执行工具）加上若干具名成员。成员分执行者和验证者，各有自己持久的会话，在一块共享的、按序号排列的黑板上协作。协调者组建团队、发布公开分工、协调依赖并收尾；执行者提交候选成果，验证者独立复核。等待中的成员不发任何模型请求，被黑板上的 `@名字`、`@分组`、`@全体` 提及时才带着原会话被唤醒。
+
+工程有运行、暂停、定时等状态。列表、状态和事件由工程管理器推送：`engine_update` 是状态变化，`engine_post`、`engine_commander_event` 和 `engine_member_event` 是增量事件，黑板全文和成员的原始执行记录按需拉取。
+
+旧版指挥官架构的工程（`architecture` 为 `legacy`）只作只读历史保留：可以看总报告、旧任务记录和事件，可以删除；除删除外的每个修改消息都被拒绝，文案是 `旧版指挥官工程为只读历史记录，不能修改或继续运行，请新建 Swarm 工程`。下文各消息的失败文案里不再重复这一条。
 
 | 项目 | 说明 |
 | --- | --- |
-| 上行消息 | 19 种 |
-| 下行消息 | 7 种 |
-| 处理代码 | `packages/web/src/server.ts` 第 4584–4586、4587–4616、4617–4625、4626–4634、4635–4643、4644–4654、4655–4657、4658–4667、4668–4670、4671–4679、4680–4688、4689–4696、4697–4699、4700–4707、4708–4713、4714–4722、4723–4731、4732–4741、4742–4752行 |
+| 上行消息 | 21 种 |
+| 下行消息 | 10 种 |
+| 处理代码 | `packages/web/src/server.ts` 第 4557–4559、4560–4589、4590–4598、4599–4607、4608–4616、4617–4627、4628–4630、4631–4640、4641–4643、4644–4652、4653–4661、4662–4667、4668–4670、4671–4676、4677–4684、4685–4693、4694–4703、4704–4712、4713–4721、4722–4731、4732–4742行 |
 
 字段形状以 `packages/web/src/protocol.ts` 为准（浏览器视角在 `packages/web/webui/src/types.ts`）。通用约定见 [README](README.md)。「字段」一行给出字段名、类型和类型定义里的注释。
 
@@ -33,25 +37,29 @@
 
 ### `engine_create`
 
-新建一个工程。每份总报告都按一个模板撰写，没有「不用模板」的取值，也没有默认模板：`input.reportTemplateId` 必填，指定总报告所用的模板，可以是 `/api/reports/templates` 里的 Markdown 模板，也可以是 `/api/reports/html-templates` 里的 HTML 模板。模板属于哪一类，总报告就是哪一类：Markdown 文档，或由 HTML 模板排版的网页。工程创建时把这份模板冻结在自己身上。不传 `reportTemplateId` 回 `请选择报告类型和模板`。`input.supervision` 是创建时选的工程监督：省略或 `null` 表示不开启，开启时该工程的任务会话和跨任务观察器从一开始就按它工作；之后用 `engine_supervision_set` 随时改。监督功能在「设置 → 模型」里被关闭时，带开启的 `supervision` 创建会被拒绝。`input.capabilities` 是创建时选的工具能力：这个工程的任务会话可以挂载安卓工具集、iOS 工具集和凭据工具。省略的开关按关处理，这也是这些开关出现之前所有工程的行为。任务会话自己不能切换这三项，只有普通对话里的开关可以。三个值必须是布尔值，否则回 `工程能力开关格式错误`。`input.syncWorkLinks` 把记录下来的工作链路同步给指挥官：每个任务的工作链路反推完就随任务结论一起给指挥官，指挥官每轮回复结束前先等剩余链路反推完再一起返回；等待有上限，超时返回已有部分并注明未完成。省略按关处理。它依赖 `input.recordWorkLinks`：没开记录就传 `syncWorkLinks: true` 会被拒绝。
+新建一个工程，新建的都是 Swarm 工程。每份总报告都按一个模板撰写，没有「不用模板」的取值，也没有默认模板：`input.reportTemplateId` 必填，指定总报告所用的模板，可以是 `/api/reports/templates` 里的 Markdown 模板，也可以是 `/api/reports/html-templates` 里的 HTML 模板。模板属于哪一类，总报告就是哪一类：Markdown 文档，或由 HTML 模板排版的网页。工程创建时把这份模板冻结在自己身上。不传 `reportTemplateId` 回 `请选择报告类型和模板`。
 
-`input.gateMode` 是这个工程里 worker 的命令门，省略按 `auto`，四个取值的含义见 `engine_set_gate_mode`。
+`input.capabilities` 是创建时选的工具能力：这个工程的成员会话可以挂载安卓工具集、iOS 工具集和凭据工具。省略的开关按关处理。成员会话自己不能切换这三项，只有普通对话里的开关可以。三个值必须是布尔值，否则回 `工程能力开关格式错误`。
+
+`input.gateMode` 是这个工程里成员的命令门，省略按 `auto`，四个取值的含义见 `engine_set_gate_mode`。
+
+`input.presetIds` 是预设 Agent 白名单，空数组表示不限制；`input.presetOptional` 为 `false` 时协调者添加每个成员都必须指定白名单里的一个预设。
+
+`input.schedule` 省略表示立即启动：先检查运行环境，通过后写入工程、启动协调者。协调者模型没有配置，或者启动过程中的其它错误，会让工程停在 `paused`，`pauseNote` 是「启动失败：原因」，原因同时作为 `error` 回给请求方。传了 `schedule` 表示定时启动，创建时不检查环境，到点启动时再检查，计划规则见 `engine_set_schedule`。
 
 | 项目 | 内容 |
 | --- | --- |
 | 字段 | `input`：SentinelEngineCreateInput |
 | 回复请求方 | `error` |
-| 广播 | `environment`、`engines` |
-| 失败文案 | `未配置配置目录，无法使用工程模式`、`请先创建或选择一个项目，工程属于项目`、`环境检查未通过`、`Docker 环境不可用（{detail}）。请在「设置 → 环境」中修复后复检。`、`监督功能已在 设置 → 模型 中关闭`、`工程能力开关格式错误`、`记录工作链路选项必须为布尔值`、`同步返回给指挥官选项必须为布尔值`、`「同步返回给指挥官」需要先开启「记录工作链路」` |
+| 广播 | `environment`、`engines`、`engine_update`、`sessions` |
+| 失败文案 | `未配置配置目录，无法使用工程模式`、`请先创建或选择一个项目，工程属于项目`、`环境检查未通过`、`Docker 环境不可用（{detail}）。请在「设置 → 环境」中修复后复检。`、`工程能力开关格式错误`、`工程名称不能为空`、`目标列表不能为空（一行一个目标，可带备注）`、`请至少选择一个指挥思路`、`未配置守门模型：请在 设置 → 模型 给「守门模型」选一条模型（或让它跟随主模型）后再选「AI 裁判」`、`请选择报告类型和模板`、`报告模板不存在或已删除，请重新选择。`、`定时计划无效`、`计划时区无效，请重新打开页面后再试`、`开始时间必须晚于当前时间`、`暂停时间和恢复时间必须同时填写，或同时留空`、`暂停时间必须晚于开始时间`、`恢复时间必须晚于暂停时间`、`最晚停止时间必须晚于最后一次计划动作`、`协调者模型未配置：请先在「设置 → 模型」配置主模型或协调者端点` |
 
-这条消息没有成功时的直接回复。同时向所有控制台广播 `environment`、`engines`。处理中抛出的其它异常，原文作为 `error` 的文案返回。
+这条消息没有成功时的直接回复。环境检查失败时广播 `environment`；工程写入后广播 `engine_update`，创建流程结束时广播 `engines`。处理中抛出的其它异常，原文作为 `error` 的文案返回。
 
 ```json
 {
 	"type": "engine_create",
 	"input": {
-		"recordWorkLinks": false,
-		"syncWorkLinks": false,
 		"name": "示例文本",
 		"reportTemplateId": "id-1",
 		"targets": "text",
@@ -82,18 +90,6 @@
 			"resumeAt": 1763973000000,
 			"deadlineAt": 1763973000000,
 			"repeatDaily": false
-		},
-		"supervision": {
-			"enabled": true,
-			"mode": "intervene",
-			"delivery": "auto",
-			"strategies": [
-				{
-					"strategy": "steady",
-					"customStrategyId": null
-				}
-			],
-			"note": "示例文本"
 		}
 	}
 }
@@ -101,16 +97,18 @@
 
 ### `engine_set_gate_mode`
 
-设置一个工程的命令门模式，也就是 worker 的命令执行前过什么：`auto` 直接执行，`ai` 每条命令先由守门模型判定，`rule-block` 只有命中危险命令规则的命令被拦截，`rule-ai` 只有命中的命令交给守门模型判定。规则本身在 [command-rules.md](command-rules.md)。
+设置一个工程的命令门模式，也就是成员的命令执行前过什么：`auto` 直接执行，`ai` 每条命令先由守门模型判定，`rule-block` 只有命中危险命令规则的命令被拦截，`rule-ai` 只有命中的命令交给守门模型判定。规则本身在 [command-rules.md](command-rules.md)。
 
-工程不等人工，所以没有「询问操作员」的取值。两种规则取值下，没命中任何启用中规则的命令都直接执行；`rule-block` 的命中和 `rule-ai` 下守门模型未配置或判定失败的命中都按拦截处理，worker 收到：「您的操作触发风险控制：命令命中规则「{title}」（{level}），未执行。原因：{reason}。工程任务不等待人工审批，这条命令按拦截处理；确需执行时向操作员说明。」选 `rule-block` 或 `rule-ai` 不要求已配置守门模型。旧工程里保存的 `rule` 读成 `rule-ai`。
+工程不等人工，所以没有「询问操作员」的取值。两种规则取值下，没命中任何启用中规则的命令都直接执行；`rule-block` 的命中和 `rule-ai` 下守门模型未配置或判定失败的命中都按拦截处理，成员收到：「您的操作触发风险控制：命令命中规则「{title}」（{level}），未执行。原因：{reason}。工程成员不等待人工审批，这条命令按拦截处理；确需执行时向操作员说明。」选 `rule-block` 或 `rule-ai` 不要求已配置守门模型。旧工程里保存的 `rule` 读成 `rule-ai`。
+
+成员会话在创建时取当时的命令门，所以有成员正在执行时不能改。
 
 | 项目 | 内容 |
 | --- | --- |
 | 字段 | `id`：string；`gateMode`：SentinelEngineGateMode |
 | 回复请求方 | `error` |
-| 广播 | `engines` |
-| 失败文案 | `未配置配置目录，无法使用工程模式`、`工程不存在`、`有任务正在运行或排队，请先暂停工程并等任务结束再修改`、`未配置守门模型：请在 设置 → 模型 给「守门模型」选一条模型（或让它跟随主模型）后再选「AI 裁判」` |
+| 广播 | `engines`、`engine_update`、`sessions` |
+| 失败文案 | `未配置配置目录，无法使用工程模式`、`工程不存在`、`有成员正在执行，请先暂停工程并等成员停止后再修改`、`未配置守门模型：请在 设置 → 模型 给「守门模型」选一条模型（或让它跟随主模型）后再选「AI 裁判」` |
 
 这条消息没有成功时的直接回复。同时向所有控制台广播 `engines`。
 
@@ -124,13 +122,13 @@
 
 ### `engine_set_presets`
 
-设置一个工程的指挥官可以使用的预设 Agent。
+设置一个工程的协调者可以给成员使用的预设 Agent。空数组表示不限制，可以用任何启用中的预设。
 
 | 项目 | 内容 |
 | --- | --- |
-| 字段 | 无 |
+| 字段 | `id`：string；`presetIds`：string[] |
 | 回复请求方 | `error` |
-| 广播 | `engines` |
+| 广播 | `engines`、`engine_update`、`sessions` |
 | 失败文案 | `未配置配置目录，无法使用工程模式`、`工程不存在` |
 
 这条消息没有成功时的直接回复。同时向所有控制台广播 `engines`。
@@ -147,13 +145,13 @@
 
 ### `engine_set_preset_optional`
 
-设置工程派发任务时是否必须指定预设 Agent。
+设置协调者添加成员时是否必须指定预设 Agent。`false` 表示必须指定，而且只能指定白名单里的；添加时没有指定的会被拒绝，并附上可选的预设清单。
 
 | 项目 | 内容 |
 | --- | --- |
-| 字段 | 无 |
+| 字段 | `id`：string；`optional`：boolean |
 | 回复请求方 | `error` |
-| 广播 | `engines` |
+| 广播 | `engines`、`engine_update`、`sessions` |
 | 失败文案 | `未配置配置目录，无法使用工程模式`、`工程不存在` |
 
 这条消息没有成功时的直接回复。同时向所有控制台广播 `engines`。
@@ -168,17 +166,17 @@
 
 ### `engine_set_report_template`
 
-更换工程总报告所用的模板。模板属于哪一类，总报告就是哪一类：换成 Markdown 模板，总报告是一份 Markdown 文档；换成 HTML 模板，总报告是由它排版的网页，它要求的章节和由 Agent 上报的字段会写进指挥官的指令。
+更换工程总报告所用的模板。模板属于哪一类，总报告就是哪一类：换成 Markdown 模板，总报告是一份 Markdown 文档；换成 HTML 模板，总报告是由它排版的网页，它要求的章节和由 Agent 上报的字段会写进协调者的指令。
 
-- 只有 `scheduled` 和 `paused` 的工程可以更换。指挥官在会话启动时读取模板：未启动的工程在计划到点启动时用新模板，已暂停的工程在 `engine_resume` 时用新模板。
-- `running` 的工程不能更换：它的指挥官已经拿着启动时的模板。`completed` 和 `stopped` 的工程也不能：总报告已经写完。
+- 只有 `scheduled` 和 `paused` 的工程可以更换。协调者在会话启动时读取模板：未启动的工程在计划到点启动时用新模板，已暂停的工程在 `engine_resume` 时用新模板。
+- `running` 的工程不能更换：它的协调者已经拿着启动时的模板。`completed` 和 `stopped` 的工程也不能：总报告已经写完。
 - `templateId` 是两类模板里的任何一个。早于模板必填的工程没有模板（`reportTemplate` 为 `null`），启动或继续之前要先在这里选一个。
 
 | 项目 | 内容 |
 | --- | --- |
 | 字段 | `id`：string；`templateId`：string |
 | 回复请求方 | `error` |
-| 广播 | `engines`、`engine_update` |
+| 广播 | `engines`、`engine_update`、`sessions` |
 | 失败文案 | `未配置配置目录，无法使用工程模式`、`工程不存在`、`运行中或已结束的工程不能更换报告模板`、`报告模板不存在或已删除，请重新选择。` |
 
 这条消息没有成功时的直接回复。成功时向所有控制台广播 `engine_update` 和 `engines`。处理中抛出的其它异常，原文作为 `error` 的文案返回。
@@ -193,10 +191,11 @@
 
 ### `engine_pause`
 
-暂停一个工程：从此不再派发，正在运行的任务停下。
+暂停一个工程。
 
-- 正在运行的任务停下后状态是 `paused`，对话保留，等 `engine_resume` 时在原对话里接着跑。
-- 还在排队的任务也变成 `paused`。所以暂停之后，工程下没有 `queued` 或 `running` 的任务。
+- 正在执行的成员停下，状态是等待，原因是暂停；他们这一轮没处理完的黑板通知原样放回，等 `engine_resume` 时接着处理。
+- 协调者当前这一轮也停下。黑板、成员会话和待处理通知都保留。
+- 生效中的定时计划同时停用，结束原因是 `manual`。
 
 | 项目 | 内容 |
 | --- | --- |
@@ -216,19 +215,21 @@
 
 ### `engine_resume`
 
-继续一个已暂停的工程，并把暂停打断的工作放回去。
+继续一个已暂停的工程。
 
-- 开始过的任务回到它原来的对话，从中断处接着跑；还没开始过的任务直接开始。两种都先回到队列（`queued`）。
-- 放不回去的任务保持 `paused`，原因写进指挥官的决策日志（`engine_commander_event`），例如任务的对话文件已经被删除。
-- 指挥官启动失败时（例如没有配置指挥官模型），工程回到 `paused`，`pauseNote` 是「继续失败：原因」，刚才放回去的任务跟着停下；原因同时作为 `error` 回给请求方。
+- 协调者重新启动，拿到当前团队成员、分工和复核进度的清单，并处理它暂停期间积压的黑板通知。
+- 被暂停打断的成员每人收到一条系统消息，要求从中断处继续自己的分工。中断来自服务重启时，消息里还会列出中断前没有确认完成的写操作（`bash`、`write`、`edit` 等），要求先核对证据再决定是否重试。
+- 因模型错误或额度耗尽而停在等待态的成员解除错误状态，积压的通知可以再试一次。
+- 协调者启动失败时（例如没有配置协调者模型），工程回到 `paused`，`pauseNote` 是「继续失败：原因」；原因同时作为 `error` 回给请求方。
 - 工程还没有模板（早于模板必填的工程，`reportTemplate` 为 `null`）时什么都不做，直接回 `工程还没有报告模板：请先选择报告类型和模板`：先用 `engine_set_report_template` 选一个。
+- 生效中的定时计划同时停用，结束原因是 `manual`。
 
 | 项目 | 内容 |
 | --- | --- |
 | 字段 | `id`：string |
 | 回复请求方 | `error` |
 | 广播 | 无 |
-| 失败文案 | `环境检查未通过`、`Docker 环境不可用（{detail}）。请在「设置 → 环境」中修复后复检。`、`工程不存在`、`只有已暂停的工程才能继续`、`工程还没有报告模板：请先选择报告类型和模板` |
+| 失败文案 | `环境检查未通过`、`Docker 环境不可用（{detail}）。请在「设置 → 环境」中修复后复检。`、`工程不存在`、`只有已暂停的工程才能继续`、`工程还没有报告模板：请先选择报告类型和模板`、`协调者模型未配置：请先在「设置 → 模型」配置主模型或协调者端点` |
 
 这条消息没有成功时的直接回复。处理中抛出的其它异常，原文作为 `error` 的文案返回。
 
@@ -241,7 +242,9 @@
 
 ### `engine_abort`
 
-中止一个工程。若工程已完成，仅取消仍在进行的指挥官对话或追加工作的环境检查，保留完成态及历史报告；后续仍可发送新消息。
+终止一个工程。若工程已完成，仅取消仍在进行的协调者对话，保留完成态及历史报告；后续仍可发送新消息。已经终止的工程不做任何事。
+
+终止时正在执行的成员停下，所有待处理的黑板通知作废，`pauseNote` 是「操作员终止」。生效中的定时计划同时停用。
 
 | 项目 | 内容 |
 | --- | --- |
@@ -250,7 +253,7 @@
 | 广播 | 无 |
 | 失败文案 | `工程不存在` |
 
-这条消息没有成功时的直接回复。失败的原因写在结果消息的 `error` 字段里：`工程已终止`。
+这条消息没有成功时的直接回复。
 
 ```json
 {
@@ -261,13 +264,13 @@
 
 ### `engine_set_schedule`
 
-为一个工程设置定时计划。
+为一个工程设置定时计划。只有还没启动的计划工程可以修改；已经启动的要先停用计划。
 
 | 项目 | 内容 |
 | --- | --- |
 | 字段 | `id`：string；`schedule`：SentinelEngineScheduleInput |
 | 回复请求方 | `error` |
-| 广播 | `engines` |
+| 广播 | `engines`、`engine_update`、`sessions` |
 | 失败文案 | `工程不存在`、`只有尚未启动的计划工程才能修改计划；运行中的工程请先停用计划`、`定时计划无效`、`计划时区无效，请重新打开页面后再试`、`开始时间必须晚于当前时间`、`暂停时间和恢复时间必须同时填写，或同时留空`、`暂停时间必须晚于开始时间`、`恢复时间必须晚于暂停时间`、`最晚停止时间必须晚于最后一次计划动作` |
 
 这条消息没有成功时的直接回复。同时向所有控制台广播 `engines`。处理中抛出的其它异常，原文作为 `error` 的文案返回。
@@ -291,11 +294,14 @@
 
 取消一个工程的定时计划。
 
+- 工程还在等计划启动时，取消后计划不再执行，工程标记为已终止，`pauseNote` 是「计划已取消」。
+- 工程已经启动时，只停用后面的计划动作，当前的运行不受影响。
+
 | 项目 | 内容 |
 | --- | --- |
 | 字段 | `id`：string |
 | 回复请求方 | `error` |
-| 广播 | `engines` |
+| 广播 | `engines`、`engine_update`、`sessions` |
 | 失败文案 | `工程不存在`、`该工程没有生效中的定时计划` |
 
 这条消息没有成功时的直接回复。同时向所有控制台广播 `engines`。处理中抛出的其它异常，原文作为 `error` 的文案返回。
@@ -309,16 +315,16 @@
 
 ### `engine_delete`
 
-删除一个工程。
+删除一个工程。工程的成员、黑板消息、分工、成果、复核记录和各版总报告一并删除；运行中的工程先终止。
 
 | 项目 | 内容 |
 | --- | --- |
 | 字段 | `id`：string |
 | 回复请求方 | 无 |
-| 广播 | `engines` |
+| 广播 | `engines`、`sessions` |
 | 失败文案 | `工程不存在` |
 
-这条消息没有成功时的直接回复。同时向所有控制台广播 `engines`。失败的原因写在结果消息的 `error` 字段里：`工程已终止`。
+这条消息没有成功时的直接回复。同时向所有控制台广播 `engines`。
 
 ```json
 {
@@ -329,13 +335,13 @@
 
 ### `engine_add_targets`
 
-给一个工程追加目标。
+给一个工程追加目标。追加的目标写进工程的目标清单，同时在黑板上发一条操作员消息，列出新增目标并提及协调者；工程运行中时协调者随即被唤醒。
 
 | 项目 | 内容 |
 | --- | --- |
 | 字段 | `id`：string；`targets`：string |
 | 回复请求方 | 无 |
-| 广播 | 无 |
+| 广播 | `engine_post`、`engine_update`、`sessions` |
 | 失败文案 | `工程不存在`、`追加的目标列表为空` |
 
 这条消息没有成功时的直接回复。
@@ -348,58 +354,94 @@
 }
 ```
 
-### `engine_steer_commander`
+### `engine_steer_coordinator`
 
-给工程的指挥官追加指令或提问。运行中和已完成的工程使用同一份持久化指挥官会话，重启后继续保留上下文。只有历史记录而没有会话文件的旧工程，以总报告、任务看板和可见对话记录补充上下文。
+操作员向协调者追加要求或提问。操作员不直接往黑板上给成员发消息，也不和成员对话，介入一律经过协调者。
 
-已完成后，普通问答保持 `completed`，不派发任务、不生成报告版本。指挥官根据操作员的追加工作调用 `dispatch_task` 或 `continue_task` 时，先检查运行环境；通过后恢复为 `running`，清除 `endedAt`，保留原任务和报告。环境失败保持完成态，原因作为工具结果和指挥官事件返回。暂停、终止或删除会阻止尚未完成的恢复操作。恢复执行不重新激活已结束的定时计划，也不重复创建下一轮每日工程。每次再次完成均追加一份总报告版本。
+运行中和已完成的工程使用同一份持久化协调者会话，重启后继续保留上下文。操作员的话作为一条操作员消息记进协调者的决策日志（`engine_commander_event`），同时作为一条操作员消息发到黑板上（`engine_post`），不直接唤醒任何成员；协调者收到「操作员要求：…」并自行决定怎么安排。
+
+已完成后，普通问答保持 `completed`，不添加成员、不发布分工、不生成报告版本。协调者根据操作员的追加工作添加成员或发布分工时，先检查运行环境；通过后恢复为 `running`，清除 `endedAt`，保留原有成员、分工和报告。环境失败保持完成态，原因作为工具结果和协调者事件返回。暂停、终止或删除会阻止尚未完成的恢复操作。恢复执行不重新激活已结束的定时计划，也不重复创建下一轮每日工程。每次再次完成均追加一份总报告版本。
 
 | 项目 | 内容 |
 | --- | --- |
 | 字段 | `id`：string；`text`：string |
 | 回复请求方 | `error` |
-| 广播 | 无 |
-| 失败文案 | `工程不存在`、`消息不能为空`、`只有运行中或已完成的工程可以和指挥官对话`、`指挥官模型未配置：请先在「设置 → 模型」配置端点，或在工程页配置指挥官专用端点` |
+| 广播 | `engine_commander_event`、`engine_post`、`engine_update`、`sessions` |
+| 失败文案 | `工程不存在`、`消息不能为空`、`只有运行中或已完成的工程可以向协调者追加要求`、`协调者模型未配置：请先在「设置 → 模型」配置主模型或协调者端点` |
 
 这条消息没有成功时的直接回复。处理中抛出的其它异常，原文作为 `error` 的文案返回。
 
 ```json
 {
-	"type": "engine_steer_commander",
+	"type": "engine_steer_coordinator",
 	"id": "id-1",
 	"text": "示例文本"
 }
 ```
 
-### `engine_abort_task`
+### `engine_board`
 
-中止工程里的一个任务。`queued`、`running` 和 `paused` 的任务都可以：
-
-- `queued` 的任务还没开始，直接变成 `aborted`。
-- `running` 的任务先停下，再变成 `aborted`。它的对话里，这一轮记为已结束，目标记为已暂停。
-- `paused` 的任务是暂停留下的。中止它就是放弃这个任务；还有这种任务时，工程不能收尾。
+取一个工程的黑板：最近的黑板消息（最多 1000 条，按序号升序）、每条消息的投递状态，以及当前的独占资源锁。打开工程页时拉一次，之后的新消息由 `engine_post` 增量推送。
 
 | 项目 | 内容 |
 | --- | --- |
-| 字段 | `taskId`：string |
-| 回复请求方 | `error` |
+| 字段 | `id`：string |
+| 回复请求方 | `engine_board` |
 | 广播 | 无 |
-| 失败文案 | `任务 {id} 不存在（可能已完成、已删除或 id 有误）` |
+| 失败文案 | 无 |
 
-这条消息没有成功时的直接回复。失败的原因写在结果消息的 `error` 字段里：`任务 {id} 不存在（可能已完成、已删除或 id 有误）`、`任务所属工程不存在`、`任务 {id} 不在运行中（当前状态：{status}）`。处理中抛出的其它异常，原文作为 `error` 的文案返回。
-
-最后一种失败只在任务已经结束时出现：`done`、`failed`、`blocked`、`aborted`。
+处理的结果通过 `engine_board` 回给发出消息的连接。工程不存在时回一份空黑板。
 
 ```json
 {
-	"type": "engine_abort_task",
-	"taskId": "task-1"
+	"type": "engine_board",
+	"id": "id-1"
+}
+```
+
+### `engine_member_events`
+
+取一个成员的原始执行记录：工具调用的参数和输出、状态变化。工程页打开成员的执行记录时拉一次，之后的新记录由 `engine_member_event` 增量推送。
+
+| 项目 | 内容 |
+| --- | --- |
+| 字段 | `memberId`：string |
+| 回复请求方 | `engine_member_events` |
+| 广播 | 无 |
+| 失败文案 | 无 |
+
+处理的结果通过 `engine_member_events` 回给发出消息的连接。成员不存在时回一份空列表。
+
+```json
+{
+	"type": "engine_member_events",
+	"memberId": "member-2"
+}
+```
+
+### `engine_open_member_session`
+
+把控制台的对话切到一个成员的会话。成员的会话是项目里的一份普通会话，可以翻看它的完整上下文；但不能在对话页给它发消息，操作员要追加要求得找协调者。
+
+| 项目 | 内容 |
+| --- | --- |
+| 字段 | `memberId`：string |
+| 回复请求方 | `error` |
+| 广播 | `snapshot`、`sessions`、`session_event` |
+| 失败文案 | `该成员没有会话（可能尚未启动或已被删除）`、`所属工程不存在`、`会话文件不存在（可能已被删除）`、`工程所属项目「{project}」已不存在，无法继续执行` |
+
+这条消息没有成功时的直接回复。状态实际发生变化时，还会向所有控制台广播 `snapshot`、`sessions`、`session_event`；什么都没变时不发。处理中抛出的其它异常，原文作为 `error` 的文案返回。
+
+```json
+{
+	"type": "engine_open_member_session",
+	"memberId": "member-2"
 }
 ```
 
 ### `engine_task_events`
 
-取一个任务的事件记录。
+取一个旧版任务的事件记录。只用于只读历史：Swarm 工程没有任务，成员的执行记录用 `engine_member_events`。
 
 | 项目 | 内容 |
 | --- | --- |
@@ -419,7 +461,7 @@
 
 ### `engine_commander_events`
 
-取工程指挥官的事件记录。
+取工程协调者的事件记录；旧版工程是其指挥官的历史记录。
 
 | 项目 | 内容 |
 | --- | --- |
@@ -439,14 +481,14 @@
 
 ### `engine_open_task_session`
 
-打开一个任务对应的会话。
+把控制台的对话切到一个旧版任务的会话，只用于只读历史。
 
 | 项目 | 内容 |
 | --- | --- |
 | 字段 | `taskId`：string |
 | 回复请求方 | `error` |
 | 广播 | `snapshot`、`sessions`、`session_event` |
-| 失败文案 | `该任务没有会话（可能尚未启动或已被删除）`、`任务所属工程不存在`、`该任务的会话文件不存在（可能已被删除）`、`工程所属项目「{project}」已不存在，无法继续执行` |
+| 失败文案 | `该任务没有会话（可能尚未启动或已被删除）`、`所属工程不存在`、`会话文件不存在（可能已被删除）`、`工程所属项目「{project}」已不存在，无法继续执行` |
 
 这条消息没有成功时的直接回复。状态实际发生变化时，还会向所有控制台广播 `snapshot`、`sessions`、`session_event`；什么都没变时不发。处理中抛出的其它异常，原文作为 `error` 的文案返回。
 
@@ -460,6 +502,8 @@
 ### `engine_report_snapshot`
 
 不传 `version` 时取当前进度快照；传正整数 `version` 时取已归档的该版本总报告。版本列表来自 `engine.reportVersions`，按版本升序，不包含历史正文。最新总报告仍由 `engine.report` 提供，恢复执行期间保留上一次完成的报告。
+
+进度快照按架构不同：Swarm 工程列出团队成员、分工与复核；旧版工程列出历史任务看板。
 
 | 项目 | 内容 |
 | --- | --- |
@@ -484,16 +528,26 @@
 
 一个工程的状态发生了变化。
 
-工程带着它冻结的模板 `reportTemplate`：总报告按它撰写，可以是 Markdown 模板，也可以是 HTML 模板（连同章节表和字段表，其中由 Agent 上报的字段会写进指挥官的指令）。模板属于哪一类，总报告就是哪一类。它在工程创建或更换模板时冻结，之后改模板、删模板都影响不到它。早于模板必填的工程没有模板，值为 `null`：这样的工程要先选一个模板才能启动或继续。
+`architecture` 说明工程的架构：`swarm` 是新工程，`legacy` 是只读的旧版指挥官工程。
+
+`members` 是团队成员，第一项是协调者。每个成员有角色 `role`（`coordinator`、`executor`、`verifier`）、名字 `name` 和用于提及的小写句柄 `handle`、可选的分组 `groupName`、可选的预设和模型（模型在添加成员时确定，之后不能更换）、对外状态 `status`（`working` 工作中、`waiting` 等待、`removed` 已移除），以及停在当前状态的细化原因 `stateReason`（`idle` 空闲、`working` 执行中、`queued_slot` 等并发槽位、`paused` 已暂停、`model_error` 模型错误、`quota_error` 额度耗尽、`budget_exhausted` 预算用尽、`removed` 已移除、`stopped` 已停止）和补充说明 `stateDetail`。`usage` 是累计用量，`vulns` 是提交到漏洞中枢的条数，`sessionId` 是成员会话的 ID。
+
+`assignments` 是公开分工：负责人 `ownerMemberId`、可选的独立验证者 `verifierMemberId`、范围与禁止操作 `scopeRules`、验收要求 `criteria`、是否必须独立复核 `requiresReview`，以及状态 `status`（`assigned` 已分配、`in_progress` 进行中、`submitted` 已提交成果、`in_review` 复核中、`approved` 复核通过、`rework_required` 需返工、`insufficient_evidence` 证据不足、`cancelled` 已取消）。免复核的分工在提交成果后就算结案，状态仍是 `submitted`。
+
+`artifacts` 是候选成果，按分工带版本号 `version`；同一分工提交新版本时旧版本变为 `superseded`，旧版本上的复核通过不会沿用到新版本。`reviews` 是验证者的复核记录，绑定具体的成果版本。
+
+`tasks` 只在旧版工程里有内容。`postCount` 是黑板消息总数。
+
+工程带着它冻结的模板 `reportTemplate`：总报告按它撰写，可以是 Markdown 模板，也可以是 HTML 模板（连同章节表和字段表，其中由 Agent 上报的字段会写进协调者的指令）。模板属于哪一类，总报告就是哪一类。它在工程创建或更换模板时冻结，之后改模板、删模板都影响不到它。早于模板必填的工程没有模板，值为 `null`：这样的工程要先选一个模板才能启动或继续。
 
 `reportVersions` 是总报告版本摘要数组，每项含正整数 `version` 和毫秒时间戳 `createdAt`。未完成过的工程为空数组。每次完成追加版本，即使正文相同也保留；旧工程已有的总报告自动保存为第 1 版。报告中心每个版本独立归档，工程删除会删除版本记录，报告中心的归档仍按报告中心清理规则管理。
 
-`capabilities` 是这个工程的任务会话可以挂载的工具能力：安卓工具集、iOS 工具集、凭据工具。它在工程创建时选定，之后不变；任务会话自己不能切换这三项，只有普通对话里的开关可以。三项全关是这些开关出现之前所有工程的行为，早于它们的工程读出来也是全关。
+`capabilities` 是这个工程的成员会话可以挂载的工具能力：安卓工具集、iOS 工具集、凭据工具。它在工程创建时选定，之后不变；成员会话自己不能切换这三项，只有普通对话里的开关可以。三项全关是这些开关出现之前所有工程的行为，早于它们的工程读出来也是全关。
 
 | 项目 | 内容 |
 | --- | --- |
 | 字段 | `engine`：SentinelEngine |
-| 发送时机 | 工程的状态发生变化时，由工程管理器广播 |
+| 发送时机 | 工程的状态、成员、分工、成果或复核发生变化时，由工程管理器广播；每次广播后紧接着广播一次 `sessions` |
 
 ```json
 {
@@ -506,6 +560,7 @@
 			"revision": "text"
 		},
 		"id": "id-1",
+		"architecture": "swarm",
 		"submissionSource": "text",
 		"projectId": "project-1",
 		"projectName": "示例文本",
@@ -537,19 +592,6 @@
 			"ios": false,
 			"credentials": true
 		},
-		"supervision": {
-			"enabled": true,
-			"mode": "intervene",
-			"delivery": "auto",
-			"strategies": [
-				{
-					"strategy": "steady",
-					"customStrategyId": null
-				}
-			],
-			"note": "示例文本"
-		},
-		"syncWorkLinks": false,
 		"createdAt": 1763973000000,
 		"startedAt": 1763973000000,
 		"endedAt": 1763973000000,
@@ -568,6 +610,12 @@
 			"finishedAt": 1763973000000
 		},
 		"report": "text",
+		"reportVersions": [
+			{
+				"version": 1,
+				"createdAt": 1763973000000
+			}
+		],
 		"reproduction": {
 			"outcome": "confirmed",
 			"summary": "示例文本",
@@ -575,6 +623,104 @@
 			"vulnerableEvidence": "text",
 			"fixedEvidence": "text"
 		},
+		"members": [
+			{
+				"id": "member-2",
+				"engineId": "id-1",
+				"role": "executor",
+				"name": "web1",
+				"handle": "web1",
+				"groupName": "web",
+				"presetId": "preset-1",
+				"presetName": "示例文本",
+				"modelEntryId": null,
+				"modelLabel": null,
+				"workspace": "/work/web1",
+				"sessionId": "session-1",
+				"status": "waiting",
+				"stateReason": "idle",
+				"stateDetail": null,
+				"lastPostSeq": 1,
+				"usage": {
+					"input": 2,
+					"output": 2,
+					"total": 2,
+					"cost": 0.0125
+				},
+				"vulns": 1,
+				"createdAt": 1763973000000,
+				"updatedAt": 1763973000000,
+				"removedAt": null
+			}
+		],
+		"assignments": [
+			{
+				"id": "assign-1",
+				"engineId": "id-1",
+				"seq": 1,
+				"title": "登录面排查",
+				"objective": "验证认证边界",
+				"target": "https://example.com",
+				"ownerMemberId": "member-2",
+				"ownerName": "web1",
+				"verifierMemberId": "member-3",
+				"verifierName": "verifier1",
+				"scopeRules": "只测目标域名",
+				"criteria": [
+					"提供复现请求与响应"
+				],
+				"requiresReview": true,
+				"status": "approved",
+				"latestArtifactId": "art-1",
+				"latestReviewId": "rev-1",
+				"createdAt": 1763973000000,
+				"updatedAt": 1763973000000
+			}
+		],
+		"artifacts": [
+			{
+				"id": "art-1",
+				"engineId": "id-1",
+				"assignmentId": "assign-1",
+				"version": 1,
+				"authorMemberId": "member-2",
+				"authorName": "web1",
+				"summary": "确认登录接口存在越权",
+				"conclusion": "已复现并记录证据",
+				"evidenceRefs": [
+					{
+						"kind": "file",
+						"ref": "/work/evidence/login.txt",
+						"label": "请求样本"
+					}
+				],
+				"status": "approved",
+				"createdAt": 1763973000000
+			}
+		],
+		"reviews": [
+			{
+				"id": "rev-1",
+				"engineId": "id-1",
+				"assignmentId": "assign-1",
+				"artifactId": "art-1",
+				"artifactVersion": 1,
+				"verifierMemberId": "member-3",
+				"verifierName": "verifier1",
+				"verdict": "approved",
+				"summary": "独立复测一致",
+				"issues": [],
+				"checkedEvidence": [
+					{
+						"kind": "file",
+						"ref": "/work/evidence/login.txt",
+						"label": "请求样本"
+					}
+				],
+				"createdAt": 1763973000000
+			}
+		],
+		"postCount": 1,
 		"tasks": [
 			{
 				"id": "id-1",
@@ -613,12 +759,6 @@
 				"vulns": 2,
 				"autoResume": true
 			}
-		],
-		"reportVersions": [
-			{
-				"version": 1,
-				"createdAt": 1763973000000
-			}
 		]
 	}
 }
@@ -626,12 +766,12 @@
 
 ### `engine_commander_event`
 
-工程指挥官的一条事件。
+协调者的一条事件：它说的话和思考、每次工具调用的参数和结果，以及状态提示。
 
 | 项目 | 内容 |
 | --- | --- |
 | 字段 | `engineId`：string；`event`：SentinelEngineEvent |
-| 发送时机 | 工程指挥官产生一条事件时，由工程管理器广播 |
+| 发送时机 | 协调者产生一条事件时，由工程管理器广播 |
 
 ```json
 {
@@ -655,19 +795,144 @@
 }
 ```
 
-### `engine_task_event`
+### `engine_post`
 
-工程里一个任务的一条事件。
+黑板上新增了一条消息。`seq` 是消息在工程内的序号，从 1 递增，按它排列就是黑板的顺序。
+
+`authorRole` 是作者的角色：`coordinator` 协调者、`executor` 执行者、`verifier` 验证者、`operator` 操作员、`system` 系统。`kind` 是消息的种类：`brief` 成员入队说明、`message` 一般消息、`assignment` 分工、`artifact` 候选成果、`review` 独立复核、`steering` 操作员要求、`system` 系统提示。
+
+`mentions` 是这条消息解析出的提及，每项有原文 `raw`、种类 `kind`（`member`、`group`、`all`）和实际被投递到的成员 `memberIds`；作者自己不在其中。提及只决定谁被唤醒，不限制谁能读到：任何成员都可以读整块黑板。`evidenceRefs` 是消息附带的证据引用（文件、漏洞、资产、命令、URL 等）。消息属于某项分工、成果或复核时，带上对应的 `assignmentId`、`artifactId`、`reviewId`。
 
 | 项目 | 内容 |
 | --- | --- |
-| 字段 | `taskId`：string；`event`：SentinelEngineEvent |
-| 发送时机 | 工程里的一个任务产生一条事件时，由工程管理器广播 |
+| 字段 | `engineId`：string；`post`：SentinelSwarmPost |
+| 发送时机 | 工程管理器每写入一条黑板消息时广播，不论是协调者、成员、操作员还是系统发的 |
 
 ```json
 {
-	"type": "engine_task_event",
-	"taskId": "task-1",
+	"type": "engine_post",
+	"engineId": "id-1",
+	"post": {
+		"id": "post-1",
+		"engineId": "id-1",
+		"seq": 1,
+		"authorMemberId": "member-1",
+		"authorName": "coordinator",
+		"authorRole": "coordinator",
+		"kind": "assignment",
+		"mentions": [
+			{
+				"raw": "@web1",
+				"kind": "member",
+				"target": "web1",
+				"memberIds": [
+					"member-2"
+				]
+			}
+		],
+		"body": "@web1 负责登录面排查",
+		"evidenceRefs": [
+			{
+				"kind": "file",
+				"ref": "/work/evidence/login.txt",
+				"label": "请求样本"
+			}
+		],
+		"assignmentId": "assign-1",
+		"artifactId": null,
+		"reviewId": null,
+		"createdAt": 1763973000000
+	}
+}
+```
+
+### `engine_board`
+
+一个工程的黑板全文：`posts` 是消息，`deliveries` 是每条消息对各接收成员的投递状态（`pending` 待处理、`delivered` 已送达正在处理、`acked` 已处理、`skipped` 已作废），`locks` 是当前的独占资源锁及其持有成员。
+
+| 项目 | 内容 |
+| --- | --- |
+| 字段 | `board`：SentinelSwarmBoardSnapshot |
+| 发送时机 | 回复 `engine_board` 时，只发给发出消息的连接 |
+
+```json
+{
+	"type": "engine_board",
+	"board": {
+		"engineId": "id-1",
+		"posts": [
+			{
+				"id": "post-1",
+				"engineId": "id-1",
+				"seq": 1,
+				"authorMemberId": "member-1",
+				"authorName": "coordinator",
+				"authorRole": "coordinator",
+				"kind": "assignment",
+				"mentions": [
+					{
+						"raw": "@web1",
+						"kind": "member",
+						"target": "web1",
+						"memberIds": [
+							"member-2"
+						]
+					}
+				],
+				"body": "@web1 负责登录面排查",
+				"evidenceRefs": [
+					{
+						"kind": "file",
+						"ref": "/work/evidence/login.txt",
+						"label": "请求样本"
+					}
+				],
+				"assignmentId": "assign-1",
+				"artifactId": null,
+				"reviewId": null,
+				"createdAt": 1763973000000
+			}
+		],
+		"deliveries": [
+			{
+				"id": "del-1",
+				"engineId": "id-1",
+				"postId": "post-1",
+				"postSeq": 1,
+				"recipientMemberId": "member-2",
+				"status": "acked",
+				"createdAt": 1763973000000,
+				"deliveredAt": 1763973001000,
+				"ackedAt": 1763973002000
+			}
+		],
+		"locks": [
+			{
+				"engineId": "id-1",
+				"resourceKey": "account:admin",
+				"ownerMemberId": "member-2",
+				"ownerName": "web1",
+				"assignmentId": "assign-1",
+				"acquiredAt": 1763973000000
+			}
+		]
+	}
+}
+```
+
+### `engine_member_event`
+
+一个成员的一条原始执行事件：工具调用的开始和结束、状态提示。
+
+| 项目 | 内容 |
+| --- | --- |
+| 字段 | `memberId`：string；`event`：SentinelEngineEvent |
+| 发送时机 | 一个成员产生一条事件时，由工程管理器广播 |
+
+```json
+{
+	"type": "engine_member_event",
+	"memberId": "member-2",
 	"event": {
 		"seq": 2,
 		"kind": "status",
@@ -683,6 +948,39 @@
 		"from": "operator",
 		"truncated": false
 	}
+}
+```
+
+### `engine_member_events`
+
+一个成员的原始执行记录。
+
+| 项目 | 内容 |
+| --- | --- |
+| 字段 | `memberId`：string；`events`：SentinelEngineEvent[] |
+| 发送时机 | 回复 `engine_member_events` 时，只发给发出消息的连接 |
+
+```json
+{
+	"type": "engine_member_events",
+	"memberId": "member-2",
+	"events": [
+		{
+			"seq": 2,
+			"kind": "status",
+			"at": 1763973000000,
+			"text": "示例文本",
+			"toolName": "示例文本",
+			"args": null,
+			"output": "text",
+			"isError": false,
+			"status": "done",
+			"note": "示例文本",
+			"durationMs": 1250,
+			"from": "operator",
+			"truncated": false
+		}
+	]
 }
 ```
 
@@ -707,6 +1005,7 @@
 				"revision": "text"
 			},
 			"id": "id-1",
+			"architecture": "swarm",
 			"submissionSource": "text",
 			"projectId": "project-1",
 			"projectName": "示例文本",
@@ -738,8 +1037,6 @@
 				"ios": false,
 				"credentials": true
 			},
-			"supervision": null,
-			"syncWorkLinks": false,
 			"createdAt": 1763973000000,
 			"startedAt": 1763973000000,
 			"endedAt": 1763973000000,
@@ -758,10 +1055,117 @@
 				"finishedAt": 1763973000000
 			},
 			"report": "text",
+			"reportVersions": [
+				{
+					"version": 1,
+					"createdAt": 1763973000000
+				}
+			],
 			"reproduction": {
 				"outcome": "confirmed",
-				"summary": "示例文本"
+				"summary": "示例文本",
+				"pocPath": "/work/evidence/notes.md",
+				"vulnerableEvidence": "text",
+				"fixedEvidence": "text"
 			},
+			"members": [
+				{
+					"id": "member-2",
+					"engineId": "id-1",
+					"role": "executor",
+					"name": "web1",
+					"handle": "web1",
+					"groupName": "web",
+					"presetId": "preset-1",
+					"presetName": "示例文本",
+					"modelEntryId": null,
+					"modelLabel": null,
+					"workspace": "/work/web1",
+					"sessionId": "session-1",
+					"status": "waiting",
+					"stateReason": "idle",
+					"stateDetail": null,
+					"lastPostSeq": 1,
+					"usage": {
+						"input": 2,
+						"output": 2,
+						"total": 2,
+						"cost": 0.0125
+					},
+					"vulns": 1,
+					"createdAt": 1763973000000,
+					"updatedAt": 1763973000000,
+					"removedAt": null
+				}
+			],
+			"assignments": [
+				{
+					"id": "assign-1",
+					"engineId": "id-1",
+					"seq": 1,
+					"title": "登录面排查",
+					"objective": "验证认证边界",
+					"target": "https://example.com",
+					"ownerMemberId": "member-2",
+					"ownerName": "web1",
+					"verifierMemberId": "member-3",
+					"verifierName": "verifier1",
+					"scopeRules": "只测目标域名",
+					"criteria": [
+						"提供复现请求与响应"
+					],
+					"requiresReview": true,
+					"status": "approved",
+					"latestArtifactId": "art-1",
+					"latestReviewId": "rev-1",
+					"createdAt": 1763973000000,
+					"updatedAt": 1763973000000
+				}
+			],
+			"artifacts": [
+				{
+					"id": "art-1",
+					"engineId": "id-1",
+					"assignmentId": "assign-1",
+					"version": 1,
+					"authorMemberId": "member-2",
+					"authorName": "web1",
+					"summary": "确认登录接口存在越权",
+					"conclusion": "已复现并记录证据",
+					"evidenceRefs": [
+						{
+							"kind": "file",
+							"ref": "/work/evidence/login.txt",
+							"label": "请求样本"
+						}
+					],
+					"status": "approved",
+					"createdAt": 1763973000000
+				}
+			],
+			"reviews": [
+				{
+					"id": "rev-1",
+					"engineId": "id-1",
+					"assignmentId": "assign-1",
+					"artifactId": "art-1",
+					"artifactVersion": 1,
+					"verifierMemberId": "member-3",
+					"verifierName": "verifier1",
+					"verdict": "approved",
+					"summary": "独立复测一致",
+					"issues": [],
+					"checkedEvidence": [
+						{
+							"kind": "file",
+							"ref": "/work/evidence/login.txt",
+							"label": "请求样本"
+						}
+					],
+					"createdAt": 1763973000000
+				}
+			],
+			"postCount": 1,
 			"tasks": [
 				{
 					"id": "id-1",
@@ -800,12 +1204,6 @@
 					"vulns": 2,
 					"autoResume": true
 				}
-			],
-			"reportVersions": [
-				{
-					"version": 1,
-					"createdAt": 1763973000000
-				}
 			]
 		}
 	]
@@ -814,7 +1212,7 @@
 
 ### `engine_task_events`
 
-一个任务的事件记录。
+一个旧版任务的事件记录。
 
 | 项目 | 内容 |
 | --- | --- |
@@ -847,7 +1245,7 @@
 
 ### `engine_commander_events`
 
-工程指挥官的事件记录。
+协调者的事件记录；旧版工程是其指挥官的历史记录。
 
 | 项目 | 内容 |
 | --- | --- |

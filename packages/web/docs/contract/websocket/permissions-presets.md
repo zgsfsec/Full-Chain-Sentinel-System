@@ -6,7 +6,7 @@
 | --- | --- |
 | 上行消息 | 14 种 |
 | 下行消息 | 11 种 |
-| 处理代码 | `packages/web/src/server.ts` 第 2502–2512、2513–2529、2530–2536、2537–2544、2545–2549、4753–4758、4759–4776、4777–4789、4790–4792、4793–4809、4810–4821、4822–4835、4836–4850、4851–4876行 |
+| 处理代码 | `packages/web/src/server.ts` 第 2475–2485、2486–2502、2503–2509、2510–2517、2518–2522、4780–4782、4783–4799、4800–4811、4812–4825、4826–4840、4841–4866、4743–4748、4749–4766、4767–4779行 |
 
 字段形状以 `packages/web/src/protocol.ts` 为准（浏览器视角在 `packages/web/webui/src/types.ts`）。通用约定见 [README](README.md)。「字段」一行给出字段名、类型和类型定义里的注释。
 
@@ -89,10 +89,6 @@
 			"asset_library_write": true,
 			"asset_library_read": true,
 			"mitm_read": true
-		},
-		"commander": {
-			"bash": true,
-			"read": true
 		},
 		"subagentMaxTurns": 100,
 		"plugins": {
@@ -466,10 +462,6 @@
 			"asset_library_read": true,
 			"mitm_read": true
 		},
-		"commander": {
-			"bash": true,
-			"read": true
-		},
 		"subagentMaxTurns": 100,
 		"plugins": {
 			"main": {
@@ -544,10 +536,6 @@
 				"asset_library_write": true,
 				"asset_library_read": true,
 				"mitm_read": true
-			},
-			"commander": {
-				"bash": true,
-				"read": true
 			}
 		}
 	],
