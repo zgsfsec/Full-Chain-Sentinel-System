@@ -18,6 +18,7 @@ import type {
 	SentinelSwarmAssignment,
 	SentinelSwarmEvidenceRef,
 	SentinelSwarmMember,
+	SentinelSwarmObject,
 	SentinelSwarmPost,
 	SentinelSwarmReview,
 } from "../src/protocol.ts";
@@ -79,6 +80,7 @@ function artifact(id: string, version: number, status: SentinelSwarmArtifact["st
 		id,
 		engineId: "e1",
 		assignmentId: "a1",
+		kind: "general",
 		version,
 		authorMemberId: "m2",
 		authorName: "Recon",
@@ -119,6 +121,10 @@ const assignment: SentinelSwarmAssignment = {
 	title: "登录面排查",
 	objective: "验证认证边界",
 	target: "https://example.com",
+	objectId: null,
+	kind: "general",
+	sourceArtifactId: null,
+	sourceReviewId: null,
 	ownerMemberId: "m2",
 	ownerName: "Recon",
 	verifierMemberId: "m3",
@@ -160,6 +166,7 @@ function board(): SwarmBoardReadResult {
 				removedAt: null,
 			},
 		],
+		objects: [],
 		assignments: [assignment],
 		artifacts: [artifact("art1", 1, "superseded"), artifact("art2", 2, "rework_required")],
 		reviews: [review("rev1", "art1", 1, "rework_required"), review("rev2", "art2", 2, "rework_required")],
@@ -236,6 +243,7 @@ function member(): SentinelSwarmMember {
 
 const emptyBoard: SwarmBoardReadResult = {
 	members: [],
+	objects: [],
 	assignments: [],
 	artifacts: [],
 	reviews: [],
@@ -251,6 +259,8 @@ function coordinatorPort(): SwarmCoordinatorPort {
 		addMember: async () => ({}),
 		removeMember: () => ({ ok: true }),
 		assign: async () => ({}),
+		createObject: async () => ({}),
+		updateObject: async () => ({}),
 		updateAssignment: async () => ({}),
 		readSubmissionInput: () => "",
 		pause: () => ({ ok: true }),
@@ -263,6 +273,7 @@ const coordinatorTools = createSwarmCoordinatorTools(coordinatorPort());
 const executorTools = createSwarmExecutorTools({
 	post: async () => ({}),
 	readBoard: () => emptyBoard,
+	deriveAssignment: async () => ({}),
 	submitArtifact: async () => ({}),
 	acquireLock: () => ({ ok: true }),
 	releaseLock: () => ({ ok: true }),
@@ -271,6 +282,7 @@ const executorTools = createSwarmExecutorTools({
 const verifierTools = createSwarmVerifierTools({
 	post: async () => ({}),
 	readBoard: () => emptyBoard,
+	deriveAssignment: async () => ({}),
 	submitReview: async () => ({}),
 });
 
@@ -282,6 +294,7 @@ describe("role separation", () => {
 			"swarm_add_member",
 			"swarm_assign",
 			"swarm_finish",
+			"swarm_object",
 			"swarm_pause",
 			"swarm_post",
 			"swarm_read_board",
@@ -307,6 +320,7 @@ describe("role separation", () => {
 	test("the executor submits artifacts and holds locks, but cannot manage the team or review", () => {
 		expect(names(executorTools)).toEqual([
 			"swarm_acquire_lock",
+			"swarm_derive_assignment",
 			"swarm_post",
 			"swarm_read_board",
 			"swarm_release_lock",
@@ -315,7 +329,12 @@ describe("role separation", () => {
 	});
 
 	test("the verifier submits reviews and nothing else", () => {
-		expect(names(verifierTools)).toEqual(["swarm_post", "swarm_read_board", "swarm_submit_review"]);
+		expect(names(verifierTools)).toEqual([
+			"swarm_derive_assignment",
+			"swarm_post",
+			"swarm_read_board",
+			"swarm_submit_review",
+		]);
 	});
 
 	test("every tool a member needs to talk is shared by all three roles", () => {
@@ -449,12 +468,16 @@ describe("coordinator tools", () => {
 					title: "登录面排查",
 					objective: "验证认证边界",
 					target: null,
+					objectId: null,
+					kind: undefined,
 					owner: "recon",
 					verifier: "auditor",
 					scopeRules: "",
 					criteria: ["提供复现请求与响应"],
 					requiresReview: true,
 					exclusiveResources: ["account:admin"],
+					sourceArtifactId: null,
+					sourceReviewId: null,
 				},
 			},
 		]);
@@ -565,6 +588,7 @@ describe("executor and verifier tools", () => {
 		const tools = createSwarmExecutorTools({
 			post: async () => ({}),
 			readBoard: () => emptyBoard,
+			deriveAssignment: async () => ({}),
 			submitArtifact: async (input) => {
 				seen.push(input);
 				return { artifact: artifact("art1", 1, "submitted"), post: { ...postResult(), seq: 6 } };
@@ -594,6 +618,7 @@ describe("executor and verifier tools", () => {
 		const tools = createSwarmExecutorTools({
 			post: async () => ({}),
 			readBoard: () => emptyBoard,
+			deriveAssignment: async () => ({}),
 			submitArtifact: async () => ({ error: "分工 a1 不属于你" }),
 			acquireLock: () => ({ ok: true }),
 			releaseLock: () => ({ ok: true }),
@@ -617,6 +642,7 @@ describe("executor and verifier tools", () => {
 		const tools = createSwarmExecutorTools({
 			post: async () => ({}),
 			readBoard: () => emptyBoard,
+			deriveAssignment: async () => ({}),
 			submitArtifact: async () => ({}),
 			acquireLock: (key, assignmentId) => {
 				seen.push([key, assignmentId]);
@@ -643,6 +669,7 @@ describe("executor and verifier tools", () => {
 		const tools = createSwarmExecutorTools({
 			post: async () => ({}),
 			readBoard: () => emptyBoard,
+			deriveAssignment: async () => ({}),
 			submitArtifact: async () => ({}),
 			acquireLock: () => ({ ok: true }),
 			releaseLock: () => ({ ok: false }),
@@ -658,6 +685,7 @@ describe("executor and verifier tools", () => {
 		const tools = createSwarmVerifierTools({
 			post: async () => ({}),
 			readBoard: () => emptyBoard,
+			deriveAssignment: async () => ({}),
 			submitReview: async (input) => {
 				seen.push(input);
 				return { review: review("rev3", "art2", 2, "rework_required"), post: { ...postResult(), seq: 7 } };
@@ -686,6 +714,7 @@ describe("executor and verifier tools", () => {
 		const tools = createSwarmVerifierTools({
 			post: async () => ({}),
 			readBoard: () => emptyBoard,
+			deriveAssignment: async () => ({}),
 			submitReview: async () => ({ error: "不能复核自己提交的成果" }),
 		});
 		expect(
@@ -758,11 +787,13 @@ describe("blackboard tools", () => {
 		});
 		const { text } = await call(byName(tools, "swarm_read_board"), { assignment_id: "a1" });
 		expect(text).toContain("【分工 a1】「登录面排查」状态：rework_required");
-		expect(text).toContain("负责人：@Recon，验证者：@auditor，目标：https://example.com，需独立复核：是");
+		expect(text).toContain(
+			"负责人：@Recon，验证者：@auditor，目标：https://example.com，事项类型：未分类，需独立复核：是",
+		);
 		expect(text).toContain("范围与约束：\n只测目标域名");
 		expect(text).toContain("验收标准：\n- 提供复现请求与响应");
-		expect(text).toContain("- art1 v1 (superseded, @Recon)：summary v1");
-		expect(text).toContain("- art2 v2 (rework_required, @Recon)：summary v2");
+		expect(text).toContain("- art1 v1 (未分类, superseded, @Recon)：summary v1");
+		expect(text).toContain("- art2 v2 (未分类, rework_required, @Recon)：summary v2");
 		expect(text).toContain("- rev1 v1 (rework_required, @auditor)：independently replayed");
 		expect(text).not.toContain("【团队成员】");
 	});
@@ -771,7 +802,7 @@ describe("blackboard tools", () => {
 		const port = trackingPort<SwarmVerifierPort>(board());
 		const tools = createSwarmVerifierTools({ ...port, submitReview: async () => ({}) });
 		const { text } = await call(byName(tools, "swarm_read_board"), { artifact_id: "art2" });
-		expect(text).toContain("【成果 art2】分工：a1，版本：v2，作者：@Recon，状态：rework_required");
+		expect(text).toContain("【成果 art2】分工：a1，版本：v2，类型：未分类，作者：@Recon，状态：rework_required");
 		expect(text).toContain("候选结论：\nconclusion v2");
 		expect(text).toContain("证据引用：\n- [file] 请求样本: /work/evidence/login.txt");
 		expect(text).toContain(
@@ -827,6 +858,53 @@ describe("blackboard tools", () => {
 		expect(none).toContain("【黑板消息】暂无匹配记录。");
 	});
 
+	test("reading the board shows objects, kinds, and derivation sources", async () => {
+		const object: SentinelSwarmObject = {
+			id: "obj-1",
+			engineId: "e1",
+			kind: "host",
+			label: "10.0.0.5",
+			ref: "10.0.0.5",
+			note: null,
+			assetId: null,
+			source: "target",
+			createdAt: 1,
+			updatedAt: 1,
+		};
+		const derived: SentinelSwarmAssignment = {
+			...assignment,
+			id: "a2",
+			seq: 2,
+			title: "派生排查",
+			objectId: object.id,
+			kind: "audit",
+			sourceArtifactId: "art2",
+			sourceReviewId: null,
+			latestArtifactId: null,
+			latestReviewId: null,
+			status: "assigned",
+		};
+		const data: SwarmBoardReadResult = {
+			...board(),
+			objects: [object],
+			assignments: [assignment, derived],
+			artifacts: [artifact("art1", 1, "superseded"), { ...artifact("art2", 2, "rework_required"), kind: "finding" }],
+		};
+		const tools = createSwarmCoordinatorTools(trackingPort<SwarmCoordinatorPort>(data));
+		const read = byName(tools, "swarm_read_board");
+		const all = (await call(read, {})).text;
+		expect(all).toContain("【对象清单】\n- obj-1 [主机] 10.0.0.5");
+		expect(all).toContain("对象：10.0.0.5，事项类型：审计，派生自成果：art2");
+		expect(all).toContain("最新成果：art2 v2（发现，rework_required）");
+		const assignmentDetail = (await call(read, { assignment_id: "a2" })).text;
+		expect(assignmentDetail).toContain("事项类型：审计，需独立复核：是");
+		expect(assignmentDetail).toContain("对象：10.0.0.5（主机）");
+		expect(assignmentDetail).toContain("派生自成果 art2");
+		expect(assignmentDetail).toContain("成果版本：尚无");
+		const artifactDetail = (await call(read, { artifact_id: "art2" })).text;
+		expect(artifactDetail).toContain("类型：发现");
+	});
+
 	test("a board with no locks or posts omits the lock section", async () => {
 		const tools = createSwarmCoordinatorTools(
 			trackingPort<SwarmCoordinatorPort>({ ...emptyBoard, members: [member()] }),
@@ -835,9 +913,255 @@ describe("blackboard tools", () => {
 		expect(text).toBe(
 			[
 				"【团队成员】\n- @coordinator [协调者] 等待，漏洞：0",
+				"【对象清单】\n（尚无对象）",
 				"【分工看板】\n（尚无分工）",
 				"【黑板消息】暂无匹配记录。",
 			].join("\n\n"),
 		);
+	});
+});
+
+describe("objects and derived assignments", () => {
+	const object: SentinelSwarmObject = {
+		id: "obj-1",
+		engineId: "e1",
+		kind: "host",
+		label: "10.0.0.5",
+		ref: "10.0.0.5",
+		note: null,
+		assetId: null,
+		source: "manual",
+		createdAt: 1,
+		updatedAt: 1,
+	};
+
+	test("swarm_object adds, updates, and refuses blank input", async () => {
+		const port = trackingPort<SwarmCoordinatorPort>(emptyBoard);
+		port.createObject = async (input) => {
+			port.calls.push({ name: "createObject", input });
+			return { object, created: true };
+		};
+		port.updateObject = async (input) => {
+			port.calls.push({ name: "updateObject", input });
+			return { object: { ...object, label: "新名称", kind: "service", note: null } };
+		};
+		const tools = createSwarmCoordinatorTools(port);
+		const add = await call(byName(tools, "swarm_object"), {
+			action: "add",
+			kind: " host ",
+			label: " 10.0.0.5 ",
+			ref: " 10.0.0.5 ",
+			note: "  ",
+			asset_id: " asset-1 ",
+		});
+		expect(add).toEqual({ text: "已添加对象 obj-1「10.0.0.5」（类型：主机）。", isError: false });
+		expect(port.calls[0]).toEqual({
+			name: "createObject",
+			input: { kind: " host ", label: "10.0.0.5", ref: "10.0.0.5", note: null, assetId: "asset-1" },
+		});
+		const update = await call(byName(tools, "swarm_object"), {
+			action: "update",
+			object_id: " obj-1 ",
+			label: " 新名称 ",
+			ref: "  ",
+			note: " 备注 ",
+		});
+		expect(update).toEqual({ text: "已更新对象 obj-1「新名称」（类型：服务）。", isError: false });
+		expect(port.calls[1]).toEqual({
+			name: "updateObject",
+			input: { objectId: "obj-1", kind: undefined, label: "新名称", ref: null, note: "备注", assetId: undefined },
+		});
+
+		expect(await call(byName(tools, "swarm_object"), { action: "add", label: "  " })).toEqual({
+			text: "添加对象失败：label 不能为空",
+			isError: true,
+		});
+		expect(await call(byName(tools, "swarm_object"), { action: "update", label: "x" })).toEqual({
+			text: "更新对象失败：object_id 不能为空",
+			isError: true,
+		});
+		expect(await call(byName(tools, "swarm_object"), { action: "update", object_id: "obj-1", label: " " })).toEqual({
+			text: "更新对象失败：label 不能为空",
+			isError: true,
+		});
+	});
+
+	test("swarm_object reports an existing object and port errors as results", async () => {
+		const duplicate = createSwarmCoordinatorTools({
+			...coordinatorPort(),
+			createObject: async () => ({ object, created: false }),
+		});
+		expect(await call(byName(duplicate, "swarm_object"), { action: "add", label: "10.0.0.5" })).toEqual({
+			text: "已有相同对象 obj-1「10.0.0.5」（类型：主机）。",
+			isError: false,
+		});
+		const failedAdd = createSwarmCoordinatorTools({
+			...coordinatorPort(),
+			createObject: async () => ({ error: "写库失败" }),
+		});
+		expect(await call(byName(failedAdd, "swarm_object"), { action: "add", label: "x" })).toEqual({
+			text: "添加对象失败：写库失败",
+			isError: true,
+		});
+		const failedUpdate = createSwarmCoordinatorTools({
+			...coordinatorPort(),
+			updateObject: async () => ({ error: "对象不存在" }),
+		});
+		expect(
+			await call(byName(failedUpdate, "swarm_object"), { action: "update", object_id: "obj-x", label: "x" }),
+		).toEqual({
+			text: "更新对象失败：对象不存在",
+			isError: true,
+		});
+	});
+
+	test("swarm_assign forwards object, kind, and source fields", async () => {
+		const port = trackingPort<SwarmCoordinatorPort>(emptyBoard);
+		port.assign = async (input) => {
+			port.calls.push({ name: "assign", input });
+			return {
+				assignment: {
+					...assignment,
+					objectId: "obj-1",
+					kind: "audit",
+					sourceArtifactId: "art-1",
+					sourceReviewId: null,
+				},
+				post: postResult(),
+			};
+		};
+		const result = await call(byName(createSwarmCoordinatorTools(port), "swarm_assign"), {
+			title: " 派生任务 ",
+			objective: " o ",
+			target: "  ",
+			object_id: " obj-1 ",
+			kind: " audit ",
+			owner: "recon",
+			verifier: "  ",
+			source_artifact_id: " art-1 ",
+			source_review_id: "  ",
+		});
+		expect(port.calls).toEqual([
+			{
+				name: "assign",
+				input: {
+					title: "派生任务",
+					objective: "o",
+					target: null,
+					objectId: "obj-1",
+					kind: "audit",
+					owner: "recon",
+					verifier: null,
+					scopeRules: "",
+					criteria: [],
+					requiresReview: true,
+					sourceArtifactId: "art-1",
+					sourceReviewId: null,
+				},
+			},
+		]);
+		expect(result.isError).toBe(false);
+	});
+
+	test("swarm_derive_assignment trims its input for executors and forwards review sources for verifiers", async () => {
+		const seen: unknown[] = [];
+		const executorTools = createSwarmExecutorTools({
+			post: async () => ({}),
+			readBoard: () => emptyBoard,
+			deriveAssignment: async (input) => {
+				seen.push(input);
+				return {
+					assignment: {
+						...assignment,
+						id: "a2",
+						title: "新任务",
+						sourceArtifactId: "art-1",
+						sourceReviewId: null,
+					},
+					post: { ...postResult(), seq: 8 },
+				};
+			},
+			submitArtifact: async () => ({}),
+			acquireLock: () => ({ ok: true }),
+			releaseLock: () => ({ ok: true }),
+		});
+		const viaExecutor = await call(byName(executorTools, "swarm_derive_assignment"), {
+			source_artifact_id: " art-1 ",
+			title: " 新任务 ",
+			objective: " 继续 ",
+		});
+		expect(seen).toEqual([{ sourceArtifactId: "art-1", sourceReviewId: null, title: "新任务", objective: "继续" }]);
+		expect(viaExecutor).toEqual({
+			text: "已派生分工 a2「新任务」，负责人 @Recon，验证者 @auditor，已发布到黑板 #8。",
+			isError: false,
+		});
+
+		const verifierSeen: unknown[] = [];
+		const verifierTools = createSwarmVerifierTools({
+			post: async () => ({}),
+			readBoard: () => emptyBoard,
+			deriveAssignment: async (input) => {
+				verifierSeen.push(input);
+				return {
+					assignment: {
+						...assignment,
+						id: "a3",
+						title: "复核延伸",
+						sourceArtifactId: null,
+						sourceReviewId: "rev-1",
+					},
+					post: postResult(),
+				};
+			},
+			submitReview: async () => ({}),
+		});
+		const viaVerifier = await call(byName(verifierTools, "swarm_derive_assignment"), {
+			source_review_id: " rev-1 ",
+			title: "复核延伸",
+			objective: "补充",
+		});
+		expect(verifierSeen).toEqual([
+			{ sourceArtifactId: null, sourceReviewId: "rev-1", title: "复核延伸", objective: "补充" },
+		]);
+		expect(viaVerifier.isError).toBe(false);
+		expect(viaVerifier.text).toBe("已派生分工 a3「复核延伸」，负责人 @Recon，验证者 @auditor，已发布到黑板 #1。");
+
+		const failed = createSwarmVerifierTools({
+			post: async () => ({}),
+			readBoard: () => emptyBoard,
+			deriveAssignment: async () => ({ error: "来源成果作者 @recon 不是活跃执行者" }),
+			submitReview: async () => ({}),
+		});
+		expect(
+			await call(byName(failed, "swarm_derive_assignment"), {
+				source_review_id: "rev-1",
+				title: "t",
+				objective: "o",
+			}),
+		).toEqual({ text: "派生分工失败：来源成果作者 @recon 不是活跃执行者", isError: true });
+	});
+
+	test("swarm_submit_artifact forwards the conclusion kind", async () => {
+		const seen: unknown[] = [];
+		const tools = createSwarmExecutorTools({
+			post: async () => ({}),
+			readBoard: () => emptyBoard,
+			deriveAssignment: async () => ({}),
+			submitArtifact: async (input) => {
+				seen.push(input);
+				return { artifact: { ...artifact("art1", 1, "submitted"), kind: "profile" }, post: postResult() };
+			},
+			acquireLock: () => ({ ok: true }),
+			releaseLock: () => ({ ok: true }),
+		});
+		const result = await call(byName(tools, "swarm_submit_artifact"), {
+			assignment_id: " a1 ",
+			summary: " s ",
+			conclusion: " c ",
+			evidence_refs: [],
+			kind: "profile",
+		});
+		expect(seen).toEqual([{ assignmentId: "a1", summary: "s", conclusion: "c", evidenceRefs: [], kind: "profile" }]);
+		expect(result.isError).toBe(false);
 	});
 });

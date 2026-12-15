@@ -73,6 +73,7 @@ function engine(memberSessionId: string | null): SentinelEngine {
 		schedule: null,
 		report: null,
 		reportVersions: [],
+		objects: [],
 		members: memberSessionId ? [member(memberSessionId)] : [],
 		assignments: [],
 		artifacts: [],

@@ -15,6 +15,7 @@ import type {
 	SentinelSwarmArtifact,
 	SentinelSwarmAssignment,
 	SentinelSwarmMember,
+	SentinelSwarmObject,
 	SentinelSwarmPost,
 	SentinelSwarmReview,
 } from "../src/protocol.ts";
@@ -24,9 +25,13 @@ import {
 	findUnconfirmedWriteTools,
 	formatPostLine,
 	formatSwarmAssignments,
+	formatSwarmObjects,
 	formatSwarmRoster,
 	normalizeEvidenceRefs,
+	normalizeSwarmArtifactKind,
 	normalizeSwarmHandle,
+	normalizeSwarmKind,
+	normalizeSwarmObjectKey,
 	parseSwarmMemberName,
 	resolveSwarmMentions,
 } from "../src/swarm-board.ts";
@@ -351,6 +356,10 @@ describe("formatting", () => {
 			title: "登录面排查",
 			objective: "验证认证边界",
 			target: "https://example.com",
+			objectId: null,
+			kind: "general",
+			sourceArtifactId: null,
+			sourceReviewId: null,
 			ownerMemberId: "m2",
 			ownerName: "Recon",
 			verifierMemberId: "m4",
@@ -368,6 +377,7 @@ describe("formatting", () => {
 			id: "art2",
 			engineId: "e1",
 			assignmentId: "a1",
+			kind: "general",
 			version: 2,
 			authorMemberId: "m2",
 			authorName: "Recon",
@@ -392,7 +402,7 @@ describe("formatting", () => {
 			createdAt: 3,
 		};
 		expect(formatSwarmAssignments([assignment], [artifact], [review])).toBe(
-			"- [需返工] a1「登录面排查」负责人：@Recon，验证者：@auditor，目标：https://example.com，需独立复核，最新成果：art2 v2（rework_required），最新复核：需返工（@auditor）",
+			"- [需返工] a1「登录面排查」负责人：@Recon，验证者：@auditor，目标：https://example.com，需独立复核，最新成果：art2 v2（未分类，rework_required），最新复核：需返工（@auditor）",
 		);
 		const bare: SentinelSwarmAssignment = {
 			...assignment,
@@ -410,6 +420,120 @@ describe("formatting", () => {
 		);
 		expect(formatSwarmAssignments([], [], [])).toBe("（尚无分工）");
 	});
+
+	test("objects and kinds are normalized and formatted for the board", () => {
+		expect(normalizeSwarmKind("  Custom Kind ")).toBe("custom-kind");
+		expect(normalizeSwarmKind("")).toBe("general");
+		expect(normalizeSwarmKind("x", "fallback")).toBe("x");
+		expect(normalizeSwarmArtifactKind("finding")).toBe("finding");
+		expect(normalizeSwarmArtifactKind("bogus")).toBe("general");
+		expect(normalizeSwarmObjectKey("Label", " https://Example.com/ ")).toBe("https://example.com");
+		expect(normalizeSwarmObjectKey(" Data   Set ")).toBe("data set");
+		const objects: SentinelSwarmObject[] = [
+			{
+				id: "obj-1",
+				engineId: "e1",
+				kind: "host",
+				label: "10.0.0.5",
+				ref: "10.0.0.5",
+				note: null,
+				assetId: null,
+				source: "target",
+				createdAt: 1,
+				updatedAt: 1,
+			},
+			{
+				id: "obj-2",
+				engineId: "e1",
+				kind: "general",
+				label: "代码仓库",
+				ref: "git@example.com:app",
+				note: "主分支",
+				assetId: null,
+				source: "manual",
+				createdAt: 2,
+				updatedAt: 2,
+			},
+		];
+		expect(formatSwarmObjects([])).toBe("（尚无对象）");
+		expect(formatSwarmObjects(objects)).toBe(
+			"- obj-1 [主机] 10.0.0.5\n- obj-2 代码仓库（git@example.com:app） — 主分支",
+		);
+		expect(formatSwarmObjects(objects, 1)).toBe("- obj-1 [主机] 10.0.0.5\n- 另有 1 个对象未列出。");
+	});
+
+	test("the assignment board shows its object, kind, derivation source, and conclusion kind", () => {
+		const object: SentinelSwarmObject = {
+			id: "obj-1",
+			engineId: "e1",
+			kind: "host",
+			label: "10.0.0.5",
+			ref: "10.0.0.5",
+			note: null,
+			assetId: null,
+			source: "target",
+			createdAt: 1,
+			updatedAt: 1,
+		};
+		const assignment: SentinelSwarmAssignment = {
+			id: "a1",
+			engineId: "e1",
+			seq: 1,
+			title: "溯源",
+			objective: "o",
+			target: "10.0.0.5",
+			objectId: object.id,
+			kind: "incident",
+			sourceArtifactId: "art1",
+			sourceReviewId: null,
+			ownerMemberId: "m1",
+			ownerName: "Recon",
+			verifierMemberId: null,
+			verifierName: null,
+			scopeRules: "",
+			criteria: [],
+			requiresReview: false,
+			status: "in_progress",
+			latestArtifactId: "art1",
+			latestReviewId: null,
+			createdAt: 1,
+			updatedAt: 1,
+		};
+		const artifact: SentinelSwarmArtifact = {
+			id: "art1",
+			engineId: "e1",
+			assignmentId: "a1",
+			kind: "profile",
+			version: 1,
+			authorMemberId: "m1",
+			authorName: "Recon",
+			summary: "s",
+			conclusion: "c",
+			evidenceRefs: [],
+			status: "approved",
+			createdAt: 1,
+		};
+		expect(formatSwarmAssignments([assignment], [artifact], [], [object])).toBe(
+			"- [执行中] a1「溯源」负责人：@Recon，目标：10.0.0.5，对象：10.0.0.5，事项类型：事件，派生自成果：art1，免复核，最新成果：art1 v1（画像，approved）",
+		);
+		expect(
+			formatSwarmAssignments(
+				[
+					{
+						...assignment,
+						id: "a2",
+						sourceArtifactId: null,
+						sourceReviewId: "rev1",
+						kind: "general",
+						latestArtifactId: null,
+					},
+				],
+				[],
+				[],
+				[object],
+			),
+		).toBe("- [执行中] a2「溯源」负责人：@Recon，目标：10.0.0.5，对象：10.0.0.5，派生自复核：rev1，免复核");
+	});
 });
 
 describe("wake prompt", () => {
@@ -422,6 +546,10 @@ describe("wake prompt", () => {
 			title: "旧分工",
 			objective: "o",
 			target: null,
+			objectId: null,
+			kind: "general",
+			sourceArtifactId: null,
+			sourceReviewId: null,
 			ownerMemberId: me.id,
 			ownerName: me.name,
 			verifierMemberId: null,
@@ -482,6 +610,10 @@ describe("wake prompt", () => {
 			title: "登录面排查",
 			objective: "o",
 			target: null,
+			objectId: null,
+			kind: "general",
+			sourceArtifactId: null,
+			sourceReviewId: null,
 			ownerMemberId: "m-owner",
 			ownerName: "Recon",
 			verifierMemberId: "m-verifier",

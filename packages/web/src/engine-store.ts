@@ -28,6 +28,7 @@ import type {
 	SentinelEngineTaskStatus,
 	SentinelGoalUsage,
 	SentinelSwarmArtifact,
+	SentinelSwarmArtifactKind,
 	SentinelSwarmArtifactStatus,
 	SentinelSwarmAssignment,
 	SentinelSwarmAssignmentStatus,
@@ -40,6 +41,8 @@ import type {
 	SentinelSwarmMemberStateReason,
 	SentinelSwarmMemberStatus,
 	SentinelSwarmMention,
+	SentinelSwarmObject,
+	SentinelSwarmObjectSource,
 	SentinelSwarmPost,
 	SentinelSwarmPostKind,
 	SentinelSwarmResourceLock,
@@ -48,7 +51,14 @@ import type {
 } from "./protocol.ts";
 import type { AnyReportTemplateSnapshot } from "./report-types.ts";
 import { openSqliteDatabase, type SqliteDatabase } from "./sqlite.ts";
-import { normalizeEvidenceRefs, normalizeSwarmHandle, resolveSwarmMentions } from "./swarm-board.ts";
+import {
+	normalizeEvidenceRefs,
+	normalizeSwarmArtifactKind,
+	normalizeSwarmHandle,
+	normalizeSwarmKind,
+	normalizeSwarmObjectKey,
+	resolveSwarmMentions,
+} from "./swarm-board.ts";
 
 const MAX_EVENT_BYTES = 64 * 1024;
 
@@ -156,6 +166,21 @@ CREATE TABLE IF NOT EXISTS swarm_members (
   UNIQUE(engine_id, handle)
 );
 CREATE INDEX IF NOT EXISTS idx_swarm_members_engine ON swarm_members(engine_id, created_at ASC);
+CREATE TABLE IF NOT EXISTS swarm_objects (
+  id TEXT PRIMARY KEY,
+  engine_id TEXT NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'general',
+  label TEXT NOT NULL,
+  ref TEXT,
+  note TEXT,
+  asset_id TEXT,
+  dedupe_key TEXT NOT NULL,
+  source TEXT NOT NULL DEFAULT 'manual',
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  UNIQUE(engine_id, dedupe_key)
+);
+CREATE INDEX IF NOT EXISTS idx_swarm_objects_engine ON swarm_objects(engine_id, created_at ASC);
 CREATE TABLE IF NOT EXISTS swarm_posts (
   id TEXT PRIMARY KEY,
   engine_id TEXT NOT NULL,
@@ -195,6 +220,8 @@ CREATE TABLE IF NOT EXISTS swarm_assignments (
   title TEXT NOT NULL,
   objective TEXT NOT NULL,
   target TEXT,
+  object_id TEXT,
+  kind TEXT NOT NULL DEFAULT 'general',
   owner_member_id TEXT NOT NULL,
   owner_name TEXT NOT NULL,
   verifier_member_id TEXT,
@@ -202,6 +229,8 @@ CREATE TABLE IF NOT EXISTS swarm_assignments (
   scope_rules TEXT NOT NULL DEFAULT '',
   criteria TEXT NOT NULL DEFAULT '[]',
   requires_review INTEGER NOT NULL DEFAULT 1,
+  source_artifact_id TEXT,
+  source_review_id TEXT,
   status TEXT NOT NULL,
   latest_artifact_id TEXT,
   latest_review_id TEXT,
@@ -215,6 +244,7 @@ CREATE TABLE IF NOT EXISTS swarm_artifacts (
   engine_id TEXT NOT NULL,
   assignment_id TEXT NOT NULL,
   version INTEGER NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'general',
   author_member_id TEXT NOT NULL,
   author_name TEXT NOT NULL,
   summary TEXT NOT NULL,
@@ -357,6 +387,20 @@ interface DeliveryRow {
 	acked_at: number | null;
 }
 
+interface ObjectRow {
+	id: string;
+	engine_id: string;
+	kind: string;
+	label: string;
+	ref: string | null;
+	note: string | null;
+	asset_id: string | null;
+	dedupe_key: string;
+	source: string;
+	created_at: number;
+	updated_at: number;
+}
+
 interface AssignmentRow {
 	id: string;
 	engine_id: string;
@@ -364,6 +408,8 @@ interface AssignmentRow {
 	title: string;
 	objective: string;
 	target: string | null;
+	object_id: string | null;
+	kind: string;
 	owner_member_id: string;
 	owner_name: string;
 	verifier_member_id: string | null;
@@ -371,6 +417,8 @@ interface AssignmentRow {
 	scope_rules: string;
 	criteria: string;
 	requires_review: number;
+	source_artifact_id: string | null;
+	source_review_id: string | null;
 	status: string;
 	latest_artifact_id: string | null;
 	latest_review_id: string | null;
@@ -383,6 +431,7 @@ interface ArtifactRow {
 	engine_id: string;
 	assignment_id: string;
 	version: number;
+	kind: string;
 	author_member_id: string;
 	author_name: string;
 	summary: string;
@@ -437,6 +486,7 @@ export class EngineStore {
 		this.db.exec("PRAGMA journal_mode = WAL");
 		this.db.exec(SCHEMA);
 		this.ensureLegacyColumns();
+		this.backfillSwarmObjects();
 		this.db.exec(`INSERT INTO engine_reports (engine_id, version, created_at, markdown, reproduction)
 			SELECT id, 1, COALESCE(ended_at, created_at), report, reproduction FROM engines
 			WHERE report IS NOT NULL AND NOT EXISTS (SELECT 1 FROM engine_reports WHERE engine_id = engines.id)`);
@@ -490,6 +540,137 @@ export class EngineStore {
 		addTaskColumn("preset_name", "preset_name TEXT");
 		addTaskColumn("pending_continue", "pending_continue TEXT");
 		addTaskColumn("auto_resume", "auto_resume INTEGER NOT NULL DEFAULT 0");
+
+		const assignmentColumns = (
+			this.db.prepare("PRAGMA table_info(swarm_assignments)").all() as Array<{ name: string }>
+		).map((column) => column.name);
+		for (const [name, ddl] of [
+			["object_id", "object_id TEXT"],
+			["kind", "kind TEXT NOT NULL DEFAULT 'general'"],
+			["source_artifact_id", "source_artifact_id TEXT"],
+			["source_review_id", "source_review_id TEXT"],
+		] as const) {
+			if (!assignmentColumns.includes(name)) this.db.exec(`ALTER TABLE swarm_assignments ADD COLUMN ${ddl}`);
+		}
+		const artifactColumns = (
+			this.db.prepare("PRAGMA table_info(swarm_artifacts)").all() as Array<{ name: string }>
+		).map((column) => column.name);
+		if (!artifactColumns.includes("kind")) {
+			this.db.exec("ALTER TABLE swarm_artifacts ADD COLUMN kind TEXT NOT NULL DEFAULT 'general'");
+		}
+	}
+
+	/** One-time, idempotent backfill: engine targets and assignment targets become objects. */
+	private backfillSwarmObjects(): void {
+		this.inTransaction(() => {
+			const engines = this.db
+				.prepare("SELECT id, targets FROM engines WHERE architecture = 'swarm'")
+				.all() as Array<{ id: string; targets: string }>;
+			for (const engine of engines) {
+				// Objects are only ever added, never deleted: an engine that already has
+				// any was backfilled or created after this model existed, so leave its
+				// targets alone and keep manual renames intact.
+				const existing = this.db
+					.prepare("SELECT id FROM swarm_objects WHERE engine_id = ? LIMIT 1")
+					.get(engine.id) as { id: string } | undefined;
+				if (existing) continue;
+				let targets: SentinelEngineTarget[] = [];
+				try {
+					const parsed = JSON.parse(engine.targets) as unknown;
+					if (Array.isArray(parsed)) targets = parsed as SentinelEngineTarget[];
+				} catch {
+					targets = [];
+				}
+				this.ensureTargetObjects(engine.id, targets);
+			}
+			const assignments = this.db
+				.prepare(
+					`SELECT id, engine_id, target FROM swarm_assignments
+					 WHERE object_id IS NULL AND target IS NOT NULL AND trim(target) != ''`,
+				)
+				.all() as Array<{ id: string; engine_id: string; target: string }>;
+			for (const assignment of assignments) {
+				const object = this.ensureObjectRow({
+					engineId: assignment.engine_id,
+					kind: "general",
+					label: assignment.target,
+					ref: assignment.target,
+					source: "assignment",
+				});
+				this.db.prepare("UPDATE swarm_assignments SET object_id = ? WHERE id = ?").run(object.id, assignment.id);
+			}
+		});
+	}
+
+	private ensureTargetObjects(engineId: string, targets: readonly SentinelEngineTarget[]): void {
+		for (const target of targets) {
+			const name = target.target?.trim();
+			if (!name) continue;
+			this.ensureObjectRow({
+				engineId,
+				kind: "general",
+				label: name,
+				ref: name,
+				note: target.note?.trim() || null,
+				source: "target",
+			});
+		}
+	}
+
+	/** Insert an object unless one with the same normalized key exists; caller owns the transaction. */
+	private ensureObjectRow(input: {
+		engineId: string;
+		kind?: string;
+		label: string;
+		ref?: string | null;
+		note?: string | null;
+		assetId?: string | null;
+		source?: SentinelSwarmObjectSource;
+	}): SentinelSwarmObject {
+		const label = input.label.trim();
+		if (!label) throw new Error("对象名称不能为空");
+		const ref = input.ref?.trim() || null;
+		const dedupeKey = normalizeSwarmObjectKey(label, ref);
+		if (!dedupeKey) throw new Error("对象名称或标识不能为空");
+		const existing = this.db
+			.prepare("SELECT * FROM swarm_objects WHERE engine_id = ? AND dedupe_key = ?")
+			.get(input.engineId, dedupeKey) as unknown as ObjectRow | undefined;
+		if (existing) return objectFromRow(existing);
+		const now = Date.now();
+		const id = `obj-${randomUUID()}`;
+		const kind = normalizeSwarmKind(input.kind, "general");
+		const source = input.source ?? "manual";
+		this.db
+			.prepare(
+				`INSERT INTO swarm_objects (
+					id, engine_id, kind, label, ref, note, asset_id, dedupe_key, source, created_at, updated_at
+				) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			)
+			.run(
+				id,
+				input.engineId,
+				kind,
+				label,
+				ref,
+				input.note?.trim() || null,
+				input.assetId?.trim() || null,
+				dedupeKey,
+				source,
+				now,
+				now,
+			);
+		return {
+			id,
+			engineId: input.engineId,
+			kind,
+			label,
+			ref,
+			note: input.note?.trim() || null,
+			assetId: input.assetId?.trim() || null,
+			source,
+			createdAt: now,
+			updatedAt: now,
+		};
 	}
 
 	private inTransaction<T>(fn: () => T): T {
@@ -585,6 +766,9 @@ export class EngineStore {
 					)
 					.run(coordinatorId, id, input.coordinatorModelLabel ?? null, now, now);
 			}
+			if (architecture === "swarm") {
+				this.ensureTargetObjects(id, input.targets);
+			}
 		});
 
 		const created = this.getEngine(id);
@@ -628,12 +812,13 @@ export class EngineStore {
 					).map(taskFromRow)
 				: [];
 		const members = architecture === "swarm" ? this.listMembers(row.id) : [];
+		const objects = architecture === "swarm" ? this.listObjects(row.id) : [];
 		const assignments = architecture === "swarm" ? this.listAssignments(row.id) : [];
 		const artifacts = architecture === "swarm" ? this.listArtifacts(row.id) : [];
 		const reviews = architecture === "swarm" ? this.listReviews(row.id) : [];
 		const postCount = architecture === "swarm" ? this.countPosts(row.id) : 0;
 		return {
-			...engineFromRow(row, architecture, tasks, members, assignments, artifacts, reviews, postCount),
+			...engineFromRow(row, architecture, tasks, members, objects, assignments, artifacts, reviews, postCount),
 			reportVersions: this.reportVersions(row.id),
 		};
 	}
@@ -713,10 +898,17 @@ export class EngineStore {
 		const engine = this.getEngine(id);
 		if (!engine) return;
 		const merged = [...engine.targets];
+		const added: SentinelEngineTarget[] = [];
 		for (const target of targets) {
-			if (!merged.some((item) => item.target === target.target)) merged.push(target);
+			if (!merged.some((item) => item.target === target.target)) {
+				merged.push(target);
+				added.push(target);
+			}
 		}
-		this.db.prepare("UPDATE engines SET targets = ? WHERE id = ?").run(JSON.stringify(merged), id);
+		this.inTransaction(() => {
+			this.db.prepare("UPDATE engines SET targets = ? WHERE id = ?").run(JSON.stringify(merged), id);
+			if (engine.architecture === "swarm") this.ensureTargetObjects(id, added);
+		});
 	}
 
 	deleteEngine(id: string): void {
@@ -735,6 +927,7 @@ export class EngineStore {
 			this.db.prepare("DELETE FROM swarm_reviews WHERE engine_id = ?").run(id);
 			this.db.prepare("DELETE FROM swarm_artifacts WHERE engine_id = ?").run(id);
 			this.db.prepare("DELETE FROM swarm_assignments WHERE engine_id = ?").run(id);
+			this.db.prepare("DELETE FROM swarm_objects WHERE engine_id = ?").run(id);
 			this.db.prepare("DELETE FROM swarm_deliveries WHERE engine_id = ?").run(id);
 			this.db.prepare("DELETE FROM swarm_posts WHERE engine_id = ?").run(id);
 			this.db.prepare("DELETE FROM swarm_members WHERE engine_id = ?").run(id);
@@ -953,6 +1146,8 @@ export class EngineStore {
 		reviewId?: string | null;
 		/** Optional override for recipient ids (still filtered to active non-removed members). */
 		extraRecipientIds?: readonly string[];
+		/** Allow the author to receive its own post as an explicit recipient (used by derived self-assignments). */
+		allowSelfNotification?: boolean;
 	}): { post: SentinelSwarmPost; deliveries: SentinelSwarmDelivery[] } {
 		return this.inTransaction(() => {
 			const now = Date.now();
@@ -966,7 +1161,9 @@ export class EngineStore {
 			});
 			const recipients = new Set(resolved.recipientMemberIds);
 			for (const extra of input.extraRecipientIds ?? []) {
-				if (extra !== input.authorMemberId && activeIds.has(extra)) recipients.add(extra);
+				if (activeIds.has(extra) && (extra !== input.authorMemberId || input.allowSelfNotification === true)) {
+					recipients.add(extra);
+				}
 			}
 			const evidenceRefs = normalizeEvidenceRefs(input.evidenceRefs);
 			const seqRow = this.db
@@ -1141,6 +1338,91 @@ export class EngineStore {
 			.run(engineId);
 	}
 
+	// --- Board objects -------------------------------------------------------
+
+	createObject(input: {
+		engineId: string;
+		kind?: string;
+		label: string;
+		ref?: string | null;
+		note?: string | null;
+		assetId?: string | null;
+		source?: SentinelSwarmObjectSource;
+	}): { object: SentinelSwarmObject; created: boolean } {
+		return this.inTransaction(() => {
+			const label = input.label.trim();
+			const ref = input.ref?.trim() || null;
+			const dedupeKey = normalizeSwarmObjectKey(label, ref);
+			if (!label || !dedupeKey) throw new Error("对象名称不能为空");
+			const existing = this.db
+				.prepare("SELECT * FROM swarm_objects WHERE engine_id = ? AND dedupe_key = ?")
+				.get(input.engineId, dedupeKey) as unknown as ObjectRow | undefined;
+			if (existing) return { object: objectFromRow(existing), created: false };
+			const object = this.ensureObjectRow({
+				engineId: input.engineId,
+				kind: input.kind,
+				label,
+				ref,
+				note: input.note ?? null,
+				assetId: input.assetId ?? null,
+				source: input.source ?? "manual",
+			});
+			return { object, created: true };
+		});
+	}
+
+	updateObject(
+		id: string,
+		patch: Partial<Pick<SentinelSwarmObject, "kind" | "label" | "ref" | "note" | "assetId">>,
+	): SentinelSwarmObject | undefined {
+		return this.inTransaction(() => {
+			const row = this.db.prepare("SELECT * FROM swarm_objects WHERE id = ?").get(id) as unknown as
+				| ObjectRow
+				| undefined;
+			if (!row) return undefined;
+			const current = objectFromRow(row);
+			const label = (patch.label ?? current.label).trim();
+			const ref = patch.ref === undefined ? current.ref : patch.ref?.trim() || null;
+			const dedupeKey = normalizeSwarmObjectKey(label, ref);
+			if (!label || !dedupeKey) throw new Error("对象名称不能为空");
+			const conflict = this.db
+				.prepare("SELECT id FROM swarm_objects WHERE engine_id = ? AND dedupe_key = ? AND id != ?")
+				.get(current.engineId, dedupeKey, id) as { id: string } | undefined;
+			if (conflict) throw new Error(`已存在相同标识的对象（${conflict.id}）`);
+			const next: SentinelSwarmObject = {
+				...current,
+				kind: patch.kind === undefined ? current.kind : normalizeSwarmKind(patch.kind, current.kind),
+				label,
+				ref,
+				note: patch.note === undefined ? current.note : patch.note?.trim() || null,
+				assetId: patch.assetId === undefined ? current.assetId : patch.assetId?.trim() || null,
+				updatedAt: Date.now(),
+			};
+			this.db
+				.prepare(
+					`UPDATE swarm_objects SET
+						kind = ?, label = ?, ref = ?, note = ?, asset_id = ?, dedupe_key = ?, updated_at = ?
+					 WHERE id = ?`,
+				)
+				.run(next.kind, next.label, next.ref, next.note, next.assetId, dedupeKey, next.updatedAt, id);
+			return next;
+		});
+	}
+
+	getObject(id: string): SentinelSwarmObject | undefined {
+		const row = this.db.prepare("SELECT * FROM swarm_objects WHERE id = ?").get(id) as unknown as
+			| ObjectRow
+			| undefined;
+		return row ? objectFromRow(row) : undefined;
+	}
+
+	listObjects(engineId: string): SentinelSwarmObject[] {
+		const rows = this.db
+			.prepare("SELECT * FROM swarm_objects WHERE engine_id = ? ORDER BY created_at ASC, rowid ASC")
+			.all(engineId) as unknown as ObjectRow[];
+		return rows.map(objectFromRow);
+	}
+
 	// --- Assignments, versioned artifacts & independent reviews --------------
 
 	createAssignment(input: {
@@ -1148,6 +1430,8 @@ export class EngineStore {
 		title: string;
 		objective: string;
 		target: string | null;
+		objectId?: string | null;
+		kind?: string;
 		ownerMemberId: string;
 		ownerName: string;
 		verifierMemberId?: string | null;
@@ -1155,8 +1439,45 @@ export class EngineStore {
 		scopeRules?: string;
 		criteria?: readonly string[];
 		requiresReview?: boolean;
+		sourceArtifactId?: string | null;
+		sourceReviewId?: string | null;
 	}): SentinelSwarmAssignment {
 		return this.inTransaction(() => {
+			const sourceArtifactId = input.sourceArtifactId?.trim() || null;
+			const sourceReviewId = input.sourceReviewId?.trim() || null;
+			if (sourceArtifactId && sourceReviewId) {
+				throw new Error("分工来源只能二选一：source_artifact_id 或 source_review_id");
+			}
+			if (sourceArtifactId) {
+				const artifact = this.getArtifact(sourceArtifactId);
+				if (!artifact || artifact.engineId !== input.engineId) {
+					throw new Error(`来源成果 ${sourceArtifactId} 不存在或不属于当前工程`);
+				}
+				this.assertDerivedLimit(input.engineId, "source_artifact_id", sourceArtifactId, "成果");
+			}
+			if (sourceReviewId) {
+				const review = this.getReview(sourceReviewId);
+				if (!review || review.engineId !== input.engineId) {
+					throw new Error(`来源复核 ${sourceReviewId} 不存在或不属于当前工程`);
+				}
+				this.assertDerivedLimit(input.engineId, "source_review_id", sourceReviewId, "复核");
+			}
+			let objectId = input.objectId?.trim() || null;
+			if (objectId) {
+				const object = this.getObject(objectId);
+				if (!object || object.engineId !== input.engineId) {
+					throw new Error(`对象 ${objectId} 不存在或不属于当前工程`);
+				}
+			} else if (input.target?.trim()) {
+				objectId = this.ensureObjectRow({
+					engineId: input.engineId,
+					kind: "general",
+					label: input.target,
+					ref: input.target,
+					source: "assignment",
+				}).id;
+			}
+			const kind = normalizeSwarmKind(input.kind, "general");
 			const now = Date.now();
 			const seqRow = this.db
 				.prepare("SELECT COALESCE(MAX(seq), 0) AS max_seq FROM swarm_assignments WHERE engine_id = ?")
@@ -1168,10 +1489,11 @@ export class EngineStore {
 			this.db
 				.prepare(
 					`INSERT INTO swarm_assignments (
-						id, engine_id, seq, title, objective, target, owner_member_id, owner_name,
+						id, engine_id, seq, title, objective, target, object_id, kind, owner_member_id, owner_name,
 						verifier_member_id, verifier_name, scope_rules, criteria, requires_review,
-						status, latest_artifact_id, latest_review_id, created_at, updated_at
-					) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'assigned', NULL, NULL, ?, ?)`,
+						source_artifact_id, source_review_id, status, latest_artifact_id, latest_review_id,
+						created_at, updated_at
+					) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'assigned', NULL, NULL, ?, ?)`,
 				)
 				.run(
 					id,
@@ -1180,6 +1502,8 @@ export class EngineStore {
 					input.title,
 					input.objective,
 					input.target,
+					objectId,
+					kind,
 					input.ownerMemberId,
 					input.ownerName,
 					input.verifierMemberId ?? null,
@@ -1187,6 +1511,8 @@ export class EngineStore {
 					(input.scopeRules ?? "").trim(),
 					JSON.stringify(criteria),
 					requiresReview ? 1 : 0,
+					sourceArtifactId,
+					sourceReviewId,
 					now,
 					now,
 				);
@@ -1197,6 +1523,8 @@ export class EngineStore {
 				title: input.title,
 				objective: input.objective,
 				target: input.target,
+				objectId,
+				kind,
 				ownerMemberId: input.ownerMemberId,
 				ownerName: input.ownerName,
 				verifierMemberId: input.verifierMemberId ?? null,
@@ -1204,6 +1532,8 @@ export class EngineStore {
 				scopeRules: (input.scopeRules ?? "").trim(),
 				criteria,
 				requiresReview,
+				sourceArtifactId,
+				sourceReviewId,
 				status: "assigned",
 				latestArtifactId: null,
 				latestReviewId: null,
@@ -1211,6 +1541,25 @@ export class EngineStore {
 				updatedAt: now,
 			};
 		});
+	}
+
+	private assertDerivedLimit(
+		engineId: string,
+		column: "source_artifact_id" | "source_review_id",
+		sourceId: string,
+		label: string,
+	): void {
+		const row = this.db
+			.prepare(
+				`SELECT COUNT(*) AS count FROM swarm_assignments
+				 WHERE engine_id = ? AND ${column} = ?
+				   AND status NOT IN ('approved', 'cancelled')
+				   AND NOT (status = 'submitted' AND requires_review = 0)`,
+			)
+			.get(engineId, sourceId) as { count: number };
+		if (Number(row.count) >= 3) {
+			throw new Error(`同一${label}未结案的派生分工已达上限（3 条）`);
+		}
 	}
 
 	getAssignment(id: string): SentinelSwarmAssignment | undefined {
@@ -1301,6 +1650,7 @@ export class EngineStore {
 		summary: string;
 		conclusion: string;
 		evidenceRefs?: readonly SentinelSwarmEvidenceRef[];
+		kind?: SentinelSwarmArtifactKind;
 	}): { artifact: SentinelSwarmArtifact; assignment: SentinelSwarmAssignment } {
 		return this.inTransaction(() => {
 			const assignment = this.getAssignment(input.assignmentId);
@@ -1329,18 +1679,20 @@ export class EngineStore {
 				.run(input.assignmentId);
 
 			const artifactStatus: SentinelSwarmArtifactStatus = "submitted";
+			const kind = normalizeSwarmArtifactKind(input.kind);
 			this.db
 				.prepare(
 					`INSERT INTO swarm_artifacts (
-						id, engine_id, assignment_id, version, author_member_id, author_name,
+						id, engine_id, assignment_id, version, kind, author_member_id, author_name,
 						summary, conclusion, evidence_refs, status, created_at
-					) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+					) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 				)
 				.run(
 					artifactId,
 					input.engineId,
 					input.assignmentId,
 					version,
+					kind,
 					input.authorMemberId,
 					input.authorName,
 					input.summary,
@@ -1366,6 +1718,7 @@ export class EngineStore {
 				engineId: input.engineId,
 				assignmentId: input.assignmentId,
 				version,
+				kind,
 				authorMemberId: input.authorMemberId,
 				authorName: input.authorName,
 				summary: input.summary,
@@ -1481,6 +1834,13 @@ export class EngineStore {
 			if (!updatedArtifact || !updatedAssignment) throw new Error("复核状态读取失败");
 			return { review, artifact: updatedArtifact, assignment: updatedAssignment };
 		});
+	}
+
+	getReview(id: string): SentinelSwarmReview | undefined {
+		const row = this.db.prepare("SELECT * FROM swarm_reviews WHERE id = ?").get(id) as unknown as
+			| ReviewRow
+			| undefined;
+		return row ? reviewFromRow(row) : undefined;
 	}
 
 	listReviews(engineId: string): SentinelSwarmReview[] {
@@ -1624,6 +1984,7 @@ function engineFromRow(
 	architecture: SentinelEngineArchitecture,
 	tasks: SentinelEngineTask[],
 	members: SentinelSwarmMember[],
+	objects: SentinelSwarmObject[],
 	assignments: SentinelSwarmAssignment[],
 	artifacts: SentinelSwarmArtifact[],
 	reviews: SentinelSwarmReview[],
@@ -1654,6 +2015,7 @@ function engineFromRow(
 		reportVersions: [],
 		reproduction: row.reproduction ? parseCodeReproductionResult(parseJson(row.reproduction, null)) : null,
 		members,
+		objects,
 		assignments,
 		artifacts,
 		reviews,
@@ -1747,6 +2109,21 @@ function deliveryFromRow(row: DeliveryRow): SentinelSwarmDelivery {
 	};
 }
 
+function objectFromRow(row: ObjectRow): SentinelSwarmObject {
+	return {
+		id: row.id,
+		engineId: row.engine_id,
+		kind: row.kind || "general",
+		label: row.label,
+		ref: row.ref,
+		note: row.note,
+		assetId: row.asset_id,
+		source: row.source as SentinelSwarmObjectSource,
+		createdAt: row.created_at,
+		updatedAt: row.updated_at,
+	};
+}
+
 function assignmentFromRow(row: AssignmentRow): SentinelSwarmAssignment {
 	return {
 		id: row.id,
@@ -1755,6 +2132,8 @@ function assignmentFromRow(row: AssignmentRow): SentinelSwarmAssignment {
 		title: row.title,
 		objective: row.objective,
 		target: row.target,
+		objectId: row.object_id,
+		kind: row.kind || "general",
 		ownerMemberId: row.owner_member_id,
 		ownerName: row.owner_name,
 		verifierMemberId: row.verifier_member_id,
@@ -1762,6 +2141,8 @@ function assignmentFromRow(row: AssignmentRow): SentinelSwarmAssignment {
 		scopeRules: row.scope_rules,
 		criteria: parseJson(row.criteria, []) as string[],
 		requiresReview: row.requires_review !== 0,
+		sourceArtifactId: row.source_artifact_id,
+		sourceReviewId: row.source_review_id,
 		status: row.status as SentinelSwarmAssignmentStatus,
 		latestArtifactId: row.latest_artifact_id,
 		latestReviewId: row.latest_review_id,
@@ -1776,6 +2157,7 @@ function artifactFromRow(row: ArtifactRow): SentinelSwarmArtifact {
 		engineId: row.engine_id,
 		assignmentId: row.assignment_id,
 		version: row.version,
+		kind: normalizeSwarmArtifactKind(row.kind),
 		authorMemberId: row.author_member_id,
 		authorName: row.author_name,
 		summary: row.summary,

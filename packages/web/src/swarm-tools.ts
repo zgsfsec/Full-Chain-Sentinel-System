@@ -16,16 +16,26 @@ import { Type } from "typebox";
 import type { CodeReproductionResult } from "./code-reproduction.ts";
 import type {
 	SentinelSwarmArtifact,
+	SentinelSwarmArtifactKind,
 	SentinelSwarmAssignment,
 	SentinelSwarmEvidenceRef,
 	SentinelSwarmMember,
+	SentinelSwarmObject,
 	SentinelSwarmPost,
 	SentinelSwarmPostKind,
 	SentinelSwarmResourceLock,
 	SentinelSwarmReview,
 	SentinelSwarmReviewVerdict,
 } from "./protocol.ts";
-import { formatPostLine, formatSwarmAssignments, formatSwarmRoster } from "./swarm-board.ts";
+import {
+	artifactKindLabel,
+	assignmentKindLabel,
+	formatPostLine,
+	formatSwarmAssignments,
+	formatSwarmObjects,
+	formatSwarmRoster,
+	objectKindLabel,
+} from "./swarm-board.ts";
 
 type MaybePromise<T> = T | Promise<T>;
 
@@ -49,6 +59,7 @@ const EvidenceRefSchema = Type.Object({
 
 export interface SwarmBoardReadResult {
 	members: SentinelSwarmMember[];
+	objects: SentinelSwarmObject[];
 	assignments: SentinelSwarmAssignment[];
 	artifacts: SentinelSwarmArtifact[];
 	reviews: SentinelSwarmReview[];
@@ -89,13 +100,32 @@ export interface SwarmCoordinatorPort extends SwarmCommonPort {
 		title: string;
 		objective: string;
 		target: string | null;
+		objectId?: string | null;
+		kind?: string;
 		owner: string;
 		verifier?: string | null;
 		scopeRules: string;
 		criteria: string[];
 		requiresReview: boolean;
 		exclusiveResources?: string[];
+		sourceArtifactId?: string | null;
+		sourceReviewId?: string | null;
 	}): MaybePromise<{ assignment?: SentinelSwarmAssignment; post?: SentinelSwarmPost; error?: string }>;
+	createObject(input: {
+		kind?: string;
+		label: string;
+		ref?: string | null;
+		note?: string | null;
+		assetId?: string | null;
+	}): MaybePromise<{ object?: SentinelSwarmObject; created?: boolean; error?: string }>;
+	updateObject(input: {
+		objectId: string;
+		kind?: string;
+		label?: string;
+		ref?: string | null;
+		note?: string | null;
+		assetId?: string | null;
+	}): MaybePromise<{ object?: SentinelSwarmObject; error?: string }>;
 	updateAssignment(input: {
 		assignmentId: string;
 		owner?: string;
@@ -114,18 +144,33 @@ export interface SwarmCoordinatorPort extends SwarmCommonPort {
 	): MaybePromise<{ ok: boolean; error?: string }>;
 }
 
-export interface SwarmExecutorPort extends SwarmCommonPort {
+export interface SwarmDerivePort extends SwarmCommonPort {
+	deriveAssignment(input: {
+		sourceArtifactId?: string | null;
+		sourceReviewId?: string | null;
+		title: string;
+		objective: string;
+	}): MaybePromise<{
+		assignment?: SentinelSwarmAssignment;
+		owner?: SentinelSwarmMember;
+		post?: SentinelSwarmPost;
+		error?: string;
+	}>;
+}
+
+export interface SwarmExecutorPort extends SwarmDerivePort {
 	submitArtifact(input: {
 		assignmentId: string;
 		summary: string;
 		conclusion: string;
 		evidenceRefs: SentinelSwarmEvidenceRef[];
+		kind?: SentinelSwarmArtifactKind;
 	}): MaybePromise<{ artifact?: SentinelSwarmArtifact; post?: SentinelSwarmPost; error?: string }>;
 	acquireLock(resourceKey: string, assignmentId?: string | null): MaybePromise<{ ok: boolean; error?: string }>;
 	releaseLock(resourceKey: string): MaybePromise<{ ok: boolean; error?: string }>;
 }
 
-export interface SwarmVerifierPort extends SwarmCommonPort {
+export interface SwarmVerifierPort extends SwarmDerivePort {
 	submitReview(input: {
 		artifactId: string;
 		verdict: SentinelSwarmReviewVerdict;
@@ -145,7 +190,7 @@ function formatBoardRead(
 		if (!artifact) return `成果 ${options.artifactId} 不存在。`;
 		const reviews = result.reviews.filter((item) => item.artifactId === artifact.id);
 		sections.push(
-			`【成果 ${artifact.id}】分工：${artifact.assignmentId}，版本：v${artifact.version}，作者：@${artifact.authorName}，状态：${artifact.status}`,
+			`【成果 ${artifact.id}】分工：${artifact.assignmentId}，版本：v${artifact.version}，类型：${artifactKindLabel(artifact.kind)}，作者：@${artifact.authorName}，状态：${artifact.status}`,
 			`摘要：${artifact.summary}`,
 			`候选结论：\n${artifact.conclusion}`,
 			artifact.evidenceRefs.length > 0
@@ -169,14 +214,22 @@ function formatBoardRead(
 		if (!assignment) return `分工 ${options.assignmentId} 不存在。`;
 		const artifacts = result.artifacts.filter((item) => item.assignmentId === assignment.id);
 		const reviews = result.reviews.filter((item) => item.assignmentId === assignment.id);
+		const object = assignment.objectId ? result.objects.find((item) => item.id === assignment.objectId) : undefined;
+		const source = assignment.sourceArtifactId
+			? `派生自成果 ${assignment.sourceArtifactId}`
+			: assignment.sourceReviewId
+				? `派生自复核 ${assignment.sourceReviewId}`
+				: "";
 		sections.push(
 			`【分工 ${assignment.id}】「${assignment.title}」状态：${assignment.status}`,
-			`负责人：@${assignment.ownerName}${assignment.verifierName ? `，验证者：@${assignment.verifierName}` : ""}，目标：${assignment.target ?? "全局"}，需独立复核：${assignment.requiresReview ? "是" : "否"}`,
+			`负责人：@${assignment.ownerName}${assignment.verifierName ? `，验证者：@${assignment.verifierName}` : ""}，目标：${assignment.target ?? "全局"}，事项类型：${assignmentKindLabel(assignment.kind)}，需独立复核：${assignment.requiresReview ? "是" : "否"}`,
+			object ? `对象：${object.label}（${objectKindLabel(object.kind)}）` : "",
+			source,
 			`任务说明：\n${assignment.objective}`,
 			assignment.scopeRules ? `范围与约束：\n${assignment.scopeRules}` : "",
 			assignment.criteria.length > 0 ? `验收标准：\n${assignment.criteria.map((c) => `- ${c}`).join("\n")}` : "",
 			artifacts.length > 0
-				? `成果版本：\n${artifacts.map((art) => `- ${art.id} v${art.version} (${art.status}, @${art.authorName})：${art.summary}`).join("\n")}`
+				? `成果版本：\n${artifacts.map((art) => `- ${art.id} v${art.version} (${artifactKindLabel(art.kind)}, ${art.status}, @${art.authorName})：${art.summary}`).join("\n")}`
 				: "成果版本：尚无",
 			reviews.length > 0
 				? `复核记录：\n${reviews.map((rev) => `- ${rev.id} v${rev.artifactVersion} (${rev.verdict}, @${rev.verifierName})：${rev.summary}`).join("\n")}`
@@ -195,7 +248,10 @@ function formatBoardRead(
 	}
 
 	sections.push(`【团队成员】\n${formatSwarmRoster(result.members)}`);
-	sections.push(`【分工看板】\n${formatSwarmAssignments(result.assignments, result.artifacts, result.reviews)}`);
+	sections.push(`【对象清单】\n${formatSwarmObjects(result.objects)}`);
+	sections.push(
+		`【分工看板】\n${formatSwarmAssignments(result.assignments, result.artifacts, result.reviews, result.objects)}`,
+	);
 	if (result.locks.length > 0) {
 		sections.push(
 			`【独占资源锁】\n${result.locks.map((lock) => `- ${lock.resourceKey}：@${lock.ownerName}${lock.assignmentId ? `（${lock.assignmentId}）` : ""}`).join("\n")}`,
@@ -422,7 +478,20 @@ export function createSwarmCoordinatorTools(port: SwarmCoordinatorPort): ToolDef
 			}),
 			target: Type.Optional(
 				Type.String({
-					description: "Specific target host/URL/IP/repo this assignment covers; omit for global work.",
+					description:
+						"Specific target host/URL/IP/repo this assignment covers; omit for global work. A non-empty target is automatically linked to a board object.",
+				}),
+			),
+			object_id: Type.Optional(
+				Type.String({
+					description: "Existing board object id to link; omit for global work or auto-link from target.",
+				}),
+			),
+			kind: Type.Optional(
+				Type.String({
+					maxLength: 40,
+					description:
+						"Assignment kind (open vocabulary): general, test, audit, check, incident, remediate, model, or a custom kind.",
 				}),
 			),
 			owner: Type.String({ minLength: 1, description: "Executor member name/handle or id." }),
@@ -445,18 +514,34 @@ export function createSwarmCoordinatorTools(port: SwarmCoordinatorPort): ToolDef
 					description: "Exclusive resources (account/device/target/output path) locked to this owner.",
 				}),
 			),
+			source_artifact_id: Type.Optional(
+				Type.String({
+					description:
+						"Optional artifact id this assignment is derived from; mutually exclusive with source_review_id.",
+				}),
+			),
+			source_review_id: Type.Optional(
+				Type.String({
+					description:
+						"Optional review id this assignment is derived from; mutually exclusive with source_artifact_id.",
+				}),
+			),
 		}),
 		async execute(_id, params): Promise<AgentToolResult> {
 			const res = await port.assign({
 				title: params.title.trim(),
 				objective: params.objective.trim(),
 				target: params.target?.trim() || null,
+				objectId: params.object_id?.trim() || null,
+				kind: params.kind?.trim() || undefined,
 				owner: params.owner,
 				verifier: params.verifier?.trim() || null,
 				scopeRules: params.scope_rules?.trim() ?? "",
 				criteria: (params.criteria ?? []).map((item) => item.trim()).filter(Boolean),
 				requiresReview: params.requires_review !== false,
 				exclusiveResources: params.exclusive_resources,
+				sourceArtifactId: params.source_artifact_id?.trim() || null,
+				sourceReviewId: params.source_review_id?.trim() || null,
 			});
 			if (res.error || !res.assignment) {
 				return {
@@ -512,6 +597,108 @@ export function createSwarmCoordinatorTools(port: SwarmCoordinatorPort): ToolDef
 			}
 			return {
 				content: [{ type: "text", text: `已更新分工 ${res.assignment.id}（状态：${res.assignment.status}）。` }],
+				details: undefined,
+			};
+		},
+	});
+
+	const objectTool = defineTool({
+		name: "swarm_object",
+		label: "Manage board object",
+		description:
+			"Add or update a board object: a host, service, repository, document, account, process, dataset, or custom kind. Objects have no lifecycle state; use them to group related assignments. A non-empty target on swarm_assign auto-creates and links an object.",
+		parameters: Type.Object({
+			action: Type.Union([Type.Literal("add"), Type.Literal("update")]),
+			object_id: Type.Optional(Type.String({ description: "Object id; required for update." })),
+			kind: Type.Optional(
+				Type.String({
+					maxLength: 40,
+					description:
+						"Open vocabulary kind, e.g. general, host, service, repository, document, account, cloud, process, dataset.",
+				}),
+			),
+			label: Type.Optional(
+				Type.String({ maxLength: 300, description: "Human-readable name; required when adding." }),
+			),
+			ref: Type.Optional(
+				Type.String({ maxLength: 1000, description: "Optional identifier/location such as IP, URL, or path." }),
+			),
+			note: Type.Optional(Type.String({ maxLength: 2000 })),
+			asset_id: Type.Optional(
+				Type.String({ maxLength: 200, description: "Optional loose reference to an asset-library id." }),
+			),
+		}),
+		async execute(_id, params): Promise<AgentToolResult> {
+			if (params.action === "add") {
+				const label = params.label?.trim() ?? "";
+				if (!label) {
+					return {
+						content: [{ type: "text", text: "添加对象失败：label 不能为空" }],
+						details: undefined,
+						isError: true,
+					};
+				}
+				const res = await port.createObject({
+					kind: params.kind,
+					label,
+					ref: params.ref?.trim() || null,
+					note: params.note?.trim() || null,
+					assetId: params.asset_id?.trim() || null,
+				});
+				if (res.error || !res.object) {
+					return {
+						content: [{ type: "text", text: `添加对象失败：${res.error ?? "未知错误"}` }],
+						details: undefined,
+						isError: true,
+					};
+				}
+				return {
+					content: [
+						{
+							type: "text",
+							text: `${res.created === false ? "已有相同对象" : "已添加对象"} ${res.object.id}「${res.object.label}」（类型：${objectKindLabel(res.object.kind)}）。`,
+						},
+					],
+					details: undefined,
+				};
+			}
+			const objectId = params.object_id?.trim() ?? "";
+			if (!objectId) {
+				return {
+					content: [{ type: "text", text: "更新对象失败：object_id 不能为空" }],
+					details: undefined,
+					isError: true,
+				};
+			}
+			if (params.label !== undefined && !params.label.trim()) {
+				return {
+					content: [{ type: "text", text: "更新对象失败：label 不能为空" }],
+					details: undefined,
+					isError: true,
+				};
+			}
+			const res = await port.updateObject({
+				objectId,
+				kind: params.kind,
+				label: params.label?.trim(),
+				ref: params.ref === undefined ? undefined : params.ref.trim() || null,
+				note: params.note === undefined ? undefined : params.note.trim() || null,
+				assetId: params.asset_id === undefined ? undefined : params.asset_id.trim() || null,
+			});
+			if (res.error || !res.object) {
+				return {
+					content: [{ type: "text", text: `更新对象失败：${res.error ?? "未知错误"}` }],
+					details: undefined,
+					isError: true,
+				};
+			}
+			return {
+				content: [
+					{
+						type: "text",
+						text: `已更新对象 ${res.object.id}「${res.object.label}」（类型：${objectKindLabel(res.object.kind)}）。`,
+					},
+				],
 				details: undefined,
 			};
 		},
@@ -615,11 +802,59 @@ export function createSwarmCoordinatorTools(port: SwarmCoordinatorPort): ToolDef
 		},
 	});
 
-	return [...shared, addMember, removeMember, assign, updateAssignment, readInput, pause, finish];
+	return [...shared, addMember, removeMember, assign, updateAssignment, objectTool, readInput, pause, finish];
+}
+
+function createSwarmDeriveTool(port: SwarmDerivePort): ToolDefinition {
+	return defineTool({
+		name: "swarm_derive_assignment",
+		label: "Derive sub-assignment",
+		description:
+			"Derive a new sub-assignment from one artifact version or one review when follow-up work is needed. Provide exactly one source id. Executor-derived assignments belong to yourself; verifier-derived assignments belong to the source artifact author. The new assignment inherits the source assignment's object, target, scope, kind, and review requirement, but not its acceptance criteria. Use this for new work only: rework of a rejected version still submits a new version under the original assignment.",
+		parameters: Type.Object({
+			source_artifact_id: Type.Optional(
+				Type.String({ description: "Artifact id to derive from; mutually exclusive with source_review_id." }),
+			),
+			source_review_id: Type.Optional(
+				Type.String({ description: "Review id to derive from; mutually exclusive with source_artifact_id." }),
+			),
+			title: Type.String({ minLength: 1, maxLength: 120, description: "Short title of the derived assignment." }),
+			objective: Type.String({
+				minLength: 1,
+				maxLength: 12000,
+				description: "Self-contained task description, scope, and expected deliverable.",
+			}),
+		}),
+		async execute(_id, params): Promise<AgentToolResult> {
+			const res = await port.deriveAssignment({
+				sourceArtifactId: params.source_artifact_id?.trim() || null,
+				sourceReviewId: params.source_review_id?.trim() || null,
+				title: params.title.trim(),
+				objective: params.objective.trim(),
+			});
+			if (res.error || !res.assignment) {
+				return {
+					content: [{ type: "text", text: `派生分工失败：${res.error ?? "未知错误"}` }],
+					details: undefined,
+					isError: true,
+				};
+			}
+			return {
+				content: [
+					{
+						type: "text",
+						text: `已派生分工 ${res.assignment.id}「${res.assignment.title}」，负责人 @${res.assignment.ownerName}${res.assignment.verifierName ? `，验证者 @${res.assignment.verifierName}` : ""}，已发布到黑板 #${res.post?.seq ?? "?"}。`,
+					},
+				],
+				details: undefined,
+			};
+		},
+	});
 }
 
 export function createSwarmExecutorTools(port: SwarmExecutorPort): ToolDefinition[] {
 	const shared = createSharedBoardTools(port);
+	const deriveAssignment = createSwarmDeriveTool(port);
 
 	const submitArtifact = defineTool({
 		name: "swarm_submit_artifact",
@@ -642,6 +877,15 @@ export function createSwarmExecutorTools(port: SwarmExecutorPort): ToolDefinitio
 			evidence_refs: Type.Array(EvidenceRefSchema, {
 				description: "Concrete evidence references (files, vuln ids, asset ids, command outputs, URLs).",
 			}),
+			kind: Type.Optional(
+				Type.Union(
+					[Type.Literal("general"), Type.Literal("finding"), Type.Literal("profile"), Type.Literal("record")],
+					{
+						description:
+							"Conclusion kind: general (unclassified), finding, profile (e.g. functional matrix/profile), or record. Fixed once submitted.",
+					},
+				),
+			),
 		}),
 		async execute(_id, params): Promise<AgentToolResult> {
 			const res = await port.submitArtifact({
@@ -649,6 +893,7 @@ export function createSwarmExecutorTools(port: SwarmExecutorPort): ToolDefinitio
 				summary: params.summary.trim(),
 				conclusion: params.conclusion.trim(),
 				evidenceRefs: params.evidence_refs,
+				kind: params.kind,
 			});
 			if (res.error || !res.artifact) {
 				return {
@@ -711,11 +956,12 @@ export function createSwarmExecutorTools(port: SwarmExecutorPort): ToolDefinitio
 		},
 	});
 
-	return [...shared, submitArtifact, acquireLock, releaseLock];
+	return [...shared, submitArtifact, acquireLock, releaseLock, deriveAssignment];
 }
 
 export function createSwarmVerifierTools(port: SwarmVerifierPort): ToolDefinition[] {
 	const shared = createSharedBoardTools(port);
+	const deriveAssignment = createSwarmDeriveTool(port);
 
 	const submitReview = defineTool({
 		name: "swarm_submit_review",
@@ -764,5 +1010,5 @@ export function createSwarmVerifierTools(port: SwarmVerifierPort): ToolDefinitio
 		},
 	});
 
-	return [...shared, submitReview];
+	return [...shared, submitReview, deriveAssignment];
 }

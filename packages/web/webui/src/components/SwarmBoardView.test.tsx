@@ -1,12 +1,13 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test } from "vitest";
-import { ARTIFACT_V1, ARTIFACT_V2, ASSIGNMENT, BOARD, post, REVIEW_V1, REVIEW_V2 } from "../swarm-fixtures.ts";
+import { ARTIFACT_V1, ARTIFACT_V2, ASSIGNMENT, BOARD, OBJECTS, post, REVIEW_V1, REVIEW_V2 } from "../swarm-fixtures.ts";
 import { SwarmBoardView } from "./SwarmBoardView.tsx";
 
-function render(posts: typeof BOARD, highlightSeq: number | null = null): string {
+function render(posts: typeof BOARD, highlightSeq: number | null = null, objects: typeof OBJECTS = []): string {
 	return renderToStaticMarkup(
 		<SwarmBoardView
 			posts={posts}
+			objects={objects}
 			assignments={[ASSIGNMENT]}
 			artifacts={[ARTIFACT_V1, ARTIFACT_V2]}
 			reviews={[REVIEW_V1, REVIEW_V2]}
@@ -34,6 +35,13 @@ test("a structured post links to its assignment and shows where that work stands
 	expect(html).toContain("复核结论：复核通过");
 	// Evidence is named, not summarized away.
 	expect(html).toContain("[file] 请求样本: /work/evidence/login.txt");
+});
+
+test("an assignment and its artifacts show their object and kinds", () => {
+	const html = render(BOARD, null, OBJECTS);
+	expect(html).toContain("对象：10.0.0.5");
+	expect(html).toContain("测试");
+	expect(html).toContain("发现");
 });
 
 test("the post a jump from the graph lands on is the one marked", () => {

@@ -76,6 +76,19 @@ const sampleMember = {
 	removedAt: null,
 };
 
+const sampleObject = {
+	id: "obj-1",
+	engineId: "id-1",
+	kind: "host",
+	label: "example.com",
+	ref: "https://example.com",
+	note: null,
+	assetId: null,
+	source: "target" as const,
+	createdAt: 1763973000000,
+	updatedAt: 1763973000000,
+};
+
 const sampleAssignment = {
 	id: "assign-1",
 	engineId: "id-1",
@@ -83,6 +96,10 @@ const sampleAssignment = {
 	title: "登录面排查",
 	objective: "验证认证边界",
 	target: "https://example.com",
+	objectId: "obj-1",
+	kind: "test",
+	sourceArtifactId: null,
+	sourceReviewId: null,
 	ownerMemberId: "member-2",
 	ownerName: "web1",
 	verifierMemberId: "member-3",
@@ -101,6 +118,7 @@ const sampleArtifact = {
 	id: "art-1",
 	engineId: "id-1",
 	assignmentId: "assign-1",
+	kind: "finding" as const,
 	version: 1,
 	authorMemberId: "member-2",
 	authorName: "web1",
@@ -198,6 +216,7 @@ const sampleEngine = {
 		vulnerableEvidence: "text",
 		fixedEvidence: "text",
 	},
+	objects: [sampleObject],
 	members: [sampleMember],
 	assignments: [sampleAssignment],
 	artifacts: [sampleArtifact],

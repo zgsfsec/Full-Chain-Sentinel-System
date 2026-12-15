@@ -4,6 +4,8 @@
 
 工程有运行、暂停、定时等状态。列表、状态和事件由工程管理器推送：`engine_update` 是状态变化，`engine_post`、`engine_commander_event` 和 `engine_member_event` 是增量事件，黑板全文和成员的原始执行记录按需拉取。
 
+工程的数据模型是「工作对象 → 分工（事项） → 成果（结论或画像）」。对象是这项工程要处理的东西，分工挂在某个对象下或作为全局事项，成果在提交时确定类型。
+
 旧版指挥官架构的工程（`architecture` 为 `legacy`）只作只读历史保留：可以看总报告、旧任务记录和事件，可以删除；除删除外的每个修改消息都被拒绝，文案是 `旧版指挥官工程为只读历史记录，不能修改或继续运行，请新建 Swarm 工程`。下文各消息的失败文案里不再重复这一条。
 
 | 项目 | 说明 |
@@ -530,11 +532,13 @@
 
 `architecture` 说明工程的架构：`swarm` 是新工程，`legacy` 是只读的旧版指挥官工程。
 
+`objects` 是工作对象，代表这项工程要处理的东西：`id`、所属工程 `engineId`、开放词表类型 `kind`（默认 `general`，常见值有 `host`、`service`、`repository`、`document`、`account`、`cloud`、`process`、`dataset`，也可自定义）、可读名称 `label`、可选标识 `ref`、备注 `note`、可选的资产库条目引用 `assetId`（只是松散引用，不会自动关联资产库）、来源 `source`（`target` 来自工程目标、`assignment` 来自分工目标、`tool` 由协调者工具 `swarm_object` 创建、`manual` 其他手动创建）以及 `createdAt`、`updatedAt`。对象的去重键由规范化后的 `ref`（为空时用 `label`）得到：去除首尾空白、合并连续空白、转小写、去掉结尾的 `/`。对象不设状态，也不会被自动删除。旧版工程的 `objects` 是空数组。
+
 `members` 是团队成员，第一项是协调者。每个成员有角色 `role`（`coordinator`、`executor`、`verifier`）、名字 `name` 和用于提及的小写句柄 `handle`、可选的分组 `groupName`、可选的预设和模型（模型在添加成员时确定，之后不能更换）、对外状态 `status`（`working` 工作中、`waiting` 等待、`removed` 已移除），以及停在当前状态的细化原因 `stateReason`（`idle` 空闲、`working` 执行中、`queued_slot` 等并发槽位、`paused` 已暂停、`model_error` 模型错误、`quota_error` 额度耗尽、`budget_exhausted` 预算用尽、`removed` 已移除、`stopped` 已停止）和补充说明 `stateDetail`。`usage` 是累计用量，`vulns` 是提交到漏洞中枢的条数，`sessionId` 是成员会话的 ID。
 
-`assignments` 是公开分工：负责人 `ownerMemberId`、可选的独立验证者 `verifierMemberId`、范围与禁止操作 `scopeRules`、验收要求 `criteria`、是否必须独立复核 `requiresReview`，以及状态 `status`（`assigned` 已分配、`in_progress` 进行中、`submitted` 已提交成果、`in_review` 复核中、`approved` 复核通过、`rework_required` 需返工、`insufficient_evidence` 证据不足、`cancelled` 已取消）。免复核的分工在提交成果后就算结案，状态仍是 `submitted`。
+`assignments` 是公开分工（事项）：负责人 `ownerMemberId`、可选的独立验证者 `verifierMemberId`、范围与禁止操作 `scopeRules`、验收要求 `criteria`、是否必须独立复核 `requiresReview`，以及状态 `status`（`assigned` 已分配、`in_progress` 进行中、`submitted` 已提交成果、`in_review` 复核中、`approved` 复核通过、`rework_required` 需返工、`insufficient_evidence` 证据不足、`cancelled` 已取消）。免复核的分工在提交成果后就算结案，状态仍是 `submitted`。`objectId` 是关联的工作对象（为空表示全局事项）；`kind` 是开放词表的事项类型（默认 `general`，常见值有 `test`、`audit`、`check`、`incident`、`remediate`、`model`，也可自定义）；`sourceArtifactId` 和 `sourceReviewId` 二选一，记录这个事项是从哪份成果或哪条复核派生出来的，二者同时为空表示不是派生事项。
 
-`artifacts` 是候选成果，按分工带版本号 `version`；同一分工提交新版本时旧版本变为 `superseded`，旧版本上的复核通过不会沿用到新版本。`reviews` 是验证者的复核记录，绑定具体的成果版本。
+`artifacts` 是候选成果（结论或画像），按分工带版本号 `version`；同一分工提交新版本时旧版本变为 `superseded`，旧版本上的复核通过不会沿用到新版本。`kind` 是结论类型，固定为 `general`（未分类）、`finding`（发现）、`profile`（画像）或 `record`（记录），提交后不可更改。`reviews` 是验证者的复核记录，绑定具体的成果版本。
 
 `tasks` 只在旧版工程里有内容。`postCount` 是黑板消息总数。
 
@@ -547,7 +551,7 @@
 | 项目 | 内容 |
 | --- | --- |
 | 字段 | `engine`：SentinelEngine |
-| 发送时机 | 工程的状态、成员、分工、成果或复核发生变化时，由工程管理器广播；每次广播后紧接着广播一次 `sessions` |
+| 发送时机 | 工程的状态、对象、成员、分工、成果或复核发生变化时，由工程管理器广播；每次广播后紧接着广播一次 `sessions` |
 
 ```json
 {
@@ -623,6 +627,20 @@
 			"vulnerableEvidence": "text",
 			"fixedEvidence": "text"
 		},
+		"objects": [
+			{
+				"id": "obj-1",
+				"engineId": "id-1",
+				"kind": "host",
+				"label": "example.com",
+				"ref": "https://example.com",
+				"note": null,
+				"assetId": null,
+				"source": "target",
+				"createdAt": 1763973000000,
+				"updatedAt": 1763973000000
+			}
+		],
 		"members": [
 			{
 				"id": "member-2",
@@ -660,6 +678,10 @@
 				"seq": 1,
 				"title": "登录面排查",
 				"objective": "验证认证边界",
+				"objectId": "obj-1",
+				"kind": "test",
+				"sourceArtifactId": null,
+				"sourceReviewId": null,
 				"target": "https://example.com",
 				"ownerMemberId": "member-2",
 				"ownerName": "web1",
@@ -682,6 +704,7 @@
 				"id": "art-1",
 				"engineId": "id-1",
 				"assignmentId": "assign-1",
+				"kind": "finding",
 				"version": 1,
 				"authorMemberId": "member-2",
 				"authorName": "web1",
@@ -1068,6 +1091,20 @@
 				"vulnerableEvidence": "text",
 				"fixedEvidence": "text"
 			},
+			"objects": [
+				{
+					"id": "obj-1",
+					"engineId": "id-1",
+					"kind": "host",
+					"label": "example.com",
+					"ref": "https://example.com",
+					"note": null,
+					"assetId": null,
+					"source": "target",
+					"createdAt": 1763973000000,
+					"updatedAt": 1763973000000
+				}
+			],
 			"members": [
 				{
 					"id": "member-2",
@@ -1105,6 +1142,10 @@
 					"seq": 1,
 					"title": "登录面排查",
 					"objective": "验证认证边界",
+					"objectId": "obj-1",
+					"kind": "test",
+					"sourceArtifactId": null,
+					"sourceReviewId": null,
 					"target": "https://example.com",
 					"ownerMemberId": "member-2",
 					"ownerName": "web1",
@@ -1127,6 +1168,7 @@
 					"id": "art-1",
 					"engineId": "id-1",
 					"assignmentId": "assign-1",
+					"kind": "finding",
 					"version": 1,
 					"authorMemberId": "member-2",
 					"authorName": "web1",

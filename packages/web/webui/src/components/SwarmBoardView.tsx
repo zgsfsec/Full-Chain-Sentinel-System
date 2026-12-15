@@ -2,8 +2,10 @@ import { Empty, Input, Select, Space, Switch, Tag, Typography } from "antd";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { t } from "../i18n.ts";
 import {
+	artifactKindMeta,
 	artifactStatusLabel,
 	artifactTone,
+	assignmentKindLabel,
 	assignmentStatusLabel,
 	assignmentTone,
 	KIND_META,
@@ -16,6 +18,7 @@ import {
 import type {
 	SentinelSwarmArtifact,
 	SentinelSwarmAssignment,
+	SentinelSwarmObject,
 	SentinelSwarmPost,
 	SentinelSwarmReview,
 } from "../types.ts";
@@ -43,8 +46,11 @@ const KIND_FILTERS = [
 	{ value: "system", label: "系统通知" },
 ];
 
+const NO_OBJECTS: readonly SentinelSwarmObject[] = [];
+
 export interface SwarmBoardViewProps {
 	posts: readonly SentinelSwarmPost[];
+	objects?: readonly SentinelSwarmObject[];
 	assignments: readonly SentinelSwarmAssignment[];
 	artifacts: readonly SentinelSwarmArtifact[];
 	reviews: readonly SentinelSwarmReview[];
@@ -57,6 +63,7 @@ export interface SwarmBoardViewProps {
 /** The board as one chronological feed: every post in order, formatted. */
 export const SwarmBoardView = memo(function SwarmBoardView({
 	posts,
+	objects = NO_OBJECTS,
 	assignments,
 	artifacts,
 	reviews,
@@ -74,6 +81,7 @@ export const SwarmBoardView = memo(function SwarmBoardView({
 	const assignmentById = useMemo(() => new Map(assignments.map((item) => [item.id, item])), [assignments]);
 	const artifactById = useMemo(() => new Map(artifacts.map((item) => [item.id, item])), [artifacts]);
 	const reviewById = useMemo(() => new Map(reviews.map((item) => [item.id, item])), [reviews]);
+	const objectById = useMemo(() => new Map(objects.map((item) => [item.id, item])), [objects]);
 
 	const filtered = useMemo(() => {
 		const keyword = search.trim().toLowerCase();
@@ -186,6 +194,7 @@ export const SwarmBoardView = memo(function SwarmBoardView({
 						const assignment = post.assignmentId ? assignmentById.get(post.assignmentId) : undefined;
 						const artifact = post.artifactId ? artifactById.get(post.artifactId) : undefined;
 						const review = post.reviewId ? reviewById.get(post.reviewId) : undefined;
+						const object = assignment?.objectId ? objectById.get(assignment.objectId) : undefined;
 						const highlighted = highlightSeq === post.seq;
 
 						return (
@@ -252,13 +261,26 @@ export const SwarmBoardView = memo(function SwarmBoardView({
 														})}
 													</button>
 												)}
-												{artifact && (
-													<Tag bordered={false} color={artifactTone(artifact.status)}>
-														{t("成果 v{version} · {status}", {
-															version: artifact.version,
-															status: artifactStatusLabel(artifact.status),
-														})}
+												{object && (
+													<Tag bordered={false}>
+														{t("对象")}：{object.label}
 													</Tag>
+												)}
+												{assignment && assignment.kind !== "general" && (
+													<Tag bordered={false}>{assignmentKindLabel(assignment.kind)}</Tag>
+												)}
+												{artifact && (
+													<>
+														<Tag bordered={false} color={artifactKindMeta(artifact.kind).color}>
+															{t(artifactKindMeta(artifact.kind).label)}
+														</Tag>
+														<Tag bordered={false} color={artifactTone(artifact.status)}>
+															{t("成果 v{version} · {status}", {
+																version: artifact.version,
+																status: artifactStatusLabel(artifact.status),
+															})}
+														</Tag>
+													</>
 												)}
 												{review && (
 													<Tag bordered={false} color={verdictTone(review.verdict)}>
@@ -288,6 +310,7 @@ function sameSwarmBoardViewProps(previous: SwarmBoardViewProps, next: SwarmBoard
 	return (
 		previous.active === next.active &&
 		previous.posts === next.posts &&
+		previous.objects === next.objects &&
 		previous.assignments === next.assignments &&
 		previous.artifacts === next.artifacts &&
 		previous.reviews === next.reviews &&

@@ -17,6 +17,7 @@ import type {
 	SentinelSwarmArtifact,
 	SentinelSwarmAssignment,
 	SentinelSwarmMember,
+	SentinelSwarmObject,
 	SentinelSwarmPost,
 	SentinelSwarmReview,
 	SentinelSwarmReviewVerdict,
@@ -39,11 +40,12 @@ export type SwarmCanvasCardKind = SwarmCanvasCard["kind"];
 
 /**
  * `artifact`: an assignment produced it. `review`: a version was reviewed.
- * `rework`: a failed review led to the next version. `author`: a member owns or
+ * `rework`: a failed review led to the next version. `derive`: an artifact or
+ * review was the source of a derived assignment. `author`: a member owns or
  * wrote the card (an assignment, an artifact, a review, or a post shown in
  * another member's block, like a brief). `mention`: a post names a member.
  */
-export type SwarmCanvasEdgeKind = "artifact" | "review" | "rework" | "author" | "mention";
+export type SwarmCanvasEdgeKind = "artifact" | "review" | "rework" | "derive" | "author" | "mention";
 
 export interface SwarmCanvasEdge {
 	id: string;
@@ -134,8 +136,10 @@ export function buildSwarmCanvas(
 	assignments: readonly SentinelSwarmAssignment[],
 	artifacts: readonly SentinelSwarmArtifact[],
 	reviews: readonly SentinelSwarmReview[],
+	objects: readonly SentinelSwarmObject[] = [],
 ): SwarmCanvasModel {
 	const lanes = buildSwarmCanvasLanes(members, posts);
+	const objectById = new Map(objects.map((object) => [object.id, object]));
 	const cards: SwarmCanvasCard[] = [];
 	for (const member of members) {
 		cards.push({
@@ -161,13 +165,20 @@ export function buildSwarmCanvas(
 	);
 	const seqOf = (predicate: (post: SentinelSwarmPost) => boolean): number => posts.find(predicate)?.seq ?? 0;
 	for (const assignment of assignments) {
+		const object = assignment.objectId ? objectById.get(assignment.objectId) : undefined;
 		cards.push({
 			id: `assignment:${assignment.id}`,
 			kind: "assignment",
 			laneId: assignment.ownerMemberId,
 			seq: seqOf((post) => post.kind === "assignment" && post.assignmentId === assignment.id) || assignment.seq,
 			assignment,
-			text: canvasSearchText(assignment.title, assignment.target ?? undefined, assignment.verifierName ?? undefined),
+			text: canvasSearchText(
+				assignment.title,
+				assignment.target ?? undefined,
+				assignment.verifierName ?? undefined,
+				assignment.kind,
+				object?.label,
+			),
 		});
 	}
 	// An artifact and a review sit in the lane of the assignment they belong to,
@@ -175,13 +186,15 @@ export function buildSwarmCanvas(
 	const ownerOf = (assignmentId: string, fallback: string): string =>
 		assignments.find((item) => item.id === assignmentId)?.ownerMemberId ?? fallback;
 	for (const artifact of artifacts) {
+		const assignment = assignments.find((item) => item.id === artifact.assignmentId);
+		const object = assignment?.objectId ? objectById.get(assignment.objectId) : undefined;
 		cards.push({
 			id: `artifact:${artifact.id}`,
 			kind: "artifact",
 			laneId: ownerOf(artifact.assignmentId, artifact.authorMemberId),
 			seq: seqOf((post) => post.artifactId === artifact.id),
 			artifact,
-			text: canvasSearchText(artifact.summary, artifact.authorName),
+			text: canvasSearchText(artifact.summary, artifact.authorName, artifact.kind, object?.label),
 		});
 	}
 	for (const review of reviews) {
@@ -261,6 +274,26 @@ export function buildSwarmCanvas(
 				}
 			}
 		}
+	}
+	// A derived assignment follows the artifact version or review it came from.
+	for (const assignment of assignments) {
+		const sourceId =
+			assignment.sourceArtifactId !== null && artifacts.some((item) => item.id === assignment.sourceArtifactId)
+				? `artifact:${assignment.sourceArtifactId}`
+				: assignment.sourceReviewId !== null && reviews.some((item) => item.id === assignment.sourceReviewId)
+					? `review:${assignment.sourceReviewId}`
+					: null;
+		if (!sourceId) continue;
+		const post = posts.find((item) => item.kind === "assignment" && item.assignmentId === assignment.id);
+		add({
+			id: `derive:${assignment.id}`,
+			kind: "derive",
+			from: sourceId,
+			to: `assignment:${assignment.id}`,
+			seq: post?.seq ?? assignment.seq,
+			postSeq: post?.seq ?? null,
+			verdict: null,
+		});
 	}
 	// A member's cards: what they own or wrote. A card in the member's own
 	// block is held to them by the block itself, so only the cards that sit

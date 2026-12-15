@@ -37,12 +37,15 @@ import {
 } from "react";
 import { t } from "../i18n.ts";
 import {
+	artifactKindMeta,
 	artifactStatusLabel,
 	artifactTone,
+	assignmentKindLabel,
 	assignmentStatusLabel,
 	assignmentTone,
 	KIND_META,
 	memberStateMeta,
+	objectKindLabel,
 	postAuthor,
 	postClock,
 	postHeadline,
@@ -72,6 +75,7 @@ import type {
 	SentinelSwarmArtifact,
 	SentinelSwarmAssignment,
 	SentinelSwarmMember,
+	SentinelSwarmObject,
 	SentinelSwarmPost,
 	SentinelSwarmReview,
 } from "../types.ts";
@@ -86,6 +90,7 @@ export interface SwarmCanvasProps {
 	/** Whether the canvas tab is showing. A hidden canvas holds its last render. */
 	active?: boolean;
 	members: readonly SentinelSwarmMember[];
+	objects?: readonly SentinelSwarmObject[];
 	posts: readonly SentinelSwarmPost[];
 	assignments: readonly SentinelSwarmAssignment[];
 	artifacts: readonly SentinelSwarmArtifact[];
@@ -155,6 +160,7 @@ const EDGE_TONES = [
 	"warning",
 	"error",
 	"rework",
+	"derive",
 	"mention",
 	"role-coordinator",
 	"role-executor",
@@ -164,6 +170,7 @@ const EDGE_TONES = [
 ] as const;
 const NO_OFFSET: Offset = { dx: 0, dy: 0 };
 const NO_SIZES: Record<string, SwarmCanvasSize | undefined> = {};
+const NO_OBJECTS: readonly SentinelSwarmObject[] = [];
 const useIsomorphicLayoutEffect = typeof window === "undefined" ? useEffect : useLayoutEffect;
 
 const KIND_FILTERS: Array<{ value: "all" | SwarmCanvasCardKind; label: string }> = [
@@ -227,6 +234,7 @@ export const SwarmCanvas = memo(
 	function SwarmCanvas({
 		engineId,
 		members,
+		objects = NO_OBJECTS,
 		posts,
 		assignments,
 		artifacts,
@@ -271,9 +279,18 @@ export const SwarmCanvas = memo(
 		engineIdRef.current = engineId;
 
 		const model = useMemo(
-			() => buildSwarmCanvas(members, posts, assignments, artifacts, reviews),
-			[members, posts, assignments, artifacts, reviews],
+			() => buildSwarmCanvas(members, posts, assignments, artifacts, reviews, objects),
+			[members, posts, assignments, artifacts, reviews, objects],
 		);
+		const objectById = useMemo(() => new Map(objects.map((object) => [object.id, object])), [objects]);
+		/** The object label an artifact inherits from the assignment it belongs to. */
+		const objectLabelOfAssignment = useMemo(() => {
+			const labels = new Map<string, string | undefined>();
+			for (const assignment of assignments) {
+				labels.set(assignment.id, assignment.objectId ? objectById.get(assignment.objectId)?.label : undefined);
+			}
+			return labels;
+		}, [assignments, objectById]);
 		const modelRef = useRef(model);
 		modelRef.current = model;
 		const visible = useCallback((seq: number | null): boolean => seq === null || cursor === null || seq <= cursor, [cursor]);
@@ -1055,6 +1072,14 @@ export const SwarmCanvas = memo(
 					{model.cards.map((card) => {
 						const node = layout.nodes[card.id];
 						if (!node) return null;
+						const objectLabel =
+							card.kind === "assignment"
+								? card.assignment.objectId
+									? objectById.get(card.assignment.objectId)?.label
+									: undefined
+								: card.kind === "artifact"
+									? objectLabelOfAssignment.get(card.artifact.assignmentId)
+									: undefined;
 						return (
 							<CanvasCard
 								key={card.id}
@@ -1062,13 +1087,14 @@ export const SwarmCanvas = memo(
 								node={node}
 								offset={offsets[card.id] ?? NO_OFFSET}
 								stats={card.kind === "member" ? memberStats.get(card.member.id) : undefined}
+								objectLabel={objectLabel}
 								onPointerDown={onCardPointerDown}
 							/>
 						);
 					})}
 				</>
 			),
-			[placed, layout, model, offsets, memberStats, onCardPointerDown],
+			[placed, layout, model, offsets, memberStats, onCardPointerDown, objectById, objectLabelOfAssignment],
 		);
 
 		if (model.cards.length === 0) {
@@ -1303,6 +1329,7 @@ export const SwarmCanvas = memo(
 						<InspectorBody
 							card={selectedCard}
 							posts={posts}
+							objects={objects}
 							assignments={assignments}
 							artifacts={artifacts}
 							reviews={reviews}
@@ -1334,6 +1361,7 @@ function sameSwarmCanvasProps(previous: SwarmCanvasProps, next: SwarmCanvasProps
 	return (
 		previous.active === next.active &&
 		previous.members === next.members &&
+		previous.objects === next.objects &&
 		previous.posts === next.posts &&
 		previous.assignments === next.assignments &&
 		previous.artifacts === next.artifacts &&
@@ -1355,6 +1383,8 @@ function edgeTone(path: Pick<SwarmCanvasPath, "kind" | "verdict" | "role">): str
 			return verdictTone(path.verdict ?? "approved");
 		case "rework":
 			return "rework";
+		case "derive":
+			return "derive";
 		case "author":
 			return `role-${path.role ?? "system"}`;
 		case "mention":
@@ -1437,10 +1467,11 @@ interface CanvasCardProps {
 	node: SwarmCanvasNode;
 	offset: Offset;
 	stats?: { posts: number; assignments: number; reviews: number };
+	objectLabel?: string;
 	onPointerDown(event: ReactPointerEvent<HTMLElement>): void;
 }
 
-const CanvasCard = memo(function CanvasCard({ card, node, offset, stats, onPointerDown }: CanvasCardProps) {
+const CanvasCard = memo(function CanvasCard({ card, node, offset, stats, objectLabel, onPointerDown }: CanvasCardProps) {
 	const style = { left: node.x + offset.dx, top: node.y + offset.dy, width: node.w, height: node.h };
 	const handlers = { "data-id": card.id, onPointerDown };
 	switch (card.kind) {
@@ -1519,20 +1550,34 @@ const CanvasCard = memo(function CanvasCard({ card, node, offset, stats, onPoint
 		}
 		case "assignment": {
 			const { assignment } = card;
+			const derived = assignment.sourceArtifactId || assignment.sourceReviewId;
 			return (
 				<article className="swarm-cc swarm-cc--assignment" style={style} {...handlers}>
 					<header className="swarm-cc__head">
 						<Tag bordered={false} color={assignmentTone(assignment.status)}>
 							{assignmentStatusLabel(assignment.status)}
 						</Tag>
+						{assignment.kind !== "general" && (
+							<Tag bordered={false}>{assignmentKindLabel(assignment.kind)}</Tag>
+						)}
 						<span className="swarm-cc__seq">#{card.seq}</span>
 					</header>
 					<div className="swarm-cc__title" title={assignment.title}>
 						{assignment.title}
 					</div>
+					{objectLabel && (
+						<div className="swarm-cc__detail" title={objectLabel}>
+							{t("对象")}：{objectLabel}
+						</div>
+					)}
 					{assignment.target && (
 						<div className="swarm-cc__detail" title={assignment.target}>
 							{t("目标")}：{assignment.target}
+						</div>
+					)}
+					{derived && (
+						<div className="swarm-cc__detail">
+							{t("派生自")}：{assignment.sourceArtifactId ? t("成果") : t("复核")} {assignment.sourceArtifactId ?? assignment.sourceReviewId}
 						</div>
 					)}
 					<footer className="swarm-cc__foot">
@@ -1547,15 +1592,24 @@ const CanvasCard = memo(function CanvasCard({ card, node, offset, stats, onPoint
 		case "artifact": {
 			const { artifact } = card;
 			const tone = artifactTone(artifact.status);
+			const kindMeta = artifactKindMeta(artifact.kind);
 			return (
 				<article className={`swarm-cc swarm-cc--artifact tone-${tone}`} style={style} {...handlers}>
 					<header className="swarm-cc__head">
 						<span className="swarm-cc__badge">{t("成果 v{version}", { version: artifact.version })}</span>
+						<Tag bordered={false} color={kindMeta.color}>
+							{t(kindMeta.label)}
+						</Tag>
 						<Tag bordered={false} color={tone}>
 							{artifactStatusLabel(artifact.status)}
 						</Tag>
 						<time className="swarm-cc__time">{postClock(artifact.createdAt)}</time>
 					</header>
+					{objectLabel && (
+						<div className="swarm-cc__detail" title={objectLabel}>
+							{t("对象")}：{objectLabel}
+						</div>
+					)}
 					<div className="swarm-cc__body">{markdownPreview(artifact.summary || artifact.conclusion)}</div>
 					<footer className="swarm-cc__foot">
 						<span>@{artifact.authorName}</span>
@@ -1598,6 +1652,7 @@ function sameCanvasCardProps(previous: CanvasCardProps, next: CanvasCardProps): 
 	)
 		return false;
 	if (previous.offset.dx !== next.offset.dx || previous.offset.dy !== next.offset.dy) return false;
+	if (previous.objectLabel !== next.objectLabel) return false;
 	const left = previous.stats;
 	const right = next.stats;
 	if ((left === undefined) !== (right === undefined)) return false;
@@ -1670,6 +1725,7 @@ interface InspectorActions {
 function InspectorBody({
 	card,
 	posts,
+	objects,
 	assignments,
 	artifacts,
 	reviews,
@@ -1681,6 +1737,7 @@ function InspectorBody({
 }: InspectorActions & {
 	card: SwarmCanvasCard;
 	posts: readonly SentinelSwarmPost[];
+	objects: readonly SentinelSwarmObject[];
 	assignments: readonly SentinelSwarmAssignment[];
 	artifacts: readonly SentinelSwarmArtifact[];
 	reviews: readonly SentinelSwarmReview[];
@@ -1787,10 +1844,12 @@ function InspectorBody({
 		case "assignment": {
 			const { assignment } = card;
 			const versions = artifacts.filter((item) => item.assignmentId === assignment.id).sort((a, b) => a.version - b.version);
+			const object = assignment.objectId ? objects.find((item) => item.id === assignment.objectId) : undefined;
 			return (
 				<div className="swarm-inspector">
 					<div className="swarm-inspector__tags">
 						<Tag color={assignmentTone(assignment.status)}>{assignmentStatusLabel(assignment.status)}</Tag>
+						<Tag bordered={false}>{assignmentKindLabel(assignment.kind)}</Tag>
 						{assignment.requiresReview ? <Tag bordered={false}>{t("需要独立复核")}</Tag> : <Tag bordered={false}>{t("无需复核")}</Tag>}
 					</div>
 					<dl className="swarm-inspector__facts">
@@ -1798,6 +1857,22 @@ function InspectorBody({
 						<dd>@{assignment.ownerName}</dd>
 						<dt>{t("验证者")}</dt>
 						<dd>{assignment.verifierName ? `@${assignment.verifierName}` : "—"}</dd>
+						<dt>{t("对象")}</dt>
+						<dd>{object ? `${object.label}（${objectKindLabel(object.kind)}）` : "全局"}</dd>
+						<dt>{t("事项类型")}</dt>
+						<dd>{assignmentKindLabel(assignment.kind)}</dd>
+						{assignment.sourceArtifactId && (
+							<>
+								<dt>{t("派生自成果")}</dt>
+								<dd>{assignment.sourceArtifactId}</dd>
+							</>
+						)}
+						{assignment.sourceReviewId && (
+							<>
+								<dt>{t("派生自复核")}</dt>
+								<dd>{assignment.sourceReviewId}</dd>
+							</>
+						)}
 						<dt>{t("目标")}</dt>
 						<dd>{assignment.target ?? "—"}</dd>
 						<dt>{t("发布于")}</dt>
@@ -1845,15 +1920,25 @@ function InspectorBody({
 		}
 		case "artifact": {
 			const { artifact } = card;
+			const kindMeta = artifactKindMeta(artifact.kind);
+			const assignment = assignments.find((item) => item.id === artifact.assignmentId);
+			const object = assignment?.objectId ? objects.find((item) => item.id === assignment.objectId) : undefined;
 			return (
 				<div className="swarm-inspector">
 					<div className="swarm-inspector__tags">
 						<Tag color={artifactTone(artifact.status)}>{artifactStatusLabel(artifact.status)}</Tag>
+						<Tag bordered={false} color={kindMeta.color}>
+							{t(kindMeta.label)}
+						</Tag>
 						<Text type="secondary">{stamp(artifact.createdAt)}</Text>
 					</div>
 					<dl className="swarm-inspector__facts">
 						<dt>{t("提交者")}</dt>
 						<dd>@{artifact.authorName}</dd>
+						<dt>{t("结论类型")}</dt>
+						<dd>{t(kindMeta.label)}</dd>
+						<dt>{t("对象")}</dt>
+						<dd>{object ? `${object.label}（${objectKindLabel(object.kind)}）` : "—"}</dd>
 					</dl>
 					{artifact.summary && (
 						<section className="swarm-inspector__section">
@@ -1930,7 +2015,9 @@ function PathInspector({ path, posts, onJumpToPost }: { path: SwarmCanvasPath; p
 					? t("提交：分工产出了这个成果版本")
 					: path.kind === "review"
 						? t("复核：{verdict}", { verdict: reviewVerdictLabel(path.verdict ?? "approved") })
-						: t("返工：复核没有通过，随后提交了新版本");
+						: path.kind === "derive"
+							? t("派生：从这份成果或复核派生了新分工")
+							: t("返工：复核没有通过，随后提交了新版本");
 	return (
 		<div className="swarm-inspector">
 			<Text type="secondary">{what}</Text>

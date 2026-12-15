@@ -8,11 +8,14 @@ import { afterEach, expect, test } from "vitest";
 import { storeLanguage } from "./i18n.ts";
 import { ARTIFACT_V1, ARTIFACT_V2, ASSIGNMENT, BOARD, post, RECON, REVIEW_V1, REVIEW_V2 } from "./swarm-fixtures.ts";
 import {
+	artifactKindMeta,
 	artifactStatusLabel,
 	artifactTone,
+	assignmentKindLabel,
 	assignmentStatusLabel,
 	assignmentTone,
 	memberStateMeta,
+	objectKindLabel,
 	postAuthor,
 	postHeadline,
 	reviewVerdictLabel,
@@ -72,6 +75,26 @@ test("the tone of a status is the same everywhere it is shown", () => {
 	expect(ASSIGNMENT_STATUSES.map(assignmentTone)).toEqual(["default", "processing", "warning", "processing", "success", "error", "error", "default"]);
 	expect(ARTIFACT_STATUSES.map(artifactTone)).toEqual(["warning", "success", "error", "error", "default"]);
 	expect(VERDICTS.map(verdictTone)).toEqual(["success", "error", "warning"]);
+});
+
+test("object, assignment and conclusion kinds have labels and colors in both languages", () => {
+	expect(assignmentKindLabel("test")).toBe("测试");
+	expect(assignmentKindLabel("audit")).toBe("审计");
+	expect(assignmentKindLabel("custom")).toBe("custom");
+	expect(objectKindLabel("host")).toBe("主机");
+	expect(objectKindLabel("repository")).toBe("代码仓库");
+	expect(objectKindLabel("custom")).toBe("custom");
+	expect(artifactKindMeta("general")).toEqual({ label: "未分类", color: "default" });
+	expect(artifactKindMeta("finding")).toEqual({ label: "发现", color: "orange" });
+	expect(artifactKindMeta("profile")).toEqual({ label: "画像", color: "purple" });
+	expect(artifactKindMeta("record")).toEqual({ label: "记录", color: "blue" });
+
+	storeLanguage("en");
+	expect(assignmentKindLabel("test")).toBe("Test");
+	expect(assignmentKindLabel("audit")).toBe("Audit");
+	expect(objectKindLabel("host")).toBe("Host");
+	expect(objectKindLabel("repository")).toBe("Repository");
+	expect(artifactKindMeta("finding").label).toBe("发现");
 });
 
 test("a member's state is two tags: working, waiting or removed, and why it waits", () => {

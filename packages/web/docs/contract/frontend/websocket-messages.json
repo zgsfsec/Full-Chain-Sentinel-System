@@ -10142,7 +10142,7 @@
 				"domain": "engine",
 				"description": "一个工程的状态发生了变化。",
 				"fields": "`engine`：SentinelEngine",
-				"sentWhen": "工程的状态、成员、分工、成果或复核发生变化时，由工程管理器广播；每次广播后紧接着广播一次 `sessions`",
+				"sentWhen": "工程的状态、对象、成员、分工、成果或复核发生变化时，由工程管理器广播；每次广播后紧接着广播一次 `sessions`",
 				"schema": {
 					"$ref": "#/$defs/Ws.server.engine_update"
 				},
@@ -10219,6 +10219,20 @@
 							"vulnerableEvidence": "text",
 							"fixedEvidence": "text"
 						},
+						"objects": [
+							{
+								"id": "obj-1",
+								"engineId": "id-1",
+								"kind": "host",
+								"label": "example.com",
+								"ref": "https://example.com",
+								"note": null,
+								"assetId": null,
+								"source": "target",
+								"createdAt": 1763973000000,
+								"updatedAt": 1763973000000
+							}
+						],
 						"members": [
 							{
 								"id": "member-2",
@@ -10256,6 +10270,10 @@
 								"seq": 1,
 								"title": "登录面排查",
 								"objective": "验证认证边界",
+								"objectId": "obj-1",
+								"kind": "test",
+								"sourceArtifactId": null,
+								"sourceReviewId": null,
 								"target": "https://example.com",
 								"ownerMemberId": "member-2",
 								"ownerName": "web1",
@@ -10278,6 +10296,7 @@
 								"id": "art-1",
 								"engineId": "id-1",
 								"assignmentId": "assign-1",
+								"kind": "finding",
 								"version": 1,
 								"authorMemberId": "member-2",
 								"authorName": "web1",
@@ -10642,6 +10661,20 @@
 								"vulnerableEvidence": "text",
 								"fixedEvidence": "text"
 							},
+							"objects": [
+								{
+									"id": "obj-1",
+									"engineId": "id-1",
+									"kind": "host",
+									"label": "example.com",
+									"ref": "https://example.com",
+									"note": null,
+									"assetId": null,
+									"source": "target",
+									"createdAt": 1763973000000,
+									"updatedAt": 1763973000000
+								}
+							],
 							"members": [
 								{
 									"id": "member-2",
@@ -10679,6 +10712,10 @@
 									"seq": 1,
 									"title": "登录面排查",
 									"objective": "验证认证边界",
+									"objectId": "obj-1",
+									"kind": "test",
+									"sourceArtifactId": null,
+									"sourceReviewId": null,
 									"target": "https://example.com",
 									"ownerMemberId": "member-2",
 									"ownerName": "web1",
@@ -10701,6 +10738,7 @@
 									"id": "art-1",
 									"engineId": "id-1",
 									"assignmentId": "assign-1",
+									"kind": "finding",
 									"version": 1,
 									"authorMemberId": "member-2",
 									"authorName": "web1",
@@ -29804,6 +29842,13 @@
 				"name": {
 					"type": "string"
 				},
+				"objects": {
+					"type": "array",
+					"description": "Swarm board objects; empty for legacy runs.",
+					"items": {
+						"$ref": "#/$defs/SentinelSwarmObject"
+					}
+				},
 				"pauseNote": {
 					"type": [
 						"string",
@@ -29953,6 +29998,7 @@
 				"report",
 				"reportVersions",
 				"members",
+				"objects",
 				"assignments",
 				"artifacts",
 				"reviews",
@@ -29998,6 +30044,10 @@
 				"id": {
 					"type": "string"
 				},
+				"kind": {
+					"$ref": "#/$defs/SentinelSwarmArtifactKind",
+					"description": "Conclusion kind chosen when the version is submitted; immutable afterwards."
+				},
 				"status": {
 					"$ref": "#/$defs/SentinelSwarmArtifactStatus"
 				},
@@ -30014,6 +30064,7 @@
 				"engineId",
 				"assignmentId",
 				"version",
+				"kind",
 				"authorMemberId",
 				"authorName",
 				"summary",
@@ -30051,6 +30102,15 @@
 				"ref"
 			]
 		},
+		"SentinelSwarmArtifactKind": {
+			"description": "What a conclusion states: general/unclassified, finding, profile, or record.",
+			"enum": [
+				"profile",
+				"record",
+				"general",
+				"finding"
+			]
+		},
 		"SentinelSwarmArtifactStatus": {
 			"description": "Verification status of one versioned candidate artifact.",
 			"enum": [
@@ -30080,6 +30140,10 @@
 				"id": {
 					"type": "string"
 				},
+				"kind": {
+					"type": "string",
+					"description": "Open vocabulary, e.g. general, test, audit, check, incident, remediate, model."
+				},
 				"latestArtifactId": {
 					"type": [
 						"string",
@@ -30091,6 +30155,13 @@
 						"string",
 						"null"
 					]
+				},
+				"objectId": {
+					"type": [
+						"string",
+						"null"
+					],
+					"description": "Object this assignment belongs to; null means global work."
 				},
 				"objective": {
 					"type": "string"
@@ -30111,6 +30182,20 @@
 				},
 				"seq": {
 					"type": "number"
+				},
+				"sourceArtifactId": {
+					"type": [
+						"string",
+						"null"
+					],
+					"description": "Artifact version this assignment was derived from; immutable after creation."
+				},
+				"sourceReviewId": {
+					"type": [
+						"string",
+						"null"
+					],
+					"description": "Review this assignment was derived from; immutable after creation."
 				},
 				"status": {
 					"$ref": "#/$defs/SentinelSwarmAssignmentStatus"
@@ -30147,6 +30232,8 @@
 				"title",
 				"objective",
 				"target",
+				"objectId",
+				"kind",
 				"ownerMemberId",
 				"ownerName",
 				"verifierMemberId",
@@ -30154,6 +30241,8 @@
 				"scopeRules",
 				"criteria",
 				"requiresReview",
+				"sourceArtifactId",
+				"sourceReviewId",
 				"status",
 				"latestArtifactId",
 				"latestReviewId",
@@ -30363,6 +30452,75 @@
 				"removed",
 				"working",
 				"waiting"
+			]
+		},
+		"SentinelSwarmObject": {
+			"type": "object",
+			"description": "Something the run works on: a host, service, repository, document, account, process, dataset, or any other operator-defined object. `kind` is an open vocabulary; `general` means not classified. Objects carry no lifecycle state and are never deleted automatically.",
+			"properties": {
+				"assetId": {
+					"type": [
+						"string",
+						"null"
+					],
+					"description": "Optional loose reference to an asset-library entry id; no fields are copied."
+				},
+				"createdAt": {
+					"type": "number"
+				},
+				"engineId": {
+					"type": "string"
+				},
+				"id": {
+					"type": "string"
+				},
+				"kind": {
+					"type": "string",
+					"description": "Open vocabulary, e.g. general, host, service, repository, document, account."
+				},
+				"label": {
+					"type": "string"
+				},
+				"note": {
+					"type": [
+						"string",
+						"null"
+					]
+				},
+				"ref": {
+					"type": [
+						"string",
+						"null"
+					],
+					"description": "Optional identifier or location, such as an IP, URL, or repository path."
+				},
+				"source": {
+					"$ref": "#/$defs/SentinelSwarmObjectSource"
+				},
+				"updatedAt": {
+					"type": "number"
+				}
+			},
+			"required": [
+				"id",
+				"engineId",
+				"kind",
+				"label",
+				"ref",
+				"note",
+				"assetId",
+				"source",
+				"createdAt",
+				"updatedAt"
+			]
+		},
+		"SentinelSwarmObjectSource": {
+			"description": "How a board object was first added to the run.",
+			"enum": [
+				"tool",
+				"target",
+				"manual",
+				"assignment"
 			]
 		},
 		"ReportTemplateSnapshot": {

@@ -736,6 +736,7 @@ export function EnginePage(props: EnginePageProps) {
 												engineId={board.id}
 												active={workspaceTab === "canvas"}
 												members={board.members}
+												objects={board.objects}
 												posts={posts}
 												assignments={board.assignments}
 												artifacts={board.artifacts}
@@ -755,6 +756,7 @@ export function EnginePage(props: EnginePageProps) {
 											<SwarmBoardView
 												active={workspaceTab === "board"}
 												posts={posts}
+												objects={board.objects}
 												assignments={board.assignments}
 												artifacts={board.artifacts}
 												reviews={board.reviews}
@@ -812,6 +814,7 @@ export function EnginePage(props: EnginePageProps) {
 				<SwarmArtifactDrawer
 					open={openAssignmentId !== null}
 					assignment={board.assignments.find((item) => item.id === openAssignmentId) ?? null}
+					objects={board.objects}
 					artifacts={board.artifacts}
 					reviews={board.reviews}
 					onClose={() => setOpenAssignmentId(null)}

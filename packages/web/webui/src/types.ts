@@ -3528,6 +3528,22 @@ export interface SentinelSwarmDelivery {
 	ackedAt: number | null;
 }
 
+export type SentinelSwarmObjectSource = "target" | "assignment" | "tool" | "manual";
+
+export interface SentinelSwarmObject {
+	id: string;
+	engineId: string;
+	/** Open vocabulary, e.g. general, host, service, repository, document, account. */
+	kind: string;
+	label: string;
+	ref: string | null;
+	note: string | null;
+	assetId: string | null;
+	source: SentinelSwarmObjectSource;
+	createdAt: number;
+	updatedAt: number;
+}
+
 export type SentinelSwarmAssignmentStatus =
 	| "assigned"
 	| "in_progress"
@@ -3545,6 +3561,8 @@ export interface SentinelSwarmAssignment {
 	title: string;
 	objective: string;
 	target: string | null;
+	objectId: string | null;
+	kind: string;
 	ownerMemberId: string;
 	ownerName: string;
 	verifierMemberId: string | null;
@@ -3552,6 +3570,8 @@ export interface SentinelSwarmAssignment {
 	scopeRules: string;
 	criteria: string[];
 	requiresReview: boolean;
+	sourceArtifactId: string | null;
+	sourceReviewId: string | null;
 	status: SentinelSwarmAssignmentStatus;
 	latestArtifactId: string | null;
 	latestReviewId: string | null;
@@ -3566,11 +3586,14 @@ export type SentinelSwarmArtifactStatus =
 	| "insufficient_evidence"
 	| "superseded";
 
+export type SentinelSwarmArtifactKind = "general" | "finding" | "profile" | "record";
+
 export interface SentinelSwarmArtifact {
 	id: string;
 	engineId: string;
 	assignmentId: string;
 	version: number;
+	kind: SentinelSwarmArtifactKind;
 	authorMemberId: string;
 	authorName: string;
 	summary: string;
@@ -3746,6 +3769,7 @@ export interface SentinelEngine {
 	reportVersions: { version: number; createdAt: number }[];
 	reproduction?: CodeReproductionResult | null;
 	members: SentinelSwarmMember[];
+	objects: SentinelSwarmObject[];
 	assignments: SentinelSwarmAssignment[];
 	artifacts: SentinelSwarmArtifact[];
 	reviews: SentinelSwarmReview[];

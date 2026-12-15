@@ -8,6 +8,7 @@ import type {
 	SentinelSwarmAssignment,
 	SentinelSwarmMember,
 	SentinelSwarmMention,
+	SentinelSwarmObject,
 	SentinelSwarmPost,
 	SentinelSwarmReview,
 } from "./types.ts";
@@ -80,6 +81,21 @@ export function post(seq: number, over: Partial<SentinelSwarmPost> = {}): Sentin
 
 const EVIDENCE = [{ kind: "file" as const, ref: "/work/evidence/login.txt", label: "请求样本" }];
 
+export const OBJECT: SentinelSwarmObject = {
+	id: "obj-1",
+	engineId: "e1",
+	kind: "host",
+	label: "10.0.0.5",
+	ref: "10.0.0.5",
+	note: null,
+	assetId: null,
+	source: "target",
+	createdAt: 1,
+	updatedAt: 1,
+};
+
+export const OBJECTS: SentinelSwarmObject[] = [OBJECT];
+
 export const ASSIGNMENT: SentinelSwarmAssignment = {
 	id: "assign-1",
 	engineId: "e1",
@@ -87,6 +103,10 @@ export const ASSIGNMENT: SentinelSwarmAssignment = {
 	title: "登录面排查",
 	objective: "验证登录接口的认证边界并留存证据",
 	target: "10.0.0.5",
+	objectId: OBJECT.id,
+	kind: "test",
+	sourceArtifactId: null,
+	sourceReviewId: null,
 	ownerMemberId: RECON.id,
 	ownerName: RECON.name,
 	verifierMemberId: AUDIT.id,
@@ -105,6 +125,7 @@ export const ARTIFACT_V1: SentinelSwarmArtifact = {
 	id: "art-1",
 	engineId: "e1",
 	assignmentId: ASSIGNMENT.id,
+	kind: "finding",
 	version: 1,
 	authorMemberId: RECON.id,
 	authorName: RECON.name,

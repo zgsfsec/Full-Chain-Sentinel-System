@@ -185,6 +185,7 @@ describe("buildCoordinatorBrief", () => {
 			schedule: null,
 			report: null,
 			reportVersions: [],
+			objects: [],
 			members: [],
 			assignments: [],
 			artifacts: [],
@@ -199,6 +200,31 @@ describe("buildCoordinatorBrief", () => {
 		presets: Parameters<typeof buildCoordinatorBrief>[2] = [],
 		records: Parameters<typeof buildCoordinatorBrief>[5] = [],
 	) => buildCoordinatorBrief(engineFixture(presetOptional), [standard], presets, [], "initial", records);
+
+	test("introduces board objects and member derivation", () => {
+		const withObject = engineFixture(true);
+		withObject.objects = [
+			{
+				id: "obj-1",
+				engineId: "engine-1",
+				kind: "host",
+				label: "10.0.0.1",
+				ref: "10.0.0.1",
+				note: null,
+				assetId: null,
+				source: "target",
+				createdAt: 1,
+				updatedAt: 1,
+			},
+		];
+		const text = buildCoordinatorBrief(withObject, [standard], [], [], "initial", []);
+		expect(text).toContain("工作对象（对象 → 事项 → 结论/画像）");
+		expect(text).toContain("- obj-1 [主机] 10.0.0.1");
+		expect(text).toContain("swarm_object");
+		expect(text).toContain("source_artifact_id 或 source_review_id");
+		expect(text).toContain("执行者派生归自己，验证者派生归来源成果作者");
+		expect(brief(true)).toContain("- 暂无；用 swarm_object 添加");
+	});
 
 	test("keeps authorization blockers and target instructions out of delegated work", () => {
 		const text = brief(true);

@@ -1,13 +1,26 @@
 import { Descriptions, Divider, Drawer, Empty, Space, Tag, Typography } from "antd";
 import { t } from "../i18n.ts";
-import { artifactStatusLabel, assignmentStatusLabel, reviewVerdictLabel } from "../swarm-labels.ts";
-import type { SentinelSwarmArtifact, SentinelSwarmAssignment, SentinelSwarmReview } from "../types.ts";
+import {
+	artifactKindMeta,
+	artifactStatusLabel,
+	assignmentKindLabel,
+	assignmentStatusLabel,
+	objectKindLabel,
+	reviewVerdictLabel,
+} from "../swarm-labels.ts";
+import type {
+	SentinelSwarmArtifact,
+	SentinelSwarmAssignment,
+	SentinelSwarmObject,
+	SentinelSwarmReview,
+} from "../types.ts";
 
 const { Text } = Typography;
 
 export interface SwarmArtifactDrawerProps {
 	open: boolean;
 	assignment: SentinelSwarmAssignment | null;
+	objects?: readonly SentinelSwarmObject[];
 	artifacts: readonly SentinelSwarmArtifact[];
 	reviews: readonly SentinelSwarmReview[];
 	onClose(): void;
@@ -19,7 +32,7 @@ const VERDICT_COLOR: Record<SentinelSwarmReview["verdict"], string> = {
 	insufficient_evidence: "warning",
 };
 
-export function SwarmArtifactDrawer({ open, assignment, artifacts, reviews, onClose }: SwarmArtifactDrawerProps) {
+export function SwarmArtifactDrawer({ open, assignment, objects = [], artifacts, reviews, onClose }: SwarmArtifactDrawerProps) {
 	return (
 		<Drawer
 			open={open}
@@ -29,7 +42,7 @@ export function SwarmArtifactDrawer({ open, assignment, artifacts, reviews, onCl
 			destroyOnClose
 		>
 			{assignment ? (
-				<SwarmArtifactDetails assignment={assignment} artifacts={artifacts} reviews={reviews} />
+				<SwarmArtifactDetails assignment={assignment} objects={objects} artifacts={artifacts} reviews={reviews} />
 			) : (
 				<Empty description={t("请选择一项分工")} />
 			)}
@@ -39,15 +52,22 @@ export function SwarmArtifactDrawer({ open, assignment, artifacts, reviews, onCl
 
 interface SwarmArtifactDetailsProps {
 	assignment: SentinelSwarmAssignment;
+	objects?: readonly SentinelSwarmObject[];
 	artifacts: readonly SentinelSwarmArtifact[];
 	reviews: readonly SentinelSwarmReview[];
 }
 
 /** What the drawer shows for one assignment. Exported for its test: the drawer itself opens through a portal. */
-export function SwarmArtifactDetails({ assignment, artifacts, reviews }: SwarmArtifactDetailsProps) {
+export function SwarmArtifactDetails({ assignment, objects = [], artifacts, reviews }: SwarmArtifactDetailsProps) {
 	const itemArtifacts = [...artifacts]
 		.filter((item) => item.assignmentId === assignment.id)
 		.sort((left, right) => right.version - left.version);
+	const object = assignment.objectId ? objects.find((item) => item.id === assignment.objectId) : undefined;
+	const source = assignment.sourceArtifactId
+		? `${t("成果")} ${assignment.sourceArtifactId}`
+		: assignment.sourceReviewId
+			? `${t("复核")} ${assignment.sourceReviewId}`
+			: t("无");
 
 	return (
 		<Space orientation="vertical" size={16} style={{ width: "100%" }}>
@@ -74,6 +94,11 @@ export function SwarmArtifactDetails({ assignment, artifacts, reviews }: SwarmAr
 				<Descriptions.Item label={t("独立复核")}>
 					{assignment.requiresReview ? t("必需") : t("免复核")}
 				</Descriptions.Item>
+				<Descriptions.Item label={t("对象")}>
+					{object ? `${object.label}（${objectKindLabel(object.kind)}）` : t("全局")}
+				</Descriptions.Item>
+				<Descriptions.Item label={t("事项类型")}>{assignmentKindLabel(assignment.kind)}</Descriptions.Item>
+				<Descriptions.Item label={t("派生来源")}>{source}</Descriptions.Item>
 			</Descriptions>
 
 			<div>
@@ -114,6 +139,9 @@ export function SwarmArtifactDetails({ assignment, artifacts, reviews }: SwarmAr
 								<div key={artifact.id} className="swarm-artifact-card">
 									<Space size={8} wrap>
 										<Tag color="blue">v{artifact.version}</Tag>
+										<Tag bordered={false} color={artifactKindMeta(artifact.kind).color}>
+											{t(artifactKindMeta(artifact.kind).label)}
+										</Tag>
 										<Text strong>@{artifact.authorName}</Text>
 										<Tag
 											color={

@@ -10783,6 +10783,13 @@
 				"name": {
 					"type": "string"
 				},
+				"objects": {
+					"type": "array",
+					"description": "Swarm board objects; empty for legacy runs.",
+					"items": {
+						"$ref": "#/$defs/SentinelSwarmObject"
+					}
+				},
 				"pauseNote": {
 					"type": [
 						"string",
@@ -10932,6 +10939,7 @@
 				"report",
 				"reportVersions",
 				"members",
+				"objects",
 				"assignments",
 				"artifacts",
 				"reviews",
@@ -16816,6 +16824,10 @@
 				"id": {
 					"type": "string"
 				},
+				"kind": {
+					"$ref": "#/$defs/SentinelSwarmArtifactKind",
+					"description": "Conclusion kind chosen when the version is submitted; immutable afterwards."
+				},
 				"status": {
 					"$ref": "#/$defs/SentinelSwarmArtifactStatus"
 				},
@@ -16832,6 +16844,7 @@
 				"engineId",
 				"assignmentId",
 				"version",
+				"kind",
 				"authorMemberId",
 				"authorName",
 				"summary",
@@ -16839,6 +16852,15 @@
 				"evidenceRefs",
 				"status",
 				"createdAt"
+			]
+		},
+		"SentinelSwarmArtifactKind": {
+			"description": "What a conclusion states: general/unclassified, finding, profile, or record.",
+			"enum": [
+				"profile",
+				"record",
+				"general",
+				"finding"
 			]
 		},
 		"SentinelSwarmArtifactStatus": {
@@ -16870,6 +16892,10 @@
 				"id": {
 					"type": "string"
 				},
+				"kind": {
+					"type": "string",
+					"description": "Open vocabulary, e.g. general, test, audit, check, incident, remediate, model."
+				},
 				"latestArtifactId": {
 					"type": [
 						"string",
@@ -16881,6 +16907,13 @@
 						"string",
 						"null"
 					]
+				},
+				"objectId": {
+					"type": [
+						"string",
+						"null"
+					],
+					"description": "Object this assignment belongs to; null means global work."
 				},
 				"objective": {
 					"type": "string"
@@ -16901,6 +16934,20 @@
 				},
 				"seq": {
 					"type": "number"
+				},
+				"sourceArtifactId": {
+					"type": [
+						"string",
+						"null"
+					],
+					"description": "Artifact version this assignment was derived from; immutable after creation."
+				},
+				"sourceReviewId": {
+					"type": [
+						"string",
+						"null"
+					],
+					"description": "Review this assignment was derived from; immutable after creation."
 				},
 				"status": {
 					"$ref": "#/$defs/SentinelSwarmAssignmentStatus"
@@ -16937,6 +16984,8 @@
 				"title",
 				"objective",
 				"target",
+				"objectId",
+				"kind",
 				"ownerMemberId",
 				"ownerName",
 				"verifierMemberId",
@@ -16944,6 +16993,8 @@
 				"scopeRules",
 				"criteria",
 				"requiresReview",
+				"sourceArtifactId",
+				"sourceReviewId",
 				"status",
 				"latestArtifactId",
 				"latestReviewId",
@@ -17298,6 +17349,75 @@
 				"all",
 				"group",
 				"member"
+			]
+		},
+		"SentinelSwarmObject": {
+			"type": "object",
+			"description": "Something the run works on: a host, service, repository, document, account, process, dataset, or any other operator-defined object. `kind` is an open vocabulary; `general` means not classified. Objects carry no lifecycle state and are never deleted automatically.",
+			"properties": {
+				"assetId": {
+					"type": [
+						"string",
+						"null"
+					],
+					"description": "Optional loose reference to an asset-library entry id; no fields are copied."
+				},
+				"createdAt": {
+					"type": "number"
+				},
+				"engineId": {
+					"type": "string"
+				},
+				"id": {
+					"type": "string"
+				},
+				"kind": {
+					"type": "string",
+					"description": "Open vocabulary, e.g. general, host, service, repository, document, account."
+				},
+				"label": {
+					"type": "string"
+				},
+				"note": {
+					"type": [
+						"string",
+						"null"
+					]
+				},
+				"ref": {
+					"type": [
+						"string",
+						"null"
+					],
+					"description": "Optional identifier or location, such as an IP, URL, or repository path."
+				},
+				"source": {
+					"$ref": "#/$defs/SentinelSwarmObjectSource"
+				},
+				"updatedAt": {
+					"type": "number"
+				}
+			},
+			"required": [
+				"id",
+				"engineId",
+				"kind",
+				"label",
+				"ref",
+				"note",
+				"assetId",
+				"source",
+				"createdAt",
+				"updatedAt"
+			]
+		},
+		"SentinelSwarmObjectSource": {
+			"description": "How a board object was first added to the run.",
+			"enum": [
+				"tool",
+				"target",
+				"manual",
+				"assignment"
 			]
 		},
 		"SentinelSwarmPost": {
@@ -28357,7 +28477,7 @@
 		}
 	},
 	"typesSource": {
-		"hash": "21348a7f056777d267e0c6cc77ab3108355bb16b7774d2d4b9e615a1b66be46a",
+		"hash": "1b5855fe774c8a2792fd93e1fc49aa69b7a19447bcce34592b8705fcee445063",
 		"files": [
 			"packages/agent/src/agent-loop.ts",
 			"packages/agent/src/agent.ts",

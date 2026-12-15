@@ -1,14 +1,15 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test } from "vitest";
-import { ARTIFACT_V1, ARTIFACT_V2, ASSIGNMENT, AUDIT, BOARD, COORDINATOR, member, post, RECON, REVIEW_V1, REVIEW_V2, TEAM } from "../swarm-fixtures.ts";
+import { ARTIFACT_V1, ARTIFACT_V2, ASSIGNMENT, AUDIT, BOARD, COORDINATOR, member, OBJECTS, post, RECON, REVIEW_V1, REVIEW_V2, TEAM } from "../swarm-fixtures.ts";
 import { SwarmCanvas } from "./SwarmCanvas.tsx";
 
 const noop = (): void => {};
 
-function render(options: { members?: typeof TEAM; posts?: typeof BOARD; assignments?: typeof ASSIGNMENT[]; artifacts?: typeof ARTIFACT_V1[]; reviews?: typeof REVIEW_V1[] } = {}): string {
+function render(options: { members?: typeof TEAM; objects?: typeof OBJECTS; posts?: typeof BOARD; assignments?: typeof ASSIGNMENT[]; artifacts?: typeof ARTIFACT_V1[]; reviews?: typeof REVIEW_V1[] } = {}): string {
 	return renderToStaticMarkup(
 		<SwarmCanvas
 			members={options.members ?? TEAM}
+			objects={options.objects ?? OBJECTS}
 			posts={options.posts ?? BOARD}
 			assignments={options.assignments ?? [ASSIGNMENT]}
 			artifacts={options.artifacts ?? [ARTIFACT_V1, ARTIFACT_V2]}
@@ -116,6 +117,25 @@ test("a card says what it is: who wrote it, what state it is in and what it is a
 		expect(html, expected).toContain(expected);
 	// The Markdown of a post is not shown as markup on a card.
 	expect(html).not.toContain("**");
+});
+
+test("a derived assignment shows its object, kinds, and a derive line from its source", () => {
+	const derived = {
+		...ASSIGNMENT,
+		id: "assign-2",
+		seq: 2,
+		title: "派生排查",
+		sourceArtifactId: ARTIFACT_V1.id,
+		sourceReviewId: null,
+	};
+	const html = render({ assignments: [ASSIGNMENT, derived] });
+	expect(html).toContain("swarm-edge--derive tone-derive");
+	expect(html).toContain("派生自：成果 art-1");
+	expect(html).toContain("对象：10.0.0.5");
+	expect(html).toContain("测试");
+	expect(html).toContain("发现");
+	// With no object list the cards still render, just without an object label.
+	expect(render({ objects: [] })).not.toContain("对象：10.0.0.5");
 });
 
 test("the team panel lists each member with its state and its last post in words, not identifiers", () => {

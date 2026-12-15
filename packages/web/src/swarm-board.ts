@@ -9,11 +9,13 @@
 import type {
 	SentinelEngineEvent,
 	SentinelSwarmArtifact,
+	SentinelSwarmArtifactKind,
 	SentinelSwarmAssignment,
 	SentinelSwarmAuthorRole,
 	SentinelSwarmEvidenceRef,
 	SentinelSwarmMember,
 	SentinelSwarmMention,
+	SentinelSwarmObject,
 	SentinelSwarmPost,
 	SentinelSwarmReview,
 } from "./protocol.ts";
@@ -208,6 +210,68 @@ const VERDICT_LABELS: Record<SentinelSwarmReview["verdict"], string> = {
 	insufficient_evidence: "证据不足",
 };
 
+const OBJECT_KIND_LABELS: Record<string, string> = {
+	general: "未分类",
+	host: "主机",
+	service: "服务",
+	repository: "代码仓库",
+	document: "文档",
+	account: "账号",
+	cloud: "云资源",
+	process: "流程",
+	dataset: "数据集",
+};
+
+const ASSIGNMENT_KIND_LABELS: Record<string, string> = {
+	general: "未分类",
+	test: "测试",
+	audit: "审计",
+	check: "核查",
+	incident: "事件",
+	remediate: "修复",
+	model: "建模",
+};
+
+const ARTIFACT_KIND_LABELS: Record<SentinelSwarmArtifactKind, string> = {
+	general: "未分类",
+	finding: "发现",
+	profile: "画像",
+	record: "记录",
+};
+
+export function objectKindLabel(kind: string): string {
+	return OBJECT_KIND_LABELS[kind] ?? kind;
+}
+
+export function assignmentKindLabel(kind: string): string {
+	return ASSIGNMENT_KIND_LABELS[kind] ?? kind;
+}
+
+export function artifactKindLabel(kind: SentinelSwarmArtifactKind): string {
+	return ARTIFACT_KIND_LABELS[kind] ?? kind;
+}
+
+/** Open-vocabulary kind: lowercased, trimmed, whitespace collapsed; empty becomes the fallback. */
+export function normalizeSwarmKind(raw: unknown, fallback = "general"): string {
+	if (typeof raw !== "string") return fallback;
+	const kind = raw
+		.trim()
+		.toLowerCase()
+		.replace(/\s+/g, "-")
+		.replace(/[\u0000-\u001f\u007f]/g, "")
+		.slice(0, 40);
+	return kind || fallback;
+}
+
+export function normalizeSwarmArtifactKind(raw: unknown): SentinelSwarmArtifactKind {
+	return raw === "finding" || raw === "profile" || raw === "record" || raw === "general" ? raw : "general";
+}
+
+/** Dedupe key for objects: normalized ref, falling back to normalized label. */
+export function normalizeSwarmObjectKey(label: string, ref?: string | null): string {
+	return (ref?.trim() || label.trim()).replace(/\s+/g, " ").toLowerCase().replace(/\/+$/, "").trim();
+}
+
 export function formatPostLine(post: SentinelSwarmPost): string {
 	const mentions = post.mentions.length > 0 ? ` → ${post.mentions.map((item) => item.raw).join(" ")}` : "";
 	const refs =
@@ -234,22 +298,46 @@ export function formatSwarmRoster(members: readonly SentinelSwarmMember[]): stri
 		.join("\n");
 }
 
+export function formatSwarmObjects(objects: readonly SentinelSwarmObject[], limit = 40): string {
+	if (objects.length === 0) return "（尚无对象）";
+	const lines = objects.slice(0, limit).map((object) => {
+		const kind = object.kind !== "general" ? `[${objectKindLabel(object.kind)}] ` : "";
+		const ref = object.ref && object.ref !== object.label ? `（${object.ref}）` : "";
+		const note = object.note ? ` — ${object.note}` : "";
+		return `- ${object.id} ${kind}${object.label}${ref}${note}`;
+	});
+	if (objects.length > limit) lines.push(`- 另有 ${objects.length - limit} 个对象未列出。`);
+	return lines.join("\n");
+}
+
 export function formatSwarmAssignments(
 	assignments: readonly SentinelSwarmAssignment[],
 	artifacts: readonly SentinelSwarmArtifact[],
 	reviews: readonly SentinelSwarmReview[],
+	objects: readonly SentinelSwarmObject[] = [],
 ): string {
 	if (assignments.length === 0) return "（尚无分工）";
 	const artifactById = new Map(artifacts.map((artifact) => [artifact.id, artifact]));
 	const reviewById = new Map(reviews.map((review) => [review.id, review]));
+	const objectById = new Map(objects.map((object) => [object.id, object]));
 	return assignments
 		.map((assignment) => {
 			const artifact = assignment.latestArtifactId ? artifactById.get(assignment.latestArtifactId) : undefined;
 			const review = assignment.latestReviewId ? reviewById.get(assignment.latestReviewId) : undefined;
+			const object = assignment.objectId ? objectById.get(assignment.objectId) : undefined;
 			const verifier = assignment.verifierName ? `，验证者：@${assignment.verifierName}` : "";
-			const artifactNote = artifact ? `，最新成果：${artifact.id} v${artifact.version}（${artifact.status}）` : "";
+			const objectNote = object ? `，对象：${object.label}` : "";
+			const kindNote = assignment.kind !== "general" ? `，事项类型：${assignmentKindLabel(assignment.kind)}` : "";
+			const sourceNote = assignment.sourceArtifactId
+				? `，派生自成果：${assignment.sourceArtifactId}`
+				: assignment.sourceReviewId
+					? `，派生自复核：${assignment.sourceReviewId}`
+					: "";
+			const artifactNote = artifact
+				? `，最新成果：${artifact.id} v${artifact.version}（${artifactKindLabel(artifact.kind)}，${artifact.status}）`
+				: "";
 			const reviewNote = review ? `，最新复核：${VERDICT_LABELS[review.verdict]}（@${review.verifierName}）` : "";
-			return `- [${ASSIGNMENT_STATUS_LABELS[assignment.status]}] ${assignment.id}「${assignment.title}」负责人：@${assignment.ownerName}${verifier}，目标：${assignment.target ?? "全局"}${assignment.requiresReview ? "，需独立复核" : "，免复核"}${artifactNote}${reviewNote}`;
+			return `- [${ASSIGNMENT_STATUS_LABELS[assignment.status]}] ${assignment.id}「${assignment.title}」负责人：@${assignment.ownerName}${verifier}，目标：${assignment.target ?? "全局"}${objectNote}${kindNote}${sourceNote}${assignment.requiresReview ? "，需独立复核" : "，免复核"}${artifactNote}${reviewNote}`;
 		})
 		.join("\n");
 }

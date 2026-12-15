@@ -188,6 +188,7 @@ test("only engines with work in flight block a container stop", () => {
 		schedule: null,
 		report: null,
 		reportVersions: [],
+		objects: [],
 		assignments: [],
 		artifacts: [],
 		reviews: [],

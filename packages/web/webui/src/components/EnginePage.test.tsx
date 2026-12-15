@@ -66,6 +66,7 @@ function fixtureEngine(
 		report: null,
 		reportVersions: [],
 		reportTemplate: TEMPLATE,
+		objects: [],
 		members: [],
 		assignments: [],
 		artifacts: [],

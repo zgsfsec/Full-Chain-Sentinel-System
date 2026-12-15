@@ -7,6 +7,7 @@
 import { t } from "./i18n.ts";
 import type {
 	SentinelSwarmArtifact,
+	SentinelSwarmArtifactKind,
 	SentinelSwarmArtifactStatus,
 	SentinelSwarmAssignment,
 	SentinelSwarmAssignmentStatus,
@@ -93,6 +94,40 @@ export function verdictTone(verdict: SentinelSwarmReviewVerdict): "success" | "e
 export const assignmentStatusLabel = (status: SentinelSwarmAssignmentStatus): string => t(ASSIGNMENT_STATUS[status]);
 export const artifactStatusLabel = (status: SentinelSwarmArtifactStatus): string => t(ARTIFACT_STATUS[status]);
 export const reviewVerdictLabel = (verdict: SentinelSwarmReviewVerdict): string => t(VERDICT[verdict]);
+
+export const ARTIFACT_KIND_META: Record<SentinelSwarmArtifactKind, LabelMeta> = {
+	general: { label: "未分类", color: "default" },
+	finding: { label: "发现", color: "orange" },
+	profile: { label: "画像", color: "purple" },
+	record: { label: "记录", color: "blue" },
+};
+
+const ASSIGNMENT_KIND_LABELS: Record<string, string> = {
+	general: "未分类",
+	test: "测试",
+	audit: "审计",
+	check: "核查",
+	incident: "事件",
+	remediate: "修复",
+	model: "建模",
+};
+
+const OBJECT_KIND_LABELS: Record<string, string> = {
+	general: "未分类",
+	host: "主机",
+	service: "服务",
+	repository: "代码仓库",
+	document: "文档",
+	account: "账号",
+	cloud: "云资源",
+	process: "流程",
+	dataset: "数据集",
+};
+
+export const assignmentKindLabel = (kind: string): string => t(ASSIGNMENT_KIND_LABELS[kind] ?? kind);
+export const objectKindLabel = (kind: string): string => t(OBJECT_KIND_LABELS[kind] ?? kind);
+export const artifactKindMeta = (kind: SentinelSwarmArtifactKind): LabelMeta =>
+	ARTIFACT_KIND_META[kind] ?? ARTIFACT_KIND_META.general;
 
 export interface LabelMeta {
 	label: string;

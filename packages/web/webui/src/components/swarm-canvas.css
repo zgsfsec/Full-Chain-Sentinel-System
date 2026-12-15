@@ -19,6 +19,7 @@
 	--sw-edge-warn: #b7791f;
 	--sw-edge-err: #c23b2e;
 	--sw-edge-rework: #8a6eb8;
+	--sw-edge-derive: #3b7dd8;
 	--sw-card-shadow: 2px 2px 0 rgb(26 28 30 / 10%);
 	--sw-card-shadow-hover: 4px 4px 0 rgb(26 28 30 / 16%);
 	--sw-card-shadow-drag: 6px 7px 0 rgb(26 28 30 / 22%);
@@ -44,6 +45,7 @@
 	--sw-edge-warn: #d4a94e;
 	--sw-edge-err: #c2635c;
 	--sw-edge-rework: #9d7fc7;
+	--sw-edge-derive: #7aa7ff;
 	--sw-card-shadow: 2px 2px 0 rgb(0 0 0 / 35%);
 	--sw-card-shadow-hover: 4px 4px 0 rgb(0 0 0 / 45%);
 	--sw-card-shadow-drag: 6px 7px 0 rgb(0 0 0 / 55%);
@@ -205,6 +207,11 @@
 	stroke-dasharray: 5 5;
 }
 
+.swarm-edge.tone-derive {
+	stroke: var(--sw-edge-derive);
+	stroke-dasharray: 2 4;
+}
+
 .swarm-edge.tone-mention {
 	stroke: var(--ant-color-text-tertiary);
 	stroke-dasharray: 4 4;
@@ -265,6 +272,11 @@
 .swarm-edge-arrow.tone-rework,
 .swarm-edge-dot.tone-rework {
 	fill: var(--sw-edge-rework);
+}
+
+.swarm-edge-arrow.tone-derive,
+.swarm-edge-dot.tone-derive {
+	fill: var(--sw-edge-derive);
 }
 
 .swarm-edge-arrow.tone-mention,

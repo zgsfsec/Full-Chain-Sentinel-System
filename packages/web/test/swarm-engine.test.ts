@@ -698,7 +698,9 @@ describe("building the team", () => {
 		});
 		expect(h.asks[0]?.appendPrompt).toContain(EXECUTOR_APPEND_PROMPT);
 		expect(h.asks[0]?.appendPrompt).not.toContain(VERIFIER_APPEND_PROMPT);
+		expect(h.asks[0]?.appendPrompt).toContain("执行者派生由你自己负责");
 		expect(h.asks[0]?.memberTools.map((tool) => tool.name)).toContain("swarm_submit_artifact");
+		expect(h.asks[0]?.memberTools.map((tool) => tool.name)).toContain("swarm_derive_assignment");
 	});
 
 	test("a finished turn returns the member to waiting and consumes what it was told", async () => {
@@ -844,7 +846,9 @@ describe("building the team", () => {
 		expect(h.asks[0]).toMatchObject({ memberRole: "verifier" });
 		expect(h.asks[0]?.appendPrompt).toContain(VERIFIER_APPEND_PROMPT);
 		expect(h.asks[0]?.appendPrompt).not.toContain(EXECUTOR_APPEND_PROMPT);
+		expect(h.asks[0]?.appendPrompt).toContain("验证者派生时负责人自动为来源成果作者");
 		expect(h.asks[0]?.memberTools.map((tool) => tool.name).sort()).toEqual([
+			"swarm_derive_assignment",
 			"swarm_post",
 			"swarm_read_board",
 			"swarm_submit_review",
@@ -2065,5 +2069,493 @@ describe("an old commander run", () => {
 
 		await h.manager.deleteEngine(id);
 		expect(h.manager.listEngines().map((engine) => engine.id)).toEqual([fresh.engineId]);
+	});
+});
+
+describe("objects and derived assignments", () => {
+	function objectNamed(h: Harness, run: Run, label: string) {
+		const object = h.board(run).objects.find((item) => item.label === label);
+		if (!object) throw new Error(`Missing object ${label}`);
+		return object;
+	}
+
+	test("the coordinator manages objects and links assignments to them or to a derivation source", async () => {
+		const h = await setup();
+		const run = h.first;
+		await addWaiting(h, run, "recon");
+		await addWaiting(h, run, "web-1");
+		await addWaiting(h, run, "auditor", "verifier");
+		const tools = h.tools(run);
+
+		// The run's targets became its first objects.
+		expect(h.board(run).objects.map((item) => [item.label, item.kind, item.source])).toEqual([
+			["10.0.0.5", "general", "target"],
+			["example.test", "general", "target"],
+		]);
+
+		const added = await call(toolNamed(tools, "swarm_object"), {
+			action: "add",
+			kind: " repository ",
+			label: " 源码仓库 ",
+			ref: " /work/repo ",
+			note: " 主分支 ",
+		});
+		expect(added.isError).toBe(false);
+		expect(added.text).toMatch(/^已添加对象 obj-/);
+		const repo = objectNamed(h, run, "源码仓库");
+		expect(repo).toMatchObject({ kind: "repository", ref: "/work/repo", note: "主分支", source: "tool" });
+		expect(
+			await call(toolNamed(tools, "swarm_object"), { action: "add", label: "源码仓库", ref: "/work/repo/" }),
+		).toEqual({ text: `已有相同对象 ${repo.id}「源码仓库」（类型：代码仓库）。`, isError: false });
+		expect(
+			await call(toolNamed(tools, "swarm_object"), {
+				action: "update",
+				object_id: repo.id,
+				kind: " service ",
+				note: " 后端 ",
+			}),
+		).toEqual({ text: `已更新对象 ${repo.id}「源码仓库」（类型：服务）。`, isError: false });
+		expect(objectNamed(h, run, "源码仓库")).toMatchObject({ kind: "service", note: "后端" });
+		expect(
+			await call(toolNamed(tools, "swarm_object"), { action: "update", object_id: "obj-missing", label: "x" }),
+		).toEqual({ text: "更新对象失败：对象 obj-missing 不存在", isError: true });
+
+		const target10 = objectNamed(h, run, "10.0.0.5");
+		const assigned = await call(toolNamed(tools, "swarm_assign"), {
+			title: "对象分工",
+			objective: "检查 10.0.0.5",
+			owner: "recon",
+			verifier: "auditor",
+			object_id: target10.id,
+			kind: " check ",
+			target: "  ",
+			scope_rules: "只测目标",
+			criteria: ["提供响应"],
+		});
+		expect(assigned.isError).toBe(false);
+		const first = h.board(run).assignments.find((item) => item.title === "对象分工");
+		if (!first) throw new Error("Missing assignment");
+		expect(first).toMatchObject({
+			objectId: target10.id,
+			kind: "check",
+			target: "10.0.0.5",
+			ownerName: "recon",
+			verifierName: "auditor",
+			criteria: ["提供响应"],
+		});
+		const firstPost = h.posts(run).find((post) => post.kind === "assignment" && post.assignmentId === first.id);
+		expect(firstPost?.body).toContain("对象：10.0.0.5");
+		expect(firstPost?.body).toContain("事项类型：核查");
+
+		const auto = await call(toolNamed(tools, "swarm_assign"), {
+			title: "自动对象",
+			objective: "检查新入口",
+			owner: "web-1",
+			target: "https://auto.example/",
+		});
+		expect(auto.isError).toBe(false);
+		const autoObject = objectNamed(h, run, "https://auto.example/");
+		expect(autoObject).toMatchObject({ ref: "https://auto.example/", source: "assignment" });
+		expect(h.board(run).assignments.find((item) => item.title === "自动对象")).toMatchObject({
+			objectId: autoObject.id,
+			target: "https://auto.example/",
+			kind: "general",
+		});
+
+		const countBefore = h.board(run).assignments.length;
+		const bad = await call(toolNamed(tools, "swarm_assign"), {
+			title: "坏对象",
+			objective: "o",
+			owner: "recon",
+			object_id: "obj-nope",
+		});
+		expect(bad).toEqual({ text: "分工失败：对象 obj-nope 不存在或不属于当前工程", isError: true });
+		expect(h.board(run).assignments).toHaveLength(countBefore);
+
+		const submitted = await h.use(run, "recon", "swarm_submit_artifact", {
+			assignment_id: first.id,
+			summary: "入口确认",
+			conclusion: "已复现",
+			evidence_refs: EVIDENCE,
+			kind: "profile",
+		});
+		expect(submitted.isError).toBe(false);
+		const artifact = h.board(run).artifacts[0];
+		if (!artifact) throw new Error("Missing artifact");
+		expect(artifact.kind).toBe("profile");
+		expect(h.posts(run).find((post) => post.kind === "artifact")?.body).toContain("结论类型：画像");
+		await h.settle(run, "recon");
+		await h.settle(run, "auditor");
+
+		const derived = await call(toolNamed(tools, "swarm_assign"), {
+			title: "协调者派生",
+			objective: "继续检查",
+			owner: "recon",
+			verifier: "auditor",
+			source_artifact_id: artifact.id,
+		});
+		expect(derived.isError).toBe(false);
+		const child = h.board(run).assignments.find((item) => item.title === "协调者派生");
+		if (!child) throw new Error("Missing derived assignment");
+		expect(child).toMatchObject({
+			objectId: target10.id,
+			target: "10.0.0.5",
+			kind: "check",
+			sourceArtifactId: artifact.id,
+			sourceReviewId: null,
+		});
+		const childPost = h.posts(run).find((post) => post.kind === "assignment" && post.assignmentId === child.id);
+		expect(childPost?.body).toContain(`派生自成果：${artifact.id}`);
+		expect(childPost?.body).toContain("对象：10.0.0.5");
+		expect(childPost?.body).toContain("事项类型：核查");
+
+		expect(
+			await call(toolNamed(tools, "swarm_assign"), {
+				title: "双来源",
+				objective: "o",
+				owner: "recon",
+				source_artifact_id: artifact.id,
+				source_review_id: "rev-x",
+			}),
+		).toEqual({
+			text: "分工失败：分工来源只能二选一：source_artifact_id 或 source_review_id",
+			isError: true,
+		});
+	});
+
+	test("an executor-derived assignment belongs to the deriving executor, inherits the source, and wakes itself", async () => {
+		const h = await setup();
+		const run = h.first;
+		await addWaiting(h, run, "recon");
+		await addWaiting(h, run, "auditor", "verifier");
+		const object = objectNamed(h, run, "10.0.0.5");
+		const tools = h.tools(run);
+		const assigned = await call(toolNamed(tools, "swarm_assign"), {
+			title: "登录面",
+			objective: "验证认证边界",
+			owner: "recon",
+			verifier: "auditor",
+			object_id: object.id,
+			target: "10.0.0.5",
+			kind: "test",
+			scope_rules: "只测目标域名",
+			criteria: ["提供请求与响应"],
+		});
+		expect(assigned.isError).toBe(false);
+		const source = h.board(run).assignments[0];
+		if (!source) throw new Error("Missing source assignment");
+		const submitted = await h.use(run, "recon", "swarm_submit_artifact", {
+			assignment_id: source.id,
+			summary: "越权",
+			conclusion: "已复现",
+			evidence_refs: EVIDENCE,
+			kind: "finding",
+		});
+		expect(submitted.isError).toBe(false);
+		const artifact = h.board(run).artifacts[0];
+		if (!artifact) throw new Error("Missing artifact");
+		expect(artifact.kind).toBe("finding");
+		expect(h.posts(run).find((post) => post.kind === "artifact")?.body).toContain("结论类型：发现");
+		await h.settle(run, "recon");
+		await h.settle(run, "auditor");
+
+		expect(await h.use(run, "recon", "swarm_derive_assignment", { title: "缺来源", objective: "o" })).toEqual({
+			text: "派生分工失败：必须且只能提供一个来源：source_artifact_id 或 source_review_id",
+			isError: true,
+		});
+		expect(
+			await h.use(run, "recon", "swarm_derive_assignment", {
+				source_artifact_id: artifact.id,
+				source_review_id: "rev-1",
+				title: "双来源",
+				objective: "o",
+			}),
+		).toEqual({
+			text: "派生分工失败：必须且只能提供一个来源：source_artifact_id 或 source_review_id",
+			isError: true,
+		});
+		expect(
+			await h.use(run, "recon", "swarm_derive_assignment", {
+				source_artifact_id: "art-missing",
+				title: "无成果",
+				objective: "o",
+			}),
+		).toEqual({
+			text: "派生分工失败：来源成果 art-missing 不存在或不属于当前工程",
+			isError: true,
+		});
+
+		const promptsBefore = h.session(run, "recon").prompts.length;
+		const attemptsBefore = h.attempts(run, "recon");
+		const postsBefore = h.posts(run).length;
+		const derived = await h.use(run, "recon", "swarm_derive_assignment", {
+			source_artifact_id: artifact.id,
+			title: " 延伸排查 ",
+			objective: " 检查其他接口 ",
+		});
+		expect(derived.isError).toBe(false);
+		const child = h.board(run).assignments.find((item) => item.title === "延伸排查");
+		if (!child) throw new Error("Missing derived assignment");
+		const post = h.posts(run)[postsBefore];
+		if (!post) throw new Error("Missing derived post");
+		expect(derived.text).toBe(
+			`已派生分工 ${child.id}「延伸排查」，负责人 @recon，验证者 @auditor，已发布到黑板 #${post.seq}。`,
+		);
+		expect(child).toMatchObject({
+			objective: "检查其他接口",
+			ownerMemberId: h.member(run, "recon").id,
+			ownerName: "recon",
+			verifierMemberId: h.member(run, "auditor").id,
+			verifierName: "auditor",
+			objectId: object.id,
+			target: "10.0.0.5",
+			kind: "test",
+			scopeRules: "只测目标域名",
+			criteria: [],
+			requiresReview: true,
+			sourceArtifactId: artifact.id,
+			sourceReviewId: null,
+		});
+		expect(post).toMatchObject({
+			kind: "assignment",
+			authorMemberId: h.member(run, "recon").id,
+			authorName: "recon",
+			authorRole: "executor",
+			assignmentId: child.id,
+		});
+		expect(post.mentions.map((item) => item.raw)).toContain("@recon");
+		for (const fragment of [
+			"【派生分工",
+			`派生自成果 ${artifact.id}`,
+			"负责人：@recon｜独立验证者：auditor｜对象：10.0.0.5",
+			"事项类型：测试｜需独立复核",
+			"任务说明：\n检查其他接口",
+			"范围与禁止项：\n只测目标域名",
+			"负责人是你自己",
+		]) {
+			expect(post.body).toContain(fragment);
+		}
+		expect(h.deliveries(run, "recon").some((delivery) => delivery.postId === post.id)).toBe(true);
+		expect(h.session(run, "recon").prompts.length).toBeGreaterThan(promptsBefore);
+		expect(h.attempts(run, "recon")).toBe(attemptsBefore + 1);
+		const wake = h.session(run, "recon").prompts.at(-1) ?? "";
+		expect(wake).toContain("【派生分工");
+		expect(wake).toContain("负责人是你自己");
+
+		// The derived assignment is unsettled work, so the run cannot be finished.
+		await h.settle(run, "recon");
+		const finish = await call(toolNamed(tools, "swarm_finish"), { report: "# 报告" });
+		expect(finish.isError).toBe(true);
+		expect(finish.text).toContain("未结案");
+	});
+
+	test("an executor derives for itself even when another executor wrote the artifact", async () => {
+		const h = await setup();
+		const run = h.first;
+		await addWaiting(h, run, "recon");
+		await addWaiting(h, run, "web-1");
+		await addWaiting(h, run, "auditor", "verifier");
+		await assign(h, run, "recon", { verifier: "auditor" });
+		const source = assignmentOwnedBy(h, run, "recon");
+		expect(
+			(
+				await h.use(run, "recon", "swarm_submit_artifact", {
+					assignment_id: source.id,
+					summary: "v1",
+					conclusion: "结论",
+					evidence_refs: EVIDENCE,
+				})
+			).isError,
+		).toBe(false);
+		const artifact = h.board(run).artifacts[0];
+		if (!artifact) throw new Error("Missing artifact");
+		await h.settle(run, "recon");
+		await h.settle(run, "auditor");
+
+		const promptsBefore = h.session(run, "web-1").prompts.length;
+		const result = await h.use(run, "web-1", "swarm_derive_assignment", {
+			source_artifact_id: artifact.id,
+			title: "另一执行者的派生",
+			objective: "独立跟进",
+		});
+		expect(result.isError).toBe(false);
+		const child = h.board(run).assignments.find((item) => item.title === "另一执行者的派生");
+		if (!child) throw new Error("Missing derived assignment");
+		expect(child).toMatchObject({
+			ownerMemberId: h.member(run, "web-1").id,
+			ownerName: "web-1",
+			verifierMemberId: h.member(run, "auditor").id,
+			verifierName: "auditor",
+			sourceArtifactId: artifact.id,
+		});
+		expect(h.session(run, "web-1").prompts.length).toBeGreaterThan(promptsBefore);
+		expect(h.session(run, "web-1").prompts.at(-1)).toContain("【派生分工");
+		expect(h.session(run, "recon").prompts.at(-1)).not.toContain("【派生分工");
+	});
+
+	test("a verifier-derived assignment belongs to the source artifact author and reuses the source verifier", async () => {
+		const h = await setup();
+		const run = h.first;
+		await addWaiting(h, run, "recon");
+		await addWaiting(h, run, "auditor", "verifier");
+		const object = objectNamed(h, run, "10.0.0.5");
+		const tools = h.tools(run);
+		await call(toolNamed(tools, "swarm_assign"), {
+			title: "登录面",
+			objective: "验证认证边界",
+			owner: "recon",
+			verifier: "auditor",
+			object_id: object.id,
+			target: "10.0.0.5",
+			kind: "audit",
+			scope_rules: "不修改数据",
+			criteria: ["提供响应"],
+		});
+		const source = h.board(run).assignments[0];
+		if (!source) throw new Error("Missing source assignment");
+		expect(
+			(
+				await h.use(run, "recon", "swarm_submit_artifact", {
+					assignment_id: source.id,
+					summary: "v1",
+					conclusion: "结论",
+					evidence_refs: EVIDENCE,
+				})
+			).isError,
+		).toBe(false);
+		const artifact = h.board(run).artifacts[0];
+		if (!artifact) throw new Error("Missing artifact");
+		await h.settle(run, "recon");
+		await h.settle(run, "auditor");
+
+		const promptsBefore = h.session(run, "recon").prompts.length;
+		const viaArtifact = await h.use(run, "auditor", "swarm_derive_assignment", {
+			source_artifact_id: artifact.id,
+			title: "验证延伸",
+			objective: "补充验证",
+		});
+		expect(viaArtifact.isError).toBe(false);
+		const childArtifact = h.board(run).assignments.find((item) => item.title === "验证延伸");
+		if (!childArtifact) throw new Error("Missing derived assignment");
+		expect(childArtifact).toMatchObject({
+			ownerMemberId: h.member(run, "recon").id,
+			ownerName: "recon",
+			verifierMemberId: h.member(run, "auditor").id,
+			verifierName: "auditor",
+			objectId: object.id,
+			target: "10.0.0.5",
+			kind: "audit",
+			scopeRules: "不修改数据",
+			criteria: [],
+			requiresReview: true,
+			sourceArtifactId: artifact.id,
+			sourceReviewId: null,
+		});
+		const post1 = h.posts(run).find((post) => post.kind === "assignment" && post.assignmentId === childArtifact.id);
+		if (!post1) throw new Error("Missing derived post");
+		expect(post1).toMatchObject({ authorName: "auditor", authorRole: "verifier" });
+		expect(post1.body).toContain(`派生自成果 ${artifact.id}`);
+		expect(post1.body).toContain("@recon 请开始执行该派生分工。");
+		expect(h.session(run, "recon").prompts.length).toBeGreaterThan(promptsBefore);
+		expect(h.session(run, "recon").prompts.at(-1)).toContain("【派生分工");
+		expect(h.deliveries(run, "auditor").filter((delivery) => delivery.postId === post1.id)).toEqual([]);
+		await h.settle(run, "recon");
+
+		expect(
+			(
+				await h.use(run, "auditor", "swarm_submit_review", {
+					artifact_id: artifact.id,
+					verdict: "approved",
+					summary: "一致",
+					checked_evidence: EVIDENCE,
+				})
+			).isError,
+		).toBe(false);
+		const review = h.board(run).reviews[0];
+		if (!review) throw new Error("Missing review");
+		const reviewResult = await h.use(run, "auditor", "swarm_derive_assignment", {
+			source_review_id: review.id,
+			title: "复核延伸",
+			objective: "补测边界",
+		});
+		expect(reviewResult.isError).toBe(false);
+		const childReview = h.board(run).assignments.find((item) => item.title === "复核延伸");
+		if (!childReview) throw new Error("Missing review-derived assignment");
+		expect(childReview).toMatchObject({
+			ownerMemberId: h.member(run, "recon").id,
+			ownerName: "recon",
+			verifierMemberId: h.member(run, "auditor").id,
+			verifierName: "auditor",
+			objectId: object.id,
+			target: "10.0.0.5",
+			kind: "audit",
+			criteria: [],
+			sourceArtifactId: null,
+			sourceReviewId: review.id,
+		});
+		const post2 = h.posts(run).find((post) => post.kind === "assignment" && post.assignmentId === childReview.id);
+		expect(post2?.body).toContain(`派生自复核 ${review.id}`);
+		await h.settle(run, "recon");
+
+		// Removing the source author leaves the verifier nothing to derive to.
+		const removed = await call(toolNamed(tools, "swarm_remove_member"), { member: "recon", reason: "测试" });
+		expect(removed.isError).toBe(false);
+		expect(
+			await h.use(run, "auditor", "swarm_derive_assignment", {
+				source_artifact_id: artifact.id,
+				title: "无作者",
+				objective: "o",
+			}),
+		).toEqual({
+			text: "派生分工失败：来源成果作者 @recon 不是活跃执行者，不能作为派生分工负责人",
+			isError: true,
+		});
+	});
+
+	test("a verifier-derived assignment falls back to the deriving verifier when the source had none", async () => {
+		const h = await setup();
+		const run = h.first;
+		await addWaiting(h, run, "recon");
+		await addWaiting(h, run, "auditor", "verifier");
+		const tools = h.tools(run);
+		const assigned = await call(toolNamed(tools, "swarm_assign"), {
+			title: "无验证者分工",
+			objective: "产出证据",
+			owner: "recon",
+			requires_review: true,
+			target: "10.0.0.5",
+		});
+		expect(assigned.isError).toBe(false);
+		const source = h.board(run).assignments[0];
+		if (!source) throw new Error("Missing source assignment");
+		expect(source.verifierMemberId).toBeNull();
+		expect(
+			(
+				await h.use(run, "recon", "swarm_submit_artifact", {
+					assignment_id: source.id,
+					summary: "s",
+					conclusion: "c",
+					evidence_refs: [],
+				})
+			).isError,
+		).toBe(false);
+		const artifact = h.board(run).artifacts[0];
+		if (!artifact) throw new Error("Missing artifact");
+		await h.settle(run, "recon");
+		const viaVerifier = await h.use(run, "auditor", "swarm_derive_assignment", {
+			source_artifact_id: artifact.id,
+			title: "补验证",
+			objective: "补充证据",
+		});
+		expect(viaVerifier.isError).toBe(false);
+		const child = h.board(run).assignments.find((item) => item.title === "补验证");
+		if (!child) throw new Error("Missing derived assignment");
+		expect(child).toMatchObject({
+			ownerMemberId: h.member(run, "recon").id,
+			ownerName: "recon",
+			verifierMemberId: h.member(run, "auditor").id,
+			verifierName: "auditor",
+			requiresReview: true,
+		});
 	});
 });

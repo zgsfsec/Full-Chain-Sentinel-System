@@ -1833,6 +1833,31 @@ export interface SentinelSwarmDelivery {
 	ackedAt: number | null;
 }
 
+/** How a board object was first added to the run. */
+export type SentinelSwarmObjectSource = "target" | "assignment" | "tool" | "manual";
+
+/**
+ * Something the run works on: a host, service, repository, document, account,
+ * process, dataset, or any other operator-defined object. `kind` is an open
+ * vocabulary; `general` means not classified. Objects carry no lifecycle state
+ * and are never deleted automatically.
+ */
+export interface SentinelSwarmObject {
+	id: string;
+	engineId: string;
+	/** Open vocabulary, e.g. general, host, service, repository, document, account. */
+	kind: string;
+	label: string;
+	/** Optional identifier or location, such as an IP, URL, or repository path. */
+	ref: string | null;
+	note: string | null;
+	/** Optional loose reference to an asset-library entry id; no fields are copied. */
+	assetId: string | null;
+	source: SentinelSwarmObjectSource;
+	createdAt: number;
+	updatedAt: number;
+}
+
 /** Lifecycle status of a coordinator assignment. */
 export type SentinelSwarmAssignmentStatus =
 	| "assigned"
@@ -1852,6 +1877,10 @@ export interface SentinelSwarmAssignment {
 	title: string;
 	objective: string;
 	target: string | null;
+	/** Object this assignment belongs to; null means global work. */
+	objectId: string | null;
+	/** Open vocabulary, e.g. general, test, audit, check, incident, remediate, model. */
+	kind: string;
 	ownerMemberId: string;
 	ownerName: string;
 	verifierMemberId: string | null;
@@ -1861,6 +1890,10 @@ export interface SentinelSwarmAssignment {
 	criteria: string[];
 	/** Whether an independent verifier review is required before finishing the engine. */
 	requiresReview: boolean;
+	/** Artifact version this assignment was derived from; immutable after creation. */
+	sourceArtifactId: string | null;
+	/** Review this assignment was derived from; immutable after creation. */
+	sourceReviewId: string | null;
 	status: SentinelSwarmAssignmentStatus;
 	latestArtifactId: string | null;
 	latestReviewId: string | null;
@@ -1876,6 +1909,9 @@ export type SentinelSwarmArtifactStatus =
 	| "insufficient_evidence"
 	| "superseded";
 
+/** What a conclusion states: general/unclassified, finding, profile, or record. */
+export type SentinelSwarmArtifactKind = "general" | "finding" | "profile" | "record";
+
 /** One versioned candidate deliverable submitted by an executor. */
 export interface SentinelSwarmArtifact {
 	id: string;
@@ -1883,6 +1919,8 @@ export interface SentinelSwarmArtifact {
 	assignmentId: string;
 	/** 1-based version within the assignment; new versions supersede older ones. */
 	version: number;
+	/** Conclusion kind chosen when the version is submitted; immutable afterwards. */
+	kind: SentinelSwarmArtifactKind;
 	authorMemberId: string;
 	authorName: string;
 	summary: string;
@@ -2134,6 +2172,8 @@ export interface SentinelEngine {
 	reproduction?: CodeReproductionResult | null;
 	/** Swarm members; empty for legacy runs. */
 	members: SentinelSwarmMember[];
+	/** Swarm board objects; empty for legacy runs. */
+	objects: SentinelSwarmObject[];
 	/** Swarm assignments; empty for legacy runs. */
 	assignments: SentinelSwarmAssignment[];
 	/** Swarm candidate artifacts; empty for legacy runs. */

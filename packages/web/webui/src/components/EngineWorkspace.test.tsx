@@ -7,7 +7,7 @@
 
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test } from "vitest";
-import { ARTIFACT_V1, ARTIFACT_V2, ASSIGNMENT, BOARD, COORDINATOR, REVIEW_V1, REVIEW_V2, TEAM } from "../swarm-fixtures.ts";
+import { ARTIFACT_V1, ARTIFACT_V2, ASSIGNMENT, BOARD, COORDINATOR, OBJECT, REVIEW_V1, REVIEW_V2, TEAM } from "../swarm-fixtures.ts";
 import type { SentinelEngine, SentinelSubagentEvent } from "../types.ts";
 import { EnginePage } from "./EnginePage.tsx";
 
@@ -36,6 +36,7 @@ function engine(over: Partial<SentinelEngine> = {}): SentinelEngine {
 		report: null,
 		reportVersions: [],
 		reportTemplate: null,
+		objects: [OBJECT],
 		members: TEAM,
 		assignments: [ASSIGNMENT],
 		artifacts: [ARTIFACT_V1, ARTIFACT_V2],

@@ -1,14 +1,17 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test } from "vitest";
-import { ARTIFACT_V1, ARTIFACT_V2, ASSIGNMENT, REVIEW_V1, REVIEW_V2 } from "../swarm-fixtures.ts";
+import { ARTIFACT_V1, ARTIFACT_V2, ASSIGNMENT, OBJECTS, REVIEW_V1, REVIEW_V2 } from "../swarm-fixtures.ts";
 import { SwarmArtifactDetails } from "./SwarmArtifactDrawer.tsx";
 
 function details(
 	assignment = ASSIGNMENT,
 	artifacts: readonly typeof ARTIFACT_V1[] = [ARTIFACT_V1, ARTIFACT_V2],
 	reviews: readonly typeof REVIEW_V1[] = [REVIEW_V1, REVIEW_V2],
+	objects: typeof OBJECTS = [],
 ): string {
-	return renderToStaticMarkup(<SwarmArtifactDetails assignment={assignment} artifacts={artifacts} reviews={reviews} />);
+	return renderToStaticMarkup(
+		<SwarmArtifactDetails assignment={assignment} objects={objects} artifacts={artifacts} reviews={reviews} />,
+	);
 }
 
 test("the assignment says what was asked, within what limits, and judged by what", () => {
@@ -62,6 +65,20 @@ test("an assignment nobody has submitted for yet says so", () => {
 	const html = details(open, [], []);
 	expect(html).toContain("进行中");
 	expect(html).toContain("尚未提交候选成果");
+});
+
+test("the drawer shows the object, kinds, and derivation source", () => {
+	const derived = {
+		...ASSIGNMENT,
+		kind: "audit",
+		sourceArtifactId: ARTIFACT_V1.id,
+		sourceReviewId: null,
+	};
+	const html = details(derived, [ARTIFACT_V1], [], OBJECTS);
+	expect(html).toContain("10.0.0.5（主机）");
+	expect(html).toContain("审计");
+	expect(html).toContain("成果 art-1");
+	expect(html).toContain("发现");
 });
 
 test("an assignment published without a required review, or without a verifier, says that too", () => {

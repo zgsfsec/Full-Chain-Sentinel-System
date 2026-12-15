@@ -18,7 +18,7 @@ import {
 	zoomedSwarmCanvas,
 } from "./swarm-canvas.ts";
 import { artifactTone } from "./swarm-labels.ts";
-import { ARTIFACT_V1, ARTIFACT_V2, ASSIGNMENT, AUDIT, BOARD, COORDINATOR, member, post, RECON, REVIEW_V1, REVIEW_V2, TEAM } from "./swarm-fixtures.ts";
+import { ARTIFACT_V1, ARTIFACT_V2, ASSIGNMENT, AUDIT, BOARD, COORDINATOR, member, OBJECTS, post, RECON, REVIEW_V1, REVIEW_V2, TEAM } from "./swarm-fixtures.ts";
 
 const build = (board = BOARD) => buildSwarmCanvas(TEAM, board, [ASSIGNMENT], [ARTIFACT_V1, ARTIFACT_V2], [REVIEW_V1, REVIEW_V2]);
 const LIVE = (): boolean => true;
@@ -349,4 +349,64 @@ test("the tone of an artifact follows its status", () => {
 
 test("the search text of a card is its words only", () => {
 	expect(build().cards.find((card) => card.id === "review:rev-1")?.text).toBe("缺少服务端响应\naudit");
+});
+
+test("a derived assignment draws a derive line from its source artifact or review", () => {
+	const fromArtifact = {
+		...ASSIGNMENT,
+		id: "assign-2",
+		seq: 2,
+		title: "派生自成果",
+		sourceArtifactId: ARTIFACT_V1.id,
+		sourceReviewId: null,
+	};
+	const fromReview = {
+		...ASSIGNMENT,
+		id: "assign-3",
+		seq: 3,
+		title: "派生自复核",
+		sourceArtifactId: null,
+		sourceReviewId: REVIEW_V1.id,
+	};
+	const missing = {
+		...ASSIGNMENT,
+		id: "assign-4",
+		seq: 4,
+		title: "来源缺失",
+		sourceArtifactId: "art-missing",
+		sourceReviewId: null,
+	};
+	const model = buildSwarmCanvas(
+		TEAM,
+		BOARD,
+		[ASSIGNMENT, fromArtifact, fromReview, missing],
+		[ARTIFACT_V1, ARTIFACT_V2],
+		[REVIEW_V1, REVIEW_V2],
+		OBJECTS,
+	);
+	expect(model.edges.filter((edge) => edge.kind === "derive")).toEqual([
+		{
+			id: "derive:assign-2",
+			kind: "derive",
+			from: "artifact:art-1",
+			to: "assignment:assign-2",
+			seq: 2,
+			postSeq: null,
+			verdict: null,
+		},
+		{
+			id: "derive:assign-3",
+			kind: "derive",
+			from: "review:rev-1",
+			to: "assignment:assign-3",
+			seq: 3,
+			postSeq: null,
+			verdict: null,
+		},
+	]);
+	// Object labels and kinds are searchable on both the assignment and its artifacts.
+	expect(model.cards.find((card) => card.id === "assignment:assign-1")?.text).toContain("10.0.0.5");
+	expect(model.cards.find((card) => card.id === "assignment:assign-1")?.text).toContain("test");
+	expect(model.cards.find((card) => card.id === "artifact:art-1")?.text).toContain("finding");
+	expect(model.cards.find((card) => card.id === "artifact:art-1")?.text).toContain("10.0.0.5");
 });

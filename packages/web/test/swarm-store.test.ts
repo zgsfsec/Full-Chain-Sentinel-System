@@ -666,6 +666,341 @@ describe("assignments, artifacts and reviews", () => {
 	});
 });
 
+describe("board objects and derived assignments", () => {
+	test("a new run turns each target into an object, and object keys are normalized", () => {
+		const store = storeAt();
+		const engine = store.createEngine({
+			projectId: "p1",
+			projectName: "靶场",
+			name: "对象工程",
+			targets: [{ target: "10.0.0.5", note: "内网" }, { target: "Example.Test/" }],
+			doctrines: ["pentest"],
+			limits: LIMITS,
+			gateMode: "auto",
+			reportTemplate: TEMPLATE,
+		});
+		expect(engine.objects.map((item) => [item.label, item.ref, item.kind, item.source, item.note])).toEqual([
+			["10.0.0.5", "10.0.0.5", "general", "target", "内网"],
+			["Example.Test/", "Example.Test/", "general", "target", null],
+		]);
+
+		const first = store.createObject({
+			engineId: engine.id,
+			kind: " Service ",
+			label: "Web API",
+			ref: "HTTPS://Example.com/",
+			note: "主站",
+		});
+		expect(first.created).toBe(true);
+		expect(first.object).toMatchObject({
+			kind: "service",
+			label: "Web API",
+			ref: "HTTPS://Example.com/",
+			note: "主站",
+			source: "manual",
+		});
+		// A different label with the same normalized ref is the same object.
+		const sameRef = store.createObject({
+			engineId: engine.id,
+			label: "另一个名字",
+			ref: " https://example.com ",
+		});
+		expect(sameRef).toEqual({ object: first.object, created: false });
+		// Without a ref the label is the key: whitespace and case are ignored.
+		const byLabel = store.createObject({ engineId: engine.id, kind: "dataset", label: "Data Set" });
+		expect(byLabel.created).toBe(true);
+		expect(store.createObject({ engineId: engine.id, label: " data   set " })).toEqual({
+			object: byLabel.object,
+			created: false,
+		});
+
+		const other = store.createObject({ engineId: engine.id, label: "other", ref: "other.example" });
+		expect(other.created).toBe(true);
+		expect(() => store.updateObject(other.object.id, { ref: "https://example.com/" })).toThrow(
+			"已存在相同标识的对象",
+		);
+		expect(
+			store.updateObject(other.object.id, {
+				kind: "Host",
+				label: " Other Host ",
+				ref: " other.example/ ",
+				note: "备用",
+			}),
+		).toMatchObject({ kind: "host", label: "Other Host", ref: "other.example/", note: "备用" });
+		expect(store.updateObject("obj-missing", { label: "x" })).toBeUndefined();
+	});
+
+	test("an assignment links an object by id or target and records kind and derivation source", () => {
+		const store = storeAt();
+		const engine = run(store);
+		const web = member(store, engine.id, "executor", "web");
+		const audit = member(store, engine.id, "verifier", "audit");
+		const repo = store.createObject({
+			engineId: engine.id,
+			kind: "repository",
+			label: "Repo",
+			ref: "git@example.com:app",
+		});
+		const explicit = store.createAssignment({
+			engineId: engine.id,
+			title: "源码审计",
+			objective: "审计认证模块",
+			target: null,
+			objectId: repo.object.id,
+			kind: " Audit ",
+			ownerMemberId: web.id,
+			ownerName: web.name,
+			verifierMemberId: audit.id,
+			verifierName: audit.name,
+		});
+		expect(explicit).toMatchObject({
+			objectId: repo.object.id,
+			kind: "audit",
+			target: null,
+			sourceArtifactId: null,
+			sourceReviewId: null,
+		});
+
+		const auto = store.createAssignment({
+			engineId: engine.id,
+			title: "自动对象",
+			objective: "验证入口",
+			target: "https://auto.example/",
+			ownerMemberId: web.id,
+			ownerName: web.name,
+		});
+		if (!auto.objectId) throw new Error("自动对象未建立");
+		expect(store.getObject(auto.objectId)).toMatchObject({
+			label: "https://auto.example/",
+			ref: "https://auto.example/",
+			source: "assignment",
+		});
+		// The same target without a trailing slash reuses the object.
+		const again = store.createAssignment({
+			engineId: engine.id,
+			title: "复用对象",
+			objective: "另一个方向",
+			target: "https://auto.example",
+			ownerMemberId: web.id,
+			ownerName: web.name,
+		});
+		expect(again.objectId).toBe(auto.objectId);
+
+		const otherEngine = run(store, "别的工程");
+		const foreignObject = store.createObject({ engineId: otherEngine.id, label: "foreign" });
+		expect(() =>
+			store.createAssignment({
+				engineId: engine.id,
+				title: "越界对象",
+				objective: "o",
+				target: null,
+				objectId: foreignObject.object.id,
+				ownerMemberId: web.id,
+				ownerName: web.name,
+			}),
+		).toThrow("不存在或不属于当前工程");
+
+		const submitted = store.submitArtifact({
+			engineId: engine.id,
+			assignmentId: auto.id,
+			authorMemberId: web.id,
+			authorName: web.name,
+			summary: "发现一个问题",
+			conclusion: "已复现",
+			kind: "finding",
+		});
+		expect(submitted.artifact.kind).toBe("finding");
+		const defaultKind = store.submitArtifact({
+			engineId: engine.id,
+			assignmentId: again.id,
+			authorMemberId: web.id,
+			authorName: web.name,
+			summary: "记录",
+			conclusion: "完成",
+		});
+		expect(defaultKind.artifact.kind).toBe("general");
+
+		expect(() =>
+			store.createAssignment({
+				engineId: engine.id,
+				title: "双来源",
+				objective: "o",
+				target: null,
+				ownerMemberId: web.id,
+				ownerName: web.name,
+				sourceArtifactId: submitted.artifact.id,
+				sourceReviewId: "rev-1",
+			}),
+		).toThrow("二选一");
+		expect(() =>
+			store.createAssignment({
+				engineId: engine.id,
+				title: "来源不存在",
+				objective: "o",
+				target: null,
+				ownerMemberId: web.id,
+				ownerName: web.name,
+				sourceArtifactId: "art-missing",
+			}),
+		).toThrow("来源成果 art-missing 不存在或不属于当前工程");
+	});
+
+	test("a source can have at most three unsettled derived assignments, and settled ones free the slot", () => {
+		const store = storeAt();
+		const engine = run(store);
+		const web = member(store, engine.id, "executor", "web");
+		const audit = member(store, engine.id, "verifier", "audit");
+		const source = store.createAssignment({
+			engineId: engine.id,
+			title: "来源分工",
+			objective: "产出可派生的成果",
+			target: null,
+			ownerMemberId: web.id,
+			ownerName: web.name,
+			verifierMemberId: audit.id,
+			verifierName: audit.name,
+			requiresReview: false,
+		});
+		const artifact = store.submitArtifact({
+			engineId: engine.id,
+			assignmentId: source.id,
+			authorMemberId: web.id,
+			authorName: web.name,
+			summary: "v1",
+			conclusion: "结论",
+		}).artifact;
+		const review = store.submitReview({
+			engineId: engine.id,
+			artifactId: artifact.id,
+			verifierMemberId: audit.id,
+			verifierName: audit.name,
+			verdict: "approved",
+			summary: "通过",
+		}).review;
+		const derived = (options: { artifact?: string; review?: string; requiresReview?: boolean }) =>
+			store.createAssignment({
+				engineId: engine.id,
+				title: "派生分工",
+				objective: "跟进",
+				target: null,
+				ownerMemberId: web.id,
+				ownerName: web.name,
+				requiresReview: options.requiresReview ?? true,
+				sourceArtifactId: options.artifact ?? null,
+				sourceReviewId: options.review ?? null,
+			});
+
+		const first = derived({ artifact: artifact.id });
+		const noReview = derived({ artifact: artifact.id, requiresReview: false });
+		const third = derived({ artifact: artifact.id, requiresReview: false });
+		store.submitArtifact({
+			engineId: engine.id,
+			assignmentId: noReview.id,
+			authorMemberId: web.id,
+			authorName: web.name,
+			summary: "免复核提交即结案",
+			conclusion: "完成",
+		});
+		// The review-free derived assignment is settled by its submission, so it no longer counts.
+		const fourth = derived({ artifact: artifact.id });
+		expect(fourth.sourceArtifactId).toBe(artifact.id);
+		expect(() => derived({ artifact: artifact.id })).toThrow("同一成果未结案的派生分工已达上限（3 条）");
+		// Cancelling one frees a slot again.
+		store.updateAssignment(first.id, { status: "cancelled" });
+		expect(derived({ artifact: artifact.id }).id).toBeTruthy();
+		expect(third.id).toBeTruthy();
+
+		const fromReview = derived({ review: review.id });
+		derived({ review: review.id });
+		derived({ review: review.id });
+		expect(() => derived({ review: review.id })).toThrow("同一复核未结案的派生分工已达上限（3 条）");
+		store.updateAssignment(fromReview.id, { status: "cancelled" });
+		expect(derived({ review: review.id }).sourceReviewId).toBe(review.id);
+	});
+
+	test("an older swarm database gains the new columns and backfills objects idempotently", () => {
+		const path = join(tempDir(), "engines.db");
+		const first = storeAt(path);
+		const engine = run(first);
+		const web = member(first, engine.id, "executor", "web");
+		const assignment = first.createAssignment({
+			engineId: engine.id,
+			title: "旧分工",
+			objective: "旧目标",
+			target: "https://example.com",
+			ownerMemberId: web.id,
+			ownerName: web.name,
+		});
+		const submitted = first.submitArtifact({
+			engineId: engine.id,
+			assignmentId: assignment.id,
+			authorMemberId: web.id,
+			authorName: web.name,
+			summary: "旧成果",
+			conclusion: "旧结论",
+		});
+		first.close();
+		open.pop();
+
+		// Strip what an earlier build did not have.
+		const raw = openSqliteDatabase(path);
+		raw.exec(`DROP TABLE swarm_objects;
+			ALTER TABLE swarm_assignments DROP COLUMN object_id;
+			ALTER TABLE swarm_assignments DROP COLUMN kind;
+			ALTER TABLE swarm_assignments DROP COLUMN source_artifact_id;
+			ALTER TABLE swarm_assignments DROP COLUMN source_review_id;
+			ALTER TABLE swarm_artifacts DROP COLUMN kind;`);
+		raw.close();
+
+		const migrated = storeAt(path);
+		const objects = migrated.listObjects(engine.id);
+		expect(objects.map((item) => [item.label, item.source])).toEqual([
+			["10.0.0.5", "target"],
+			["https://example.com", "assignment"],
+		]);
+		expect(migrated.getAssignment(assignment.id)).toMatchObject({
+			objectId: objects[1]?.id,
+			kind: "general",
+			sourceArtifactId: null,
+			sourceReviewId: null,
+		});
+		expect(migrated.getArtifact(submitted.artifact.id)?.kind).toBe("general");
+		migrated.close();
+		open.pop();
+
+		const reopened = storeAt(path);
+		expect(reopened.listObjects(engine.id).map((item) => item.id)).toEqual(objects.map((item) => item.id));
+		expect(reopened.getAssignment(assignment.id)?.objectId).toBe(objects[1]?.id);
+		// Renaming an object does not make the next restart recreate the old target key.
+		const targetObject = objects[0];
+		if (!targetObject) throw new Error("Missing target object");
+		reopened.updateObject(targetObject.id, { label: "重命名目标", ref: "renamed.example" });
+		reopened.close();
+		open.pop();
+		const afterRename = storeAt(path);
+		expect(afterRename.listObjects(engine.id).map((item) => item.id)).toEqual(objects.map((item) => item.id));
+		expect(afterRename.getObject(targetObject.id)).toMatchObject({ label: "重命名目标", ref: "renamed.example" });
+	});
+
+	test("a post reaches its own author only when self-notification is allowed", () => {
+		const store = storeAt();
+		const engine = run(store);
+		const web = member(store, engine.id, "executor", "web");
+		const base = {
+			engineId: engine.id,
+			authorMemberId: web.id,
+			authorName: web.name,
+			authorRole: "executor" as const,
+			kind: "assignment" as const,
+			body: "self",
+			explicitMentions: [web.handle],
+			extraRecipientIds: [web.id],
+		};
+		expect(recipients(store.createPostAndDeliveries(base))).toEqual([]);
+		expect(recipients(store.createPostAndDeliveries({ ...base, allowSelfNotification: true }))).toEqual([web.id]);
+	});
+});
+
 describe("what a restart leaves behind", () => {
 	test("a member that was working comes back waiting, and its undelivered work is put back", () => {
 		const store = storeAt();
