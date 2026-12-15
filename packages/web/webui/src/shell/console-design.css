@@ -37,46 +37,40 @@
 	color: var(--ant-color-text) !important;
 }
 
-:is(.console-shell, .console-drawer) .console-sider-footer {
+.console-shell .console-brand__expand {
+	padding: 0;
+	border: 0;
+	cursor: pointer;
+	font: inherit;
+}
+
+:is(.console-shell, .console-drawer) .console-sidebar-bottom {
 	border-top-color: var(--ant-color-border-secondary);
 }
 
-:is(.console-shell, .console-drawer) .console-sider-footer__row {
+:is(.console-shell, .console-drawer) .console-sidebar-footer {
 	color: var(--ant-color-text-secondary);
 }
 
-:is(.console-shell, .console-drawer) .console-sider-footer__version {
+:is(.console-shell, .console-drawer) .console-sidebar-footer__version {
 	color: var(--ant-color-text-tertiary);
 	opacity: 1;
 }
 
 .console-shell .console-content {
-	padding: 10px 0 0;
+	padding: 0;
 }
 
-.console-shell .console-header {
-	flex: none;
-	height: 54px !important;
-	line-height: normal !important;
-	padding-inline: 16px !important;
-	border: 1px solid var(--ant-color-border-secondary);
-	border-radius: 10px;
-	background: var(--ant-color-bg-container);
-	box-shadow: none;
-}
-
-.console-shell .console-header__page,
 .console-shell .project-switcher__name {
 	color: var(--ant-color-text);
 }
 
-.console-shell .console-account__name {
+:is(.console-shell, .console-drawer) .console-account__name {
 	color: var(--ant-color-text-secondary);
 }
 
-/* The connection is one dot in a row of 32px controls. A smaller box keeps the
-   dot from floating in space and is still enough to hover for the explanation. */
-.console-shell .console-header__conn {
+/* The connection is one dot with a 22px hover target. */
+:is(.console-shell, .console-drawer) .console-conn {
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
@@ -85,12 +79,12 @@
 	border-radius: 50%;
 }
 
-.console-shell .console-header__conn:hover {
+:is(.console-shell, .console-drawer) .console-conn:hover {
 	background: var(--ant-color-fill-tertiary);
 }
 
 /* The dot's explanation, for screen readers only (see ConnectionStatus). */
-.console-shell .console-visually-hidden {
+:is(.console-shell, .console-drawer) .console-visually-hidden {
 	position: absolute;
 	width: 1px;
 	height: 1px;
@@ -103,12 +97,12 @@
 }
 
 /* Off means "reconnecting", not "gone": the ring goes on breathing until the socket is back. */
-.console-shell .console-dot.is-reconnecting {
+:is(.console-shell, .console-drawer) .console-dot.is-reconnecting {
 	position: relative;
 	background: var(--ant-color-warning);
 }
 
-.console-shell .console-dot.is-reconnecting::after {
+:is(.console-shell, .console-drawer) .console-dot.is-reconnecting::after {
 	content: "";
 	position: absolute;
 	inset: 0;
@@ -129,7 +123,7 @@
 	}
 }
 
-.console-shell .console-account__avatar {
+:is(.console-shell, .console-drawer) .console-account__avatar {
 	background: var(--ant-color-primary-bg);
 	color: var(--ant-color-primary);
 	border-radius: 50%;
@@ -316,6 +310,14 @@
 	overflow: hidden;
 }
 
+.console-shell .console-main {
+	position: relative;
+}
+
+.console-shell .console-mobile-nav {
+	display: none;
+}
+
 @media (max-width: 1100px) {
 	.console-shell {
 		padding: 8px;
@@ -323,17 +325,7 @@
 	}
 
 	.console-shell .console-content {
-		padding: 8px 0 0;
-	}
-
-	.console-shell .console-header {
-		height: auto !important;
-		min-height: 54px;
-		padding-inline: 14px !important;
-	}
-
-	.console-shell .console-account__name {
-		display: none;
+		padding: 0;
 	}
 }
 
@@ -343,22 +335,19 @@
 		gap: 0;
 	}
 
+	.console-shell .console-mobile-nav {
+		position: absolute;
+		top: 4px;
+		left: 4px;
+		z-index: 20;
+		display: inline-flex;
+		width: 36px;
+		height: 36px;
+		min-width: 36px;
+	}
+
 	.console-shell .console-content {
-		padding: 6px 0 0;
-	}
-
-	.console-shell .console-header {
-		padding-inline: 10px !important;
-		gap: 4px;
-		min-height: 56px;
-	}
-
-	.console-shell .console-header__left {
-		gap: 4px;
-	}
-
-	.console-shell .project-switcher__name {
-		max-width: 24vw;
+		padding: 46px 0 0;
 	}
 
 	.console-shell .console-page > .ui-page:not(.dashboard),

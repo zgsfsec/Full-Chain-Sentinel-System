@@ -1,5 +1,5 @@
 /**
- * The project switcher in the header.
+ * The project switcher at the top of the sidebar.
  *
  * A project is the console's root resource: every other page acts on the
  * active one, so the switcher has to be visible from everywhere and has to
@@ -108,7 +108,12 @@ export function ProjectSwitcher({
 					],
 				}}
 			>
-				<Button type="text" className="project-switcher">
+				<Button
+					type="text"
+					className="project-switcher"
+					title={activeProject?.name ?? t("未选择项目")}
+					aria-label={activeProject ? `${t("切换项目")}：${activeProject.name}` : t("切换项目")}
+				>
 					<span className="project-switcher__inner">
 						<Badge status={activeProject ? stateStatus(activeProject) : "error"} />
 						<span className="project-switcher__name">{activeProject?.name ?? t("未选择项目")}</span>

@@ -8,6 +8,226 @@
 	display: none;
 }
 
+/* ---------- Project context card (top of the sidebar) ---------- */
+
+.console-context {
+	flex: none;
+	margin: 12px 12px 0;
+	padding: 10px;
+	border: 1px solid var(--ant-color-border-secondary);
+	border-radius: 10px;
+	background: var(--ant-color-fill-quaternary);
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	min-width: 0;
+}
+
+.console-context__project,
+.console-context__egress {
+	min-width: 0;
+}
+
+.console-context__meta {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	min-width: 0;
+	padding: 0 4px;
+}
+
+.console-context__meta .ant-tag {
+	margin-inline-end: 0;
+}
+
+.console-context__page {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-size: 12px;
+	color: var(--ant-color-text-secondary);
+}
+
+.console-context__egress {
+	display: flex;
+	align-items: center;
+	padding: 8px 4px 0;
+	border-top: 1px solid var(--ant-color-border-secondary);
+}
+
+.console-context__egress .project-egress-ip {
+	min-width: 0;
+	max-width: 100%;
+}
+
+.console-context__egress .project-egress-ip__value {
+	min-width: 0;
+}
+
+:is(.console-shell, .console-drawer) .console-context .project-switcher {
+	width: 100%;
+	height: 34px;
+	padding-inline: 8px !important;
+	background: transparent;
+	border: 1px solid transparent;
+	text-align: start;
+}
+
+:is(.console-shell, .console-drawer) .console-context .project-switcher:hover {
+	background: var(--ant-color-fill-tertiary);
+}
+
+:is(.console-shell, .console-drawer) .console-context .project-switcher__inner {
+	flex: 1;
+	min-width: 0;
+}
+
+:is(.console-shell, .console-drawer) .console-context .project-switcher__name {
+	flex: 1;
+	min-width: 0;
+	max-width: none;
+	font-weight: 600;
+}
+
+:is(.console-shell, .console-drawer) .console-context .project-switcher__caret {
+	color: var(--ant-color-text-tertiary);
+}
+
+/* Collapsed 76px rail: the card becomes one status-dot project button. */
+.console-shell .ant-layout-sider-collapsed .console-context {
+	margin: 10px 10px 0;
+	padding: 4px 0;
+	border: 0;
+	background: transparent;
+	align-items: center;
+	gap: 0;
+}
+
+.console-shell .ant-layout-sider-collapsed .console-context .project-switcher {
+	width: 38px;
+	height: 38px;
+	padding: 0 !important;
+	justify-content: center;
+	background: var(--ant-color-fill-quaternary);
+	border: 1px solid var(--ant-color-border-secondary);
+	border-radius: 10px !important;
+}
+
+.console-shell .ant-layout-sider-collapsed .console-context .project-switcher__inner {
+	flex: none;
+	gap: 0;
+	justify-content: center;
+}
+
+.console-shell .ant-layout-sider-collapsed .console-context .project-switcher__name,
+.console-shell .ant-layout-sider-collapsed .console-context .project-switcher__caret,
+.console-shell .ant-layout-sider-collapsed .console-context__meta,
+.console-shell .ant-layout-sider-collapsed .console-context__egress {
+	display: none;
+}
+
+/* ---------- Sidebar bottom: account, tools and connection ---------- */
+
+.console-sidebar-bottom {
+	flex: none;
+	border-top: 1px solid var(--ant-color-border-secondary);
+	padding: 8px 12px 10px;
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+}
+
+.console-sidebar-tools {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	min-width: 0;
+}
+
+.console-sidebar-tools__account.ant-btn {
+	flex: 1;
+	min-width: 0;
+	justify-content: flex-start;
+	height: 32px;
+	padding-inline: 6px !important;
+	gap: 7px;
+	color: var(--ant-color-text-secondary);
+}
+
+.console-sidebar-tools__icons {
+	display: flex;
+	align-items: center;
+	gap: 2px;
+	flex: none;
+}
+
+.console-sidebar-tools__icons .ant-btn {
+	width: 28px;
+	height: 28px;
+	min-width: 28px;
+	padding: 0;
+	border-radius: 7px;
+	color: var(--ant-color-text-secondary);
+}
+
+.console-sidebar-tools__icons .ant-btn:hover {
+	color: var(--ant-color-text);
+	background: var(--ant-color-fill-tertiary);
+}
+
+.console-sidebar-tools__icons .console-lang-btn {
+	width: auto;
+	padding-inline: 6px;
+	font-size: 12px;
+	font-weight: 500;
+}
+
+.console-sidebar-footer {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 4px 4px 0;
+	font-size: 12px;
+	color: var(--ant-color-text-secondary);
+	white-space: nowrap;
+}
+
+.console-sidebar-footer__version {
+	margin-left: auto;
+	font-variant-numeric: tabular-nums;
+	color: var(--ant-color-text-tertiary);
+	font-size: 11.5px;
+}
+
+.console-shell .ant-layout-sider-collapsed .console-sidebar-bottom {
+	padding: 8px 8px 10px;
+	align-items: center;
+}
+
+.console-shell .ant-layout-sider-collapsed .console-sidebar-tools {
+	flex-direction: column;
+	align-items: center;
+	gap: 2px;
+}
+
+.console-shell .ant-layout-sider-collapsed .console-sidebar-tools__account.ant-btn {
+	flex: none;
+	width: 32px;
+	padding: 0 !important;
+	justify-content: center;
+}
+
+.console-shell .ant-layout-sider-collapsed .console-sidebar-tools__icons {
+	flex-direction: column;
+	gap: 2px;
+}
+
+.console-shell .ant-layout-sider-collapsed .console-sidebar-footer {
+	padding: 2px 0 0;
+}
+
 .console-sidebar__switch {
 	flex: none;
 	padding: 4px 12px 6px;
@@ -390,13 +610,6 @@
 	flex: 1;
 	justify-content: center;
 	align-items: flex-start;
-}
-
-@media (max-width: 575px) {
-	.console-header__left > .ant-tag,
-	.console-header__divider {
-		display: none;
-	}
 }
 
 @media (hover: none) {

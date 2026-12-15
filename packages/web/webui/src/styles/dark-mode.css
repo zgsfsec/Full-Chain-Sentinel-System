@@ -223,16 +223,3 @@
 :root[data-theme="dark"] :is(.auth-screen__mark, .about-hero__mark) {
 	color: #171b22;
 }
-
-/* Keep the switch visible while a project name is long on a phone. */
-@media (max-width: 575px) {
-	.console-header__right {
-		flex: none;
-		gap: 2px;
-		margin-inline-start: auto;
-	}
-	.console-header__left {
-		flex: 1;
-		min-width: 0;
-	}
-}

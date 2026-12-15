@@ -1,8 +1,8 @@
-.console-sider-footer .console-version-update {
-	color: #91caff;
+.console-sidebar-bottom .console-version-update {
+	color: var(--ant-color-primary);
 	flex-shrink: 0;
 }
-.console-sider-footer .console-version-update:hover {
-	color: #bae0ff;
-	background: rgb(255 255 255 / 8%);
+.console-sidebar-bottom .console-version-update:hover {
+	color: var(--ant-color-primary-hover);
+	background: var(--ant-color-fill-tertiary);
 }

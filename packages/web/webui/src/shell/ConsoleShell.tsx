@@ -1,13 +1,15 @@
 /**
- * The console shell: navigation rail, header, content area.
+ * The console shell: navigation rail and content area.
  *
- * One sidebar changes between conversations and global navigation. Opening
- * all features replaces its contents without leaving the active conversation.
+ * The top bar lives in the sidebar: the project switcher, current page, mode
+ * and exit IP sit under the brand, and the account / theme / refresh / language
+ * tools sit at the bottom with the connection status. One sidebar changes
+ * between conversations and global navigation. Opening all features replaces
+ * its contents without leaving the active conversation.
  */
 
 import {
 	ArrowLeftOutlined,
-	ApartmentOutlined,
 	CloudDownloadOutlined,
 	GithubOutlined,
 	LogoutOutlined,
@@ -23,7 +25,6 @@ import {
 	Badge,
 	Button,
 	ConfigProvider,
-	Divider,
 	Drawer,
 	Dropdown,
 	Flex,
@@ -52,7 +53,6 @@ import { WorkLinkFullPage } from "../components/WorkLinkFullPage.tsx";
 import { REPORT_PAGE_HASH } from "../report-link.ts";
 import { WORK_LINK_PAGE_HASH } from "../work-link-page.ts";
 import { PageBoundary } from "../components/PageBoundary.tsx";
-import type { WorkProcessRef } from "../../../src/work-process-types.ts";
 import {
 	NAV_GROUPS,
 	PAGE_TITLES,
@@ -69,7 +69,7 @@ import { ConnectionStatus } from "./ConnectionStatus.tsx";
 import "./sidebar.css";
 import "./console-design.css";
 
-const { Header, Sider, Content } = Layout;
+const { Sider, Content } = Layout;
 const { Text } = Typography;
 const CONSOLE_SURFACE_STYLE = {
 	"--console-sider": "var(--ant-layout-sider-bg, var(--ant-color-bg-container))",
@@ -151,7 +151,6 @@ export function ConsoleShell({
 	const compact = screens.md === false;
 	const [drawerOpen, setDrawerOpen] = useState(false);
 	const [globalNavigation, setGlobalNavigation] = useState(false);
-	const [workTarget, setWorkTarget] = useState<WorkProcessRef | null>(null);
 	const [addressHash, setAddressHash] = useState(() => typeof window === "undefined" ? "" : window.location.hash);
 	const update = useVersionCheck();
 	const hasConversations = page === "chat" && sessionPanel !== undefined;
@@ -180,7 +179,6 @@ export function ConsoleShell({
 	useEffect(() => {
 		setGlobalNavigation(false);
 	}, [page]);
-	useEffect(() => { setWorkTarget(null); }, [activeProject?.id]);
 	useEffect(() => {
 		const update = () => setAddressHash(window.location.hash);
 		window.addEventListener("hashchange", update);
@@ -238,7 +236,6 @@ export function ConsoleShell({
 	});
 
 	const onMenuClick: MenuProps["onClick"] = ({ key }) => {
-		if (key === "work-process") setWorkTarget(null);
 		setGlobalNavigation(false);
 		onNavigate(key as SentinelPageId);
 		setDrawerOpen(false);
@@ -246,11 +243,11 @@ export function ConsoleShell({
 
 	const brand = (showTitle: boolean) => (
 		<div className="console-brand">
-			<span className="console-brand__mark">
-				<SentinelMark size={18} />
-			</span>
 			{showTitle ? (
 				<>
+					<span className="console-brand__mark">
+						<SentinelMark size={18} />
+					</span>
 					<span className="console-brand__title">{t("全链哨兵")}</span>
 					<Button
 						type="text"
@@ -262,9 +259,23 @@ export function ConsoleShell({
 						aria-expanded={!railCollapsed}
 					/>
 				</>
-			) : null}
+			) : (
+				<Tooltip title={t("展开侧边栏")} placement="right">
+					<button
+						type="button"
+						className="console-brand__mark console-brand__expand"
+						onClick={onToggleCollapse}
+						aria-label={t("展开侧边栏")}
+						aria-expanded={false}
+					>
+						<SentinelMark size={18} />
+					</button>
+				</Tooltip>
+			)}
 		</div>
 	);
+
+	const pageTitle = page.startsWith("plugin:") ? t("插件") : (PAGE_TITLES[page] ?? t("控制台"));
 
 	const menu = (
 		<Menu
@@ -307,12 +318,43 @@ export function ConsoleShell({
 		},
 	};
 
-	const siderFooter = (showText: boolean) => (
-		<div className="console-sider-footer">
-			<div className="console-sider-footer__row">
-				<span className={connected ? "console-dot is-on" : "console-dot"} />
-				{showText ? <span className="console-sider-footer__text">{connected ? t("已连接") : t("已断开")}</span> : null}
-				{showText ? <span className="console-sider-footer__version">v{CONSOLE_VERSION}</span> : null}
+	const sidebarBottom = (showText: boolean) => (
+		<div className="console-sidebar-bottom">
+			<div className="console-sidebar-tools">
+				<Dropdown menu={accountMenu} trigger={["click"]} placement="topLeft">
+					<Button
+						type="text"
+						className="console-account console-sidebar-tools__account"
+						aria-label={authUser ?? t("未登录")}
+					>
+						<Avatar size={26} className="console-account__avatar">
+							{(authUser ?? "?").slice(0, 1).toUpperCase()}
+						</Avatar>
+						{showText ? <Text className="console-account__name">{authUser ?? t("未登录")}</Text> : null}
+					</Button>
+				</Dropdown>
+				<div className="console-sidebar-tools__icons">
+					<ThemeToggle />
+					<Tooltip title={t("刷新当前页")}>
+						<Button type="text" icon={<ReloadOutlined />} onClick={onRefresh} aria-label={t("刷新当前页")} />
+					</Tooltip>
+					<Tooltip title={t("切换语言")}>
+						<Button
+							type="text"
+							className="console-lang-btn"
+							onClick={() => onSwitchLanguage(getLanguage() === "zh" ? "en" : "zh")}
+						>
+							{getLanguage() === "zh" ? "EN" : "中"}
+						</Button>
+					</Tooltip>
+				</div>
+			</div>
+			<div className="console-sidebar-footer">
+				<ConnectionStatus connected={connected} />
+				{showText ? (
+					<span className="console-sidebar-footer__text">{connected ? t("已连接") : t("已断开")}</span>
+				) : null}
+				{showText ? <span className="console-sidebar-footer__version">v{CONSOLE_VERSION}</span> : null}
 				{update.result?.updateAvailable ? (
 					<Tooltip
 						title={`${getLanguage() === "en" ? "New version" : "发现新版本"} v${update.result.latestVersion} · ${getLanguage() === "en" ? "Open releases to update manually" : "点击查看发布页，手动更新"}`}
@@ -333,9 +375,35 @@ export function ConsoleShell({
 		</div>
 	);
 
+	const contextCard = (
+		<div className="console-context">
+			<div className="console-context__project">
+				<ProjectSwitcher
+					projects={projects}
+					activeProject={activeProject}
+					busy={busy}
+					proxyConfig={proxyConfig}
+					onSwitch={onSwitchProject}
+					onCreate={onCreateProject}
+					onManage={onManageProjects}
+				/>
+			</div>
+			<div className="console-context__meta">
+				{connected ? <Tag color={MODE_COLORS[mode]}>{SENTINEL_MODE_LABELS[mode]}</Tag> : null}
+				<span className="console-context__page">{pageTitle}</span>
+			</div>
+			{activeProject ? (
+				<div className="console-context__egress">
+					<ProjectEgressIp key={activeProject.id} projectId={activeProject.id} connected={connected} />
+				</div>
+			) : null}
+		</div>
+	);
+
 	const sidebarContent = (
 		<ConfigProvider theme={consoleThemes[themeMode].sidebar}>
 			<Flex vertical className="console-sidebar">
+				{contextCard}
 				{showConversations ? (
 					<div className="console-sidebar__switch">
 						<Tooltip title={railCollapsed ? t("全部功能") : undefined} placement="right">
@@ -397,65 +465,6 @@ export function ConsoleShell({
 		</ConfigProvider>
 	);
 
-	const header = (
-		<Header className="console-header">
-			<div className="console-header__left">
-				{compact || collapsed ? (
-					<Button
-						type="text"
-						icon={<MenuUnfoldOutlined />}
-						onClick={() => (compact ? setDrawerOpen(true) : onToggleCollapse())}
-						aria-label={t(compact ? "打开导航" : "展开侧边栏")}
-						aria-expanded={compact ? drawerOpen : !collapsed}
-					/>
-				) : null}
-				<ProjectSwitcher
-					projects={projects}
-					activeProject={activeProject}
-					busy={busy}
-					proxyConfig={proxyConfig}
-					onSwitch={onSwitchProject}
-					onCreate={onCreateProject}
-					onManage={onManageProjects}
-				/>
-				<Divider orientation="vertical" className="console-header__divider" />
-				<span className="console-header__page">
-					{page.startsWith("plugin:") ? t("插件") : (PAGE_TITLES[page] ?? t("控制台"))}
-				</span>
-				{connected ? <Tag color={MODE_COLORS[mode]}>{SENTINEL_MODE_LABELS[mode]}</Tag> : null}
-				{activeProject ? (
-					<ProjectEgressIp key={activeProject.id} projectId={activeProject.id} connected={connected} />
-				) : null}
-			</div>
-			<div className="console-header__right">
-					{page === "chat" && activeProject && sessionPanel?.activeSessionId ? (
-						<Button icon={<ApartmentOutlined />} onClick={() => {
-							setWorkTarget({ projectId: activeProject.id, kind: "session", id: sessionPanel.activeSessionId ?? "" });
-							onNavigate("work-process");
-						}}>{getLanguage() === "en" ? "Work links" : "工作链路"}</Button>
-					) : null}
-				<ThemeToggle />
-				<ConnectionStatus connected={connected} />
-				<Tooltip title={t("刷新当前页")}>
-					<Button type="text" icon={<ReloadOutlined />} onClick={onRefresh} aria-label={t("刷新当前页")} />
-				</Tooltip>
-				<Tooltip title={t("切换语言")}>
-					<Button type="text" onClick={() => onSwitchLanguage(getLanguage() === "zh" ? "en" : "zh")}>
-						{getLanguage() === "zh" ? "EN" : "中"}
-					</Button>
-				</Tooltip>
-				<Dropdown menu={accountMenu} trigger={["click"]} placement="bottomRight">
-					<Button type="text" className="console-account">
-						<Avatar size={26} className="console-account__avatar">
-							{(authUser ?? "?").slice(0, 1).toUpperCase()}
-						</Avatar>
-						<Text className="console-account__name">{authUser ?? t("未登录")}</Text>
-					</Button>
-				</Dropdown>
-			</div>
-		</Header>
-	);
-
 	// A report named in the address is the page: no navigation, no report center, the report and a bar to get back by.
 	if (addressHash.startsWith(REPORT_PAGE_HASH)) return <ReportFullPage hash={addressHash} />;
 	if (addressHash.startsWith(WORK_LINK_PAGE_HASH)) return <WorkLinkFullPage hash={addressHash} />;
@@ -490,7 +499,7 @@ export function ConsoleShell({
 							/>
 						</div>
 						{sidebarContent}
-						{siderFooter(true)}
+						{sidebarBottom(true)}
 					</div>
 				</Drawer>
 			) : (
@@ -506,19 +515,31 @@ export function ConsoleShell({
 					<div className="console-sider__inner">
 						{brand(!collapsed)}
 						{sidebarContent}
-						{siderFooter(!collapsed)}
+						{sidebarBottom(!collapsed)}
 					</div>
 				</Sider>
 			)}
 
 			<Layout className="console-main">
-				{header}
-					<Content id="console-main-content" className="console-content" tabIndex={-1} inert={compact && drawerOpen}>
-						<div className="console-page">{page === "work-process" ? <PageBoundary onHome={() => onNavigate("dashboard")}><WorkProcessPage
-							key={`${activeProject?.id ?? ""}:session:${workTarget?.id ?? ""}`}
-							projects={projects} activeProjectId={activeProject?.id ?? null} initialTarget={workTarget}
-						/></PageBoundary> : children}</div>
-					</Content>
+				{compact ? (
+					<Tooltip title={t("打开导航")}>
+						<Button
+							type="primary"
+							shape="circle"
+							className="console-mobile-nav"
+							icon={<MenuUnfoldOutlined />}
+							onClick={() => setDrawerOpen(true)}
+							aria-label={t("打开导航")}
+							aria-expanded={drawerOpen}
+						/>
+					</Tooltip>
+				) : null}
+				<Content id="console-main-content" className="console-content" tabIndex={-1} inert={compact && drawerOpen}>
+					<div className="console-page">{page === "work-process" ? <PageBoundary onHome={() => onNavigate("dashboard")}><WorkProcessPage
+						key={`${activeProject?.id ?? ""}:session`}
+						projects={projects} activeProjectId={activeProject?.id ?? null}
+					/></PageBoundary> : children}</div>
+				</Content>
 			</Layout>
 		</Layout>
 	);

@@ -167,27 +167,6 @@ body {
 	object-fit: cover;
 }
 
-.console-sider-footer {
-	flex: none;
-	border-top: 1px solid rgba(255, 255, 255, 0.08);
-	padding: 14px 16px;
-}
-
-.console-sider-footer__row {
-	display: flex;
-	align-items: center;
-	gap: 8px;
-	font-size: 12px;
-	color: rgba(226, 232, 240, 0.68);
-	white-space: nowrap;
-}
-
-.console-sider-footer__version {
-	margin-left: auto;
-	font-variant-numeric: tabular-nums;
-	opacity: 0.55;
-}
-
 .console-dot {
 	width: 7px;
 	height: 7px;
@@ -203,46 +182,6 @@ body {
 
 .console-main {
 	min-width: 0;
-}
-
-.console-header {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	gap: 12px;
-	height: 56px !important;
-	line-height: 56px !important;
-	padding: 0 16px !important;
-	border-bottom: 1px solid var(--console-border);
-	position: relative;
-	z-index: 5;
-}
-
-.console-header__left {
-	display: flex;
-	align-items: center;
-	gap: 8px;
-	min-width: 0;
-	flex: 1;
-}
-
-.console-header__page {
-	font-size: 13px;
-	font-weight: 600;
-	color: #344054;
-	white-space: nowrap;
-}
-
-.console-header__divider {
-	height: 16px;
-	margin-inline: 4px;
-}
-
-.console-header__right {
-	display: flex;
-	align-items: center;
-	gap: 6px;
-	flex: none;
 }
 
 .console-account {
@@ -744,11 +683,6 @@ body {
 @media (max-width: 767px) {
 	.console-content {
 		padding: 10px;
-	}
-
-	.console-header__page,
-	.console-account__name {
-		display: none;
 	}
 
 	.session-panel {
@@ -7804,10 +7738,6 @@ body {
 	display: flex;
 	flex-direction: column;
 	gap: 2px;
-}
-
-.console-sider-footer__text {
-	font-size: 12px;
 }
 
 .toasts {

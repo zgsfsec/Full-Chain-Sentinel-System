@@ -1,5 +1,6 @@
 /**
- * Whether the console still talks to its backend, as one dot in the header.
+ * Whether the console still talks to its backend, as one dot in the sidebar
+ * footer.
  *
  * A lost socket is always being reconnected (ws.ts backs off and retries), so the
  * dot only has to say "not right now": amber and breathing until it is back. The
@@ -24,7 +25,7 @@ export function ConnectionStatus({ connected }: { connected: boolean }) {
 			].join(" ");
 	return (
 		<Tooltip title={text}>
-			<span className="console-header__conn" role="status">
+			<span className="console-conn" role="status">
 				<span className={connected ? "console-dot is-on" : "console-dot is-reconnecting"} />
 				<span className="console-visually-hidden">{text}</span>
 			</span>
