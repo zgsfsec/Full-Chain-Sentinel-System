@@ -1,4 +1,4 @@
-/* 项目概览：页头 → 数字条 → 两栏紧凑表 → 底部三块。
+/* 项目概览：页头 → 数字条 → 三块概览 → 两栏紧凑表。
    只写排版，颜色一律用 --ant-* 变量，卡片、表格、标签都用全局组件的默认外观。 */
 
 .dashboard__project-meta {
@@ -32,7 +32,7 @@
 .dashboard__cols--2 {
 	grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
 }
-/* 底部三块等高：卡片撑满栅格行，矮的一块用底栏把下沿对齐。 */
+/* 三块概览等高：卡片撑满栅格行，矮的一块用底栏把下沿对齐。 */
 .dashboard__cols--3 {
 	grid-template-columns: repeat(3, minmax(0, 1fr));
 	align-items: stretch;

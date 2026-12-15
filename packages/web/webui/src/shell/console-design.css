@@ -190,7 +190,7 @@
 	white-space: nowrap;
 }
 
-.console-shell .console-page > .ui-page:not(.dashboard) {
+.console-shell .console-page > .ui-page {
 	padding: 20px;
 	border: 1px solid var(--ant-color-border-secondary);
 	border-radius: 12px;
@@ -350,7 +350,7 @@
 		padding: 46px 0 0;
 	}
 
-	.console-shell .console-page > .ui-page:not(.dashboard),
+	.console-shell .console-page > .ui-page,
 	.console-shell .chat-main > .page-card {
 		padding: 12px;
 	}

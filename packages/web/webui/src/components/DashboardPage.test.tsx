@@ -1,8 +1,8 @@
 /**
  * Static-render tests for the landing page.
  *
- * The page is a fixed shape: the page head, the metric strip, two ten-row
- * streams and three bottom blocks. What these assertions pin down is that the
+ * The page is a fixed shape: the page head, the metric strip, three overview
+ * blocks and two ten-row streams. What these assertions pin down is that the
  * streams carry the project's own records — both approval buckets together,
  * blocked commands with their reason — and that neither stream grows past ten
  * rows, since the pages behind them hold the rest.
@@ -105,7 +105,7 @@ function render(overrides: Partial<Parameters<typeof DashboardPage>[0]> = {}): s
 }
 
 describe("DashboardPage", () => {
-	test("both streams and the three bottom blocks are on the page", () => {
+	test("the three overview blocks sit above both streams", () => {
 		const html = render();
 		expect(html).toContain("Agent 提交的漏洞");
 		expect(html).toContain("审批命令");
@@ -114,6 +114,8 @@ describe("DashboardPage", () => {
 		expect(html).toContain("漏洞分布");
 		expect(html).toContain("PAY-0037");
 		expect(html).toContain("支付回调签名排查");
+		// 运行状态 / 最近会话 / 漏洞分布 come first; the two streams follow them.
+		expect(html.indexOf("dashboard__cols--3")).toBeLessThan(html.indexOf("dashboard__cols--2"));
 	});
 
 	test("AI and automatic approvals share one stream, and a block keeps its reason", () => {

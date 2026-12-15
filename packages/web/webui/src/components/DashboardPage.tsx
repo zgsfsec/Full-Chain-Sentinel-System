@@ -294,51 +294,6 @@ export function DashboardPage({
 				note={latestAt > 0 ? tx(`更新于 ${formatWhen(latestAt)}`, `Updated ${formatWhen(latestAt)}`) : undefined}
 			/>
 
-			<div className="dashboard__cols dashboard__cols--2">
-				<Card
-					size="small"
-					title={tx("Agent 提交的漏洞", "Agent-submitted findings")}
-					extra={
-						<Button type="link" size="small" onClick={() => onNavigate("vulns")}>
-							{tx("查看全部", "View all")}
-						</Button>
-					}
-				>
-					<Table
-						rowKey="id"
-						size="small"
-						tableLayout="fixed"
-						loading={loading}
-						columns={vulnColumns}
-						dataSource={vulns.slice(0, STREAM_LIMIT)}
-						pagination={false}
-						scroll={{ x: 608 }}
-						locale={{ emptyText: tx("暂无漏洞记录", "No findings yet") }}
-					/>
-				</Card>
-				<Card
-					size="small"
-					title={tx("审批命令", "Command approvals")}
-					extra={
-						<Button type="link" size="small" onClick={() => onNavigate("gates")}>
-							{tx("查看全部", "View all")}
-						</Button>
-					}
-				>
-					<Table
-						rowKey="id"
-						size="small"
-						tableLayout="fixed"
-						loading={loading}
-						columns={commandColumns}
-						dataSource={gateDecisions.slice(0, STREAM_LIMIT)}
-						pagination={false}
-						scroll={{ x: 652 }}
-						locale={{ emptyText: tx("暂无审批命令", "No judged commands yet") }}
-					/>
-				</Card>
-			</div>
-
 			<div className="dashboard__cols dashboard__cols--3">
 				<Card size="small" title={tx("运行状态", "Runtime")}>
 					{loading ? (
@@ -486,6 +441,51 @@ export function DashboardPage({
 							</div>
 						</div>
 					)}
+				</Card>
+			</div>
+
+			<div className="dashboard__cols dashboard__cols--2">
+				<Card
+					size="small"
+					title={tx("Agent 提交的漏洞", "Agent-submitted findings")}
+					extra={
+						<Button type="link" size="small" onClick={() => onNavigate("vulns")}>
+							{tx("查看全部", "View all")}
+						</Button>
+					}
+				>
+					<Table
+						rowKey="id"
+						size="small"
+						tableLayout="fixed"
+						loading={loading}
+						columns={vulnColumns}
+						dataSource={vulns.slice(0, STREAM_LIMIT)}
+						pagination={false}
+						scroll={{ x: 608 }}
+						locale={{ emptyText: tx("暂无漏洞记录", "No findings yet") }}
+					/>
+				</Card>
+				<Card
+					size="small"
+					title={tx("审批命令", "Command approvals")}
+					extra={
+						<Button type="link" size="small" onClick={() => onNavigate("gates")}>
+							{tx("查看全部", "View all")}
+						</Button>
+					}
+				>
+					<Table
+						rowKey="id"
+						size="small"
+						tableLayout="fixed"
+						loading={loading}
+						columns={commandColumns}
+						dataSource={gateDecisions.slice(0, STREAM_LIMIT)}
+						pagination={false}
+						scroll={{ x: 652 }}
+						locale={{ emptyText: tx("暂无审批命令", "No judged commands yet") }}
+					/>
 				</Card>
 			</div>
 		</Page>
