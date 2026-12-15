@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test } from "vitest";
-import { ARTIFACT_V1, ARTIFACT_V2, ASSIGNMENT, AUDIT, BOARD, COORDINATOR, member, RECON, REVIEW_V1, REVIEW_V2, TEAM } from "../swarm-fixtures.ts";
+import { ARTIFACT_V1, ARTIFACT_V2, ASSIGNMENT, AUDIT, BOARD, COORDINATOR, member, post, RECON, REVIEW_V1, REVIEW_V2, TEAM } from "../swarm-fixtures.ts";
 import { SwarmCanvas } from "./SwarmCanvas.tsx";
 
 const noop = (): void => {};
@@ -52,10 +52,28 @@ test("every member, post, assignment, artifact and review is a card, and every r
 	// Three members, four posts (the brief, a message, the operator's request, the system notice),
 	// an assignment, two versions and two reviews.
 	expect(html.match(/class="swarm-cc /g)).toHaveLength(12);
-	// Two submissions, two reviews, the rework line and three mention lines: see the canvas model tests.
-	expect(html.match(/class="swarm-edge swarm-edge--/g)).toHaveLength(8);
-	// A lane each, named for who it belongs to, in role order.
-	expect(texts(html, "swarm-canvas__lane-label")).toEqual(["操作员", "@coordinator", "执行者 · @recon", "验证者 · @audit", "系统"]);
+	// Two submissions, two reviews, the rework line, six ownership lines and three mention lines.
+	expect(html.match(/class="swarm-edge swarm-edge--/g)).toHaveLength(14);
+	// A member's own cards wear the member's role colour; a small board shows its mention lines.
+	expect(html.match(/class="swarm-edge swarm-edge--author tone-role-/g)).toHaveLength(6);
+	expect(html.match(/class="swarm-edge-group is-mention is-shown"/g)).toHaveLength(3);
+	// Each member block is a tinted frame in its member's role colour, with the role and handle as its label.
+	expect(html).toContain("swarm-canvas__zone is-lane role-executor");
+	expect(texts(html, "swarm-canvas__lane-label")).toEqual([
+		"操作员",
+		"协调者 · @coordinator",
+		"执行者 · @recon",
+		"验证者 · @audit",
+		"系统",
+	]);
+});
+
+test("mention lines show on a small board and wait for a selection on a busy one", () => {
+	const mentions = [{ raw: "@recon", kind: "member" as const, target: "recon", memberIds: [RECON.id] }];
+	const busy = Array.from({ length: 41 }, (_, index) => post(index + 1, { mentions }));
+	const html = render({ posts: busy, assignments: [], artifacts: [], reviews: [] });
+	expect(html.match(/class="swarm-edge-group is-mention"/g)).toHaveLength(41);
+	expect(html).not.toContain("is-mention is-shown");
 });
 
 test("an assignment reads left to right in the workflow, and the member's own card sits in its message block below", () => {

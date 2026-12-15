@@ -39,10 +39,11 @@ export type SwarmCanvasCardKind = SwarmCanvasCard["kind"];
 
 /**
  * `artifact`: an assignment produced it. `review`: a version was reviewed.
- * `rework`: a failed review led to the next version. `mention`: a post names a
- * member.
+ * `rework`: a failed review led to the next version. `author`: a member owns or
+ * wrote the card (an assignment, an artifact, a review, or a post shown in
+ * another member's block, like a brief). `mention`: a post names a member.
  */
-export type SwarmCanvasEdgeKind = "artifact" | "review" | "rework" | "mention";
+export type SwarmCanvasEdgeKind = "artifact" | "review" | "rework" | "author" | "mention";
 
 export interface SwarmCanvasEdge {
 	id: string;
@@ -55,6 +56,8 @@ export interface SwarmCanvasEdge {
 	/** The post a click on the line jumps to. */
 	postSeq: number | null;
 	verdict: SentinelSwarmReviewVerdict | null;
+	/** The member's role on an `author` line, so the line carries the member's colour. */
+	role?: SwarmCanvasLaneRole;
 }
 
 export type SwarmCanvasLaneRole = "operator" | "coordinator" | "executor" | "verifier" | "system";
@@ -259,6 +262,33 @@ export function buildSwarmCanvas(
 			}
 		}
 	}
+	// A member's cards: what they own or wrote. A card in the member's own
+	// block is held to them by the block itself, so only the cards that sit
+	// somewhere else — the workflow cards and posts shown in another member's
+	// block (a brief, a steering note) — get a line.
+	const memberRoles = new Map(members.map((member) => [member.id, member.role]));
+	const addAuthor = (memberId: string, card: SwarmCanvasCard): void => {
+		const role = memberRoles.get(memberId);
+		if (!role) return;
+		add({
+			id: `author:${card.id}`,
+			kind: "author",
+			from: memberCardId(memberId),
+			to: card.id,
+			seq: card.seq ?? 0,
+			postSeq: card.seq,
+			verdict: null,
+			role,
+		});
+	};
+	for (const card of cards) {
+		if (card.kind === "assignment") addAuthor(card.assignment.ownerMemberId, card);
+		else if (card.kind === "artifact") addAuthor(card.artifact.authorMemberId, card);
+		else if (card.kind === "review") addAuthor(card.review.verifierMemberId, card);
+		else if (card.kind === "post" && card.post.authorMemberId && card.laneId !== card.post.authorMemberId) {
+			addAuthor(card.post.authorMemberId, card);
+		}
+	}
 	// Posts → the members they name.
 	for (const card of cards) {
 		if (card.kind !== "post") continue;
@@ -330,6 +360,8 @@ export interface SwarmCanvasColumnHead {
 export interface SwarmCanvasZone {
 	id: string;
 	kind: "work" | "lane";
+	/** The role of the member a lane block belongs to; null for the workflow zone. */
+	role: SwarmCanvasLaneRole | null;
 	x: number;
 	y: number;
 	w: number;
@@ -347,6 +379,7 @@ export interface SwarmCanvasPath {
 	seq: number;
 	postSeq: number | null;
 	verdict: SentinelSwarmReviewVerdict | null;
+	role?: SwarmCanvasLaneRole;
 	d: string;
 }
 
@@ -535,33 +568,30 @@ interface Placement {
 }
 
 /**
- * Drops each block at the lowest free spot, leftmost first, on a grid of
- * `columns` card columns; the skyline of every column remembers how far down it
- * is used. A block never splits across columns.
+ * Lays the blocks out like shelves, left to right in order, starting a new row
+ * when the next block does not fit on the current one. Blocks in a row share
+ * their top edge, so the board reads as tidy rows instead of a staggered skyline.
+ * A block never splits across rows.
  */
 function packBlocks(blocks: BlockSpec[], columns: number): { placements: Placement[]; usedCols: number; bottom: number } | null {
-	const freeY = new Array<number>(columns).fill(0);
 	const placements: Placement[] = [];
+	let col = 0;
+	let y = 0;
+	let rowHeight = 0;
 	let usedCols = 0;
 	let bottom = 0;
 	for (const block of blocks) {
 		if (block.cols > columns) return null;
-		let bestCol = -1;
-		let bestY = Number.POSITIVE_INFINITY;
-		for (let col = 0; col + block.cols <= columns; col++) {
-			let y = 0;
-			for (let offset = 0; offset < block.cols; offset++) y = Math.max(y, freeY[col + offset]);
-			if (y < bestY) {
-				bestCol = col;
-				bestY = y;
-				if (y === 0) break;
-			}
+		if (col > 0 && col + block.cols > columns) {
+			y += rowHeight + BLOCK_GAP;
+			col = 0;
+			rowHeight = 0;
 		}
-		if (bestCol < 0) return null;
-		placements.push({ block, col: bestCol, y: bestY });
-		for (let offset = 0; offset < block.cols; offset++) freeY[bestCol + offset] = bestY + block.height + BLOCK_GAP;
-		usedCols = Math.max(usedCols, bestCol + block.cols);
-		bottom = Math.max(bottom, bestY + block.height);
+		placements.push({ block, col, y });
+		col += block.cols;
+		usedCols = Math.max(usedCols, col);
+		rowHeight = Math.max(rowHeight, block.height);
+		bottom = Math.max(bottom, y + block.height);
 	}
 	return { placements, usedCols, bottom };
 }
@@ -621,6 +651,7 @@ export function layoutSwarmCanvas(
 
 	const nodes: Record<string, SwarmCanvasNode> = {};
 	const zones: SwarmCanvasZone[] = [];
+	const laneRole = new Map(model.lanes.map((lane) => [lane.id, lane.role]));
 	for (const placement of best.placements) {
 		const { block, col, y } = placement;
 		const originX = MARGIN + col * COLUMN_STEP;
@@ -631,6 +662,7 @@ export function layoutSwarmCanvas(
 		zones.push({
 			id: block.id,
 			kind: block.kind,
+			role: block.kind === "lane" ? (laneRole.get(block.id) ?? null) : null,
 			x: originX,
 			y: originY,
 			w: block.width,
@@ -639,31 +671,45 @@ export function layoutSwarmCanvas(
 		});
 	}
 
-	// Work lines run edge to edge on a flat S-curve with an arrow at the card
-	// they point at; a mention line goes centre to centre, since it crosses
-	// blocks and has no arrow.
+	// Every line joins two card borders, curving between them and ending in an
+	// arrow at the card it points at. Two cards side by side are joined on their
+	// facing sides; two cards one above the other on their top and bottom; the
+	// nearer side wins when both apply, so a short link stays short.
+	const route = (from: SwarmCanvasNode, to: SwarmCanvasNode): string => {
+		const fcx = from.x + from.w / 2;
+		const fcy = from.y + from.h / 2;
+		const tcx = to.x + to.w / 2;
+		const tcy = to.y + to.h / 2;
+		const right = to.x - (from.x + from.w);
+		const left = from.x - (to.x + to.w);
+		const below = to.y - (from.y + from.h);
+		const above = from.y - (to.y + to.h);
+		const xGap = right >= 0 ? right : left >= 0 ? left : null;
+		const yGap = below >= 0 ? below : above >= 0 ? above : null;
+		if (xGap !== null && (yGap === null || xGap <= yGap)) {
+			const forward = right >= 0;
+			const x1 = forward ? from.x + from.w + 2 : from.x - 2;
+			const x2 = forward ? to.x - 4 : to.x + to.w + 4;
+			const mx = (x1 + x2) / 2;
+			return `M ${x1} ${fcy} C ${mx} ${fcy}, ${mx} ${tcy}, ${x2} ${tcy}`;
+		}
+		if (yGap !== null) {
+			const down = below >= 0;
+			const y1 = down ? from.y + from.h + 2 : from.y - 2;
+			const y2 = down ? to.y - 4 : to.y + to.h + 4;
+			const my = (y1 + y2) / 2;
+			return `M ${fcx} ${y1} C ${fcx} ${my}, ${tcx} ${my}, ${tcx} ${y2}`;
+		}
+		const mx = (fcx + tcx) / 2;
+		return `M ${fcx} ${fcy} C ${mx} ${fcy}, ${mx} ${tcy}, ${tcx} ${tcy}`;
+	};
 	const paths: SwarmCanvasPath[] = [];
 	for (const edge of model.edges) {
 		if (!visible(edge.seq)) continue;
 		const from = nodes[edge.from];
 		const to = nodes[edge.to];
 		if (!from || !to) continue;
-		const forward = edge.kind !== "mention" && from.x + from.w <= to.x;
-		const backward = edge.kind !== "mention" && to.x + to.w <= from.x;
-		let x1: number;
-		let x2: number;
-		if (forward || backward) {
-			const flip = backward;
-			x1 = flip ? from.x - 2 : from.x + from.w + 2;
-			x2 = flip ? to.x + to.w + 4 : to.x - 4;
-		} else {
-			x1 = from.x + from.w / 2;
-			x2 = to.x + to.w / 2;
-		}
-		const y1 = from.y + from.h / 2;
-		const y2 = to.y + to.h / 2;
-		const mx = (x1 + x2) / 2;
-		paths.push({ ...edge, d: `M ${x1} ${y1} C ${mx} ${y1}, ${mx} ${y2}, ${x2} ${y2}` });
+		paths.push({ ...edge, d: route(from, to) });
 	}
 	return {
 		nodes,

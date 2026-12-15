@@ -86,16 +86,25 @@
 	pointer-events: none;
 }
 
-/* The workflow zone sits on a faint panel; every member block has a dashed outline under its label. */
+/* The workflow zone sits on a faint dashed panel; every member block is a solid,
+   lightly tinted frame in its role's colour, so the member card and its messages
+   read as one unit even when zoomed out. */
 .swarm-canvas__zone {
-	fill: none;
 	stroke: var(--ant-color-border);
-	stroke-dasharray: 3 6;
+	stroke-width: 1;
 }
 
 .swarm-canvas__zone.is-work {
 	fill: var(--ant-color-fill-tertiary);
 	fill-opacity: 0.55;
+	stroke-dasharray: 4 5;
+}
+
+.swarm-canvas__zone.is-lane {
+	fill: var(--ant-color-fill-quaternary);
+	fill-opacity: 0.8;
+	stroke: var(--role, var(--ant-color-border));
+	stroke-opacity: 0.45;
 }
 
 .swarm-canvas__zone-label,
@@ -147,15 +156,16 @@
 	visibility: hidden;
 }
 
-/* Mention lines cross blocks: they stay out of the way until a card shows its own.
+/* Mention lines cross blocks: on a small board they stay visible so the graph
+   reads as a graph, and on a busy one they wait until a card shows its own.
    Their hit stroke must stop listening too, or the hidden lines would swallow
    clicks and drags meant for the canvas. */
-.swarm-edge-group.is-mention:not(.is-lit) {
+.swarm-edge-group.is-mention:not(.is-lit):not(.is-shown) {
 	visibility: hidden;
 }
 
 .swarm-edge-group.is-offscreen .swarm-edge-hit,
-.swarm-edge-group.is-mention:not(.is-lit) .swarm-edge-hit {
+.swarm-edge-group.is-mention:not(.is-lit):not(.is-shown) .swarm-edge-hit {
 	pointer-events: none;
 }
 
@@ -196,10 +206,36 @@
 }
 
 .swarm-edge.tone-mention {
-	stroke: var(--ant-color-text-quaternary);
-	stroke-dasharray: 3 5;
-	stroke-width: 1.2;
-	opacity: 0.55;
+	stroke: var(--ant-color-text-tertiary);
+	stroke-dasharray: 4 4;
+	stroke-width: 1.3;
+	opacity: 0.65;
+}
+
+/* A member's own card or post: the line wears the member's role colour. */
+.swarm-edge--author {
+	stroke-width: 1.4;
+	opacity: 0.8;
+}
+
+.swarm-edge.tone-role-coordinator {
+	stroke: var(--sw-role-coordinator);
+}
+
+.swarm-edge.tone-role-executor {
+	stroke: var(--sw-role-executor);
+}
+
+.swarm-edge.tone-role-verifier {
+	stroke: var(--sw-role-verifier);
+}
+
+.swarm-edge.tone-role-operator {
+	stroke: var(--sw-role-operator);
+}
+
+.swarm-edge.tone-role-system {
+	stroke: var(--sw-role-system);
 }
 
 .swarm-edge-arrow {
@@ -233,7 +269,32 @@
 
 .swarm-edge-arrow.tone-mention,
 .swarm-edge-dot.tone-mention {
-	fill: var(--ant-color-text-quaternary);
+	fill: var(--ant-color-text-tertiary);
+}
+
+.swarm-edge-arrow.tone-role-coordinator,
+.swarm-edge-dot.tone-role-coordinator {
+	fill: var(--sw-role-coordinator);
+}
+
+.swarm-edge-arrow.tone-role-executor,
+.swarm-edge-dot.tone-role-executor {
+	fill: var(--sw-role-executor);
+}
+
+.swarm-edge-arrow.tone-role-verifier,
+.swarm-edge-dot.tone-role-verifier {
+	fill: var(--sw-role-verifier);
+}
+
+.swarm-edge-arrow.tone-role-operator,
+.swarm-edge-dot.tone-role-operator {
+	fill: var(--sw-role-operator);
+}
+
+.swarm-edge-arrow.tone-role-system,
+.swarm-edge-dot.tone-role-system {
+	fill: var(--sw-role-system);
 }
 
 .swarm-edge-dot {

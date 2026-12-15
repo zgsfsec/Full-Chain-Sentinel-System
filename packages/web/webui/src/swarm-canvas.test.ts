@@ -83,7 +83,7 @@ test("a post about an entity the engine no longer lists is still drawn, as a pos
 	]);
 });
 
-test("the lines are the assignment's history, and each names the post it appeared in", () => {
+test("the lines are the assignment's history and who owns each card, and each names the post it appeared in", () => {
 	const lines = build()
 		.edges.map((edge) => [edge.kind, edge.from, edge.to, edge.seq, edge.postSeq, edge.verdict]);
 	expect(lines).toEqual([
@@ -93,11 +93,29 @@ test("the lines are the assignment's history, and each names the post it appeare
 		["review", "artifact:art-2", "review:rev-2", 7, 7, "approved"],
 		// The rework line is drawn with the version that answers it.
 		["rework", "review:rev-1", "artifact:art-2", 6, 6, "rework_required"],
+		// A member's cards: the assignment they own, the versions they wrote, the
+		// reviews verifiers gave, and a post written in someone else's block (the brief).
+		["author", memberCardId(RECON.id), "assignment:assign-1", 2, 2, null],
+		["author", memberCardId(RECON.id), "artifact:art-1", 4, 4, null],
+		["author", memberCardId(RECON.id), "artifact:art-2", 6, 6, null],
+		["author", memberCardId(AUDIT.id), "review:rev-1", 5, 5, null],
+		["author", memberCardId(AUDIT.id), "review:rev-2", 7, 7, null],
+		["author", memberCardId(COORDINATOR.id), "post:1", 1, 1, null],
 		// Only posts that are cards draw a mention line; an entity's post is its
 		// card, and the line into that card is the mention.
 		["mention", "post:1", memberCardId(RECON.id), 1, 1, null],
 		["mention", "post:3", memberCardId(COORDINATOR.id), 3, 3, null],
 		["mention", "post:9", memberCardId(COORDINATOR.id), 9, 9, null],
+	]);
+	// A member's cards are drawn in the member's role colour; a member's own block
+	// keeps the same-lane posts together, so only the cross-block post draws a line.
+	expect(build().edges.filter((edge) => edge.kind === "author").map((edge) => [edge.from, edge.to, edge.role])).toEqual([
+		[memberCardId(RECON.id), "assignment:assign-1", "executor"],
+		[memberCardId(RECON.id), "artifact:art-1", "executor"],
+		[memberCardId(RECON.id), "artifact:art-2", "executor"],
+		[memberCardId(AUDIT.id), "review:rev-1", "verifier"],
+		[memberCardId(AUDIT.id), "review:rev-2", "verifier"],
+		[memberCardId(COORDINATOR.id), "post:1", "coordinator"],
 	]);
 });
 
@@ -110,7 +128,7 @@ test("a line to a member that is not on the canvas is left out, and an approved 
 		[ARTIFACT_V2],
 		[REVIEW_V2],
 	);
-	expect(approvedOnly.edges.map((edge) => edge.kind)).toEqual(["artifact", "review"]);
+	expect(approvedOnly.edges.map((edge) => edge.kind)).toEqual(["artifact", "review", "author", "author", "author"]);
 });
 
 test("the layout puts the workflow at the top left, reading 分工 → 成果 → 复核 along each assignment row", () => {
@@ -135,24 +153,41 @@ test("the layout puts the workflow at the top left, reading 分工 → 成果 �
 	expect(at("post:8")).toEqual([30, 248, 208, 118]);
 	expect(at(memberCardId(COORDINATOR.id))).toEqual([278, 248, 208, 128]);
 	expect(layout.zones.map((zone) => zone.id)).toEqual([WORK_ZONE, "operator", COORDINATOR.id, RECON.id, AUDIT.id, "system"]);
-	expect([layout.width, layout.height]).toEqual([1260, 570]);
+	// Blocks are laid out in tidy shelves: the first row of member blocks shares one top edge,
+	// and only the system block starts the next row.
+	expect(layout.zones.find((zone) => zone.id === COORDINATOR.id)?.y).toBe(222);
+	expect(layout.zones.find((zone) => zone.id === AUDIT.id)?.y).toBe(222);
+	expect(layout.zones.find((zone) => zone.id === "system")?.y).toBe(544);
+	expect(layout.zones.find((zone) => zone.id === RECON.id)?.role).toBe("executor");
+	expect([layout.width, layout.height]).toEqual([1260, 718]);
 });
 
-test("lines run from card edge to card edge with a head; mention lines go centre to centre", () => {
+test("lines run from card edge to card edge with a head; a member's line wears the member's role colour", () => {
 	const paths = layoutSwarmCanvas(build(), {}, LIVE).paths;
-	const path = (id: string) => paths.find((item) => item.id === id)?.d;
+	const path = (id: string) => paths.find((item) => item.id === id);
 	// Assignment → v1: the two cards are one column apart.
-	expect(path("artifact:art-1")).toBe("M 240 135 C 257 135, 257 134, 274 134");
-	expect(path("review:rev-1")).toBe("M 488 134 C 505 134, 505 134, 522 134");
-	expect(path("rework:rev-1")).toBe("M 736 134 C 753 134, 753 134, 770 134");
-	// A mention crosses blocks: centre to centre, so it passes behind the cards.
-	expect(path("mention:post-3:m-coordinator")).toBe("M 630 455 C 506 455, 506 312, 382 312");
+	expect(path("artifact:art-1")?.d).toBe("M 240 135 C 257 135, 257 134, 274 134");
+	expect(path("review:rev-1")?.d).toBe("M 488 134 C 505 134, 505 134, 522 134");
+	expect(path("rework:rev-1")?.d).toBe("M 736 134 C 753 134, 753 134, 770 134");
+	// A member below the workflow zone reaches the card they own from its bottom edge.
+	expect(path("author:assignment:assign-1")?.d).toBe("M 630 246 C 630 221, 134 221, 134 196");
+	expect(path("author:assignment:assign-1")?.role).toBe("executor");
+	// The coordinator's brief sits in @recon's block, one block to the right.
+	expect(path("author:post:1")?.d).toBe("M 488 312 C 629 312, 629 307, 770 307");
+	// A mention crosses blocks: bottom of one card to the side of the member below.
+	expect(path("mention:post-3:m-coordinator")?.d).toBe("M 630 394 C 630 387, 382 387, 382 380");
 	expect(paths.map((item) => item.id)).toEqual([
 		"artifact:art-1",
 		"review:rev-1",
 		"artifact:art-2",
 		"review:rev-2",
 		"rework:rev-1",
+		"author:assignment:assign-1",
+		"author:artifact:art-1",
+		"author:artifact:art-2",
+		"author:review:rev-1",
+		"author:review:rev-2",
+		"author:post:1",
 		"mention:post-1:m-recon",
 		"mention:post-3:m-coordinator",
 		"mention:post-9:m-coordinator",
@@ -166,7 +201,7 @@ test("measured heights decide the layout: a long review makes its row taller and
 	// The member blocks start under the taller workflow zone.
 	expect(layout.nodes[memberCardId(RECON.id)]?.y).toBe(434);
 	expect(layout.nodes["post:8"]?.y).toBe(434);
-	expect([layout.width, layout.height]).toEqual([1260, 756]);
+	expect([layout.width, layout.height]).toEqual([1260, 904]);
 });
 
 test("a member with many messages wraps into a grid block instead of one tall strip", () => {
@@ -227,10 +262,26 @@ test("a replay cursor hides what came after it: cards first, then the lines that
 			"post:1",
 			"post:3",
 		],
-		lines: ["artifact:art-1", "mention:post-1:m-recon", "mention:post-3:m-coordinator"],
+		lines: [
+			"artifact:art-1",
+			"author:assignment:assign-1",
+			"author:artifact:art-1",
+			"author:post:1",
+			"mention:post-1:m-recon",
+			"mention:post-3:m-coordinator",
+		],
 	});
 	// At #5 the rework is asked; the answer (#6) and its review are not there yet.
-	expect(at(5).lines).toEqual(["artifact:art-1", "review:rev-1", "mention:post-1:m-recon", "mention:post-3:m-coordinator"]);
+	expect(at(5).lines).toEqual([
+		"artifact:art-1",
+		"review:rev-1",
+		"author:assignment:assign-1",
+		"author:artifact:art-1",
+		"author:review:rev-1",
+		"author:post:1",
+		"mention:post-1:m-recon",
+		"mention:post-3:m-coordinator",
+	]);
 	// Before anything was posted only the team is on the canvas.
 	expect(at(0)).toEqual({
 		cards: ["member:m-audit", "member:m-coordinator", "member:m-recon"],

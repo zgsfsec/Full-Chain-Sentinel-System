@@ -129,7 +129,21 @@ const VIEW_KEY_PREFIX = "sentinel.swarm-canvas.view.v1.";
 const PLAY_STEP_MS = 450;
 /** Flowing dots only make things busy on a large graph: they stay for a handful of lines. */
 const FLOW_DOT_MAX = 24;
-const EDGE_TONES = ["flow", "success", "warning", "error", "rework", "mention"] as const;
+/** Mention lines cross blocks and become a rope on a busy board: they show by default only when there are few. */
+const MENTION_EDGE_MAX = 40;
+const EDGE_TONES = [
+	"flow",
+	"success",
+	"warning",
+	"error",
+	"rework",
+	"mention",
+	"role-coordinator",
+	"role-executor",
+	"role-verifier",
+	"role-operator",
+	"role-system",
+] as const;
 const NO_OFFSET: Offset = { dx: 0, dy: 0 };
 const NO_SIZES: Record<string, SwarmCanvasSize | undefined> = {};
 const useIsomorphicLayoutEffect = typeof window === "undefined" ? useEffect : useLayoutEffect;
@@ -818,7 +832,7 @@ export const SwarmCanvas = memo(
 		// moved: a member status update keeps the same picture.
 		const edgeSignature = useMemo(() => {
 			const parts: string[] = [];
-			for (const zone of layout.zones) parts.push(`z:${zone.id}:${zone.x}:${zone.y}:${zone.w}:${zone.h}`);
+			for (const zone of layout.zones) parts.push(`z:${zone.id}:${zone.x}:${zone.y}:${zone.w}:${zone.h}:${zone.role ?? ""}`);
 			for (const path of layout.paths) parts.push(`e:${path.id}:${path.d}:${edgeTone(path)}`);
 			return parts.join("|");
 		}, [layout]);
@@ -826,8 +840,9 @@ export const SwarmCanvas = memo(
 		edgeSourceRef.current = { layout };
 		const edges = useMemo<ReactNode>(() => {
 			const { layout } = edgeSourceRef.current;
-			const structural = layout.paths.filter((path) => path.kind !== "mention");
-			const showDots = structural.length > 0 && structural.length <= FLOW_DOT_MAX;
+			const showDots = layout.paths.length > 0 && layout.paths.length <= FLOW_DOT_MAX;
+			const mentions = layout.paths.filter((path) => path.kind === "mention").length;
+			const showMentions = mentions > 0 && mentions <= MENTION_EDGE_MAX;
 			return (
 				<svg className="swarm-canvas__edges" width={layout.width} height={layout.height} aria-hidden="true">
 					<defs>
@@ -849,7 +864,7 @@ export const SwarmCanvas = memo(
 					{layout.zones.map((zone) => (
 						<rect
 							key={`zone-${zone.id}`}
-							className={`swarm-canvas__zone is-${zone.kind}`}
+							className={`swarm-canvas__zone is-${zone.kind}${zone.role ? ` role-${zone.role}` : ""}`}
 							x={zone.x - 10}
 							y={zone.kind === "work" ? zone.y - 6 : zone.y + 8}
 							width={zone.w + 20}
@@ -859,15 +874,20 @@ export const SwarmCanvas = memo(
 					))}
 					{layout.paths.map((path, index) => {
 						const tone = edgeTone(path);
+						const mention = path.kind === "mention";
 						return (
-							<g key={path.id} className={`swarm-edge-group${path.kind === "mention" ? " is-mention" : ""}`} data-id={path.id}>
+							<g
+								key={path.id}
+								className={`swarm-edge-group${mention ? " is-mention" : ""}${mention && showMentions ? " is-shown" : ""}`}
+								data-id={path.id}
+							>
 								<path
 									className={`swarm-edge swarm-edge--${path.kind} tone-${tone}`}
 									data-id={path.id}
 									d={path.d}
-									markerEnd={path.kind === "mention" ? undefined : `url(#swarm-arrow-${tone})`}
+									markerEnd={`url(#swarm-arrow-${tone})`}
 								/>
-								{showDots && path.kind !== "mention" && (
+								{showDots && (
 									<circle className={`swarm-edge-dot tone-${tone}`} r={3}>
 										<animateMotion dur={`${2 + (index % 4) * 0.4}s`} repeatCount="indefinite" path={path.d} />
 									</circle>
@@ -917,7 +937,7 @@ export const SwarmCanvas = memo(
 								className={`swarm-canvas__lane-label role-${lane.role}`}
 								style={{ top: zone.y, left: zone.x }}
 							>
-								{lane.role === "executor" || lane.role === "verifier" ? `${t(role.label)} · ` : ""}
+								{lane.role !== "operator" && lane.role !== "system" ? `${t(role.label)} · ` : ""}
 								{who}
 							</div>
 						);
@@ -1216,8 +1236,8 @@ function sameSwarmCanvasProps(previous: SwarmCanvasProps, next: SwarmCanvasProps
 	);
 }
 
-/** The colour family a line is drawn in: what produced what, how a review fell, or the rework loop. */
-function edgeTone(path: Pick<SwarmCanvasPath, "kind" | "verdict">): string {
+/** The colour family a line is drawn in: what produced what, how a review fell, the member a card belongs to, or the rework loop. */
+function edgeTone(path: Pick<SwarmCanvasPath, "kind" | "verdict" | "role">): string {
 	switch (path.kind) {
 		case "artifact":
 			return "flow";
@@ -1225,6 +1245,8 @@ function edgeTone(path: Pick<SwarmCanvasPath, "kind" | "verdict">): string {
 			return verdictTone(path.verdict ?? "approved");
 		case "rework":
 			return "rework";
+		case "author":
+			return `role-${path.role ?? "system"}`;
 		case "mention":
 			return "mention";
 	}
@@ -1792,11 +1814,13 @@ function PathInspector({ path, posts, onJumpToPost }: { path: SwarmCanvasPath; p
 	const what =
 		path.kind === "mention"
 			? t("提及：这条帖子点名了一位成员")
-			: path.kind === "artifact"
-				? t("提交：分工产出了这个成果版本")
-				: path.kind === "review"
-					? t("复核：{verdict}", { verdict: reviewVerdictLabel(path.verdict ?? "approved") })
-					: t("返工：复核没有通过，随后提交了新版本");
+			: path.kind === "author"
+				? t("归属：这张卡片由这位成员负责或写下")
+				: path.kind === "artifact"
+					? t("提交：分工产出了这个成果版本")
+					: path.kind === "review"
+						? t("复核：{verdict}", { verdict: reviewVerdictLabel(path.verdict ?? "approved") })
+						: t("返工：复核没有通过，随后提交了新版本");
 	return (
 		<div className="swarm-inspector">
 			<Text type="secondary">{what}</Text>
