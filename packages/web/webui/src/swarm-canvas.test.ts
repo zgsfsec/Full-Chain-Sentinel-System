@@ -12,8 +12,7 @@ import {
 	laneOfPost,
 	layoutSwarmCanvas,
 	memberCardId,
-	swarmCanvasColumns,
-	swarmCanvasLaneWidth,
+	WORK_ZONE,
 	zoomedSwarmCanvas,
 } from "./swarm-canvas.ts";
 import { artifactTone } from "./swarm-labels.ts";
@@ -114,44 +113,40 @@ test("a line to a member that is not on the canvas is left out, and an approved 
 	expect(approvedOnly.edges.map((edge) => edge.kind)).toEqual(["artifact", "review"]);
 });
 
-test("the layout puts each lane under the last, with the assignment, its versions and reviews side by side", () => {
-	const model = build();
-	const layout = layoutSwarmCanvas(model, {}, LIVE);
+test("the layout puts the workflow at the top left, reading 分工 → 成果 → 复核 along each assignment row", () => {
+	const layout = layoutSwarmCanvas(build(), {}, LIVE);
 	const at = (id: string) => {
 		const node = layout.nodes[id];
 		return node ? [node.x, node.y, node.w, node.h] : undefined;
 	};
-	// The operator lane, then a coordinator lane that is only its card.
-	expect(at("post:8")).toEqual([272, 38, 276, 148]);
-	expect(at(memberCardId(COORDINATOR.id))).toEqual([24, 224, 204, 128]);
-	// recon: the brief over the message, the assignment, and to its right each
-	// version with the review of that version at the same height.
-	expect(at("post:1")).toEqual([272, 390, 276, 148]);
-	expect(at("post:3")).toEqual([272, 548, 276, 148]);
-	expect(at("assignment:assign-1")).toEqual([612, 390, 276, 124]);
-	expect(at("artifact:art-1")).toEqual([944, 390, 258, 116]);
-	expect(at("review:rev-1")).toEqual([1248, 390, 258, 116]);
-	expect(at("artifact:art-2")).toEqual([944, 516, 258, 116]);
-	expect(at("review:rev-2")).toEqual([1248, 516, 258, 116]);
-	// The member card is centred in a lane that is taller than it.
-	expect(at(memberCardId(RECON.id))).toEqual([24, 479, 204, 128]);
-	expect(layout.laneBands.map((band) => [band.id, band.x, band.y, band.h])).toEqual([
-		["operator", 24, 24, 176],
-		[COORDINATOR.id, 24, 210, 156],
-		[RECON.id, 24, 376, 334],
-		[AUDIT.id, 24, 720, 156],
-		["system", 24, 886, 176],
-	]);
-	expect([layout.width, layout.height, layout.columns]).toEqual([1530, 1086, 1]);
+	expect(at("assignment:assign-1")).toEqual([30, 78, 208, 114]);
+	expect(at("artifact:art-1")).toEqual([278, 78, 208, 112]);
+	expect(at("review:rev-1")).toEqual([526, 78, 208, 112]);
+	expect(at("artifact:art-2")).toEqual([774, 78, 208, 112]);
+	expect(at("review:rev-2")).toEqual([1022, 78, 208, 112]);
+	const work = layout.zones.find((zone) => zone.id === WORK_ZONE);
+	expect(work).toMatchObject({ kind: "work", x: 30, y: 30, w: 1200, h: 162 });
+	expect(work?.columns.map((column) => column.label)).toEqual(["分工", "成果 v1", "复核", "成果 v2", "复核"]);
+	// Each member's messages are a block of their own below, the member card first.
+	expect(layout.zones.find((zone) => zone.id === RECON.id)).toMatchObject({ kind: "lane", x: 526, y: 222, w: 456, h: 292 });
+	expect(at(memberCardId(RECON.id))).toEqual([526, 248, 208, 128]);
+	expect(at("post:1")).toEqual([774, 248, 208, 118]);
+	expect(at("post:3")).toEqual([526, 396, 208, 118]);
+	expect(at("post:8")).toEqual([30, 248, 208, 118]);
+	expect(at(memberCardId(COORDINATOR.id))).toEqual([278, 248, 208, 128]);
+	expect(layout.zones.map((zone) => zone.id)).toEqual([WORK_ZONE, "operator", COORDINATOR.id, RECON.id, AUDIT.id, "system"]);
+	expect([layout.width, layout.height]).toEqual([1260, 570]);
 });
 
-test("the lines follow the cards: forward between the columns, and back into the member card for a mention", () => {
+test("lines run from card edge to card edge with a head; mention lines go centre to centre", () => {
 	const paths = layoutSwarmCanvas(build(), {}, LIVE).paths;
 	const path = (id: string) => paths.find((item) => item.id === id)?.d;
-	// Assignment → v1: from the right edge of one to the left edge of the other.
-	expect(path("artifact:art-1")).toBe("M 888 452 C 916 452, 916 448, 944 448");
-	// The message #3 names the coordinator, whose card is two lanes above.
-	expect(path("mention:post-3:m-coordinator")).toBe("M 272 622 C 246 622, 254 288, 228 288");
+	// Assignment → v1: the two cards are one column apart.
+	expect(path("artifact:art-1")).toBe("M 240 135 C 257 135, 257 134, 274 134");
+	expect(path("review:rev-1")).toBe("M 488 134 C 505 134, 505 134, 522 134");
+	expect(path("rework:rev-1")).toBe("M 736 134 C 753 134, 753 134, 770 134");
+	// A mention crosses blocks: centre to centre, so it passes behind the cards.
+	expect(path("mention:post-3:m-coordinator")).toBe("M 630 455 C 506 455, 506 312, 382 312");
 	expect(paths.map((item) => item.id)).toEqual([
 		"artifact:art-1",
 		"review:rev-1",
@@ -164,104 +159,90 @@ test("the lines follow the cards: forward between the columns, and back into the
 	]);
 });
 
-test("measured heights decide the layout: a long review pushes the next version down", () => {
-	const layout = layoutSwarmCanvas(build(), { "review:rev-1": { w: 258, h: 300 } }, LIVE);
+test("measured heights decide the layout: a long review makes its row taller and pushes the blocks below down", () => {
+	const layout = layoutSwarmCanvas(build(), { "review:rev-1": { w: 208, h: 300 } }, LIVE);
 	expect(layout.nodes["review:rev-1"]?.h).toBe(300);
-	expect(layout.nodes["artifact:art-2"]?.y).toBe(700);
-	expect(layout.nodes["review:rev-2"]?.y).toBe(700);
-	// The lane grew with it.
-	expect(layout.laneBands.find((band) => band.id === RECON.id)?.h).toBe(454);
+	expect(layout.zones.find((zone) => zone.id === WORK_ZONE)?.h).toBe(348);
+	// The member blocks start under the taller workflow zone.
+	expect(layout.nodes[memberCardId(RECON.id)]?.y).toBe(434);
+	expect(layout.nodes["post:8"]?.y).toBe(434);
+	expect([layout.width, layout.height]).toEqual([1260, 756]);
 });
 
-test("over columns the lanes continue to the right once a column is filled, in the same order", () => {
-	const layout = layoutSwarmCanvas(build(), {}, LIVE, { columns: 2 });
-	// The lanes together are 998 high, so the first column takes lanes until it
-	// passes 499: operator, coordinator and recon; the rest go to the second.
-	const columnOf = (id: string) => layout.laneBands.find((band) => band.id === id)?.x;
-	expect([columnOf("operator"), columnOf(RECON.id), columnOf(AUDIT.id), columnOf("system")]).toEqual([24, 24, 1578, 1578]);
-	// Inside a column nothing moved: recon's assignment is where it was in one column.
-	expect(layout.nodes["assignment:assign-1"]).toMatchObject({ x: 612, y: 390 });
-	// The second column starts again at the top.
-	expect(layout.nodes[memberCardId(AUDIT.id)]).toMatchObject({ x: 1578, y: 38 });
-	expect(layout.nodes["post:9"]).toMatchObject({ x: 1826, y: 204 });
-	// The board is two lanes wide and as tall as its taller column.
-	expect([layout.width, layout.height, layout.columns]).toEqual([3084, 734, 2]);
-	// A line still follows its cards across the columns: #9 names the coordinator.
-	const line = layout.paths.find((path) => path.id === "mention:post-9:m-coordinator")?.d;
-	expect(line).toBe("M 1826 278 C 1800 278, 254 288, 228 288");
-	// Fewer lanes than columns leaves the spare columns empty rather than stretching the board.
-	const pair = layoutSwarmCanvas(buildSwarmCanvas([COORDINATOR, AUDIT], [], [], [], []), {}, LIVE, { columns: 4 });
-	expect([pair.width, pair.columns]).toEqual([swarmCanvasLaneWidth() * 2 + 72 + 48, 2]);
+test("a member with many messages wraps into a grid block instead of one tall strip", () => {
+	const byRecon = { authorMemberId: RECON.id, authorName: RECON.name, authorRole: "executor" as const };
+	const chatter = Array.from({ length: 24 }, (_, index) => post(index + 1, { ...byRecon, body: `第 ${index + 1} 条进度` }));
+	const layout = layoutSwarmCanvas(buildSwarmCanvas(TEAM, chatter, [], [], []), {}, LIVE);
+	const recon = layout.zones.find((zone) => zone.id === RECON.id);
+	if (!recon) throw new Error("no block for recon");
+	const cols = (recon.w + 40) / 248;
+	expect(cols).toBeGreaterThanOrEqual(3);
+	// The member card heads the block and the messages fill its columns left to right.
+	expect(layout.nodes[memberCardId(RECON.id)]?.x).toBe(recon.x);
+	expect(layout.nodes["post:1"]?.x).toBe(recon.x + 248);
+	expect(layout.nodes["post:2"]?.x).toBeGreaterThan(layout.nodes["post:1"]?.x ?? 0);
+	// The board is a block, not one long column.
+	const aspect = layout.width / layout.height;
+	expect(aspect).toBeGreaterThan(0.8);
+	expect(aspect).toBeLessThan(2.5);
 });
 
-test("the compact form is the same board in narrower columns, where each card is one line", () => {
-	const layout = layoutSwarmCanvas(build(), {}, LIVE, { compact: true });
-	const at = (id: string) => {
-		const node = layout.nodes[id];
-		return node ? [node.x, node.y, node.w, node.h] : undefined;
-	};
-	// Same order, same neighbours; less room taken.
-	expect(at("post:1")).toEqual([228, 180, 224, 50]);
-	expect(at(memberCardId(RECON.id))).toEqual([24, 206, 172, 54]);
-	expect(at("assignment:assign-1")).toEqual([496, 180, 224, 68]);
-	expect(at("artifact:art-2")).toEqual([764, 236, 204, 50]);
-	expect(at("review:rev-2")).toEqual([1004, 236, 204, 50]);
-	expect(layout.laneBands.map((band) => [band.id, band.y, band.h])).toEqual([
-		["operator", 24, 66],
-		[COORDINATOR.id, 96, 70],
-		[RECON.id, 172, 122],
-		[AUDIT.id, 300, 70],
-		["system", 376, 66],
-	]);
-	// A lane 1184 wide instead of 1482, and less than half as tall.
-	expect([swarmCanvasLaneWidth(true), swarmCanvasLaneWidth(), layout.width, layout.height]).toEqual([1184, 1482, 1232, 466]);
-	expect(layout.paths.find((path) => path.id === "artifact:art-1")?.d).toBe("M 720 214 C 742 214, 742 205, 764 205");
-});
-
-test("a column is added only where a wide viewport makes the whole board larger", () => {
-	// A lane is 1482 wide: on a viewport that is narrower than two lanes, two
-	// columns cannot make this board larger...
-	expect(swarmCanvasColumns(1086, { w: 1358, h: 524 })).toBe(1);
-	// ...but a board that is tall for the viewport is still better in two.
-	expect(swarmCanvasColumns(3000, { w: 1358, h: 524 })).toBe(2);
-	// A wall of lanes on a wide screen: two columns nearly double the size.
-	expect(swarmCanvasColumns(3000, { w: 2560, h: 1300 })).toBe(2);
-	expect(swarmCanvasColumns(9000, { w: 2560, h: 1300 }, false, 6)).toBe(3);
-	// A short board is one column whatever the screen.
-	expect(swarmCanvasColumns(600, { w: 3840, h: 2000 })).toBe(1);
+test("cards stay inside the board and never overlap", () => {
+	const layout = layoutSwarmCanvas(build(), {}, LIVE);
+	const nodes = Object.values(layout.nodes);
+	for (const node of nodes) {
+		expect(node.x).toBeGreaterThanOrEqual(0);
+		expect(node.y).toBeGreaterThanOrEqual(0);
+		expect(node.x + node.w).toBeLessThanOrEqual(layout.width);
+		expect(node.y + node.h).toBeLessThanOrEqual(layout.height);
+	}
+	for (const [index, card] of nodes.entries()) {
+		for (const other of nodes.slice(index + 1)) {
+			const apart =
+				card.x + card.w <= other.x ||
+				other.x + other.w <= card.x ||
+				card.y + card.h <= other.y ||
+				other.y + other.h <= card.y;
+			expect(apart, `${card.id} overlaps ${other.id}`).toBe(true);
+		}
+	}
 });
 
 test("a replay cursor hides what came after it: cards first, then the lines that would hang", () => {
 	const at = (seq: number) => {
 		const layout = layoutSwarmCanvas(build(), {}, (card) => card === null || card <= seq);
 		return {
-			cards: Object.keys(layout.nodes),
+			cards: Object.keys(layout.nodes).sort(),
 			lines: layout.paths.map((path) => path.id),
 		};
 	};
 	// At #4 the first version is in and not yet reviewed.
 	expect(at(4)).toEqual({
 		cards: [
-			memberCardId(COORDINATOR.id),
+			"artifact:art-1",
+			"assignment:assign-1",
+			"member:m-audit",
+			"member:m-coordinator",
+			"member:m-recon",
 			"post:1",
 			"post:3",
-			"assignment:assign-1",
-			"artifact:art-1",
-			memberCardId(RECON.id),
-			memberCardId(AUDIT.id),
 		],
 		lines: ["artifact:art-1", "mention:post-1:m-recon", "mention:post-3:m-coordinator"],
 	});
 	// At #5 the rework is asked; the answer (#6) and its review are not there yet.
 	expect(at(5).lines).toEqual(["artifact:art-1", "review:rev-1", "mention:post-1:m-recon", "mention:post-3:m-coordinator"]);
 	// Before anything was posted only the team is on the canvas.
-	expect(at(0)).toEqual({ cards: [memberCardId(COORDINATOR.id), memberCardId(RECON.id), memberCardId(AUDIT.id)], lines: [] });
+	expect(at(0)).toEqual({
+		cards: ["member:m-audit", "member:m-coordinator", "member:m-recon"],
+		lines: [],
+	});
 });
 
 test("an empty board lays the team out and nothing else", () => {
 	const layout = layoutSwarmCanvas(buildSwarmCanvas(TEAM, [], [], [], []), {}, LIVE);
 	expect(Object.keys(layout.nodes)).toHaveLength(3);
 	expect(layout.paths).toEqual([]);
+	expect(layout.zones.every((zone) => zone.kind === "lane")).toBe(true);
 });
 
 test("fit shows the whole board inside the viewport, centred, and never zooms in past 1", () => {

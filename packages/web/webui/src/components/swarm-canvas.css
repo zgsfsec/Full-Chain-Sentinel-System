@@ -1,10 +1,11 @@
 /* ============================================================
    Collaboration canvas (协作画板).
 
-   A lane per member runs left to right: the member card, its posts, the
-   assignments it owns, each assignment's artifacts by version, and the review
-   of each version. Colour means the same thing everywhere: a role colour is
-   who wrote it, green/amber/red is how a review or a status stands.
+   One grid of compact cards on a dotted surface, in the manner of the Swarm
+   board: a workflow zone (分工 → 成果 → 复核) reads left to right, a block of
+   messages per member wraps beside and below it, and coloured S-curves join
+   the cards. Colour means the same thing everywhere: a role colour is who
+   wrote it, green/amber/red is how a review or a status stands.
    ============================================================ */
 
 .swarm-canvas {
@@ -13,6 +14,14 @@
 	--sw-role-verifier: #0e9f9f;
 	--sw-role-operator: #d48806;
 	--sw-role-system: #8c8c8c;
+	--sw-edge-flow: #2e7d4f;
+	--sw-edge-ok: #2e7d4f;
+	--sw-edge-warn: #b7791f;
+	--sw-edge-err: #c23b2e;
+	--sw-edge-rework: #8a6eb8;
+	--sw-card-shadow: 2px 2px 0 rgb(26 28 30 / 10%);
+	--sw-card-shadow-hover: 4px 4px 0 rgb(26 28 30 / 16%);
+	--sw-card-shadow-drag: 6px 7px 0 rgb(26 28 30 / 22%);
 	position: relative;
 	display: flex;
 	flex: 1;
@@ -30,6 +39,14 @@
 	--sw-role-executor: #85a5ff;
 	--sw-role-verifier: #5cdbd3;
 	--sw-role-operator: #ffc53d;
+	--sw-edge-flow: #45a37a;
+	--sw-edge-ok: #45a37a;
+	--sw-edge-warn: #d4a94e;
+	--sw-edge-err: #c2635c;
+	--sw-edge-rework: #9d7fc7;
+	--sw-card-shadow: 2px 2px 0 rgb(0 0 0 / 35%);
+	--sw-card-shadow-hover: 4px 4px 0 rgb(0 0 0 / 45%);
+	--sw-card-shadow-drag: 6px 7px 0 rgb(0 0 0 / 55%);
 }
 
 .swarm-canvas--empty {
@@ -46,7 +63,7 @@
 	overflow: hidden;
 	touch-action: none;
 	cursor: grab;
-	background-image: radial-gradient(circle, var(--ant-color-fill-secondary) 1px, transparent 1.3px);
+	background-image: radial-gradient(circle, var(--ant-color-fill-secondary) 1.5px, transparent 1.6px);
 }
 
 .swarm-canvas.is-dragging .swarm-canvas__viewport,
@@ -69,11 +86,39 @@
 	pointer-events: none;
 }
 
-.swarm-canvas__lane {
-	fill: var(--ant-color-fill-quaternary);
-	stroke: var(--ant-color-border-secondary);
-	stroke-opacity: 0.65;
-	stroke-dasharray: 3 7;
+/* The workflow zone sits on a faint panel; every member block has a dashed outline under its label. */
+.swarm-canvas__zone {
+	fill: none;
+	stroke: var(--ant-color-border);
+	stroke-dasharray: 3 6;
+}
+
+.swarm-canvas__zone.is-work {
+	fill: var(--ant-color-fill-tertiary);
+	fill-opacity: 0.55;
+}
+
+.swarm-canvas__zone-label,
+.swarm-canvas__col-head {
+	position: absolute;
+	box-sizing: border-box;
+	height: 20px;
+	font-size: 11px;
+	line-height: 20px;
+	white-space: nowrap;
+	pointer-events: none;
+}
+
+.swarm-canvas__zone-label {
+	font-weight: 600;
+	letter-spacing: 0.14em;
+	color: var(--ant-color-text-secondary);
+}
+
+.swarm-canvas__col-head {
+	font-size: 10.5px;
+	letter-spacing: 0.08em;
+	color: var(--ant-color-text-tertiary);
 }
 
 .swarm-canvas__lane-label {
@@ -82,18 +127,17 @@
 	align-items: center;
 	box-sizing: border-box;
 	height: 20px;
-	margin-top: 6px;
-	padding: 0 8px 0 6px;
+	padding: 0 8px 0 5px;
 	font-size: 11px;
 	font-weight: 600;
 	line-height: 18px;
 	color: var(--role, var(--ant-color-text-secondary));
 	white-space: nowrap;
 	background: var(--ant-color-bg-elevated);
-	border: 1px solid var(--ant-color-border-secondary);
+	border: 1px solid var(--ant-color-border);
 	border-left: 3px solid var(--role, var(--ant-color-border));
-	border-radius: 999px;
-	box-shadow: 0 1px 2px rgb(16 24 40 / 4%);
+	border-radius: 4px;
+	box-shadow: 1px 1px 0 rgb(26 28 30 / 8%);
 	pointer-events: none;
 }
 
@@ -103,68 +147,105 @@
 	visibility: hidden;
 }
 
-/* Mention lines cross lanes: they stay out of the way until a card shows its own. */
+/* Mention lines cross blocks: they stay out of the way until a card shows its own.
+   Their hit stroke must stop listening too, or the hidden lines would swallow
+   clicks and drags meant for the canvas. */
 .swarm-edge-group.is-mention:not(.is-lit) {
 	visibility: hidden;
 }
 
+.swarm-edge-group.is-offscreen .swarm-edge-hit,
+.swarm-edge-group.is-mention:not(.is-lit) .swarm-edge-hit {
+	pointer-events: none;
+}
+
 .swarm-edge {
 	fill: none;
-	stroke: var(--ant-color-text-quaternary);
-	stroke-width: 1.5;
-	opacity: 0.55;
+	stroke: var(--sw-edge-flow);
+	stroke-width: 1.6;
+	/* Lines keep their weight on screen when the board is zoomed out, so the
+	   graph still reads as a picture of arrows. */
+	vector-effect: non-scaling-stroke;
+	stroke-linecap: round;
+	opacity: 0.9;
 	pointer-events: none;
 	transition:
 		opacity 0.16s,
 		stroke-width 0.16s;
 }
 
-.swarm-edge--mention,
+.swarm-edge.tone-flow {
+	stroke: var(--sw-edge-flow);
+}
+
+.swarm-edge.tone-success {
+	stroke: var(--sw-edge-ok);
+}
+
+.swarm-edge.tone-warning {
+	stroke: var(--sw-edge-warn);
+}
+
+.swarm-edge.tone-error {
+	stroke: var(--sw-edge-err);
+}
+
+.swarm-edge.tone-rework {
+	stroke: var(--sw-edge-rework);
+	stroke-dasharray: 5 5;
+}
+
 .swarm-edge.tone-mention {
 	stroke: var(--ant-color-text-quaternary);
 	stroke-dasharray: 3 5;
 	stroke-width: 1.2;
-	opacity: 0.36;
+	opacity: 0.55;
 }
 
-.swarm-edge--rework {
-	stroke-dasharray: 7 4;
+.swarm-edge-arrow {
+	stroke: none;
 }
 
-.swarm-edge.role-coordinator {
-	stroke: var(--sw-role-coordinator);
+.swarm-edge-arrow.tone-flow,
+.swarm-edge-dot.tone-flow {
+	fill: var(--sw-edge-flow);
 }
 
-.swarm-edge.role-executor {
-	stroke: var(--sw-role-executor);
+.swarm-edge-arrow.tone-success,
+.swarm-edge-dot.tone-success {
+	fill: var(--sw-edge-ok);
 }
 
-.swarm-edge.role-verifier {
-	stroke: var(--sw-role-verifier);
+.swarm-edge-arrow.tone-warning,
+.swarm-edge-dot.tone-warning {
+	fill: var(--sw-edge-warn);
 }
 
-.swarm-edge.role-operator {
-	stroke: var(--sw-role-operator);
+.swarm-edge-arrow.tone-error,
+.swarm-edge-dot.tone-error {
+	fill: var(--sw-edge-err);
 }
 
-.swarm-edge.role-system {
-	stroke: var(--sw-role-system);
+.swarm-edge-arrow.tone-rework,
+.swarm-edge-dot.tone-rework {
+	fill: var(--sw-edge-rework);
 }
 
-.swarm-edge.tone-success {
-	stroke: var(--ant-color-success);
+.swarm-edge-arrow.tone-mention,
+.swarm-edge-dot.tone-mention {
+	fill: var(--ant-color-text-quaternary);
 }
 
-.swarm-edge.tone-warning {
-	stroke: var(--ant-color-warning);
-}
-
-.swarm-edge.tone-error {
-	stroke: var(--ant-color-error);
+.swarm-edge-dot {
+	pointer-events: none;
 }
 
 .swarm-edge-group.is-dim .swarm-edge {
-	opacity: 0.05;
+	opacity: 0.06;
+}
+
+.swarm-edge-group.is-dim .swarm-edge-dot {
+	visibility: hidden;
 }
 
 .swarm-edge-group.is-lit .swarm-edge {
@@ -175,6 +256,12 @@
 .swarm-edge-group.is-selected .swarm-edge {
 	opacity: 1;
 	stroke-width: 2.4;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.swarm-edge-dot {
+		display: none;
+	}
 }
 
 /* The visible line is thin; this transparent twin is what the pointer hits. */
@@ -212,18 +299,18 @@
 	position: absolute;
 	display: flex;
 	flex-direction: column;
-	gap: 4px;
+	gap: 3px;
 	box-sizing: border-box;
-	padding: 8px 10px 8px 9px;
+	padding: 7px 10px 7px 9px;
 	overflow: hidden;
-	font-size: 12px;
-	line-height: 1.45;
+	font-size: 11.5px;
+	line-height: 1.4;
 	color: var(--ant-color-text);
 	background: var(--ant-color-bg-elevated);
-	border: 1px solid var(--ant-color-border-secondary);
+	border: 1px solid var(--ant-color-border);
 	border-left: 3px solid var(--role, var(--ant-color-border));
-	border-radius: 10px;
-	box-shadow: 0 1px 2px rgb(16 24 40 / 5%);
+	border-radius: 4px;
+	box-shadow: var(--sw-card-shadow);
 	cursor: grab;
 	user-select: none;
 	contain: layout style;
@@ -235,10 +322,10 @@
 
 .swarm-cc .ant-tag {
 	margin-inline-end: 0;
-	padding-inline: 5px;
-	font-size: 10.5px;
+	padding-inline: 4px;
+	font-size: 10px;
 	line-height: 16px;
-	border-radius: 4px;
+	border-radius: 3px;
 }
 
 .swarm-cc.is-offscreen {
@@ -261,25 +348,23 @@
 	z-index: 3;
 	box-shadow:
 		0 0 0 2px var(--ant-color-primary-border),
-		0 8px 20px rgb(16 24 40 / 12%);
+		var(--sw-card-shadow-hover);
 }
 
 .swarm-cc.is-dragging {
 	z-index: 4;
 	cursor: grabbing;
-	box-shadow: 0 12px 28px rgb(16 24 40 / 18%);
+	box-shadow: var(--sw-card-shadow-drag);
 	transition: none;
 }
 
 .swarm-cc:hover {
 	z-index: 2;
-	box-shadow:
-		0 0 0 1px var(--ant-color-primary-border),
-		0 6px 18px rgb(16 24 40 / 10%);
+	box-shadow: var(--sw-card-shadow-hover);
 }
 
 .swarm-cc--member {
-	padding-top: 7px;
+	padding-top: 6px;
 	border-left-width: 4px;
 }
 
@@ -292,16 +377,16 @@
 	display: flex;
 	flex: none;
 	align-items: center;
-	gap: 5px;
+	gap: 4px;
 	min-width: 0;
 }
 
 .swarm-cc__avatar {
 	display: grid;
 	flex: none;
-	width: 22px;
-	height: 22px;
-	font-size: 11px;
+	width: 20px;
+	height: 20px;
+	font-size: 10px;
 	font-weight: 700;
 	color: #fff;
 	background: var(--role, var(--sw-role-system));
@@ -311,6 +396,7 @@
 
 .swarm-cc__name {
 	overflow: hidden;
+	font-size: 12px;
 	font-weight: 600;
 	text-overflow: ellipsis;
 	white-space: nowrap;
@@ -336,8 +422,8 @@
 	flex: none;
 	flex-wrap: wrap;
 	align-items: center;
-	gap: 3px 6px;
-	font-size: 11px;
+	gap: 3px 4px;
+	font-size: 10px;
 	color: var(--ant-color-text-tertiary);
 }
 
@@ -350,10 +436,10 @@
 	flex: none;
 	flex-wrap: nowrap;
 	align-items: center;
-	gap: 3px 8px;
+	gap: 2px 6px;
 	margin-top: auto;
 	overflow: hidden;
-	font-size: 11px;
+	font-size: 10.5px;
 	color: var(--ant-color-text-tertiary);
 	white-space: nowrap;
 }
@@ -361,7 +447,7 @@
 .swarm-cc__detail {
 	flex: none;
 	overflow: hidden;
-	font-size: 11px;
+	font-size: 10.5px;
 	color: var(--ant-color-text-secondary);
 	text-overflow: ellipsis;
 	white-space: nowrap;
@@ -369,7 +455,7 @@
 
 .swarm-cc__seq {
 	font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
-	font-size: 11px;
+	font-size: 10.5px;
 	color: var(--ant-color-text-tertiary);
 }
 
@@ -383,7 +469,7 @@
 .swarm-cc__time {
 	flex: none;
 	margin-left: auto;
-	font-size: 10.5px;
+	font-size: 10px;
 	color: var(--ant-color-text-quaternary);
 }
 
@@ -396,16 +482,11 @@
 .swarm-cc__body {
 	display: -webkit-box;
 	overflow: hidden;
-	font-size: 11.5px;
-	line-height: 1.5;
+	font-size: 11px;
+	line-height: 1.45;
 	white-space: pre-wrap;
 	overflow-wrap: anywhere;
 	-webkit-box-orient: vertical;
-	-webkit-line-clamp: 4;
-}
-
-.swarm-cc--artifact .swarm-cc__body,
-.swarm-cc--review .swarm-cc__body {
 	-webkit-line-clamp: 3;
 }
 

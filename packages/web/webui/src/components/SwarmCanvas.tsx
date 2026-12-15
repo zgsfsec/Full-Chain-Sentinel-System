@@ -23,6 +23,7 @@ import {
 } from "@ant-design/icons";
 import { Button, Drawer, Empty, Input, Segmented, Select, Slider, Tag, Tooltip, Typography } from "antd";
 import {
+	Fragment,
 	memo,
 	useCallback,
 	useEffect,
@@ -120,12 +121,15 @@ const MINIMAP = { w: 200, h: 120 };
 /** What the floating controls take: the toolbars on top, the replay bar below. */
 const INSET = { top: 56, bottom: 64 };
 /** A board that fits whole at this zoom or better is shown whole; otherwise as wide as the viewport from its top. */
-const WHOLE_MIN = 0.45;
+const WHOLE_MIN = 0.36;
 const FIT_MAX = 1;
 const ZOOM_MIN = 0.25;
 const ZOOM_MAX = 2;
 const VIEW_KEY_PREFIX = "sentinel.swarm-canvas.view.v1.";
 const PLAY_STEP_MS = 450;
+/** Flowing dots only make things busy on a large graph: they stay for a handful of lines. */
+const FLOW_DOT_MAX = 24;
+const EDGE_TONES = ["flow", "success", "warning", "error", "rework", "mention"] as const;
 const NO_OFFSET: Offset = { dx: 0, dy: 0 };
 const NO_SIZES: Record<string, SwarmCanvasSize | undefined> = {};
 const useIsomorphicLayoutEffect = typeof window === "undefined" ? useEffect : useLayoutEffect;
@@ -249,22 +253,6 @@ export const SwarmCanvas = memo(
 		);
 		const layout = useMemo(() => layoutSwarmCanvas(model, NO_SIZES, visible), [model, visible]);
 		layoutRef.current = layout;
-		/** A lane's tint covers what it holds, not the empty columns of the other lanes. */
-		const laneBandWidths = useMemo(() => {
-			const right = new Map<string, number>();
-			for (const card of model.cards) {
-				const node = layout.nodes[card.id];
-				if (!node) continue;
-				const edge = node.x + node.w;
-				if (edge > (right.get(card.laneId) ?? 0)) right.set(card.laneId, edge);
-			}
-			const widths = new Map<string, number>();
-			for (const band of layout.laneBands) {
-				const edge = right.get(band.id);
-				widths.set(band.id, edge === undefined ? Math.min(band.w, 280) : Math.min(band.w, Math.max(260, edge - band.x + 16)));
-			}
-			return widths;
-		}, [layout, model.cards]);
 		const hasCards = model.cards.length > 0;
 		const cardById = useMemo(() => new Map(model.cards.map((card) => [card.id, card])), [model]);
 		const laneRole = useMemo(() => new Map(model.lanes.map((lane) => [lane.id, lane.role])), [model]);
@@ -347,7 +335,7 @@ export const SwarmCanvas = memo(
 			if (world) world.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.scale})`;
 			const node = viewportRef.current;
 			if (node) {
-				node.style.backgroundSize = `${26 * view.scale}px ${26 * view.scale}px`;
+				node.style.backgroundSize = `${28 * view.scale}px ${28 * view.scale}px`;
 				node.style.backgroundPosition = `${view.x}px ${view.y}px`;
 			}
 			if (percentRef.current) percentRef.current.textContent = `${Math.round(view.scale * 100)}%`;
@@ -548,7 +536,9 @@ export const SwarmCanvas = memo(
 				window.clearTimeout(saveRef.current);
 				if (rafRef.current) cancelAnimationFrame(rafRef.current);
 				if (animRef.current) cancelAnimationFrame(animRef.current);
-				storeView(engineIdRef.current, viewRef.current);
+				// Before the first fit the view is still the default one: a StrictMode
+				// remount must not save it as the view the user chose.
+				if (initialised.current) storeView(engineIdRef.current, viewRef.current);
 			},
 			[],
 		);
@@ -824,50 +814,77 @@ export const SwarmCanvas = memo(
 			centreOn(id);
 		};
 
-		// The edges and lane tints are redrawn only when a line or a band really
+		// The lines and zone surfaces are redrawn only when a line or a zone really
 		// moved: a member status update keeps the same picture.
 		const edgeSignature = useMemo(() => {
 			const parts: string[] = [];
-			for (const band of layout.laneBands) {
-				parts.push(`b:${band.id}:${band.x}:${band.y}:${laneBandWidths.get(band.id) ?? band.w}:${band.h}`);
-			}
-			for (const path of layout.paths) parts.push(`e:${path.id}:${path.d}:${edgeTone(path, cardById)}`);
+			for (const zone of layout.zones) parts.push(`z:${zone.id}:${zone.x}:${zone.y}:${zone.w}:${zone.h}`);
+			for (const path of layout.paths) parts.push(`e:${path.id}:${path.d}:${edgeTone(path)}`);
 			return parts.join("|");
-		}, [layout, laneBandWidths, cardById]);
-		const edgeSourceRef = useRef({ layout, cardById, laneBandWidths });
-		edgeSourceRef.current = { layout, cardById, laneBandWidths };
+		}, [layout]);
+		const edgeSourceRef = useRef({ layout });
+		edgeSourceRef.current = { layout };
 		const edges = useMemo<ReactNode>(() => {
-			const { layout, cardById, laneBandWidths } = edgeSourceRef.current;
+			const { layout } = edgeSourceRef.current;
+			const structural = layout.paths.filter((path) => path.kind !== "mention");
+			const showDots = structural.length > 0 && structural.length <= FLOW_DOT_MAX;
 			return (
 				<svg className="swarm-canvas__edges" width={layout.width} height={layout.height} aria-hidden="true">
 					<defs>
-						<marker id="swarm-canvas-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-							<path d="M 0 0 L 10 5 L 0 10 z" fill="context-stroke" />
-						</marker>
+						{EDGE_TONES.map((tone) => (
+							<marker
+								key={tone}
+								id={`swarm-arrow-${tone}`}
+								viewBox="0 0 10 10"
+								refX="8.5"
+								refY="5"
+								markerWidth="6"
+								markerHeight="6"
+								orient="auto-start-reverse"
+							>
+								<path className={`swarm-edge-arrow tone-${tone}`} d="M 0 0 L 10 5 L 0 10 z" />
+							</marker>
+						))}
 					</defs>
-					{layout.laneBands.map((band) => (
-						<rect key={band.id} className="swarm-canvas__lane" x={band.x} y={band.y} width={laneBandWidths.get(band.id) ?? band.w} height={band.h} rx={12} />
+					{layout.zones.map((zone) => (
+						<rect
+							key={`zone-${zone.id}`}
+							className={`swarm-canvas__zone is-${zone.kind}`}
+							x={zone.x - 10}
+							y={zone.kind === "work" ? zone.y - 6 : zone.y + 8}
+							width={zone.w + 20}
+							height={zone.kind === "work" ? zone.h + 18 : zone.h}
+							rx={12}
+						/>
 					))}
-					{layout.paths.map((path) => (
-						<g key={path.id} className={`swarm-edge-group${path.kind === "mention" ? " is-mention" : ""}`} data-id={path.id}>
-							<path
-								className={`swarm-edge swarm-edge--${path.kind} ${edgeTone(path, cardById)}`}
-								data-id={path.id}
-								d={path.d}
-								markerEnd={path.kind === "mention" ? undefined : "url(#swarm-canvas-arrow)"}
-							/>
-							{/* The visible line is thin; this transparent twin is what the pointer hits. */}
-							<path
-								className="swarm-edge-hit"
-								d={path.d}
-								onPointerDown={(event) => event.stopPropagation()}
-								onClick={() => {
-									setSelected({ type: "path", id: path.id });
-									setInspectorOpen(true);
-								}}
-							/>
-						</g>
-					))}
+					{layout.paths.map((path, index) => {
+						const tone = edgeTone(path);
+						return (
+							<g key={path.id} className={`swarm-edge-group${path.kind === "mention" ? " is-mention" : ""}`} data-id={path.id}>
+								<path
+									className={`swarm-edge swarm-edge--${path.kind} tone-${tone}`}
+									data-id={path.id}
+									d={path.d}
+									markerEnd={path.kind === "mention" ? undefined : `url(#swarm-arrow-${tone})`}
+								/>
+								{showDots && path.kind !== "mention" && (
+									<circle className={`swarm-edge-dot tone-${tone}`} r={3}>
+										<animateMotion dur={`${2 + (index % 4) * 0.4}s`} repeatCount="indefinite" path={path.d} />
+									</circle>
+								)}
+								{/* The visible line is thin; this transparent twin is what the pointer hits. */}
+								<path
+									className="swarm-edge-hit"
+									d={path.d}
+									onPointerDown={(event) => event.stopPropagation()}
+									onClick={() => {
+										setSelected({ type: "path", id: path.id });
+										setInspectorOpen(true);
+									}}
+								/>
+							</g>
+						);
+					})}
 				</svg>
 			);
 		}, [edgeSignature]);
@@ -875,16 +892,30 @@ export const SwarmCanvas = memo(
 		const cards = useMemo(
 			() => (
 				<>
-					{layout.laneBands.map((band) => {
-						const lane = model.lanes.find((item) => item.id === band.id);
+					{layout.zones.map((zone) => {
+						if (zone.kind === "work") {
+							return (
+								<Fragment key={`zone-${zone.id}`}>
+									<div className="swarm-canvas__zone-label" style={{ top: zone.y, left: zone.x }}>
+										{t("任务流")}
+									</div>
+									{zone.columns.map((column) => (
+										<div key={`${column.label}-${column.x}`} className="swarm-canvas__col-head" style={{ top: column.y, left: column.x }}>
+											{t(column.label)}
+										</div>
+									))}
+								</Fragment>
+							);
+						}
+						const lane = model.lanes.find((item) => item.id === zone.id);
 						if (!lane) return null;
 						const role = ROLE_META[lane.role];
 						const who = lane.role === "operator" || lane.role === "system" ? t(role.label) : `@${lane.name}`;
 						return (
 							<div
-								key={`label-${band.id}`}
+								key={`label-${zone.id}`}
 								className={`swarm-canvas__lane-label role-${lane.role}`}
-								style={{ top: band.y, left: band.x + 10 }}
+								style={{ top: zone.y, left: zone.x }}
 							>
 								{lane.role === "executor" || lane.role === "verifier" ? `${t(role.label)} · ` : ""}
 								{who}
@@ -1185,13 +1216,18 @@ function sameSwarmCanvasProps(previous: SwarmCanvasProps, next: SwarmCanvasProps
 	);
 }
 
-/** The colour family a line is drawn in: its verdict, or the role of who wrote the post behind it. */
-function edgeTone(path: SwarmCanvasPath, cardById: ReadonlyMap<string, SwarmCanvasCard>): string {
-	if (path.kind === "mention") return "tone-mention";
-	if (path.kind === "review" || path.kind === "rework") return `tone-${verdictTone(path.verdict ?? "approved")}`;
-	if (path.kind === "artifact") return "tone-flow";
-	const from = cardById.get(path.from);
-	return `role-${from?.kind === "post" ? from.post.authorRole : "coordinator"}`;
+/** The colour family a line is drawn in: what produced what, how a review fell, or the rework loop. */
+function edgeTone(path: Pick<SwarmCanvasPath, "kind" | "verdict">): string {
+	switch (path.kind) {
+		case "artifact":
+			return "flow";
+		case "review":
+			return verdictTone(path.verdict ?? "approved");
+		case "rework":
+			return "rework";
+		case "mention":
+			return "mention";
+	}
 }
 
 interface MinimapProps {

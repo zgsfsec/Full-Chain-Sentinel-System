@@ -4,10 +4,13 @@
  * board, so the same board always lays out the same way and the layout is
  * tested without a browser.
  *
- * Reading left to right, a lane is one member: its card, what it said, the
- * assignments it owns, each assignment's artifacts by version, and the review
- * of each version. A line is always backed by a board post, so clicking it
- * can jump to that post in the feed.
+ * The board reads as two kinds of blocks on one grid:
+ * - the workflow zone: each assignment in a row of its own, then every version
+ *   with its reviews to the right, like a small flow chart;
+ * - a block of messages per member, the member card first and its posts
+ *   wrapping into a few columns so nobody becomes one long strip.
+ * A line is always backed by a board post, so clicking it can jump to that
+ * post in the feed.
  */
 
 import type {
@@ -22,6 +25,8 @@ import type {
 /** The operator and the system post without being members; each gets its own lane. */
 export const OPERATOR_LANE = "operator";
 export const SYSTEM_LANE = "system";
+/** The workflow zone is not a member lane, but carries a label and its column captions. */
+export const WORK_ZONE = "work";
 
 export type SwarmCanvasCard =
 	| { id: string; kind: "member"; laneId: string; seq: null; member: SentinelSwarmMember; text: string }
@@ -273,56 +278,34 @@ export function buildSwarmCanvas(
 	return { lanes, cards, edges, maxSeq: posts.reduce((max, post) => Math.max(max, post.seq), 0) };
 }
 
-/**
- * The geometry of a lane: the width of each column of cards, where each column
- * starts, and how far cards and lanes stay apart. A card's real height comes
- * from the browser; the defaults stand in until then.
- */
-interface Geometry {
-	width: Record<SwarmCanvasCardKind, number>;
-	x: Record<SwarmCanvasCardKind, number>;
-	/** How far a line bends out of a card on its way to the next one. */
-	bend: number;
-	forward: number;
-	defaultHeight: Record<SwarmCanvasCardKind, number>;
-	lanePadding: number;
-	laneGap: number;
-	cardGap: number;
-	columnGap: number;
-}
+/* ---------- Layout ---------- */
 
-const FULL: Geometry = {
-	width: { member: 204, post: 276, assignment: 276, artifact: 258, review: 258 },
-	x: { member: 0, post: 248, assignment: 588, artifact: 920, review: 1224 },
-	bend: 26,
-	forward: 28,
-	defaultHeight: { member: 128, post: 148, assignment: 124, artifact: 116, review: 116 },
-	lanePadding: 14,
-	laneGap: 10,
-	cardGap: 10,
-	columnGap: 72,
+/** Every card is the same width, like the Swarm board; height follows what the card holds. */
+export const CARD_WIDTH = 208;
+const COLUMN_STEP = 248;
+const ROW_GAP = 20;
+const ROW_HEIGHT: Record<SwarmCanvasCardKind, number> = {
+	member: 128,
+	post: 118,
+	assignment: 114,
+	artifact: 112,
+	review: 112,
 };
-
-/** The compact form shows one line per card, so its columns are narrower and closer. */
-const COMPACT: Geometry = {
-	width: { member: 172, post: 224, assignment: 224, artifact: 204, review: 204 },
-	x: { member: 0, post: 204, assignment: 472, artifact: 740, review: 980 },
-	bend: 18,
-	forward: 22,
-	defaultHeight: { member: 54, post: 50, assignment: 68, artifact: 50, review: 50 },
-	lanePadding: 8,
-	laneGap: 6,
-	cardGap: 6,
-	columnGap: 48,
-};
-
-const MARGIN = 24;
-
-/** A lane from its left edge to its right edge. */
-export function swarmCanvasLaneWidth(compact = false): number {
-	const geometry = compact ? COMPACT : FULL;
-	return geometry.x.review + geometry.width.review;
-}
+/** The strip over a block holding its label. */
+const ZONE_HEAD = 26;
+/** The caption row of the workflow zone, under its label. */
+const WORK_COL_HEAD = 22;
+/** Space between two assignment rows of the workflow zone. */
+const WORK_ROW_GAP = 24;
+/** Space between two blocks. */
+const BLOCK_GAP = 30;
+const MARGIN = 30;
+const MAX_BLOCK_COLS = 6;
+/** How many rows a member's block is allowed before it asks for another column. */
+const BLOCK_ROWS = [4, 5, 6, 8];
+const MAX_BOARD_COLS = 32;
+/** The free canvas area the board is laid out to fill as large as possible: a 1600x1000 window with the team panel open and the toolbars in place. */
+const REFERENCE_AREA = { w: 1214, h: 759 };
 
 export interface SwarmCanvasSize {
 	w: number;
@@ -337,12 +320,22 @@ export interface SwarmCanvasNode {
 	h: number;
 }
 
-export interface SwarmCanvasLaneBand {
+export interface SwarmCanvasColumnHead {
+	label: string;
+	x: number;
+	y: number;
+}
+
+/** A block on the board: the workflow zone, or one member's card and messages. */
+export interface SwarmCanvasZone {
 	id: string;
+	kind: "work" | "lane";
 	x: number;
 	y: number;
 	w: number;
 	h: number;
+	/** Column captions; only the workflow zone has them. */
+	columns: SwarmCanvasColumnHead[];
 }
 
 export interface SwarmCanvasPath {
@@ -360,195 +353,329 @@ export interface SwarmCanvasPath {
 export interface SwarmCanvasLayout {
 	nodes: Record<string, SwarmCanvasNode>;
 	paths: SwarmCanvasPath[];
-	laneBands: SwarmCanvasLaneBand[];
+	zones: SwarmCanvasZone[];
 	width: number;
 	height: number;
-	columns: number;
-}
-
-export interface SwarmCanvasLayoutOptions {
-	/** Over this many columns the lanes continue to the right once a column is filled. */
-	columns?: number;
-	/** The compact form: one line per card, in narrower columns. */
-	compact?: boolean;
 }
 
 type HeightOf = (card: SwarmCanvasCard) => number;
+type AssignmentCard = Extract<SwarmCanvasCard, { kind: "assignment" }>;
+type ArtifactCard = Extract<SwarmCanvasCard, { kind: "artifact" }>;
+type ReviewCard = Extract<SwarmCanvasCard, { kind: "review" }>;
+
+interface WorkVersion {
+	artifact: ArtifactCard | null;
+	reviews: ReviewCard[];
+}
+
+interface WorkRow {
+	assignment: AssignmentCard | null;
+	versions: WorkVersion[];
+}
+
+interface LocalCard {
+	x: number;
+	y: number;
+	h: number;
+}
+
+interface BlockSpec {
+	id: string;
+	kind: "work" | "lane";
+	cols: number;
+	width: number;
+	height: number;
+	/** Card positions relative to the block's top-left corner. */
+	local: Map<string, LocalCard>;
+	/** Column captions relative to the block's top-left corner. */
+	columns: Array<{ label: string; x: number; y: number }>;
+}
 
 /**
- * Places the cards of one lane: the member card on the left, its posts in a
- * column, then each assignment with its versions and the reviews of each
- * version. Returns the height of the lane's content.
+ * The workflow zone: one row per assignment reading 分工 → 成果 v1 → 复核 →
+ * 成果 v2 → …, with a caption over every column. Reviews of one version stack
+ * under each other and push the next assignment row down.
  */
-function placeLane(
-	cards: SwarmCanvasCard[],
-	x: number,
-	contentTop: number,
-	geometry: Geometry,
-	heightOf: HeightOf,
-	nodes: Record<string, SwarmCanvasNode>,
-): number {
-	const place = (card: SwarmCanvasCard, column: number, y: number): number => {
+function buildWorkBlock(cards: SwarmCanvasCard[], heightOf: HeightOf): BlockSpec | null {
+	const assignments = cards
+		.filter((card): card is AssignmentCard => card.kind === "assignment")
+		.sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0) || a.id.localeCompare(b.id));
+	const artifacts = cards
+		.filter((card): card is ArtifactCard => card.kind === "artifact")
+		.sort((a, b) => a.artifact.version - b.artifact.version || a.artifact.createdAt - b.artifact.createdAt || a.id.localeCompare(b.id));
+	const reviews = cards
+		.filter((card): card is ReviewCard => card.kind === "review")
+		.sort((a, b) => a.review.createdAt - b.review.createdAt || a.id.localeCompare(b.id));
+	if (assignments.length === 0 && artifacts.length === 0 && reviews.length === 0) return null;
+
+	const versionsOf = new Map<string, ArtifactCard[]>();
+	for (const artifact of artifacts) {
+		const list = versionsOf.get(artifact.artifact.assignmentId) ?? [];
+		list.push(artifact);
+		versionsOf.set(artifact.artifact.assignmentId, list);
+	}
+	const reviewsOf = new Map<string, ReviewCard[]>();
+	for (const review of reviews) {
+		const list = reviewsOf.get(review.review.artifactId) ?? [];
+		list.push(review);
+		reviewsOf.set(review.review.artifactId, list);
+	}
+	const used = new Set<string>();
+	const versionsFor = (list: ArtifactCard[] | undefined): WorkVersion[] => {
+		const versions: WorkVersion[] = [];
+		for (const artifact of list ?? []) {
+			const attached = reviewsOf.get(artifact.artifact.id) ?? [];
+			for (const review of attached) used.add(review.id);
+			used.add(artifact.id);
+			versions.push({ artifact, reviews: attached });
+		}
+		return versions;
+	};
+	const rows: WorkRow[] = [];
+	const assignmentIds = new Set(assignments.map((card) => card.assignment.id));
+	for (const assignment of assignments) {
+		used.add(assignment.id);
+		rows.push({ assignment, versions: versionsFor(versionsOf.get(assignment.assignment.id)) });
+	}
+	for (const [assignmentId, list] of versionsOf) {
+		if (assignmentIds.has(assignmentId)) continue;
+		rows.push({ assignment: null, versions: versionsFor(list) });
+	}
+	// A review whose artifact is gone still gets a place: with its assignment, or on its own.
+	for (const review of reviews) {
+		if (used.has(review.id)) continue;
+		used.add(review.id);
+		const row = rows.find((item) => item.assignment?.assignment.id === review.review.assignmentId);
+		if (row) row.versions.push({ artifact: null, reviews: [review] });
+		else rows.push({ assignment: null, versions: [{ artifact: null, reviews: [review] }] });
+	}
+
+	const assignmentColumn = assignments.length > 0 ? 1 : 0;
+	const versionSlots = rows.reduce((max, row) => Math.max(max, row.versions.length), 0);
+	const cols = Math.max(1, assignmentColumn + 2 * versionSlots);
+	const columns: Array<{ label: string; x: number; y: number }> = [];
+	if (assignmentColumn === 1) columns.push({ label: "分工", x: 0, y: ZONE_HEAD });
+	for (let slot = 0; slot < versionSlots; slot++) {
+		columns.push({ label: `成果 v${slot + 1}`, x: (assignmentColumn + 2 * slot) * COLUMN_STEP, y: ZONE_HEAD });
+		columns.push({ label: "复核", x: (assignmentColumn + 2 * slot + 1) * COLUMN_STEP, y: ZONE_HEAD });
+	}
+
+	const local = new Map<string, LocalCard>();
+	const put = (card: SwarmCanvasCard, column: number, y: number): number => {
 		const h = heightOf(card);
-		nodes[card.id] = { id: card.id, x: x + column, y, w: geometry.width[card.kind], h };
+		local.set(card.id, { x: column * COLUMN_STEP, y, h });
 		return h;
 	};
-	const { cardGap } = geometry;
-	let postsHeight = 0;
-	for (const card of cards.filter((item) => item.kind === "post").sort((a, b) => a.seq - b.seq)) {
-		postsHeight += place(card, geometry.x.post, contentTop + postsHeight) + cardGap;
-	}
-	const related = cards.filter((card) => card.kind === "artifact" || card.kind === "review");
-	let assignmentsHeight = 0;
-	for (const assignment of cards.filter((card) => card.kind === "assignment").sort((a, b) => a.seq - b.seq)) {
-		const assignmentTop = contentTop + assignmentsHeight;
-		let blockHeight = place(assignment, geometry.x.assignment, assignmentTop);
-		const versions = related
-			.filter((card): card is Extract<SwarmCanvasCard, { kind: "artifact" }> => card.kind === "artifact")
-			.filter((card) => card.artifact.assignmentId === assignment.assignment.id)
-			.sort((a, b) => a.artifact.version - b.artifact.version);
-		let versionTop = assignmentTop;
-		for (const artifact of versions) {
-			const artifactHeight = place(artifact, geometry.x.artifact, versionTop);
-			let reviewsHeight = 0;
-			for (const review of related
-				.filter((card): card is Extract<SwarmCanvasCard, { kind: "review" }> => card.kind === "review")
-				.filter((card) => card.review.artifactId === artifact.artifact.id)
-				.sort((a, b) => a.review.createdAt - b.review.createdAt)) {
-				reviewsHeight += place(review, geometry.x.review, versionTop + reviewsHeight) + cardGap;
+	let cursor = ZONE_HEAD + WORK_COL_HEAD;
+	for (const row of rows) {
+		let rowHeight = 0;
+		if (row.assignment) rowHeight = Math.max(rowHeight, put(row.assignment, 0, cursor));
+		for (const [slot, version] of row.versions.entries()) {
+			const artifactColumn = assignmentColumn + 2 * slot;
+			if (version.artifact) rowHeight = Math.max(rowHeight, put(version.artifact, artifactColumn, cursor));
+			let reviewY = cursor;
+			let reviewHeight = 0;
+			for (const review of version.reviews) {
+				put(review, artifactColumn + 1, reviewY);
+				const h = heightOf(review);
+				reviewY += h + ROW_GAP;
+				reviewHeight = Math.max(reviewHeight, reviewY - cursor - ROW_GAP);
 			}
-			const versionHeight = Math.max(artifactHeight, reviewsHeight - cardGap);
-			versionTop += versionHeight + cardGap;
-			blockHeight = Math.max(blockHeight, versionTop - assignmentTop - cardGap);
+			rowHeight = Math.max(rowHeight, reviewHeight);
 		}
-		assignmentsHeight += blockHeight + cardGap;
+		cursor += rowHeight + WORK_ROW_GAP;
 	}
-	const member = cards.find((card) => card.kind === "member");
-	const memberHeight = member ? heightOf(member) : 0;
-	const contentHeight = Math.max(memberHeight, postsHeight - cardGap, assignmentsHeight - cardGap);
-	if (member) place(member, geometry.x.member, contentTop + (contentHeight - memberHeight) / 2);
-	return contentHeight;
+	return {
+		id: WORK_ZONE,
+		kind: "work",
+		cols,
+		width: cols * COLUMN_STEP - (COLUMN_STEP - CARD_WIDTH),
+		height: cursor - WORK_ROW_GAP,
+		local,
+		columns,
+	};
+}
+
+/** One member's block: its card first, then its posts reading left to right, wrapping into rows. */
+function buildLaneBlock(laneId: string, cards: SwarmCanvasCard[], heightOf: HeightOf, maxRows: number): BlockSpec {
+	const ordered = cards.slice().sort((a, b) => {
+		const left = a.kind === "member" ? -1 : (a.seq ?? 0);
+		const right = b.kind === "member" ? -1 : (b.seq ?? 0);
+		return left - right || a.id.localeCompare(b.id);
+	});
+	const total = ordered.length;
+	const cols = total <= 1 ? 1 : Math.min(MAX_BLOCK_COLS, Math.max(2, Math.ceil(total / maxRows)));
+	const local = new Map<string, LocalCard>();
+	let cursor = ZONE_HEAD;
+	for (let start = 0; start < total; start += cols) {
+		const row = ordered.slice(start, start + cols);
+		let rowHeight = 0;
+		for (const [offset, card] of row.entries()) {
+			const h = heightOf(card);
+			local.set(card.id, { x: offset * COLUMN_STEP, y: cursor, h });
+			rowHeight = Math.max(rowHeight, h);
+		}
+		cursor += rowHeight + ROW_GAP;
+	}
+	return {
+		id: laneId,
+		kind: "lane",
+		cols,
+		width: cols * COLUMN_STEP - (COLUMN_STEP - CARD_WIDTH),
+		height: cursor - ROW_GAP,
+		local,
+		columns: [],
+	};
+}
+
+interface Placement {
+	block: BlockSpec;
+	col: number;
+	y: number;
+}
+
+/**
+ * Drops each block at the lowest free spot, leftmost first, on a grid of
+ * `columns` card columns; the skyline of every column remembers how far down it
+ * is used. A block never splits across columns.
+ */
+function packBlocks(blocks: BlockSpec[], columns: number): { placements: Placement[]; usedCols: number; bottom: number } | null {
+	const freeY = new Array<number>(columns).fill(0);
+	const placements: Placement[] = [];
+	let usedCols = 0;
+	let bottom = 0;
+	for (const block of blocks) {
+		if (block.cols > columns) return null;
+		let bestCol = -1;
+		let bestY = Number.POSITIVE_INFINITY;
+		for (let col = 0; col + block.cols <= columns; col++) {
+			let y = 0;
+			for (let offset = 0; offset < block.cols; offset++) y = Math.max(y, freeY[col + offset]);
+			if (y < bestY) {
+				bestCol = col;
+				bestY = y;
+				if (y === 0) break;
+			}
+		}
+		if (bestCol < 0) return null;
+		placements.push({ block, col: bestCol, y: bestY });
+		for (let offset = 0; offset < block.cols; offset++) freeY[bestCol + offset] = bestY + block.height + BLOCK_GAP;
+		usedCols = Math.max(usedCols, bestCol + block.cols);
+		bottom = Math.max(bottom, bestY + block.height);
+	}
+	return { placements, usedCols, bottom };
 }
 
 /**
  * Places every visible card. `visible` decides by board sequence whether a card
  * is on the canvas (the replay cursor); member cards are always shown. `sizes`
- * are the measured cards; a card not measured yet gets its default height.
+ * are the measured heights of cards; a card not measured yet gets its default.
  *
- * Lanes follow each other top to bottom. Over `columns` columns they continue
- * in the next column to the right, each column getting about the same height,
- * so a long board stays closer to the shape of a screen.
+ * The workflow zone comes first, then one block per lane in role order. The
+ * grid width and the wrap width of the lane blocks are tried over a small set
+ * of choices, and the one that shows the whole board largest in a typical
+ * canvas wins, so a board is never one long column or one long row.
  */
 export function layoutSwarmCanvas(
 	model: SwarmCanvasModel,
 	sizes: Record<string, SwarmCanvasSize | undefined>,
 	visible: (seq: number | null) => boolean,
-	options: SwarmCanvasLayoutOptions = {},
 ): SwarmCanvasLayout {
-	const geometry = options.compact ? COMPACT : FULL;
-	const heightOf: HeightOf = (card) => sizes[card.id]?.h ?? geometry.defaultHeight[card.kind];
-	const nodes: Record<string, SwarmCanvasNode> = {};
+	const heightOf: HeightOf = (card) => sizes[card.id]?.h ?? ROW_HEIGHT[card.kind];
+	const workCards = model.cards.filter(
+		(card) => (card.kind === "assignment" || card.kind === "artifact" || card.kind === "review") && visible(card.seq),
+	);
+	const messageCards = model.cards.filter((card) => (card.kind === "member" || card.kind === "post") && visible(card.seq));
 	const byLane = new Map<string, SwarmCanvasCard[]>();
-	for (const card of model.cards) {
-		if (visible(card.seq)) byLane.set(card.laneId, [...(byLane.get(card.laneId) ?? []), card]);
+	for (const card of messageCards) {
+		const list = byLane.get(card.laneId) ?? [];
+		list.push(card);
+		byLane.set(card.laneId, list);
 	}
-	// A card whose lane is not on the canvas still gets a place, in a lane of its own at the end.
-	const lanes = [
+	const laneIds = [
 		...model.lanes.map((lane) => lane.id),
 		...[...byLane.keys()].filter((id) => !model.lanes.some((lane) => lane.id === id)),
-	]
-		.map((id) => byLane.get(id) ?? [])
-		.filter((cards) => cards.length > 0);
-	// Each lane is measured on its own first, to know where the columns break.
-	const heights = lanes.map((cards) => placeLane(cards, 0, 0, geometry, heightOf, {}) + 2 * geometry.lanePadding);
-	const columns = Math.max(1, options.columns ?? 1);
-	const target = heights.reduce((sum, height) => sum + height, 0) / columns;
-	const groups: number[][] = [];
-	let column: number[] = [];
-	let columnHeight = 0;
-	for (const [index, height] of heights.entries()) {
-		// A new column once this one is filled, or once the lanes left are only
-		// enough to give each remaining column one.
-		const columnsLeft = columns - groups.length;
-		if (column.length > 0 && (columnHeight >= target || lanes.length - index <= columnsLeft - 1)) {
-			groups.push(column);
-			column = [];
-			columnHeight = 0;
-		}
-		column.push(index);
-		columnHeight += height + geometry.laneGap;
-	}
-	if (column.length > 0) groups.push(column);
+	].filter((id, index, all) => all.indexOf(id) === index && (byLane.get(id)?.length ?? 0) > 0);
+	const workBlock = buildWorkBlock(workCards, heightOf);
+	const fixed = workBlock ? [workBlock] : [];
 
-	const laneWidth = swarmCanvasLaneWidth(options.compact);
-	const laneBands: SwarmCanvasLaneBand[] = [];
-	let bottom = MARGIN;
-	for (const [index, group] of groups.entries()) {
-		const x = MARGIN + index * (laneWidth + geometry.columnGap);
-		let laneTop = MARGIN;
-		for (const laneIndex of group) {
-			const contentHeight = placeLane(lanes[laneIndex], x, laneTop + geometry.lanePadding, geometry, heightOf, nodes);
-			laneBands.push({
-				id: lanes[laneIndex][0].laneId,
-				x,
-				y: laneTop,
-				w: laneWidth,
-				h: contentHeight + 2 * geometry.lanePadding,
-			});
-			laneTop += contentHeight + 2 * geometry.lanePadding + geometry.laneGap;
+	let best: { scale: number; placements: Placement[]; usedCols: number; bottom: number } | null = null;
+	for (const maxRows of BLOCK_ROWS) {
+		const blocks = [...fixed, ...laneIds.map((id) => buildLaneBlock(id, byLane.get(id) ?? [], heightOf, maxRows))];
+		if (blocks.length === 0) continue;
+		const minCols = Math.max(...blocks.map((block) => block.cols));
+		const totalCols = blocks.reduce((sum, block) => sum + block.cols, 0);
+		const maxCols = Math.min(totalCols, Math.max(MAX_BOARD_COLS, minCols));
+		for (let columns = minCols; columns <= maxCols; columns++) {
+			const packed = packBlocks(blocks, columns);
+			if (!packed) continue;
+			const width = MARGIN * 2 + packed.usedCols * COLUMN_STEP - (COLUMN_STEP - CARD_WIDTH);
+			const height = MARGIN * 2 + packed.bottom;
+			const scale = Math.min(REFERENCE_AREA.w / width, REFERENCE_AREA.h / height);
+			if (!best || scale > best.scale + 1e-9) {
+				best = { scale, placements: packed.placements, usedCols: packed.usedCols, bottom: packed.bottom };
+			}
 		}
-		bottom = Math.max(bottom, laneTop - geometry.laneGap);
 	}
+	if (!best) return { nodes: {}, paths: [], zones: [], width: MARGIN * 2, height: MARGIN * 2 };
+
+	const nodes: Record<string, SwarmCanvasNode> = {};
+	const zones: SwarmCanvasZone[] = [];
+	for (const placement of best.placements) {
+		const { block, col, y } = placement;
+		const originX = MARGIN + col * COLUMN_STEP;
+		const originY = MARGIN + y;
+		for (const [id, point] of block.local) {
+			nodes[id] = { id, x: originX + point.x, y: originY + point.y, w: CARD_WIDTH, h: point.h };
+		}
+		zones.push({
+			id: block.id,
+			kind: block.kind,
+			x: originX,
+			y: originY,
+			w: block.width,
+			h: block.height,
+			columns: block.columns.map((column) => ({ label: column.label, x: originX + column.x, y: originY + column.y })),
+		});
+	}
+
+	// Work lines run edge to edge on a flat S-curve with an arrow at the card
+	// they point at; a mention line goes centre to centre, since it crosses
+	// blocks and has no arrow.
 	const paths: SwarmCanvasPath[] = [];
 	for (const edge of model.edges) {
 		if (!visible(edge.seq)) continue;
 		const from = nodes[edge.from];
 		const to = nodes[edge.to];
 		if (!from || !to) continue;
-		const d =
-			edge.kind === "mention"
-				? // Back and left, into the member card: the gap between the two columns is all it needs.
-					`M ${from.x} ${from.y + from.h / 2} C ${from.x - geometry.bend} ${from.y + from.h / 2}, ${to.x + to.w + geometry.bend} ${
-						to.y + to.h / 2
-					}, ${to.x + to.w} ${to.y + to.h / 2}`
-				: `M ${from.x + from.w} ${from.y + from.h / 2} C ${from.x + from.w + geometry.forward} ${from.y + from.h / 2}, ${
-						to.x - geometry.forward
-					} ${to.y + to.h / 2}, ${to.x} ${to.y + to.h / 2}`;
-		paths.push({ ...edge, d });
+		const forward = edge.kind !== "mention" && from.x + from.w <= to.x;
+		const backward = edge.kind !== "mention" && to.x + to.w <= from.x;
+		let x1: number;
+		let x2: number;
+		if (forward || backward) {
+			const flip = backward;
+			x1 = flip ? from.x - 2 : from.x + from.w + 2;
+			x2 = flip ? to.x + to.w + 4 : to.x - 4;
+		} else {
+			x1 = from.x + from.w / 2;
+			x2 = to.x + to.w / 2;
+		}
+		const y1 = from.y + from.h / 2;
+		const y2 = to.y + to.h / 2;
+		const mx = (x1 + x2) / 2;
+		paths.push({ ...edge, d: `M ${x1} ${y1} C ${mx} ${y1}, ${mx} ${y2}, ${x2} ${y2}` });
 	}
-	const used = groups.length;
 	return {
 		nodes,
 		paths,
-		laneBands,
-		columns: used,
-		width: MARGIN + used * laneWidth + Math.max(0, used - 1) * geometry.columnGap + MARGIN,
-		height: bottom + MARGIN,
+		zones,
+		width: MARGIN * 2 + best.usedCols * COLUMN_STEP - (COLUMN_STEP - CARD_WIDTH),
+		height: MARGIN * 2 + best.bottom,
 	};
 }
 
-/**
- * How many columns make the whole board largest in a viewport: a column is a
- * fixed width, so another one only helps a viewport that is wide for its height.
- */
-export function swarmCanvasColumns(boardHeight: number, viewport: { w: number; h: number }, compact = false, max = 4): number {
-	const laneWidth = swarmCanvasLaneWidth(compact);
-	const columnGap = compact ? COMPACT.columnGap : FULL.columnGap;
-	let best = { columns: 1, scale: 0 };
-	for (let columns = 1; columns <= max; columns++) {
-		const scale = Math.min(viewport.w / (columns * laneWidth + (columns - 1) * columnGap), (viewport.h / boardHeight) * columns);
-		// A new column costs the eye a jump: it must clearly pay off.
-		if (scale > best.scale * 1.1) best = { columns, scale };
-	}
-	return best.columns;
-}
-
 /** The view that shows a whole bounds inside a viewport, never larger than `max`. */
-export function fitSwarmCanvas(
-	bounds: { width: number; height: number },
-	viewport: { w: number; h: number },
-	max = 1,
-): { x: number; y: number; scale: number } {
+export function fitSwarmCanvas(bounds: { width: number; height: number }, viewport: { w: number; h: number }, max = 1): { x: number; y: number; scale: number } {
 	const scale = Math.max(0.2, Math.min(max, viewport.w / bounds.width, viewport.h / bounds.height));
 	return {
 		scale,

@@ -58,7 +58,7 @@ test("every member, post, assignment, artifact and review is a card, and every r
 	expect(texts(html, "swarm-canvas__lane-label")).toEqual(["操作员", "@coordinator", "执行者 · @recon", "验证者 · @audit", "系统"]);
 });
 
-test("an assignment reads left to right: the assignment, its versions, and the review of each version beside it", () => {
+test("an assignment reads left to right in the workflow, and the member's own card sits in its message block below", () => {
 	const html = render();
 	const assignment = position(html, "assignment:assign-1");
 	const v1 = position(html, "artifact:art-1");
@@ -66,15 +66,15 @@ test("an assignment reads left to right: the assignment, its versions, and the r
 	const review1 = position(html, "review:rev-1");
 	const review2 = position(html, "review:rev-2");
 	expect(assignment.left).toBeLessThan(v1.left);
-	expect(review1.left - v1.left).toBe(304);
+	expect(review1.left - v1.left).toBe(248);
+	expect(v2.left - review1.left).toBe(248);
 	expect(v1.top).toBe(review1.top);
 	expect(v2.top).toBe(review2.top);
-	expect(v2.top).toBeGreaterThan(v1.top);
-	// All of it in the owner's lane, to the right of the member card. The card is
-	// centred in the lane, so the work starts above it.
+	expect(v2.top).toBe(v1.top);
+	// The member's card is in its own message block, under the workflow zone.
 	const recon = position(html, "member:m-recon");
-	expect(v1.left).toBeGreaterThan(recon.left);
-	expect(v1.top).toBeLessThan(recon.top);
+	expect(recon.top).toBeGreaterThan(assignment.top);
+	expect(html).toContain("任务流");
 });
 
 test("a card says what it is: who wrote it, what state it is in and what it is about", () => {
