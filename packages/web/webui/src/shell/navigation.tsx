@@ -3,7 +3,7 @@
  *
  * The groups mirror the operator's workflow: the work itself first, then
  * configuration. Pages own their titles; this file owns where they live and
- * what icon they carry, so the sider, the mobile drawer and the header agree.
+ * what icon they carry, so the sider and the mobile drawer agree.
  */
 
 import {
@@ -156,16 +156,6 @@ export function accordionOpenKeys(keys: string[], previousKeys: string[]): strin
 	if (!root) return [];
 	return root === "系统" && keys.includes("settings") ? [root, "settings"] : [root];
 }
-
-/** Category labels for the settings pages, used by the page header. */
-export const PAGE_TITLES: Record<string, string> = (() => {
-	const titles: Record<string, string> = {};
-	for (const group of NAV_GROUPS) {
-		for (const item of group.items) titles[item.page] = item.label;
-	}
-	for (const item of SETTINGS_CHILDREN) titles[item.page] = item.label;
-	return titles;
-})();
 
 /**
  * A menu label with an optional count.
