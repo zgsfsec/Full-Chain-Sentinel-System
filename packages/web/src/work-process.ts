@@ -74,43 +74,6 @@ function synchronize(process: WorkProcess, snapshot: WorkSourceSnapshot): WorkPr
 	};
 }
 
-/** Unconsumed records of one lane. A lane is the unit the analyzer works on. */
-export interface WorkLaneState {
-	ownerId: string;
-	pending: number;
-}
-
-/** Why a wait stopped. Everything but `settled` means the graph is incomplete. */
-export type WorkWaitReason = "settled" | "timeout" | "error" | "disabled" | "unavailable";
-
-export interface WorkWaitResult {
-	complete: boolean;
-	reason: WorkWaitReason;
-	/** Lanes that still hold unconsumed records; empty when the wait settled. */
-	pending: WorkLaneState[];
-	running: boolean;
-	error: string | null;
-	retry: { attempt: number; at: number } | null;
-	waitedMs: number;
-}
-
-/**
- * Unconsumed records per lane, for the lanes a caller asked about only.
- * Hashing every record of a whole graph on each poll would cost more than the
- * analysis it is waiting for, and a waiter never needs the other lanes.
- */
-function lanePending(process: WorkProcess, snapshot: WorkSourceSnapshot, ownerIds: Set<string>): WorkLaneState[] {
-	const result: WorkLaneState[] = [];
-	for (const lane of snapshot.lanes) {
-		if (!ownerIds.has(lane.ownerId)) continue;
-		let pending = 0;
-		for (const entry of lane.evidence)
-			if (process.consumed[entry.id] !== workEvidenceFingerprint(entry)) pending += 1;
-		result.push({ ownerId: lane.ownerId, pending });
-	}
-	return result;
-}
-
 export function workProcessItem(process: WorkProcess): WorkProcessItem {
 	const latest = [...process.nodes].reverse().find((node) => node.kind === "step");
 	return {
@@ -155,12 +118,6 @@ export class WorkProcesses {
 	 * batch the model keeps getting wrong.
 	 */
 	private readonly refusals = new Map<string, number>();
-	/**
-	 * Lanes a caller is blocked on, per graph. The analyzer serves them first:
-	 * a conversation that keeps producing records would otherwise starve the
-	 * finished lane a caller is waiting for, and no amount of waiting fixes that.
-	 */
-	private readonly priority = new Map<string, Map<string, number>>();
 	private timer: ReturnType<typeof setInterval> | undefined;
 	private closed = false;
 
@@ -170,10 +127,11 @@ export class WorkProcesses {
 		this.complete = complete;
 		// A crash cannot leave a persisted request claiming to still be in flight.
 		for (const process of store.list()) {
-			const resolved = this.resolve(process);
-			if (workProcessKey(resolved) !== workProcessKey(process)) {
-				// Keep an old task-session graph on disk, but stop scheduling it as an independent link.
-				store.save({ ...process, enabled: false, running: false, error: null, retry: null });
+			if (process.kind !== "session") {
+				// Keep an old engineering graph on disk, but stop scheduling it: engineering
+				// runs show their blackboard now and have no work-link source any more.
+				if (process.enabled || process.running || process.retry || process.error)
+					store.save({ ...process, enabled: false, running: false, error: null, retry: null });
 				continue;
 			}
 			if (!process.retry && process.enabled && process.error)
@@ -181,10 +139,6 @@ export class WorkProcesses {
 			if (process.running || process.retry) store.save({ ...process, running: false });
 			if (process.retry) this.scheduleRetry(process, process.retry);
 		}
-	}
-
-	resolve(ref: WorkProcessRef): WorkProcessRef {
-		return this.sources.resolve?.(ref) ?? ref;
 	}
 
 	private scheduleRetry(ref: WorkProcessRef, retry: NonNullable<WorkProcess["retry"]>): void {
@@ -231,14 +185,12 @@ export class WorkProcesses {
 
 	/** The saved graph merged with what the sources show right now, plus the lanes behind it. */
 	private async inspect(ref: WorkProcessRef): Promise<{ process: WorkProcess; snapshot: WorkSourceSnapshot }> {
-		ref = this.resolve(ref);
 		const snapshot = await this.sources.load(ref);
 		const saved = this.store.get(ref);
 		return { process: synchronize(saved ?? initial(snapshot), snapshot), snapshot };
 	}
 
 	async control(ref: WorkProcessRef, action: "enable" | "pause" | "analyze" | "retry"): Promise<WorkProcess> {
-		ref = this.resolve(ref);
 		const paused = action === "pause" ? this.store.get(ref) : null;
 		const snapshot = paused ? null : await this.sources.load(ref);
 		if (this.closed) throw new Error("工作链路服务已关闭");
@@ -248,7 +200,6 @@ export class WorkProcesses {
 		clearTimeout(this.retryTimers.get(key));
 		this.retryTimers.delete(key);
 		this.jobs.delete(key);
-		this.priority.delete(key);
 		this.refusals.delete(key);
 		const current = this.store.get(ref) ?? (snapshot ? initial(snapshot) : paused);
 		if (!current) throw new Error("工作链路不存在");
@@ -271,84 +222,6 @@ export class WorkProcesses {
 		const key = workProcessKey(ref);
 		if (!this.jobs.has(key)) this.jobs.set(key, { ref, once });
 		this.pump();
-	}
-
-	/**
-	 * Analyze now instead of on the watcher's schedule. The watcher holds a small
-	 * batch back for 15 seconds so a busy conversation is not analyzed record by
-	 * record; a caller that must hand over a finished graph cannot wait for that.
-	 */
-	flush(ref: WorkProcessRef): void {
-		if (this.closed) return;
-		ref = this.resolve(ref);
-		this.jobs.set(workProcessKey(ref), { ref, once: true });
-		this.pump();
-	}
-
-	private hold(key: string, ownerIds: Set<string>): void {
-		const held = this.priority.get(key) ?? new Map<string, number>();
-		for (const ownerId of ownerIds) held.set(ownerId, (held.get(ownerId) ?? 0) + 1);
-		this.priority.set(key, held);
-	}
-
-	private release(key: string, ownerIds: Set<string>): void {
-		const held = this.priority.get(key);
-		if (!held) return;
-		for (const ownerId of ownerIds) {
-			const left = (held.get(ownerId) ?? 0) - 1;
-			if (left > 0) held.set(ownerId, left);
-			else held.delete(ownerId);
-		}
-		if (held.size === 0) this.priority.delete(key);
-	}
-
-	/**
-	 * Wait until the named lanes hold no unconsumed records, or until the
-	 * deadline. Polling is the only option: one model call analyzes one lane of
-	 * one graph at a time, and nothing signals when it lands.
-	 */
-	async waitForLanes(
-		ref: WorkProcessRef,
-		ownerIds: string[],
-		options: { deadlineAt: number; intervalMs?: number },
-	): Promise<WorkWaitResult> {
-		const startedAt = Date.now();
-		ref = this.resolve(ref);
-		const key = workProcessKey(ref);
-		const wanted = new Set(ownerIds);
-		const interval = Math.max(200, options.intervalMs ?? 1500);
-		const result = (
-			process: WorkProcess | undefined,
-			pending: WorkLaneState[],
-			reason: WorkWaitReason,
-		): WorkWaitResult => ({
-			complete: reason === "settled",
-			reason,
-			pending,
-			running: process?.running ?? false,
-			error: process?.error ?? null,
-			retry: process?.retry ? { attempt: process.retry.attempt, at: process.retry.at } : null,
-			waitedMs: Date.now() - startedAt,
-		});
-		try {
-			this.hold(key, wanted);
-			while (true) {
-				if (this.closed) return result(undefined, [], "unavailable");
-				const { process, snapshot } = await this.inspect(ref);
-				const pending = lanePending(process, snapshot, wanted).filter((lane) => lane.pending > 0);
-				if (pending.length === 0) return result(process, [], "settled");
-				// Nothing will consume these records: recording is off, or analysis
-				// failed for good. Waiting out the deadline would only delay the
-				// caller for a result that cannot change.
-				if (!process.enabled) return result(process, pending, "disabled");
-				if (process.error && !process.retry) return result(process, pending, "error");
-				if (Date.now() >= options.deadlineAt) return result(process, pending, "timeout");
-				this.flush(ref);
-				await new Promise((resolve) => setTimeout(resolve, interval));
-			}
-		} finally {
-			this.release(key, wanted);
-		}
 	}
 
 	private pump(): void {
@@ -403,11 +276,8 @@ export class WorkProcesses {
 			const pendingLanes = snapshot.lanes.filter((lane) =>
 				lane.evidence.some((entry) => process?.consumed[entry.id] !== workEvidenceFingerprint(entry)),
 			);
-			const held = this.priority.get(key);
-			const lane =
-				(held ? pendingLanes.find((entry) => held.has(entry.ownerId)) : undefined) ??
-				pendingLanes.find((entry) => entry.ownerId !== this.lastLane.get(key)) ??
-				pendingLanes[0];
+			// Round-robin between lanes, so one busy conversation cannot starve another.
+			const lane = pendingLanes.find((entry) => entry.ownerId !== this.lastLane.get(key)) ?? pendingLanes[0];
 			if (!lane) {
 				const next = { ...process, running: false, error: null, retry: null };
 				if (JSON.stringify(next) !== JSON.stringify(stored)) this.store.save(next);
@@ -591,8 +461,8 @@ export class WorkProcesses {
 			// A refused answer is the model's, not the endpoint's: the same batch
 			// will be refused again unless it shrinks or the model is told what
 			// was wrong, so it shrinks and the reason is fed back through
-			// `previousAnalysisError`. Stopping beats looping: a waiter would
-			// otherwise burn its whole deadline on a batch that cannot pass.
+			// `previousAnalysisError`. Stopping beats looping: retrying a batch
+			// that cannot pass would spend calls until the service restarts.
 			if (error instanceof WorkAnalysisRejected) {
 				const refusals = (this.refusals.get(key) ?? 0) + 1;
 				this.refusals.set(key, refusals);
@@ -630,12 +500,10 @@ export class WorkProcesses {
 	}
 
 	revisions(ref: WorkProcessRef, nodeId: string) {
-		ref = this.resolve(ref);
 		return this.store.revisions(ref, nodeId);
 	}
 
 	async original(ref: WorkProcessRef, evidenceId: string): Promise<{ text: string; truncated: boolean }> {
-		ref = this.resolve(ref);
 		const process = await this.detail(ref);
 		const entry = process.evidence.find((entry) => entry.id === evidenceId);
 		if (!entry) throw new Error("证据记录不存在");
@@ -649,7 +517,6 @@ export class WorkProcesses {
 		clearTimeout(this.retryTimers.get(key));
 		this.retryTimers.delete(key);
 		this.jobs.delete(key);
-		this.priority.delete(key);
 		this.refusals.delete(key);
 		this.store.delete(ref);
 	}
@@ -666,7 +533,6 @@ export class WorkProcesses {
 		for (const controller of this.running.values()) controller.abort();
 		for (const process of this.store.list()) if (process.running) this.store.save({ ...process, running: false });
 		this.jobs.clear();
-		this.priority.clear();
 		this.store.close();
 	}
 }

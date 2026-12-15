@@ -82,32 +82,9 @@ export interface SentinelAgentPluginPermissions {
 	subagent: SentinelPluginPermissionMap;
 }
 
-/**
- * The engineering-mode commander's switches. Its scheduling tools
- * (dispatch_task and friends) are its essence and always mounted; what the
- * operator controls is the fenced execution surface it gets for scoping
- * targets: bash (budgeted, timeout, denylisted by the engine) and read.
- */
-export type SentinelCommanderPermissionKey = "bash" | "read";
-
-export type SentinelCommanderPermissionSet = Record<SentinelCommanderPermissionKey, boolean>;
-
-export const COMMANDER_PERMISSION_KEYS: readonly SentinelCommanderPermissionKey[] = ["bash", "read"];
-
-export const COMMANDER_PERMISSION_LABELS: Record<SentinelCommanderPermissionKey, string> = {
-	bash: "bash 执行命令（受限）",
-	read: "read 读取文件",
-};
-
-export const COMMANDER_PERMISSION_HINTS: Record<SentinelCommanderPermissionKey, string> = {
-	bash: "在项目容器内执行命令，用于拆解任务前的一次性轻量确认；受每工程 40 条预算、单条 20 秒超时、输出截断与破坏性命令拦截约束",
-	read: "读取项目工作目录中的文件（只读，不能修改）",
-};
-
 export interface SentinelPermissionsConfig {
 	main: SentinelPermissionSet;
 	subagent: SentinelPermissionSet;
-	commander: SentinelCommanderPermissionSet;
 	/** Turn budget before one sub-agent run is aborted. */
 	subagentMaxTurns: number;
 	/** Per-plugin mount switches, one set per agent. */
@@ -126,7 +103,6 @@ export interface SentinelPermissionPreset {
 	hint: string;
 	main: SentinelPermissionSet;
 	subagent: SentinelPermissionSet;
-	commander: SentinelCommanderPermissionSet;
 }
 
 export const PERMISSION_LABELS: Record<SentinelPermissionKey, string> = {
@@ -256,7 +232,6 @@ export const PERMISSION_PRESETS: readonly SentinelPermissionPreset[] = [
 		},
 		main: fullSet(),
 		subagent: { ...fullSet(), spawn_agent: false },
-		commander: { bash: true, read: true },
 	},
 	{
 		id: "recon",
@@ -264,11 +239,10 @@ export const PERMISSION_PRESETS: readonly SentinelPermissionPreset[] = [
 			return t("只读侦察");
 		},
 		get hint() {
-			return t("只读文件与 MCP 查询，不能执行命令、不能改文件；子代理同样只读，指挥官只保留 read");
+			return t("只读文件与 MCP 查询，不能执行命令、不能改文件；子代理同样只读");
 		},
 		main: reconSet(),
 		subagent: { ...reconSet(), spawn_agent: false },
-		commander: { bash: false, read: true },
 	},
 	{
 		id: "locked",
@@ -280,7 +254,6 @@ export const PERMISSION_PRESETS: readonly SentinelPermissionPreset[] = [
 		},
 		main: emptySet(),
 		subagent: emptySet(),
-		commander: { bash: false, read: false },
 	},
 ];
 
@@ -288,7 +261,6 @@ export function defaultPermissions(): SentinelPermissionsConfig {
 	return {
 		main: fullSet(),
 		subagent: { ...fullSet(), spawn_agent: false },
-		commander: { bash: true, read: true },
 		subagentMaxTurns: DEFAULT_SUBAGENT_MAX_TURNS,
 		// Empty means "no plugin was ever switched off", which mounts everything
 		// the plugin center has enabled — the behaviour before this section existed.
@@ -297,14 +269,9 @@ export function defaultPermissions(): SentinelPermissionsConfig {
 }
 
 /**
- * Coerce a stored value into a usable config: unknown keys are dropped, a
- * sub-agent never gets more than the main agent, and it never gets
- * spawn_agent.
- *
- * A switch the stored object does not mention is off, not defaulted on. The file
- * predates that switch, so the operator has never agreed to it; adding a new tool
- * must not silently widen an existing configuration. A missing or unreadable file
- * still reads as the full defaults, because that is a fresh install.
+ * Coerce a stored value into a usable config: unknown keys (including legacy
+ * `commander` fields) are dropped, a sub-agent never gets more than the main
+ * agent, and it never gets spawn_agent.
  */
 export function normalizePermissions(raw: unknown): SentinelPermissionsConfig {
 	const defaults = defaultPermissions();
@@ -320,18 +287,6 @@ export function normalizePermissions(raw: unknown): SentinelPermissionsConfig {
 	};
 	const main = readSet(record.main, defaults.main);
 	const subagent = readSet(record.subagent, defaults.subagent);
-	// The commander section follows the same rule as every other switch: a file
-	// that predates it never agreed to it, so an absent section reads as off.
-	const commander: SentinelCommanderPermissionSet = { bash: false, read: false };
-	if (typeof record.commander === "object" && record.commander !== null) {
-		const source = record.commander as Record<string, unknown>;
-		for (const key of COMMANDER_PERMISSION_KEYS) {
-			commander[key] = source[key] === true;
-		}
-	}
-	// Plugin switches are the opposite: an absent key means allowed, because the
-	// operator's consent was the install, not a second checkbox. Only an explicit
-	// `false` unmounts a plugin, and a key that is not `host/plugin` is dropped.
 	const pluginSection = typeof record.plugins === "object" && record.plugins !== null ? record.plugins : {};
 	const plugins = {
 		main: readPluginMap((pluginSection as Record<string, unknown>).main),
@@ -340,7 +295,6 @@ export function normalizePermissions(raw: unknown): SentinelPermissionsConfig {
 	return {
 		main,
 		subagent: effectiveSubagent({ main, subagent }),
-		commander,
 		subagentMaxTurns: coerceTurns(record.subagentMaxTurns),
 		plugins: {
 			main: plugins.main,

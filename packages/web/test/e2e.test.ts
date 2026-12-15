@@ -227,23 +227,31 @@ const PRESET_SUBAGENT_TASK = "recon the preset target";
 const PRESET_SUBAGENT_CHILD_DONE = "PRESET_SUBAGENT_CHILD_DONE";
 const PRESET_SUBAGENT_PARENT_DONE = "PRESET_SUBAGENT_PARENT_DONE";
 
-/** Marker only the commander's own system prompt carries, used to tell it apart. */
-const COMMANDER_BRIEF_MARKER = "全链哨兵 工程模式的主指挥官";
+/** Marker only the coordinator's own system prompt carries, used to tell it apart. */
+const COORDINATOR_BRIEF_MARKER = "Swarm 工程团队的协调者";
+/** Marker every executor member's system prompt carries, used to tell members apart. */
+const EXECUTOR_PROMPT_MARKER = "具名执行者（Executor）";
 const ENGINE_PRESET_NAME = "AD 枚举 e2e";
 const ENGINE_PRESET_DESCRIPTION = "域内账户枚举";
 const ENGINE_PRESET_MARKER = "ENGINE_PRESET_ADDENDUM_MARKER";
-/** Id the commander asks for but may not use; it must never reach the board. */
+/** Preset id the coordinator asks for but may not use; its member must never be created. */
 const ENGINE_BAD_PRESET_ID = "preset-not-in-whitelist";
-/** Objectives double as routing markers, since a tool call echoes its arguments back. */
-const ENGINE_OBJECTIVE_MARKER = "MARKER_ENGINE_TASK_ONE";
+/** Name the coordinator gives its one executor; distinctive enough to route on the wire. */
+const ENGINE_MEMBER_NAME = "enum-ad-1";
+/** The assignment objective doubles as a routing marker, since a tool call echoes its arguments back. */
+const ENGINE_OBJECTIVE_MARKER = "MARKER_ENGINE_ASSIGNMENT_ONE";
+/** Marker in the outsider member's brief, echoed once that refused call is in the transcript. */
 const ENGINE_BAD_OBJECTIVE_MARKER = "MARKER_ENGINE_BAD_PRESET";
-const ENGINE_WORKER_SUMMARY = "ENGINE_TASK_ONE_DONE";
+/** Summary the executor submits; the artifact post carrying it is what wakes the coordinator. */
+const ENGINE_ARTIFACT_SUMMARY = "ENGINE_ASSIGNMENT_ONE_DONE";
 const ENGINE_REPORT_MARKER = "ENGINE_PRESET_REPORT";
 
 /** The engine preset's generated id, filled in by the test before the engine runs. */
 let enginePresetId = "";
-/** Commander system prompts as the fake endpoint saw them, for the brief assertion. */
-const commanderBodies: string[] = [];
+/** Coordinator system prompts as the fake endpoint saw them, for the brief assertion. */
+const coordinatorBodies: string[] = [];
+/** The executor member's request bodies, so the test can read its system prompt. */
+const memberBodies: string[] = [];
 /** The delegating sub-agent's request body, so the test can read its system prompt. */
 let presetSubagentBody = "";
 
@@ -794,61 +802,85 @@ function startFakeEndpoint(): Promise<void> {
 						? { spawnAgent: { task: PRESET_SUBAGENT_TASK } }
 						: undefined;
 			if (fromSubagent && body.includes(PRESET_SUBAGENT_TASK)) presetSubagentBody = body;
-			// An engineering run is two sessions on this same endpoint: the commander,
-			// recognized by the role line in its brief, and the worker, recognized by
-			// the objective it was handed. The commander dispatches once with the
-			// whitelisted preset, once with an id it may not use, then finishes.
-			const fromCommander = body.includes(COMMANDER_BRIEF_MARKER);
-			if (fromCommander) commanderBodies.push(body);
-			const commanderStep: ScriptStep | undefined = fromCommander
+			// An engineering run is two sessions on this same endpoint: the coordinator,
+			// recognized by the role line in its brief, and the executor member,
+			// recognized by its own role line plus the assignment the board delivered.
+			// The coordinator adds one whitelisted-preset member and assigns the work;
+			// once the artifact post arrives it has an out-of-whitelist member refused,
+			// then finishes the run with its report.
+			const fromCoordinator = body.includes(COORDINATOR_BRIEF_MARKER);
+			if (fromCoordinator) coordinatorBodies.push(body);
+			if (!fromCoordinator && body.includes(EXECUTOR_PROMPT_MARKER)) memberBodies.push(body);
+			const assignmentId = /assign-[0-9a-f-]+/.exec(body)?.[0] ?? "";
+			const coordinatorStep: ScriptStep | undefined = fromCoordinator
 				? !body.includes(ENGINE_OBJECTIVE_MARKER)
-					? {
-							toolCall: {
-								name: "dispatch_task",
-								args: {
-									title: "域内账户枚举",
-									objective: `枚举域内账户。${ENGINE_OBJECTIVE_MARKER}`,
-									target: "10.0.0.7",
-									preset: enginePresetId,
+					? // No assignment on the board yet: add the member first, then assign.
+						body.includes(ENGINE_MEMBER_NAME)
+						? {
+								toolCall: {
+									name: "swarm_assign",
+									args: {
+										title: "域内账户枚举",
+										objective: `枚举域内账户。${ENGINE_OBJECTIVE_MARKER}`,
+										target: "10.0.0.7",
+										owner: ENGINE_MEMBER_NAME,
+										requires_review: false,
+									},
 								},
-							},
-						}
-					: // While the task runs the commander has nothing better to do than
-						// wait for its result. A prose turn is safe here: the engine only
-						// nudges an idle commander when the board has nothing outstanding.
-						!body.includes(ENGINE_WORKER_SUMMARY)
-						? { text: "等这次枚举的结果。" }
+							}
+						: {
+								toolCall: {
+									name: "swarm_add_member",
+									args: {
+										name: ENGINE_MEMBER_NAME,
+										role: "executor",
+										preset: enginePresetId,
+										brief: "负责目标主机的域内账户枚举。",
+									},
+								},
+							}
+					: // The assignment is out: end the turn and wait for the board to wake
+						// the coordinator again.
+						!body.includes(ENGINE_ARTIFACT_SUMMARY)
+						? { text: "分工已发布，等待成员提交成果。" }
 						: !body.includes(ENGINE_BAD_OBJECTIVE_MARKER)
 							? {
 									toolCall: {
-										name: "dispatch_task",
+										name: "swarm_add_member",
 										args: {
-											title: "越权预设",
-											objective: `换一个预设再试。${ENGINE_BAD_OBJECTIVE_MARKER}`,
-											target: "10.0.0.8",
+											name: "outsider",
+											role: "executor",
 											preset: ENGINE_BAD_PRESET_ID,
+											brief: `换一个预设再试。${ENGINE_BAD_OBJECTIVE_MARKER}`,
 										},
 									},
 								}
 							: !body.includes(ENGINE_REPORT_MARKER)
-								? { toolCall: { name: "engine_done", args: { report: `# 报告\n${ENGINE_REPORT_MARKER}` } } }
+								? { toolCall: { name: "swarm_finish", args: { report: `# 报告\n${ENGINE_REPORT_MARKER}` } } }
 								: // The report is in: stop calling tools so the run ends instead of
-									// asking for engine_done forever.
-									{ text: "报告已提交，等待操作员复核。" }
+									// asking for swarm_finish forever.
+									{ text: "报告已提交，工程已结束。" }
 				: undefined;
-			const workerStep: ScriptStep | undefined =
-				!fromCommander && body.includes(ENGINE_OBJECTIVE_MARKER) && !body.includes(ENGINE_WORKER_SUMMARY)
-					? {
-							toolCall: {
-								name: "goal_complete",
-								args: {
-									summary: ENGINE_WORKER_SUMMARY,
-									evidence: ["netexec --users 列出了 3 个域账户"],
-									findings: { submitted: 0, note: "只做枚举，没有可提交的发现" },
-									criteria: [{ criterion: "枚举出域内账户", met: true, evidence: "netexec 输出" }],
-								},
-							},
-						}
+			const memberStep: ScriptStep | undefined =
+				!fromCoordinator && body.includes(EXECUTOR_PROMPT_MARKER) && body.includes(ENGINE_OBJECTIVE_MARKER)
+					? !body.includes("已提交候选成果")
+						? assignmentId
+							? {
+									toolCall: {
+										name: "swarm_submit_artifact",
+										args: {
+											assignment_id: assignmentId,
+											summary: ENGINE_ARTIFACT_SUMMARY,
+											conclusion: "枚举完成：列出 3 个域内账户，证据在会话输出中。",
+											evidence_refs: [
+												{ kind: "command", ref: "netexec --users", label: "账户清单命令输出" },
+											],
+										},
+									},
+								}
+							: // The assignment post has not landed; nothing to do but wait.
+								{ text: "分工尚未到达，等待黑板通知。" }
+						: { text: "成果已提交，进入等待。" }
 					: undefined;
 			const goal = goalStep(body);
 			if (goal && !fromSubagent) goalTools = toolNamesOf(body);
@@ -869,10 +901,10 @@ function startFakeEndpoint(): Promise<void> {
 										? presetSwitchStep
 										: presetSubagentStep
 											? presetSubagentStep
-											: commanderStep
-												? commanderStep
-												: workerStep
-													? workerStep
+											: coordinatorStep
+												? coordinatorStep
+												: memberStep
+													? memberStep
 													: goal
 														? goal
 														: gate
@@ -895,14 +927,14 @@ function startFakeEndpoint(): Promise<void> {
 				!compactFillStep &&
 				!presetSessionStep &&
 				!presetSubagentStep &&
-				!commanderStep &&
-				!workerStep &&
+				!coordinatorStep &&
+				!memberStep &&
 				!goal &&
 				!gate
 			) {
 				requestCount += 1;
 			}
-			const id = `chatcmpl-${isImageTurn ? "image" : staticStep ? "static" : vulnStep ? "vuln" : probeStep ? "probe" : compactFillStep ? "fill" : presetSessionStep ? "preset" : presetSubagentStep ? "preset-subagent" : commanderStep ? "commander" : workerStep ? "worker" : goal ? "goal" : gate ? "gate" : inSecondScenario ? "second" : requestCount}`;
+			const id = `chatcmpl-${isImageTurn ? "image" : staticStep ? "static" : vulnStep ? "vuln" : probeStep ? "probe" : compactFillStep ? "fill" : presetSessionStep ? "preset" : presetSubagentStep ? "preset-subagent" : coordinatorStep ? "coordinator" : memberStep ? "member" : goal ? "goal" : gate ? "gate" : inSecondScenario ? "second" : requestCount}`;
 			response.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
 			response.end(
 				step.toolCall
@@ -2087,7 +2119,6 @@ test("turning vuln_submit off removes the tool, while reading the hub stays avai
 	const relaxed: SentinelPermissionsConfig = {
 		main: { ...config.main, vuln_submit: false },
 		subagent: { ...config.subagent },
-		commander: { ...config.commander },
 		subagentMaxTurns: config.subagentMaxTurns,
 		plugins: config.plugins,
 	};
@@ -2128,7 +2159,6 @@ test("turning vuln_submit off removes the tool, while reading the hub stays avai
 		config: {
 			main: { ...config.main },
 			subagent: { ...config.subagent },
-			commander: { ...config.commander },
 			subagentMaxTurns: config.subagentMaxTurns,
 			plugins: config.plugins,
 		},
@@ -2839,11 +2869,12 @@ test("switching to AI 审批 is refused while no judge endpoint resolves", async
 // --- 预设 Agent -----------------------------------------------------------
 //
 // The preset feature has two halves and both are driven end to end here: a
-// console session created with a preset, and an engineering run whose commander
-// picks a preset for a task and has an out-of-whitelist pick refused. The point
-// of the first half is the wire assertion: the marker is read out of the request
-// body the fake endpoint received, so the text provably reached the model
-// instead of only reaching the console's own snapshot.
+// console session created with a preset, and an engineering run whose
+// coordinator creates a member with a whitelisted preset and has an
+// out-of-whitelist pick refused. The point of the first half is the wire
+// assertion: the marker is read out of the request body the fake endpoint
+// received, so the text provably reached the model instead of only reaching the
+// console's own snapshot.
 
 /** Current permissions, echoed back: the path that rebuilds every live session. */
 async function rebuildSessions(): Promise<void> {
@@ -3207,10 +3238,10 @@ test("a sub-agent inherits the preset of the session that spawned it", async () 
 	expect(presetSubagentBody.indexOf(SUBAGENT_MARKER)).toBeLessThan(presetSubagentBody.indexOf(PRESET_SUBAGENT_MARKER));
 }, 120000);
 
-test("the commander dispatches with a whitelisted preset and has an outsider refused", async () => {
+test("the coordinator creates members with a whitelisted preset and has an outsider refused", async () => {
 	// This test runs last, after the ones that wreck the model library on purpose
 	// (the 守门模型 refusal test deletes the main provider from models.json), so put a
-	// working endpoint back: the commander falls back to 主模型 and the workers use it.
+	// working endpoint back: the coordinator falls back to 主模型 and the members use it.
 	writeTestModel(agentDir, {
 		baseUrl: `http://127.0.0.1:${endpointPort}/v1`,
 		apiKey: "test-key",
@@ -3247,7 +3278,7 @@ test("the commander dispatches with a whitelisted preset and has an outsider ref
 			name: "预设工程 e2e",
 			targets: "10.0.0.7\n10.0.0.8",
 			reportTemplateId: "builtin-pentest",
-			doctrines: ["standard"],
+			doctrines: ["attack-defense-web"],
 			presetIds: [enginePresetId],
 			limits: { concurrency: 1, roundLimit: 3, tokenLimit: null, timeLimitMin: null, maxRetries: 1 },
 			gateMode: "auto",
@@ -3258,38 +3289,51 @@ test("the commander dispatches with a whitelisted preset and has an outsider ref
 			message.type === "engine_update" &&
 			message.engine.status === "completed" &&
 			(message.engine.report ?? "").includes(ENGINE_REPORT_MARKER),
-		90000,
+		120000,
 	)) as { engine: SentinelEngine };
 	const engine = completed.engine;
 
 	// The whitelist round-trips through the store and back to the console.
 	expect(engine.presetIds).toEqual([enginePresetId]);
-	// Exactly one task: the refused dispatch left no row behind, so the board never
-	// shows a preset name the worker did not run as.
-	expect(engine.tasks).toHaveLength(1);
-	const task = engine.tasks[0];
-	expect(task?.status).toBe("done");
-	expect(task?.presetId).toBe(enginePresetId);
-	expect(task?.presetName).toBe(ENGINE_PRESET_NAME);
-	expect(task?.summary).toContain(ENGINE_WORKER_SUMMARY);
+	// Exactly one executor: the refused add created no member, so the board never
+	// shows a preset name nobody ran as.
+	const executors = engine.members.filter((member) => member.role === "executor");
+	expect(executors).toHaveLength(1);
+	const executor = executors[0];
+	expect(executor?.status).toBe("waiting");
+	expect(executor?.presetId).toBe(enginePresetId);
+	expect(executor?.presetName).toBe(ENGINE_PRESET_NAME);
+	expect(executor?.sessionId).toBeTruthy();
+	// The work itself: one assignment, submitted by that member, its artifact
+	// accepted without an independent review (the assignment did not ask for one).
+	expect(engine.assignments).toHaveLength(1);
+	expect(engine.assignments[0]?.status).toBe("submitted");
+	expect(engine.assignments[0]?.requiresReview).toBe(false);
+	expect(engine.assignments[0]?.ownerMemberId).toBe(executor?.id);
+	expect(engine.artifacts).toHaveLength(1);
+	expect(engine.artifacts[0]?.summary).toBe(ENGINE_ARTIFACT_SUMMARY);
 
-	// The commander's brief listed the preset with the id it had to use, and never
-	// mentioned the outsider it was refused.
-	expect(commanderBodies.some((body) => body.includes(`- ${enginePresetId} · ${ENGINE_PRESET_NAME}`))).toBe(true);
+	// The coordinator's brief listed the preset with the id it had to use, and the
+	// member's request really carried the preset text.
+	expect(coordinatorBodies.some((body) => body.includes(`- ${enginePresetId} · ${ENGINE_PRESET_NAME}`))).toBe(true);
+	expect(memberBodies.some((body) => body.includes(ENGINE_PRESET_MARKER))).toBe(true);
+	// The refused outsider left no member behind.
+	expect(JSON.stringify(engine.members)).not.toContain(ENGINE_BAD_PRESET_ID);
 
-	// The task session really ran as that preset: opening it from the task board puts
-	// the preset badge on the conversation and its own system prompt carries the text
-	// behind the worker identity.
+	// The member session really ran as that preset: opening it from the board puts
+	// the preset badge on the conversation, and its own system prompt carries the
+	// member identity first and the preset text after it.
 	drainIncoming();
-	send({ type: "engine_open_task_session", taskId: task?.id ?? "" });
+	send({ type: "engine_open_member_session", memberId: executor?.id ?? "" });
 	const opened = await snapshotWhereFirst((snapshot) => snapshot.preset?.id === enginePresetId, 30000);
 	expect(opened.preset?.name).toBe(ENGINE_PRESET_NAME);
 	expect(opened.preset?.missing).toBe(false);
 	const addendum = addendumOf(opened);
+	expect(addendum).toContain(EXECUTOR_PROMPT_MARKER);
 	expect(addendum).toContain(ENGINE_PRESET_MARKER);
-	expect(addendum).toContain("Work autonomously inside the assigned working directory");
+	expect(addendum.indexOf(EXECUTOR_PROMPT_MARKER)).toBeLessThan(addendum.indexOf(ENGINE_PRESET_MARKER));
 
-	// Whether a task may run without a preset is a per-engine switch, and the
+	// Whether a member may run without a preset is a per-engine switch, and the
 	// console learns about a flip from the broadcast.
 	drainIncoming();
 	send({ type: "engine_set_preset_optional", id: engine.id, optional: false });
@@ -3303,7 +3347,7 @@ test("the commander dispatches with a whitelisted preset and has an outsider ref
 		(message) => message.type === "engine_update" && message.engine.presetOptional === true,
 	)) as { engine: SentinelEngine };
 	expect(restored.engine.id).toBe(engine.id);
-}, 120000);
+}, 180000);
 
 test("supervision is armed per conversation before the first message, audited, and stopped explicitly", async () => {
 	drainIncoming();

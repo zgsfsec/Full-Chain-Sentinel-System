@@ -68,7 +68,7 @@ test("lightweight project metadata follows switches and detachment without a sna
 	expect(snapshot).not.toHaveBeenCalled();
 });
 
-test("main, worker and their sub-agents receive MITM reads bound to their own project", async () => {
+test("main, its sub-agents and a Swarm member receive MITM reads bound to their own project", async () => {
 	// Construct real sessions without prompting a model or starting Docker.
 	writeTestModel(root, { baseUrl: "http://127.0.0.1:9/v1", apiKey: "fixture", modelId: "fixture" });
 	const created = vi.spyOn(sdk, "createAgentSession");
@@ -84,32 +84,31 @@ test("main, worker and their sub-agents receive MITM reads bound to their own pr
 	const aList = parentTools.find((tool) => tool.name === "mitm_flows")!;
 	expect((await aList.execute("read-a", {}, undefined, undefined, {} as never)).isError).not.toBe(true);
 	expect(reader).toHaveBeenLastCalledWith("a");
-	const worker = await runtime.acquireTaskSession({
+	// A Swarm member owns no sub-agents: team membership belongs to the coordinator
+	// alone, so building its session adds no spawn call (both so far are conversations).
+	const conversationsWithSpawnTool = spawn.mock.calls.length;
+	const worker = await runtime.acquireMemberSession({
 		project: projectA,
 		appendPrompt: "worker",
 		presetId: null,
 		taskTitle: "task",
 		engineId: "e1",
-		taskId: "t1",
+		memberId: "t1",
+		memberRole: "executor",
 		gateMode: "auto",
-		taskSessionId: null,
+		memberSessionId: null,
 		reopen: false,
+		memberTools: [],
 		onFinding: () => {},
-		goalPort: {
-			current: () => undefined,
-			submitted: () => 0,
-			progress: () => {},
-			complete: () => {},
-			blocked: () => ({ streak: 0, accepted: false }),
-		},
 	});
+	expect(spawn).toHaveBeenCalledTimes(conversationsWithSpawnTool);
+	expect(worker.session.getActiveToolNames()).not.toContain("spawn_agent");
 	expect(worker.session.getAllTools().filter((tool) => MITM_TOOL_NAMES.includes(tool.name))).toHaveLength(3);
 	await assertWorkflow(worker.session);
-	const workerChildTools = spawn.mock.calls.at(-1)?.[0].extraTools ?? [];
-	const workerList = workerChildTools.find((tool) => tool.name === "mitm_flows")!;
-	expect((await workerList.execute("worker-child-a", {}, undefined, undefined, {} as never)).isError).not.toBe(true);
+	const workerList = created.mock.calls.at(-1)![0]!.customTools!.find((tool) => tool.name === "mitm_flows")!;
+	expect((await workerList.execute("worker-a", {}, undefined, undefined, {} as never)).isError).not.toBe(true);
 	expect(reader).toHaveBeenLastCalledWith("a");
-	const childOptions = spawn.mock.calls.at(-1)![0];
+	const childOptions = spawn.mock.calls[0][0];
 	const context = await childOptions.createSessionContext(["fixture child"]);
 	const child = await sdk.createAgentSession({
 		cwd: projectA.cwd,

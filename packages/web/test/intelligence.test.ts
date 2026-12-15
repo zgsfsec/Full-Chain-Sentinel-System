@@ -17,7 +17,9 @@ import {
 	type IntelligenceEventInput,
 	type IntelligencePush,
 } from "../src/intelligence-types.ts";
-import { parseTargetLines } from "../src/worker.ts";
+import type { SentinelSwarmAssignmentStatus, SentinelSwarmMember } from "../src/protocol.ts";
+import { parseTargetLines } from "../src/swarm-member-runner.ts";
+import { writeLegacyEngineDatabase } from "./legacy-fixtures.ts";
 
 let dir: string;
 let store: IntelligenceStore;
@@ -198,10 +200,12 @@ test("filtered cleanup preserves other source alerts; clear retains credentials 
 	expect(store.authenticate(a.token)).toBeUndefined();
 });
 
-function bridge(): IntelligenceEngineBridge {
+/** Store-level stand-in for the engine manager: rows change, nothing is started. */
+function bridge(target: EngineStore = engines): IntelligenceEngineBridge {
 	return {
 		createEngine: async (project, input, submission) =>
-			engines.createEngine({
+			target.createEngine({
+				architecture: "swarm",
 				projectId: project.id,
 				projectName: project.name,
 				name: input.name,
@@ -211,21 +215,45 @@ function bridge(): IntelligenceEngineBridge {
 				gateMode: "auto",
 				submission,
 			}),
-		findSubmittedEngine: (source, key) => engines.findSubmittedEngine(source, key),
-		getEngine: (id) => engines.getEngine(id),
+		findSubmittedEngine: (source, key) => target.findSubmittedEngine(source, key),
+		getEngine: (id) => target.getEngine(id),
 		pauseEngine: async (id) => {
-			engines.setEngineStatus(id, "paused", "manual", null);
+			target.setEngineStatus(id, "paused", "manual", null);
 		},
 		resumeEngine: async (id) => {
-			engines.setEngineStatus(id, "running", null, null);
+			target.setEngineStatus(id, "running", null, null);
 		},
 		abortEngine: async (id) => {
-			engines.setEngineStatus(id, "stopped", "操作员终止", 1000);
+			target.setEngineStatus(id, "stopped", "操作员终止", 1000);
 		},
 	};
 }
 
-test("scheduler recovers an engine committed before its batch reference, and success needs all done plus report", async () => {
+function analyst(engineId: string): SentinelSwarmMember {
+	return engines.createMember({ engineId, role: "executor", name: "analyst", handle: "analyst" });
+}
+
+/** One assignment for `target`, left in the state a finished piece of analysis would leave it. */
+function analyzeWith(
+	engineId: string,
+	owner: SentinelSwarmMember,
+	target: string | null,
+	status: SentinelSwarmAssignmentStatus,
+	requiresReview = false,
+): void {
+	const assignment = engines.createAssignment({
+		engineId,
+		title: "Analysis",
+		objective: "Analyze",
+		target,
+		ownerMemberId: owner.id,
+		ownerName: owner.name,
+		requiresReview,
+	});
+	engines.updateAssignment(assignment.id, { status });
+}
+
+test("scheduler recovers an engine committed before its batch reference, and success needs every target covered plus report", async () => {
 	enable();
 	const source = store.createSource("p", "WAF").source;
 	store.ingest(source, push("a", event("a")));
@@ -252,17 +280,8 @@ test("scheduler recovers an engine committed before its batch reference, and suc
 	const nextId = retried?.attempts.at(-1)?.engineId;
 	if (!nextId) throw new Error("Missing retry engine");
 	expect(nextId).not.toBe(engine.id);
-	expect(engines.getEngine(nextId)?.tasks).toEqual([]);
-	const task = engines.createTask({
-		engineId: nextId,
-		title: "Analysis",
-		objective: "Analyze the batch",
-		target: null,
-		workspace: "analysis",
-		roundLimit: 5,
-		attempt: 1,
-	});
-	engines.updateTask(task.id, { status: "done", summary: "Full report" });
+	expect(engines.getEngine(nextId)?.assignments).toEqual([]);
+	analyzeWith(nextId, analyst(nextId), "1.1.1.1", "approved");
 	engines.setEngineReport(nextId, "Full report");
 	engines.setEngineStatus(nextId, "completed", null, 3000);
 	manager.run();
@@ -333,7 +352,7 @@ test("deleted engineering doctrine prevents new batches while an existing snapsh
 	expect(() => store.savePolicy("p", policy)).toThrow("指挥思路不存在");
 });
 
-test("slow commander startup does not block parallel batches or duplicate submissions", async () => {
+test("slow coordinator startup does not block parallel batches or duplicate submissions", async () => {
 	enable("p", 1, 1, 2);
 	store.ingest(store.createSource("p", "WAF").source, push("r", event("a"), event("b", "8.8.8.8")));
 	const integration = bridge();
@@ -378,7 +397,7 @@ test("submission failure before commit requires a manual retry", async () => {
 	}
 });
 
-test("completion requires all batch targets but permits recovered failed dispatches", async () => {
+test("completion needs every batch target settled, and submitted work still awaiting review does not count", async () => {
 	enable("p", 2, 2);
 	store.ingest(store.createSource("p", "WAF").source, push("r", event("a"), event("b", "8.8.8.8")));
 	const manager = new IntelligenceManager(store, bridge(), () => ({ id: "p", name: "P", cwd: dir }));
@@ -387,20 +406,10 @@ test("completion requires all batch targets but permits recovered failed dispatc
 		const batch = store.batches("p").items[0];
 		const engineId = batch.attempts[0].engineId;
 		if (!engineId) throw new Error("Missing engine");
-		const addTask = (ip: string, status: "done" | "failed") => {
-			const task = engines.createTask({
-				engineId,
-				target: ip,
-				title: "Analyze",
-				objective: "Analyze",
-				workspace: "test",
-				roundLimit: 3,
-				attempt: 1,
-			});
-			engines.updateTask(task.id, { status, summary: status });
-		};
-		addTask("1.1.1.1", "failed");
-		addTask("1.1.1.1", "done");
+		// 1.1.1.1 is settled. For 8.8.8.8 an artifact is in, but nobody has verified it.
+		const first = analyst(engineId);
+		analyzeWith(engineId, first, "1.1.1.1", "approved");
+		analyzeWith(engineId, first, "8.8.8.8", "submitted", true);
 		engines.setEngineReport(engineId, "Report");
 		engines.setEngineStatus(engineId, "completed", null, 1000);
 		manager.run();
@@ -408,28 +417,54 @@ test("completion requires all batch targets but permits recovered failed dispatc
 		await manager.action("p", batch.id, "retry");
 		const retryId = store.batch("p", batch.id)?.attempts.at(-1)?.engineId;
 		if (!retryId) throw new Error("Missing retry engine");
-		for (const [ip, status] of [
-			["1.1.1.1", "failed"],
-			["1.1.1.1", "done"],
-			["8.8.8.8", "done"],
-		] as const) {
-			const task = engines.createTask({
-				engineId: retryId,
-				target: ip,
-				title: "Analyze",
-				objective: "Analyze",
-				workspace: "test",
-				roundLimit: 3,
-				attempt: 1,
-			});
-			engines.updateTask(task.id, { status, summary: status });
-		}
+		// A cancelled attempt at a target does not keep another assignment for it from
+		// counting, and work aimed at no single target covers all of them.
+		const owner = analyst(retryId);
+		analyzeWith(retryId, owner, "1.1.1.1", "cancelled");
+		analyzeWith(retryId, owner, "1.1.1.1", "approved");
+		analyzeWith(retryId, owner, null, "submitted");
 		engines.setEngineReport(retryId, "Full report");
 		engines.setEngineStatus(retryId, "completed", null, 2000);
 		manager.run();
 		expect(store.batch("p", batch.id)?.status).toBe("succeeded");
 	} finally {
 		manager.stop();
+	}
+});
+
+test("a batch left pointing at an old commander run is still judged by that run's finished tasks", () => {
+	const limits = { concurrency: 1, roundLimit: 3, tokenLimit: null, timeLimitMin: null, maxRetries: 0 };
+	const oldDir = mkdtempSync(join(tmpdir(), "intelligence-legacy-"));
+	const path = join(oldDir, "engines.db");
+	// A run that had finished before the release that replaced tasks with assignments.
+	writeLegacyEngineDatabase(
+		path,
+		limits,
+		[{ id: "old-1", name: "旧分析", status: "completed", endedAt: 3, report: "# 旧报告" }],
+		[
+			{ id: "task-1", engineId: "old-1", title: "溯源", objective: "溯源", target: "1.1.1.1", status: "failed" },
+			{ id: "task-2", engineId: "old-1", title: "溯源", objective: "溯源", target: "1.1.1.1", status: "done" },
+			{ id: "task-3", engineId: "old-1", title: "溯源", objective: "溯源", target: "8.8.8.8", status: "done" },
+		],
+	);
+	const old = new EngineStore(path);
+	try {
+		expect(old.getEngine("old-1")).toMatchObject({ architecture: "legacy", status: "completed" });
+		enable("p", 2, 2);
+		store.ingest(store.createSource("p", "WAF").source, push("r", event("a"), event("b", "8.8.8.8")));
+		const batch = claim();
+		// The process stopped between the run finishing and the batch being reconciled.
+		store.setAttempt(batch, "running", "old-1", null);
+		const manager = new IntelligenceManager(store, bridge(old), () => ({ id: "p", name: "P", cwd: oldDir }));
+		try {
+			manager.run();
+			expect(store.batch("p", batch.id)).toMatchObject({ status: "succeeded", attempts: [{ engineId: "old-1" }] });
+		} finally {
+			manager.stop();
+		}
+	} finally {
+		old.close();
+		rmSync(oldDir, { recursive: true, force: true });
 	}
 });
 

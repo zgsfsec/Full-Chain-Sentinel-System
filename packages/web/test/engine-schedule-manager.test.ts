@@ -1,14 +1,15 @@
 /**
- * Manager-level schedule behavior: the timer reaches the start hook, a restart
- * never auto-resumes work, and canceling a waiting plan is a stored state change
- * rather than a process-memory side effect.
+ * Manager-level schedule behavior, driven by the manager's own timer: the timer
+ * reaches the start hook, a start missed while the process was down is not run
+ * late, a restart never auto-resumes work, and canceling a waiting plan is a
+ * stored state change rather than a process-memory side effect.
  */
 
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
-import { EngineManager } from "../src/engine.ts";
+import { type EngineHooks, EngineManager } from "../src/engine.ts";
 import { normalizeSchedule } from "../src/engine-schedule.ts";
 import { EngineStore } from "../src/engine-store.ts";
 import type { SentinelEngineCreateInput, SentinelProjectInfo } from "../src/protocol.ts";
@@ -41,6 +42,35 @@ function input(startAt: number): SentinelEngineCreateInput {
 	};
 }
 
+/** A manager in a fresh directory whose members can never start. */
+function managerIn(dir: string, hooks: Partial<EngineHooks> = {}): EngineManager {
+	return new EngineManager(
+		dir,
+		{
+			onChange: () => {},
+			onCoordinatorEvent: () => {},
+			onMemberEvent: () => {},
+			onPost: () => {},
+			...hooks,
+		},
+		async () => {
+			throw new Error("no session expected");
+		},
+	);
+}
+
+function tempDir(label: string, options: { withProject?: boolean } = {}): string {
+	const dir = mkdtempSync(join(tmpdir(), `sentinel-schedule-${label}-`));
+	if (options.withProject) {
+		// Starting looks the project up, as it does when a member session has to be opened.
+		writeFileSync(
+			join(dir, "projects.json"),
+			JSON.stringify({ projects: [{ ...project(dir), workDir: dir, createdAt: "" }] }),
+		);
+	}
+	return dir;
+}
+
 afterEach(() => {
 	vi.useRealTimers();
 });
@@ -48,29 +78,20 @@ afterEach(() => {
 test("a scheduled start checks the environment and pauses when it is not ready", async () => {
 	vi.useFakeTimers();
 	vi.setSystemTime(new Date(START));
-	const dir = mkdtempSync(join(tmpdir(), "sentinel-schedule-manager-"));
+	const dir = tempDir("manager");
 	let checks = 0;
-	const manager = new EngineManager(
-		dir,
-		{
-			onChange: () => {},
-			onCommanderEvent: () => {},
-			onTaskEvent: () => {},
-			beforeStart: async () => {
-				checks += 1;
-				return { ok: false, error: "Docker 未就绪" };
-			},
+	const manager = managerIn(dir, {
+		beforeStart: async () => {
+			checks += 1;
+			return { ok: false, error: "Docker 未就绪" };
 		},
-		async () => {
-			throw new Error("no session expected");
-		},
-	);
+	});
 	try {
 		const engine = await manager.createEngine(project(dir), input(START + 1000));
 		expect(engine.status).toBe("scheduled");
 		expect(engine.startedAt).toBeNull();
 		expect(engine.schedule?.phase).toBe("waiting_start");
-		expect(engine.tasks).toEqual([]);
+		expect(engine.members.map((member) => member.role)).toEqual(["coordinator"]);
 
 		await vi.advanceTimersByTimeAsync(1000);
 		await Promise.resolve();
@@ -80,29 +101,19 @@ test("a scheduled start checks the environment and pauses when it is not ready",
 		expect(paused?.startedAt).toBeNull();
 		expect(paused?.schedule?.phase).toBe("finished");
 		expect(paused?.schedule?.finishedReason).toBe("start_failed");
-		expect(paused?.pauseNote).toContain("定时启动失败");
+		expect(paused?.pauseNote).toBe("定时启动失败：Docker 未就绪");
 	} finally {
 		manager.dispose();
 		rmSync(dir, { recursive: true, force: true });
 	}
 });
 
-test("a commander start failure is stored as a paused scheduled-start failure", async () => {
+test("a coordinator start failure is stored as a paused scheduled-start failure", async () => {
 	vi.useFakeTimers();
 	vi.setSystemTime(new Date(START));
-	const dir = mkdtempSync(join(tmpdir(), "sentinel-schedule-start-fail-"));
-	const manager = new EngineManager(
-		dir,
-		{
-			onChange: () => {},
-			onCommanderEvent: () => {},
-			onTaskEvent: () => {},
-			beforeStart: async () => ({ ok: true }),
-		},
-		async () => {
-			throw new Error("no session expected");
-		},
-	);
+	// The environment is fine, but no coordinator model is configured.
+	const dir = tempDir("start-fail", { withProject: true });
+	const manager = managerIn(dir, { beforeStart: async () => ({ ok: true }) });
 	try {
 		const engine = await manager.createEngine(project(dir), input(START + 1000));
 		await vi.advanceTimersByTimeAsync(1000);
@@ -112,6 +123,7 @@ test("a commander start failure is stored as a paused scheduled-start failure", 
 		expect(paused?.startedAt).toBeNull();
 		expect(paused?.schedule?.finishedReason).toBe("start_failed");
 		expect(paused?.pauseNote).toContain("定时启动失败");
+		expect(paused?.pauseNote).toContain("协调者模型未配置");
 	} finally {
 		manager.dispose();
 		rmSync(dir, { recursive: true, force: true });
@@ -121,21 +133,12 @@ test("a commander start failure is stored as a paused scheduled-start failure", 
 test("a rejected environment check pauses the engine instead of stranding it as scheduled", async () => {
 	vi.useFakeTimers();
 	vi.setSystemTime(new Date(START));
-	const dir = mkdtempSync(join(tmpdir(), "sentinel-schedule-hook-error-"));
-	const manager = new EngineManager(
-		dir,
-		{
-			onChange: () => {},
-			onCommanderEvent: () => {},
-			onTaskEvent: () => {},
-			beforeStart: async () => {
-				throw new Error("docker probe crashed");
-			},
+	const dir = tempDir("hook-error");
+	const manager = managerIn(dir, {
+		beforeStart: async () => {
+			throw new Error("docker probe crashed");
 		},
-		async () => {
-			throw new Error("no session expected");
-		},
-	);
+	});
 	try {
 		const engine = await manager.createEngine(project(dir), input(START + 1000));
 		await vi.advanceTimersByTimeAsync(1000);
@@ -153,7 +156,7 @@ test("a rejected environment check pauses the engine instead of stranding it as 
 test("a start missed beyond the grace window pauses instead of auto-running", async () => {
 	vi.useFakeTimers();
 	vi.setSystemTime(new Date(START));
-	const dir = mkdtempSync(join(tmpdir(), "sentinel-schedule-missed-"));
+	const dir = tempDir("missed");
 	// Seed the row the way a process that was down across the start time would
 	// leave it: still scheduled, with the planned instant already past.
 	const store = new EngineStore(join(dir, "engines.db"));
@@ -171,21 +174,12 @@ test("a start missed beyond the grace window pauses instead of auto-running", as
 	});
 	store.close();
 	let checks = 0;
-	const manager = new EngineManager(
-		dir,
-		{
-			onChange: () => {},
-			onCommanderEvent: () => {},
-			onTaskEvent: () => {},
-			beforeStart: async () => {
-				checks += 1;
-				return { ok: true };
-			},
+	const manager = managerIn(dir, {
+		beforeStart: async () => {
+			checks += 1;
+			return { ok: true };
 		},
-		async () => {
-			throw new Error("no session expected");
-		},
-	);
+	});
 	try {
 		await vi.runOnlyPendingTimersAsync();
 		await Promise.resolve();
@@ -193,7 +187,7 @@ test("a start missed beyond the grace window pauses instead of auto-running", as
 		expect(checks).toBe(0);
 		expect(paused?.status).toBe("paused");
 		expect(paused?.schedule?.finishedReason).toBe("missed");
-		expect(paused?.pauseNote).toContain("错过定时开始");
+		expect(paused?.pauseNote).toBe("错过定时开始时间超过 10 分钟，计划已停用；点「继续」手动启动");
 	} finally {
 		manager.dispose();
 		rmSync(dir, { recursive: true, force: true });
@@ -203,9 +197,8 @@ test("a start missed beyond the grace window pauses instead of auto-running", as
 test("a restart keeps a future plan armed but pauses a run that was already active", () => {
 	vi.useFakeTimers();
 	vi.setSystemTime(new Date(START));
-	const dir = mkdtempSync(join(tmpdir(), "sentinel-schedule-restart-"));
-	const db = join(dir, "engines.db");
-	const store = new EngineStore(db);
+	const dir = tempDir("restart");
+	const store = new EngineStore(join(dir, "engines.db"));
 	const schedule = normalizeSchedule({ timezone: "UTC", startAt: START + HOUR, deadlineAt: START + 3 * HOUR }, START);
 	const active = store.createEngine({
 		projectId: "p1",
@@ -219,16 +212,8 @@ test("a restart keeps a future plan armed but pauses a run that was already acti
 		startedAt: START,
 		schedule,
 	});
-	const task = store.createTask({
-		engineId: active.id,
-		title: "中断任务",
-		objective: "继续原目标",
-		target: "10.0.0.1",
-		workspace: "w",
-		roundLimit: 2,
-		attempt: 1,
-	});
-	store.updateTask(task.id, { status: "running", autoResume: true });
+	const recon = store.createMember({ engineId: active.id, role: "executor", name: "recon", handle: "recon" });
+	store.updateMember(recon.id, { status: "working", stateReason: "working" });
 	const future = store.createEngine({
 		projectId: "p1",
 		projectName: "项目",
@@ -243,22 +228,19 @@ test("a restart keeps a future plan armed but pauses a run that was already acti
 	});
 	store.close();
 
-	const manager = new EngineManager(
-		dir,
-		{ onChange: () => {}, onCommanderEvent: () => {}, onTaskEvent: () => {} },
-		async () => {
-			throw new Error("no session expected");
-		},
-	);
+	const manager = managerIn(dir);
 	try {
 		const paused = manager.getEngine(active.id);
-		expect(paused?.status).toBe("paused");
-		expect(paused?.schedule?.phase).toBe("finished");
-		expect(paused?.schedule?.finishedReason).toBe("restart");
-		expect(paused?.tasks[0]?.status).toBe("paused");
-		expect(paused?.tasks[0]?.autoResume).toBe(false);
-		expect(manager.getEngine(future.id)?.status).toBe("scheduled");
-		expect(manager.getEngine(future.id)?.schedule?.phase).toBe("waiting_start");
+		if (!paused) throw new Error("Missing engine");
+		expect(paused.status).toBe("paused");
+		expect(paused.pauseNote).toBe("服务重启，工程已暂停；点「继续」恢复");
+		expect(paused.schedule).toMatchObject({ phase: "finished", finishedReason: "restart" });
+		// The interrupted member is not restarted by itself; resuming the run hands its work back.
+		expect(paused.members.find((member) => member.id === recon.id)).toMatchObject({
+			status: "waiting",
+			stateReason: "paused",
+		});
+		expect(manager.getEngine(future.id)).toMatchObject({ status: "scheduled", schedule: { phase: "waiting_start" } });
 	} finally {
 		manager.dispose();
 		rmSync(dir, { recursive: true, force: true });
@@ -268,14 +250,8 @@ test("a restart keeps a future plan armed but pauses a run that was already acti
 test("a waiting plan can be edited and canceled before it starts", async () => {
 	vi.useFakeTimers();
 	vi.setSystemTime(new Date(START));
-	const dir = mkdtempSync(join(tmpdir(), "sentinel-schedule-edit-"));
-	const manager = new EngineManager(
-		dir,
-		{ onChange: () => {}, onCommanderEvent: () => {}, onTaskEvent: () => {} },
-		async () => {
-			throw new Error("no session expected");
-		},
-	);
+	const dir = tempDir("edit");
+	const manager = managerIn(dir);
 	try {
 		const engine = await manager.createEngine(project(dir), input(START + HOUR));
 		manager.setSchedule(engine.id, {

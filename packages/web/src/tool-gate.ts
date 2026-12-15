@@ -83,7 +83,7 @@ export function stringifyToolArgs(args: unknown): string {
 
 /** What the gate needs to know about the session that issued the call. */
 export interface ToolGateContext {
-	/** Who issued it: 主代理 / 子代理 / 工程任务「X」. */
+	/** Who issued it: 主代理 / 子代理 / 工程成员「X」. */
 	label: () => string;
 	/** The session's effective mode, read at call time. */
 	modeOf: () => SentinelMode;

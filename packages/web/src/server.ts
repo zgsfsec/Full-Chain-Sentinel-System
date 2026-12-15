@@ -117,6 +117,7 @@ import { automaticReportTemplateId } from "./report-template-builtins.ts";
 import { VulnReviewer } from "./reviewer.ts";
 import { SecurityChecks } from "./security-checks.ts";
 import { SubscriptionScheduler } from "./subscription-scheduler.ts";
+import type { SwarmMemberSession } from "./swarm-member-runner.ts";
 import { createTerminal } from "./terminal.ts";
 import { TrafficCenter } from "./traffic.ts";
 import { handleTrafficApi } from "./traffic-api.ts";
@@ -124,15 +125,13 @@ import { readTrafficConfig } from "./traffic-runtime.ts";
 import { readUiConfig, writeUiConfig } from "./ui-config.ts";
 import { createVulnPocRun } from "./vuln-poc-run.ts";
 import { buildWireGuardConfig } from "./wireguard.ts";
-import { taskWorkLinkDigest, type WorkLinkTaskDigest } from "./work-link-digest.ts";
 import { completeWorkProcess, WorkProcesses } from "./work-process.ts";
 import { handleWorkProcessApi } from "./work-process-api.ts";
 import { RecordedWorkProcessSources } from "./work-process-source.ts";
 import { WorkProcessStore } from "./work-process-store.ts";
-import type { WorkerSession } from "./worker.ts";
 
-interface AcquiredTaskSession {
-	session: WorkerSession;
+interface AcquiredMemberSession {
+	session: SwarmMemberSession;
 	manager: SessionManager;
 	release(): void;
 }
@@ -649,31 +648,17 @@ export async function startSentinelServer(
 	const proxyPullState = { pulling: false, log: [] as string[] };
 
 	/**
-	 * Engineering mode. One manager owns every engine across projects; the
-	 * hooks push engine state and the commander's decision log to all consoles.
+	 * Engineering mode. One manager owns every engine across projects; the hooks
+	 * push engine state, the coordinator's decision log, member events and
+	 * blackboard posts to all consoles.
 	 */
 	const engines = agentDir
 		? new EngineManager(
 				agentDir,
 				{
 					credentialStore: () => runtime.credentialStore,
-					// The commander reads each engine's own project records, and nothing else.
 					modelingReadPort: (projectId) => runtime.modelingReadPort(projectId),
-					// The commander reads what its own tasks submitted, and writes nothing.
-					commanderVulnTools: (engine) => runtime.commanderVulnTools(engine),
-					onCreated: async (engine, input) => {
-						const previous =
-							input.previousEngineId && workProcesses
-								? await workProcesses.detail({
-										projectId: engine.projectId,
-										kind: "engine",
-										id: input.previousEngineId,
-									})
-								: null;
-						if (input.recordWorkLinks !== true && !previous?.enabled) return;
-						if (!workProcesses) throw new Error("工作链路服务不可用");
-						await workProcesses.control({ projectId: engine.projectId, kind: "engine", id: engine.id }, "enable");
-					},
+					coordinatorVulnTools: (engine) => runtime.coordinatorVulnTools(engine),
 					archiveReport: async (engine, markdown, reportTemplate, fields, version) => {
 						const project = listProjects(agentDir).projects.find((entry) => entry.id === engine.projectId);
 						if (!project) throw new Error("工程所属项目不存在，无法归档报告。");
@@ -699,50 +684,21 @@ export async function startSentinelServer(
 					onChange: (engine) => {
 						broadcast({ type: "engine_update", engine });
 						codeMonitors?.syncEngine(engine.id, engine.status);
-						// Task statuses feed the sidebar badges.
 						void broadcastSessions();
 					},
-					onCommanderEvent: (engineId, event) => broadcast({ type: "engine_commander_event", engineId, event }),
-					onTaskEvent: (taskId, event) => broadcast({ type: "engine_task_event", taskId, event }),
+					onCoordinatorEvent: (engineId, event) => broadcast({ type: "engine_commander_event", engineId, event }),
+					onMemberEvent: (memberId, event) => broadcast({ type: "engine_member_event", memberId, event }),
+					onPost: (engineId, post) => broadcast({ type: "engine_post", engineId, post }),
 					beforeStart: async () => {
-						// A plan can fire hours after it was saved, so the cached startup
-						// report is too old to prove Docker is still healthy.
 						const report = await ensureEnvironment(true);
 						broadcastEnvironment();
 						return report.ok ? { ok: true } : { ok: false, error: blockedReason(report) };
 					},
-					// Engineering supervision: the runtime owns the worker sessions, the
-					// engine manager owns the cross-task observer.
-					taskSupervisorStates: (engineId) => runtime.engineTaskSupervisorStates(engineId),
-					setTaskSupervision: (engineId, supervision) => {
-						runtime.setEngineTaskSupervision(engineId, supervision);
-					},
-					onSupervisionChange: (engineId, view) => broadcast({ type: "engine_supervision", engineId, view }),
-					// The commander is handed a task's analyzed work links, on the
-					// engine's own schedule: the manager decides when, this decides what.
-					// The return type is spelled out because this hook and the work-link
-					// service refer to each other, and inference would loop.
-					workLinkTaskDigest: async (engine, taskId, options): Promise<WorkLinkTaskDigest | null> => {
-						if (!workProcesses) return null;
-						return taskWorkLinkDigest(
-							workProcesses,
-							{ projectId: engine.projectId, kind: "engine", id: engine.id },
-							taskId,
-							options,
-						);
-					},
 				},
-				// Task sessions are created by the runtime in the project's normal
-				// session directory, so they are first-class conversations.
-				(options) => runtime.acquireTaskSession(options) as unknown as Promise<AcquiredTaskSession>,
+				(options) => runtime.acquireMemberSession(options) as unknown as Promise<AcquiredMemberSession>,
 			)
 		: undefined;
 
-	/**
-	 * Open-source watch. It sits beside engineering mode because a finding's
-	 * terminal state is an engine: the manager polls and judges, and the hook
-	 * below turns a confirmed fix into an engine the operator can watch.
-	 */
 	const workProcesses = agentDir
 		? new WorkProcesses(
 				new WorkProcessStore(join(agentDir, "work-process.db")),
@@ -755,8 +711,6 @@ export async function startSentinelServer(
 							cwd: project.workDir,
 						})),
 					engines: () => engines?.listEngines() ?? [],
-					commanderEvents: (id) => engines?.commanderEvents(id) ?? [],
-					taskEvents: (id) => engines?.taskEvents(id) ?? [],
 					active: () => ({
 						id: runtime.currentSessionId,
 						projectId: runtime.currentProject?.id ?? null,
@@ -813,18 +767,38 @@ export async function startSentinelServer(
 						]
 							.filter(Boolean)
 							.join("；");
+						const reproDoctrine = listDoctrines(agentDir).find((item) => item.id === "oss-1day-repro");
 						const engine = await engines.createEngine(
 							{ id: project.id, name: project.name, cwd: project.workDir, container: project.container },
 							{
 								name: `1day ${monitor.owner}/${monitor.repo} ${commit.shortSha}`,
 								targets: `${monitor.repoUrl} ${note}`,
 								doctrines: ["oss-1day-repro"],
-								// Nobody picks a template for a reproduction the monitor starts itself.
 								reportTemplateId: automaticReportTemplateId(["oss-1day-repro"]),
 								presetIds: [],
 								presetOptional: true,
-								limits: { concurrency: 1, roundLimit: 30, tokenLimit: null, timeLimitMin: 180, maxRetries: 1 },
+								limits: { concurrency: 2, roundLimit: 30, tokenLimit: null, timeLimitMin: 180, maxRetries: 1 },
 								gateMode: "auto",
+							},
+							{
+								source: "oss-1day-repro",
+								key: `${commit.id}:${Date.now()}`,
+								doctrines: reproDoctrine ? [reproDoctrine] : [],
+								brief: `开源 1day 安全修复复现：仓库 ${monitor.repoUrl}（${commit.branch}），漏洞版本 ${source.parentSha}（${source.vulnerableDir}），修复版本 ${commit.sha}（${source.fixedDir}）。安排执行者完成动态复现与 PoC，并由独立验证者核查漏洞/修复版本原始命令输出后结案。`,
+								data: {
+									owner: monitor.owner,
+									repo: monitor.repo,
+									repoUrl: monitor.repoUrl,
+									branch: commit.branch,
+									parentSha: source.parentSha,
+									sha: commit.sha,
+									shortSha: commit.shortSha,
+									cve: commit.cve ?? null,
+									vulnType: commit.vulnType ?? null,
+									title: commit.title,
+									vulnerableDir: source.vulnerableDir,
+									fixedDir: source.fixedDir,
+								},
 							},
 						);
 						return engine.id;
@@ -2253,9 +2227,8 @@ export async function startSentinelServer(
 				activeProjectId: runtime.currentProject?.id ?? null,
 			});
 		});
-		// Engineering mode: the board and doctrine list are pushed per connect.
+		// Engineering mode: the engine list and doctrine list are pushed per connect.
 		broadcastEngines(socket);
-		sendTo(socket, { type: "engine_supervision_list", views: engines?.supervisionViews() ?? [] });
 		if (agentDir) sendTo(socket, { type: "doctrines", doctrines: listDoctrines(agentDir) });
 		if (agentDir) sendTo(socket, { type: "gatekeeper_config", config: runtime.getGatekeeperConfig() });
 		if (agentDir) sendTo(socket, { type: "model_library", library: runtime.getModelLibrary() });
@@ -4688,27 +4661,44 @@ export async function startSentinelServer(
 					return;
 				case "engine_delete":
 					if (engines) {
-						const engine = engines.getEngine(message.id);
 						await engines.deleteEngine(message.id);
-						if (engine) workProcesses?.delete({ projectId: engine.projectId, kind: "engine", id: engine.id });
 						broadcastEngines();
 					}
 					return;
 				case "engine_add_targets":
 					if (engines) engines.addTargets(message.id, message.targets);
 					return;
-				case "engine_steer_commander":
+				case "engine_steer_coordinator":
 					if (!engines) return;
-					// Do not hold the socket's message loop for a whole commander turn;
-					// the operator event is broadcast before this promise settles.
-					void engines.steerCommander(message.id, message.text).catch((error: unknown) => {
+					void engines.steerCoordinator(message.id, message.text).catch((error: unknown) => {
 						sendError(socket, error instanceof Error ? error.message : String(error));
 					});
 					return;
-				case "engine_abort_task": {
+				case "engine_board": {
 					if (!engines) return;
-					const aborted = await engines.abortTask(message.taskId, t("操作员在工程页中止"));
-					if (!aborted.ok) sendError(socket, aborted.error ?? t("任务未能中止"));
+					sendTo(socket, {
+						type: "engine_board",
+						board: engines.boardSnapshot(message.id),
+					});
+					return;
+				}
+				case "engine_member_events": {
+					if (!engines) return;
+					sendTo(socket, {
+						type: "engine_member_events",
+						memberId: message.memberId,
+						events: engines.memberEvents(message.memberId),
+					});
+					return;
+				}
+				case "engine_open_member_session": {
+					if (!engines) return;
+					try {
+						const path = engines.memberSessionPath(message.memberId);
+						await runtime.switchSession(path);
+					} catch (error) {
+						sendError(socket, error instanceof Error ? error.message : String(error));
+					}
 					return;
 				}
 				case "engine_task_events": {
@@ -4725,7 +4715,7 @@ export async function startSentinelServer(
 					sendTo(socket, {
 						type: "engine_commander_events",
 						id: message.id,
-						events: engines.commanderEvents(message.id),
+						events: engines.coordinatorEvents(message.id),
 					});
 					return;
 				}
@@ -5040,37 +5030,6 @@ export async function startSentinelServer(
 						type: "supervisor_test_result",
 						...outcome,
 					} satisfies SentinelServerMessage);
-					return;
-				}
-				case "engine_supervision_set": {
-					if (!engines) {
-						sendError(socket, t("未配置配置目录，无法使用工程模式"));
-						return;
-					}
-					engines.setSupervision(message.engineId, message.supervision);
-					broadcastEngines();
-					return;
-				}
-				case "engine_supervision_run_now": {
-					if (!engines) return;
-					engines.runSupervisionNow(message.engineId);
-					return;
-				}
-				case "engine_supervision_state":
-					sendTo(socket, {
-						type: "engine_supervision_list",
-						views: engines?.supervisionViews() ?? [],
-					} satisfies SentinelServerMessage);
-					return;
-				case "engine_supervision_advice_action": {
-					if (!engines) return;
-					const advice = await engines.actOnSupervisionAdvice(message.engineId, message.id, message.action);
-					broadcast({
-						type: "engine_supervision",
-						engineId: message.engineId,
-						view: engines.supervisionView(message.engineId),
-					});
-					if (advice.status === "sent") broadcastEngines();
 					return;
 				}
 				default:

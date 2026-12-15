@@ -52,7 +52,7 @@ export interface AssetLibraryToolOptions {
 	getSessionId: () => string | undefined;
 	getSessionName?: () => string | undefined;
 	getEngineRef?: () => { engineId: string; taskId: string } | undefined;
-	/** Who is calling: 主代理 / 子代理 <runId> / 工程任务「…」. */
+	/** Who is calling: 主代理 / 子代理 <runId> / 工程成员「…」. */
 	getSource: () => string;
 	/** Findings linked to an asset; absent when the vuln hub may not be read. */
 	listVulnsByAsset?: (assetId: string) => SentinelVulnSummary[];

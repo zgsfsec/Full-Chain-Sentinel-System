@@ -1,7 +1,7 @@
 /**
- * Unit tests for permission normalization, focused on the commander section:
- * an absent section reads as off (the file predates it), a fresh install
- * defaults it on, and explicit values survive a round-trip.
+ * Unit tests for permission normalization: defaults, clamping, the sub-agent
+ * subset rule, and the plugin switches. Unknown keys — including a stale
+ * `commander` section left by an older file — are dropped.
  */
 
 import { expect, test } from "vitest";
@@ -14,50 +14,22 @@ import {
 	pluginAllowed,
 } from "../src/permissions.ts";
 
-test("fresh defaults give the commander its fenced bash and read", () => {
-	const config = defaultPermissions();
-	expect(config.commander).toEqual({ bash: true, read: true });
-});
-
-test("a stored file without a commander section reads it as off", () => {
-	const legacy = normalizePermissions({
-		main: defaultPermissions().main,
-		subagent: defaultPermissions().subagent,
-	});
-	expect(legacy.commander).toEqual({ bash: false, read: false });
-});
-
-test("explicit commander switches survive normalization", () => {
+test("a stale commander section from an older file is dropped, not read back", () => {
 	const config = normalizePermissions({
-		main: defaultPermissions().main,
+		main: { ...defaultPermissions().main, bash: false },
 		subagent: defaultPermissions().subagent,
-		commander: { bash: true, read: false },
+		// The coordinator no longer has its own bash/read switches.
+		commander: { bash: true, read: true },
 	});
-	expect(config.commander).toEqual({ bash: true, read: false });
-});
-
-test("corrupt entries in the commander section read as off", () => {
-	const config = normalizePermissions({
-		main: defaultPermissions().main,
-		subagent: defaultPermissions().subagent,
-		commander: { bash: "yes", read: 1 },
-	});
-	expect(config.commander).toEqual({ bash: false, read: false });
-});
-
-test("every preset carries a commander set consistent with its philosophy", () => {
-	const byId = new Map(PERMISSION_PRESETS.map((preset) => [preset.id, preset]));
-	expect(byId.get("standard")?.commander).toEqual({ bash: true, read: true });
-	// Recon runs nothing: the commander keeps read but loses bash.
-	expect(byId.get("recon")?.commander).toEqual({ bash: false, read: true });
-	expect(byId.get("locked")?.commander).toEqual({ bash: false, read: false });
+	expect("commander" in config).toBe(false);
+	// The main agent's own switches are what govern execution.
+	expect(config.main.bash).toBe(false);
 });
 
 test("normalization keeps the sub-agent subset rule intact", () => {
 	const config = normalizePermissions({
 		main: { ...defaultPermissions().main, bash: false },
 		subagent: defaultPermissions().subagent,
-		commander: { bash: true, read: true },
 	});
 	expect(config.main.bash).toBe(false);
 	expect(config.subagent.bash).toBe(false);

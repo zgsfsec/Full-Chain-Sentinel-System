@@ -1,11 +1,11 @@
 /**
- * Persistent record of engineering runs: one row per engine and per task, plus
- * the commander's decision log and each worker's process steps. Everything the
- * console needs to resume or review an engine lives here, so a service restart
- * loses no state (running tasks come back paused, the operator resumes them).
- *
- * Mirrors subagent-store.ts: two entity tables plus append-only event tables
- * ordered by `seq`, with a size cap on long tool output.
+ * Persistent record of engineering runs in SQLite (`engines.db`):
+ * - New Swarm runs (`architecture = 'swarm'`): members, ordered blackboard posts,
+ *   transactional notification deliveries, assignments, versioned artifacts,
+ *   independent reviews, exclusive resource locks, and per-member execution events.
+ * - Historical commander runs (`architecture = 'legacy'`): retained read-only so
+ *   past reports, task summaries, vulnerability/report references, and deletion
+ *   keep working without executing legacy commander loops.
  */
 
 import { randomUUID } from "node:crypto";
@@ -15,45 +15,47 @@ import { type CodeReproductionResult, parseCodeReproductionResult } from "./code
 import type { EngineSubmission } from "./engine-submission.ts";
 import type {
 	SentinelEngine,
+	SentinelEngineArchitecture,
 	SentinelEngineCapabilities,
 	SentinelEngineEvent,
 	SentinelEngineGateMode,
 	SentinelEngineLimits,
 	SentinelEngineSchedule,
 	SentinelEngineStatus,
-	SentinelEngineSupervision,
-	SentinelEngineSupervisionAdvice,
-	SentinelEngineSupervisionState,
 	SentinelEngineTarget,
 	SentinelEngineTask,
 	SentinelEngineTaskContinue,
 	SentinelEngineTaskStatus,
 	SentinelGoalUsage,
-	SentinelSupervisorStrategy,
-	SentinelSupervisorStrategyRef,
-	SentinelSupervisorUsage,
+	SentinelSwarmArtifact,
+	SentinelSwarmArtifactStatus,
+	SentinelSwarmAssignment,
+	SentinelSwarmAssignmentStatus,
+	SentinelSwarmAuthorRole,
+	SentinelSwarmDelivery,
+	SentinelSwarmDeliveryStatus,
+	SentinelSwarmEvidenceRef,
+	SentinelSwarmMember,
+	SentinelSwarmMemberRole,
+	SentinelSwarmMemberStateReason,
+	SentinelSwarmMemberStatus,
+	SentinelSwarmMention,
+	SentinelSwarmPost,
+	SentinelSwarmPostKind,
+	SentinelSwarmResourceLock,
+	SentinelSwarmReview,
+	SentinelSwarmReviewVerdict,
 } from "./protocol.ts";
 import type { AnyReportTemplateSnapshot } from "./report-types.ts";
 import { openSqliteDatabase, type SqliteDatabase } from "./sqlite.ts";
-
-/**
- * What the cross-task observer keeps between analyses. Advice rows live in
- * their own table; this is the rolling conclusion plus its counters.
- */
-export interface EngineSupervisionRecord {
-	state: SentinelEngineSupervisionState;
-	analysisCount: number;
-	usage: SentinelSupervisorUsage;
-	lastAnalysisAt: number | null;
-	lastError: string | null;
-}
+import { normalizeEvidenceRefs, normalizeSwarmHandle, resolveSwarmMentions } from "./swarm-board.ts";
 
 const MAX_EVENT_BYTES = 64 * 1024;
-const MAX_TASKS_KEPT = 500;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS engines (
   id TEXT PRIMARY KEY,
+  architecture TEXT NOT NULL DEFAULT 'legacy',
   project_id TEXT NOT NULL,
   project_name TEXT NOT NULL,
   name TEXT NOT NULL,
@@ -73,7 +75,8 @@ CREATE TABLE IF NOT EXISTS engines (
   started_at INTEGER,
   ended_at INTEGER,
   report TEXT,
-  reproduction TEXT
+  reproduction TEXT,
+  report_template TEXT
 );
 CREATE TABLE IF NOT EXISTS engine_tasks (
   id TEXT PRIMARY KEY,
@@ -110,30 +113,147 @@ CREATE TABLE IF NOT EXISTS engine_events (
 CREATE INDEX IF NOT EXISTS idx_engine_tasks_engine ON engine_tasks(engine_id, seq ASC);
 CREATE INDEX IF NOT EXISTS idx_engine_events_owner ON engine_events(owner_id, seq ASC);
 CREATE TABLE IF NOT EXISTS engine_submissions (
- engine_id TEXT PRIMARY KEY, source TEXT NOT NULL, submission_key TEXT NOT NULL, input TEXT NOT NULL,
- UNIQUE(source, submission_key)
+  engine_id TEXT PRIMARY KEY,
+  source TEXT NOT NULL,
+  submission_key TEXT NOT NULL,
+  input TEXT NOT NULL,
+  UNIQUE(source, submission_key)
 );
 CREATE TABLE IF NOT EXISTS engine_reports (
- engine_id TEXT NOT NULL, version INTEGER NOT NULL, created_at INTEGER NOT NULL,
- markdown TEXT NOT NULL, reproduction TEXT, PRIMARY KEY(engine_id, version)
+  engine_id TEXT NOT NULL,
+  version INTEGER NOT NULL,
+  created_at INTEGER NOT NULL,
+  markdown TEXT NOT NULL,
+  reproduction TEXT,
+  PRIMARY KEY(engine_id, version)
 );
-CREATE TABLE IF NOT EXISTS engine_supervision_state (
-  engine_id TEXT PRIMARY KEY,
-  updated_at INTEGER NOT NULL,
-  payload TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS engine_supervision_advice (
+CREATE TABLE IF NOT EXISTS swarm_members (
   id TEXT PRIMARY KEY,
   engine_id TEXT NOT NULL,
-  at INTEGER NOT NULL,
-  payload TEXT NOT NULL
+  role TEXT NOT NULL,
+  name TEXT NOT NULL,
+  handle TEXT NOT NULL,
+  group_name TEXT,
+  preset_id TEXT,
+  preset_name TEXT,
+  model_entry_id TEXT,
+  model_label TEXT,
+  workspace TEXT,
+  session_id TEXT,
+  status TEXT NOT NULL,
+  state_reason TEXT NOT NULL DEFAULT 'idle',
+  state_detail TEXT,
+  last_post_seq INTEGER,
+  usage TEXT,
+  budget_baseline TEXT,
+  budget_started_at INTEGER,
+  error_streak INTEGER NOT NULL DEFAULT 0,
+  resume_kind TEXT,
+  vulns INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  removed_at INTEGER,
+  UNIQUE(engine_id, handle)
 );
-CREATE INDEX IF NOT EXISTS idx_engine_supervision_advice ON engine_supervision_advice(engine_id, at DESC);
+CREATE INDEX IF NOT EXISTS idx_swarm_members_engine ON swarm_members(engine_id, created_at ASC);
+CREATE TABLE IF NOT EXISTS swarm_posts (
+  id TEXT PRIMARY KEY,
+  engine_id TEXT NOT NULL,
+  seq INTEGER NOT NULL,
+  author_member_id TEXT,
+  author_name TEXT NOT NULL,
+  author_role TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  mentions TEXT NOT NULL DEFAULT '[]',
+  body TEXT NOT NULL,
+  evidence_refs TEXT NOT NULL DEFAULT '[]',
+  assignment_id TEXT,
+  artifact_id TEXT,
+  review_id TEXT,
+  created_at INTEGER NOT NULL,
+  UNIQUE(engine_id, seq)
+);
+CREATE INDEX IF NOT EXISTS idx_swarm_posts_engine ON swarm_posts(engine_id, seq ASC);
+CREATE TABLE IF NOT EXISTS swarm_deliveries (
+  id TEXT PRIMARY KEY,
+  engine_id TEXT NOT NULL,
+  post_id TEXT NOT NULL,
+  post_seq INTEGER NOT NULL,
+  recipient_member_id TEXT NOT NULL,
+  status TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  delivered_at INTEGER,
+  acked_at INTEGER,
+  UNIQUE(post_id, recipient_member_id)
+);
+CREATE INDEX IF NOT EXISTS idx_swarm_deliveries_member ON swarm_deliveries(recipient_member_id, status, post_seq ASC);
+CREATE INDEX IF NOT EXISTS idx_swarm_deliveries_engine ON swarm_deliveries(engine_id, post_seq ASC);
+CREATE TABLE IF NOT EXISTS swarm_assignments (
+  id TEXT PRIMARY KEY,
+  engine_id TEXT NOT NULL,
+  seq INTEGER NOT NULL,
+  title TEXT NOT NULL,
+  objective TEXT NOT NULL,
+  target TEXT,
+  owner_member_id TEXT NOT NULL,
+  owner_name TEXT NOT NULL,
+  verifier_member_id TEXT,
+  verifier_name TEXT,
+  scope_rules TEXT NOT NULL DEFAULT '',
+  criteria TEXT NOT NULL DEFAULT '[]',
+  requires_review INTEGER NOT NULL DEFAULT 1,
+  status TEXT NOT NULL,
+  latest_artifact_id TEXT,
+  latest_review_id TEXT,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  UNIQUE(engine_id, seq)
+);
+CREATE INDEX IF NOT EXISTS idx_swarm_assignments_engine ON swarm_assignments(engine_id, seq ASC);
+CREATE TABLE IF NOT EXISTS swarm_artifacts (
+  id TEXT PRIMARY KEY,
+  engine_id TEXT NOT NULL,
+  assignment_id TEXT NOT NULL,
+  version INTEGER NOT NULL,
+  author_member_id TEXT NOT NULL,
+  author_name TEXT NOT NULL,
+  summary TEXT NOT NULL,
+  conclusion TEXT NOT NULL,
+  evidence_refs TEXT NOT NULL DEFAULT '[]',
+  status TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  UNIQUE(assignment_id, version)
+);
+CREATE INDEX IF NOT EXISTS idx_swarm_artifacts_engine ON swarm_artifacts(engine_id, created_at ASC);
+CREATE TABLE IF NOT EXISTS swarm_reviews (
+  id TEXT PRIMARY KEY,
+  engine_id TEXT NOT NULL,
+  assignment_id TEXT NOT NULL,
+  artifact_id TEXT NOT NULL,
+  artifact_version INTEGER NOT NULL,
+  verifier_member_id TEXT NOT NULL,
+  verifier_name TEXT NOT NULL,
+  verdict TEXT NOT NULL,
+  summary TEXT NOT NULL,
+  issues TEXT NOT NULL DEFAULT '[]',
+  checked_evidence TEXT NOT NULL DEFAULT '[]',
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_swarm_reviews_engine ON swarm_reviews(engine_id, created_at ASC);
+CREATE TABLE IF NOT EXISTS swarm_resource_locks (
+  engine_id TEXT NOT NULL,
+  resource_key TEXT NOT NULL,
+  owner_member_id TEXT NOT NULL,
+  owner_name TEXT NOT NULL,
+  assignment_id TEXT,
+  acquired_at INTEGER NOT NULL,
+  PRIMARY KEY(engine_id, resource_key)
+);
 `;
 
 interface EngineRow {
-	report_template: string | null;
 	id: string;
+	architecture?: string | null;
 	submission_source?: string | null;
 	project_id: string;
 	project_name: string;
@@ -143,20 +263,17 @@ interface EngineRow {
 	targets: string;
 	doctrines: string;
 	preset_ids: string;
-	/** SQLite has no boolean: 1 means a task may run without a preset. */
 	preset_optional: number;
 	limits: string;
 	gate_mode: string;
 	capabilities: string | null;
-	supervision: string | null;
-	/** SQLite has no boolean: 1 means the commander is handed the run's work links. */
-	sync_work_links: number;
 	schedule: string | null;
 	created_at: number;
 	started_at: number | null;
 	ended_at: number | null;
 	report: string | null;
 	reproduction: string | null;
+	report_template: string | null;
 }
 
 interface TaskRow {
@@ -183,8 +300,132 @@ interface TaskRow {
 	auto_resume: number;
 }
 
+interface MemberRow {
+	id: string;
+	engine_id: string;
+	role: string;
+	name: string;
+	handle: string;
+	group_name: string | null;
+	preset_id: string | null;
+	preset_name: string | null;
+	model_entry_id: string | null;
+	model_label: string | null;
+	workspace: string | null;
+	session_id: string | null;
+	status: string;
+	state_reason: string;
+	state_detail: string | null;
+	last_post_seq: number | null;
+	usage: string | null;
+	budget_baseline: string | null;
+	budget_started_at: number | null;
+	error_streak: number;
+	resume_kind: string | null;
+	vulns: number;
+	created_at: number;
+	updated_at: number;
+	removed_at: number | null;
+}
+
+interface PostRow {
+	id: string;
+	engine_id: string;
+	seq: number;
+	author_member_id: string | null;
+	author_name: string;
+	author_role: string;
+	kind: string;
+	mentions: string;
+	body: string;
+	evidence_refs: string;
+	assignment_id: string | null;
+	artifact_id: string | null;
+	review_id: string | null;
+	created_at: number;
+}
+
+interface DeliveryRow {
+	id: string;
+	engine_id: string;
+	post_id: string;
+	post_seq: number;
+	recipient_member_id: string;
+	status: string;
+	created_at: number;
+	delivered_at: number | null;
+	acked_at: number | null;
+}
+
+interface AssignmentRow {
+	id: string;
+	engine_id: string;
+	seq: number;
+	title: string;
+	objective: string;
+	target: string | null;
+	owner_member_id: string;
+	owner_name: string;
+	verifier_member_id: string | null;
+	verifier_name: string | null;
+	scope_rules: string;
+	criteria: string;
+	requires_review: number;
+	status: string;
+	latest_artifact_id: string | null;
+	latest_review_id: string | null;
+	created_at: number;
+	updated_at: number;
+}
+
+interface ArtifactRow {
+	id: string;
+	engine_id: string;
+	assignment_id: string;
+	version: number;
+	author_member_id: string;
+	author_name: string;
+	summary: string;
+	conclusion: string;
+	evidence_refs: string;
+	status: string;
+	created_at: number;
+}
+
+interface ReviewRow {
+	id: string;
+	engine_id: string;
+	assignment_id: string;
+	artifact_id: string;
+	artifact_version: number;
+	verifier_member_id: string;
+	verifier_name: string;
+	verdict: string;
+	summary: string;
+	issues: string;
+	checked_evidence: string;
+	created_at: number;
+}
+
+interface LockRow {
+	engine_id: string;
+	resource_key: string;
+	owner_member_id: string;
+	owner_name: string;
+	assignment_id: string | null;
+	acquired_at: number;
+}
+
 export function engineDbPath(agentDir: string): string {
 	return `${agentDir}/engines.db`;
+}
+
+/** Internal runtime-only member bookkeeping that stays out of the wire payload. */
+export interface SwarmMemberRuntimeState {
+	budgetBaseline: SentinelGoalUsage | null;
+	budgetStartedAt: number | null;
+	errorStreak: number;
+	resumeKind: "manual" | "scheduled" | "restart" | null;
 }
 
 export class EngineStore {
@@ -195,151 +436,92 @@ export class EngineStore {
 		this.db = openSqliteDatabase(path);
 		this.db.exec("PRAGMA journal_mode = WAL");
 		this.db.exec(SCHEMA);
-		this.addGateModeColumn();
-		this.addPresetColumns();
-		this.addContinuationColumn();
-		this.addScheduleColumns();
-		this.addSupervisionColumn();
-		this.addCapabilitiesColumn();
-		this.addSyncWorkLinksColumn();
-		const columns = this.db.prepare("PRAGMA table_info(engines)").all() as Array<{ name: string }>;
-		if (!columns.some((column) => column.name === "report_template")) {
-			this.db.exec("ALTER TABLE engines ADD COLUMN report_template TEXT");
-		}
-		if (!columns.some((column) => column.name === "reproduction")) {
-			this.db.exec("ALTER TABLE engines ADD COLUMN reproduction TEXT");
-		}
+		this.ensureLegacyColumns();
 		this.db.exec(`INSERT INTO engine_reports (engine_id, version, created_at, markdown, reproduction)
 			SELECT id, 1, COALESCE(ended_at, created_at), report, reproduction FROM engines
 			WHERE report IS NOT NULL AND NOT EXISTS (SELECT 1 FROM engine_reports WHERE engine_id = engines.id)`);
 	}
 
-	/**
-	 * Databases created before engines carried a gate mode have no column for it.
-	 * `auto` is the right default: those engines ran ungated, and reading them as
-	 * anything else would change how an existing run behaves.
-	 */
-	private addGateModeColumn(): void {
-		const columns = this.db.prepare("PRAGMA table_info(engines)").all() as unknown as Array<{ name: string }>;
-		if (columns.some((column) => column.name === "gate_mode")) return;
-		this.db.exec("ALTER TABLE engines ADD COLUMN gate_mode TEXT NOT NULL DEFAULT 'auto'");
-	}
-
-	/**
-	 * Preset columns, added the same way. An engine from before presets gets an
-	 * empty whitelist — no restriction, which is exactly how it ran — and its
-	 * existing tasks get no preset, which is the default agent they used. Such an
-	 * engine also keeps presets optional, so it dispatches exactly as it did.
-	 */
-	private addPresetColumns(): void {
-		const engineColumns = this.db.prepare("PRAGMA table_info(engines)").all() as unknown as Array<{ name: string }>;
-		if (!engineColumns.some((column) => column.name === "preset_ids")) {
-			this.db.exec("ALTER TABLE engines ADD COLUMN preset_ids TEXT NOT NULL DEFAULT '[]'");
-		}
-		if (!engineColumns.some((column) => column.name === "preset_optional")) {
-			this.db.exec("ALTER TABLE engines ADD COLUMN preset_optional INTEGER NOT NULL DEFAULT 1");
-		}
-		const taskColumns = this.db.prepare("PRAGMA table_info(engine_tasks)").all() as unknown as Array<{
-			name: string;
-		}>;
-		if (!taskColumns.some((column) => column.name === "preset_id")) {
-			this.db.exec("ALTER TABLE engine_tasks ADD COLUMN preset_id TEXT");
-		}
-		if (!taskColumns.some((column) => column.name === "preset_name")) {
-			this.db.exec("ALTER TABLE engine_tasks ADD COLUMN preset_name TEXT");
-		}
-	}
-
-	/**
-	 * Continuation requests postdate the first task rows. A task from before the
-	 * column existed has none, which is exactly the old behavior: it can only be
-	 * continued after an explicit command, never on its own.
-	 */
-	private addContinuationColumn(): void {
-		const columns = this.db.prepare("PRAGMA table_info(engine_tasks)").all() as unknown as Array<{ name: string }>;
-		if (!columns.some((column) => column.name === "pending_continue")) {
-			this.db.exec("ALTER TABLE engine_tasks ADD COLUMN pending_continue TEXT");
-		}
-	}
-
-	/**
-	 * Schedule and started-at columns. Existing engines were all started immediately,
-	 * so their started_at falls back to created_at; a null started_at is meaningful
-	 * only for a new scheduled row.
-	 */
-	private addScheduleColumns(): void {
-		const engineColumns = this.db.prepare("PRAGMA table_info(engines)").all() as unknown as Array<{ name: string }>;
-		if (!engineColumns.some((column) => column.name === "schedule")) {
-			this.db.exec("ALTER TABLE engines ADD COLUMN schedule TEXT");
-		}
-		if (!engineColumns.some((column) => column.name === "started_at")) {
+	private ensureLegacyColumns(): void {
+		const engineColumns = (this.db.prepare("PRAGMA table_info(engines)").all() as Array<{ name: string }>).map(
+			(column) => column.name,
+		);
+		const addEngineColumn = (name: string, ddl: string): void => {
+			if (!engineColumns.includes(name)) {
+				this.db.exec(`ALTER TABLE engines ADD COLUMN ${ddl}`);
+			}
+		};
+		// Rows written before Swarm existed default to 'legacy' so they stay read-only history.
+		addEngineColumn("architecture", "architecture TEXT NOT NULL DEFAULT 'legacy'");
+		addEngineColumn("gate_mode", "gate_mode TEXT NOT NULL DEFAULT 'auto'");
+		addEngineColumn("preset_ids", "preset_ids TEXT NOT NULL DEFAULT '[]'");
+		addEngineColumn("preset_optional", "preset_optional INTEGER NOT NULL DEFAULT 1");
+		addEngineColumn("schedule", "schedule TEXT");
+		if (!engineColumns.includes("started_at")) {
 			this.db.exec("ALTER TABLE engines ADD COLUMN started_at INTEGER");
 			this.db.exec("UPDATE engines SET started_at = created_at WHERE started_at IS NULL");
 		}
-		const taskColumns = this.db.prepare("PRAGMA table_info(engine_tasks)").all() as unknown as Array<{
-			name: string;
-		}>;
-		if (!taskColumns.some((column) => column.name === "auto_resume")) {
-			this.db.exec("ALTER TABLE engine_tasks ADD COLUMN auto_resume INTEGER NOT NULL DEFAULT 0");
+		addEngineColumn("capabilities", "capabilities TEXT");
+		addEngineColumn("report_template", "report_template TEXT");
+		addEngineColumn("reproduction", "reproduction TEXT");
+
+		// A database created by an earlier Swarm schema lacks the budget/recovery columns.
+		const memberColumns = (this.db.prepare("PRAGMA table_info(swarm_members)").all() as Array<{ name: string }>).map(
+			(column) => column.name,
+		);
+		for (const [name, ddl] of [
+			["budget_baseline", "budget_baseline TEXT"],
+			["budget_started_at", "budget_started_at INTEGER"],
+			["error_streak", "error_streak INTEGER NOT NULL DEFAULT 0"],
+			["resume_kind", "resume_kind TEXT"],
+		] as const) {
+			if (!memberColumns.includes(name)) this.db.exec(`ALTER TABLE swarm_members ADD COLUMN ${ddl}`);
+		}
+
+		const taskColumns = (this.db.prepare("PRAGMA table_info(engine_tasks)").all() as Array<{ name: string }>).map(
+			(column) => column.name,
+		);
+		const addTaskColumn = (name: string, ddl: string): void => {
+			if (!taskColumns.includes(name)) {
+				this.db.exec(`ALTER TABLE engine_tasks ADD COLUMN ${ddl}`);
+			}
+		};
+		addTaskColumn("preset_id", "preset_id TEXT");
+		addTaskColumn("preset_name", "preset_name TEXT");
+		addTaskColumn("pending_continue", "pending_continue TEXT");
+		addTaskColumn("auto_resume", "auto_resume INTEGER NOT NULL DEFAULT 0");
+	}
+
+	private inTransaction<T>(fn: () => T): T {
+		this.db.exec("BEGIN IMMEDIATE");
+		try {
+			const result = fn();
+			this.db.exec("COMMIT");
+			return result;
+		} catch (error) {
+			this.db.exec("ROLLBACK");
+			throw error;
 		}
 	}
 
-	/**
-	 * Databases created before engineering supervision have no column for it. A
-	 * missing value reads as "off", which is how every earlier engine ran.
-	 */
-	private addSupervisionColumn(): void {
-		const columns = this.db.prepare("PRAGMA table_info(engines)").all() as unknown as Array<{ name: string }>;
-		if (columns.some((column) => column.name === "supervision")) return;
-		this.db.exec("ALTER TABLE engines ADD COLUMN supervision TEXT");
-	}
-
-	/**
-	 * The worker capabilities chosen at creation. A missing value reads as all
-	 * off, which is exactly how every earlier engine ran: its workers mounted
-	 * neither device toolset and had no credential tools.
-	 */
-	private addCapabilitiesColumn(): void {
-		const columns = this.db.prepare("PRAGMA table_info(engines)").all() as unknown as Array<{ name: string }>;
-		if (columns.some((column) => column.name === "capabilities")) return;
-		this.db.exec("ALTER TABLE engines ADD COLUMN capabilities TEXT");
-	}
-
-	/**
-	 * Handing work links back to the commander postdates work-link recording. A
-	 * missing value reads as off, which is how every earlier engine ran: its
-	 * commander only ever saw task conclusions.
-	 */
-	private addSyncWorkLinksColumn(): void {
-		const columns = this.db.prepare("PRAGMA table_info(engines)").all() as unknown as Array<{ name: string }>;
-		if (columns.some((column) => column.name === "sync_work_links")) return;
-		this.db.exec("ALTER TABLE engines ADD COLUMN sync_work_links INTEGER NOT NULL DEFAULT 0");
-	}
-
 	createEngine(input: {
+		architecture?: SentinelEngineArchitecture;
 		reportTemplate?: AnyReportTemplateSnapshot | null;
 		projectId: string;
 		projectName: string;
 		name: string;
 		targets: SentinelEngineTarget[];
 		doctrines: string[];
-		/** Preset whitelist; omitted means no restriction. */
 		presetIds?: string[];
-		/** Whether a task may run without a preset; omitted means it may. */
 		presetOptional?: boolean;
 		limits: SentinelEngineLimits;
 		gateMode: SentinelEngineGateMode;
-		/** What the run's workers may mount; omitted means all off. */
 		capabilities?: SentinelEngineCapabilities;
-		/** Scheduled engines are saved without a commander; defaults to running. */
 		status?: SentinelEngineStatus;
 		startedAt?: number | null;
 		schedule?: SentinelEngineSchedule | null;
-		/** Supervision chosen at creation; omitted or switched off reads as none. */
-		supervision?: SentinelEngineSupervision | null;
-		/** Hand the run's work links back to the commander; omitted means off. */
-		syncWorkLinks?: boolean;
 		submission?: EngineSubmission;
+		coordinatorModelLabel?: string | null;
 	}): SentinelEngine {
 		if (input.submission) {
 			const existing = this.findSubmittedEngine(input.submission.source, input.submission.key);
@@ -348,90 +530,116 @@ export class EngineStore {
 				return existing;
 			}
 		}
-		const engine: SentinelEngine = {
-			reportTemplate: input.reportTemplate ?? null,
-			id: `engine-${randomUUID()}`,
-			submissionSource: input.submission?.source,
-			projectId: input.projectId,
-			projectName: input.projectName,
-			name: input.name,
-			status: input.status ?? "running",
-			pauseNote: null,
-			targets: input.targets,
-			doctrines: input.doctrines,
-			presetIds: input.presetIds ?? [],
-			presetOptional: input.presetOptional ?? true,
-			limits: input.limits,
-			gateMode: input.gateMode,
-			capabilities: normalizeCapabilities(input.capabilities),
-			supervision: normalizeEngineSupervision(input.supervision),
-			syncWorkLinks: input.syncWorkLinks === true,
-			createdAt: Date.now(),
-			startedAt: input.startedAt ?? (input.status === "scheduled" ? null : Date.now()),
-			endedAt: null,
-			schedule: input.schedule ?? null,
-			report: null,
-			reportVersions: [],
-			reproduction: null,
-			tasks: [],
-		};
-		this.db.exec("BEGIN IMMEDIATE");
-		try {
+		const architecture: SentinelEngineArchitecture = input.architecture ?? "swarm";
+		const now = Date.now();
+		const id = `engine-${randomUUID()}`;
+		const status = input.status ?? "running";
+		const startedAt = input.startedAt ?? (status === "scheduled" ? null : now);
+		const capabilities = normalizeCapabilities(input.capabilities);
+		const presetIds = input.presetIds ?? [];
+		const presetOptional = input.presetOptional ?? true;
+		const reportTemplate = input.reportTemplate ?? null;
+
+		this.inTransaction(() => {
 			this.db
 				.prepare(
-					`INSERT INTO engines (id, project_id, project_name, name, status, targets, doctrines, preset_ids, preset_optional, limits, gate_mode, capabilities, supervision, sync_work_links, schedule, created_at, started_at)
-				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+					`INSERT INTO engines (
+						id, architecture, project_id, project_name, name, status, targets, doctrines,
+						preset_ids, preset_optional, limits, gate_mode, capabilities, schedule,
+						created_at, started_at, report_template
+					) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 				)
 				.run(
-					engine.id,
-					engine.projectId,
-					engine.projectName,
-					engine.name,
-					engine.status,
-					JSON.stringify(engine.targets),
-					JSON.stringify(engine.doctrines),
-					JSON.stringify(engine.presetIds),
-					engine.presetOptional ? 1 : 0,
-					JSON.stringify(engine.limits),
-					engine.gateMode,
-					JSON.stringify(engine.capabilities),
-					engine.supervision ? JSON.stringify(engine.supervision) : null,
-					engine.syncWorkLinks ? 1 : 0,
-					engine.schedule ? JSON.stringify(engine.schedule) : null,
-					engine.createdAt,
-					engine.startedAt,
+					id,
+					architecture,
+					input.projectId,
+					input.projectName,
+					input.name,
+					status,
+					JSON.stringify(input.targets),
+					JSON.stringify(input.doctrines),
+					JSON.stringify(presetIds),
+					presetOptional ? 1 : 0,
+					JSON.stringify(input.limits),
+					input.gateMode,
+					JSON.stringify(capabilities),
+					input.schedule ? JSON.stringify(input.schedule) : null,
+					now,
+					startedAt,
+					reportTemplate ? JSON.stringify(reportTemplate) : null,
 				);
 			if (input.submission) {
 				this.db
-					.prepare("INSERT INTO engine_submissions VALUES (?,?,?,?)")
-					.run(engine.id, input.submission.source, input.submission.key, JSON.stringify(input.submission));
+					.prepare("INSERT INTO engine_submissions (engine_id, source, submission_key, input) VALUES (?, ?, ?, ?)")
+					.run(id, input.submission.source, input.submission.key, JSON.stringify(input.submission));
 			}
-			this.db
-				.prepare("UPDATE engines SET report_template = ? WHERE id = ?")
-				.run(engine.reportTemplate ? JSON.stringify(engine.reportTemplate) : null, engine.id);
-			this.db.exec("COMMIT");
-		} catch (error) {
-			this.db.exec("ROLLBACK");
-			throw error;
-		}
-		return engine;
+			if (architecture === "swarm") {
+				const coordinatorId = `member-${randomUUID()}`;
+				this.db
+					.prepare(
+						`INSERT INTO swarm_members (
+							id, engine_id, role, name, handle, group_name, preset_id, preset_name,
+							model_entry_id, model_label, workspace, session_id, status, state_reason,
+							state_detail, last_post_seq, usage, vulns, created_at, updated_at, removed_at
+						) VALUES (?, ?, 'coordinator', 'coordinator', 'coordinator', NULL, NULL, NULL, NULL, ?, NULL, NULL, 'waiting', 'idle', NULL, NULL, NULL, 0, ?, ?, NULL)`,
+					)
+					.run(coordinatorId, id, input.coordinatorModelLabel ?? null, now, now);
+			}
+		});
+
+		const created = this.getEngine(id);
+		if (!created) throw new Error("工程持久化读取失败");
+		return created;
 	}
 
 	getEngine(id: string): SentinelEngine | undefined {
 		const row = this.db
 			.prepare(
-				"SELECT engines.*, (SELECT source FROM engine_submissions WHERE engine_id=engines.id) AS submission_source FROM engines WHERE id = ?",
+				"SELECT engines.*, (SELECT source FROM engine_submissions WHERE engine_id = engines.id) AS submission_source FROM engines WHERE id = ?",
 			)
 			.get(id) as unknown as EngineRow | undefined;
 		if (!row) return undefined;
-		const tasks = this.db
-			.prepare("SELECT * FROM engine_tasks WHERE engine_id = ? ORDER BY seq ASC")
-			.all(id) as unknown as TaskRow[];
-		return { ...engineFromRow(row, tasks.map(taskFromRow)), reportVersions: this.reportVersions(id) };
+		return this.hydrateEngine(row);
+	}
+
+	listEngines(projectId?: string): SentinelEngine[] {
+		const rows = (projectId
+			? this.db
+					.prepare(
+						"SELECT engines.*, (SELECT source FROM engine_submissions WHERE engine_id = engines.id) AS submission_source FROM engines WHERE project_id = ? ORDER BY created_at DESC",
+					)
+					.all(projectId)
+			: this.db
+					.prepare(
+						"SELECT engines.*, (SELECT source FROM engine_submissions WHERE engine_id = engines.id) AS submission_source FROM engines ORDER BY created_at DESC",
+					)
+					.all()) as unknown as EngineRow[];
+		return rows.map((row) => this.hydrateEngine(row));
+	}
+
+	private hydrateEngine(row: EngineRow): SentinelEngine {
+		const architecture: SentinelEngineArchitecture = row.architecture === "swarm" ? "swarm" : "legacy";
+		const tasks =
+			architecture === "legacy"
+				? (
+						this.db
+							.prepare("SELECT * FROM engine_tasks WHERE engine_id = ? ORDER BY seq ASC")
+							.all(row.id) as unknown as TaskRow[]
+					).map(taskFromRow)
+				: [];
+		const members = architecture === "swarm" ? this.listMembers(row.id) : [];
+		const assignments = architecture === "swarm" ? this.listAssignments(row.id) : [];
+		const artifacts = architecture === "swarm" ? this.listArtifacts(row.id) : [];
+		const reviews = architecture === "swarm" ? this.listReviews(row.id) : [];
+		const postCount = architecture === "swarm" ? this.countPosts(row.id) : 0;
+		return {
+			...engineFromRow(row, architecture, tasks, members, assignments, artifacts, reviews, postCount),
+			reportVersions: this.reportVersions(row.id),
+		};
 	}
 
 	submission(engineId: string): EngineSubmission | undefined {
-		const row = this.db.prepare("SELECT input FROM engine_submissions WHERE engine_id=?").get(engineId) as
+		const row = this.db.prepare("SELECT input FROM engine_submissions WHERE engine_id = ?").get(engineId) as
 			| { input: string }
 			| undefined;
 		return row ? (JSON.parse(row.input) as EngineSubmission) : undefined;
@@ -439,28 +647,9 @@ export class EngineStore {
 
 	findSubmittedEngine(source: string, key: string): SentinelEngine | undefined {
 		const row = this.db
-			.prepare("SELECT engine_id FROM engine_submissions WHERE source=? AND submission_key=?")
+			.prepare("SELECT engine_id FROM engine_submissions WHERE source = ? AND submission_key = ?")
 			.get(source, key) as { engine_id: string } | undefined;
 		return row ? this.getEngine(row.engine_id) : undefined;
-	}
-
-	listEngines(projectId?: string): SentinelEngine[] {
-		const rows = (projectId
-			? this.db
-					.prepare(
-						"SELECT engines.*, (SELECT source FROM engine_submissions WHERE engine_id=engines.id) AS submission_source FROM engines WHERE project_id = ? ORDER BY created_at DESC",
-					)
-					.all(projectId)
-			: this.db
-					.prepare(
-						"SELECT engines.*, (SELECT source FROM engine_submissions WHERE engine_id=engines.id) AS submission_source FROM engines ORDER BY created_at DESC",
-					)
-					.all()) as unknown as EngineRow[];
-		const statement = this.db.prepare("SELECT * FROM engine_tasks WHERE engine_id = ? ORDER BY seq ASC");
-		return rows.map((row) => ({
-			...engineFromRow(row, (statement.all(row.id) as unknown as TaskRow[]).map(taskFromRow)),
-			reportVersions: this.reportVersions(row.id),
-		}));
 	}
 
 	setEngineStatus(id: string, status: SentinelEngineStatus, pauseNote: string | null, endedAt: number | null): void {
@@ -480,19 +669,14 @@ export class EngineStore {
 	}
 
 	setEngineReport(id: string, report: string, reproduction: CodeReproductionResult | null = null): void {
-		this.db.exec("BEGIN IMMEDIATE");
-		try {
+		this.inTransaction(() => {
 			const result = reproduction ? JSON.stringify(reproduction) : null;
 			this.db
 				.prepare(`INSERT INTO engine_reports (engine_id, version, created_at, markdown, reproduction)
-				SELECT id, (SELECT COALESCE(MAX(version), 0) + 1 FROM engine_reports WHERE engine_id = ?), ?, ?, ? FROM engines WHERE id = ?`)
+					SELECT id, (SELECT COALESCE(MAX(version), 0) + 1 FROM engine_reports WHERE engine_id = ?), ?, ?, ? FROM engines WHERE id = ?`)
 				.run(id, Date.now(), report, result, id);
 			this.db.prepare("UPDATE engines SET report = ?, reproduction = ? WHERE id = ?").run(report, result, id);
-			this.db.exec("COMMIT");
-		} catch (error) {
-			this.db.exec("ROLLBACK");
-			throw error;
-		}
+		});
 	}
 
 	reportVersions(id: string): SentinelEngine["reportVersions"] {
@@ -509,112 +693,20 @@ export class EngineStore {
 			.get(id, version) as { markdown: string } | undefined;
 	}
 
-	/** Change how this engine's workers are gated; the manager refuses while it runs. */
 	setEngineGateMode(id: string, gateMode: SentinelEngineGateMode): void {
 		this.db.prepare("UPDATE engines SET gate_mode = ? WHERE id = ?").run(gateMode, id);
 	}
 
-	/**
-	 * Replace this engine's preset whitelist. An empty list clears the restriction;
-	 * changing it cannot affect a task already dispatched, because a task records
-	 * the preset it ran as and its session file carries the choice.
-	 */
 	setEnginePresets(id: string, presetIds: string[]): void {
 		this.db.prepare("UPDATE engines SET preset_ids = ? WHERE id = ?").run(JSON.stringify(presetIds), id);
 	}
 
-	/**
-	 * Whether this engine's tasks may run without a preset. Like the whitelist this
-	 * is per dispatch: a task already created keeps the preset it captured.
-	 */
 	setEnginePresetOptional(id: string, optional: boolean): void {
 		this.db.prepare("UPDATE engines SET preset_optional = ? WHERE id = ?").run(optional ? 1 : 0, id);
 	}
 
-	/** Freeze the template the final report is written against, of either kind; the manager refuses while the engine runs. */
 	setEngineReportTemplate(id: string, template: AnyReportTemplateSnapshot): void {
 		this.db.prepare("UPDATE engines SET report_template = ? WHERE id = ?").run(JSON.stringify(template), id);
-	}
-
-	/** Replace this engine's supervision settings; null turns supervision off. */
-	setEngineSupervision(id: string, supervision: SentinelEngineSupervision | null): void {
-		this.db
-			.prepare("UPDATE engines SET supervision = ? WHERE id = ?")
-			.run(supervision ? JSON.stringify(supervision) : null, id);
-	}
-
-	/** The cross-task observer's rolling conclusion, or undefined before its first analysis. */
-	getEngineSupervisionRecord(engineId: string): EngineSupervisionRecord | undefined {
-		const row = this.db.prepare("SELECT payload FROM engine_supervision_state WHERE engine_id = ?").get(engineId) as
-			| { payload: string }
-			| undefined;
-		return row ? parseJson<EngineSupervisionRecord | undefined>(row.payload, undefined) : undefined;
-	}
-
-	setEngineSupervisionRecord(engineId: string, record: EngineSupervisionRecord): void {
-		this.db
-			.prepare(
-				`INSERT INTO engine_supervision_state (engine_id, updated_at, payload) VALUES (?, ?, ?)
-				 ON CONFLICT(engine_id) DO UPDATE SET updated_at = excluded.updated_at, payload = excluded.payload`,
-			)
-			.run(engineId, Date.now(), JSON.stringify(record));
-	}
-
-	insertEngineSupervisionAdvice(advice: SentinelEngineSupervisionAdvice): void {
-		this.db
-			.prepare("INSERT OR REPLACE INTO engine_supervision_advice (id, engine_id, at, payload) VALUES (?, ?, ?, ?)")
-			.run(advice.id, advice.engineId, advice.at, JSON.stringify(advice));
-		// The panel shows the newest few; keep the table bounded per engine.
-		this.db
-			.prepare(
-				`DELETE FROM engine_supervision_advice WHERE engine_id = ? AND id NOT IN (
-					SELECT id FROM engine_supervision_advice WHERE engine_id = ? ORDER BY at DESC LIMIT 200
-				)`,
-			)
-			.run(advice.engineId, advice.engineId);
-	}
-
-	listEngineSupervisionAdvice(engineId: string, limit = 20): SentinelEngineSupervisionAdvice[] {
-		const rows = this.db
-			.prepare("SELECT payload FROM engine_supervision_advice WHERE engine_id = ? ORDER BY at DESC LIMIT ?")
-			.all(engineId, limit) as unknown as { payload: string }[];
-		const result: SentinelEngineSupervisionAdvice[] = [];
-		for (const row of rows) {
-			const advice = parseJson<SentinelEngineSupervisionAdvice | null>(row.payload, null);
-			if (advice) result.push(advice);
-		}
-		return result;
-	}
-
-	setEngineSupervisionAdviceStatus(
-		id: string,
-		status: SentinelEngineSupervisionAdvice["status"],
-		sentAt: number | null,
-	): SentinelEngineSupervisionAdvice | null {
-		const row = this.db.prepare("SELECT payload FROM engine_supervision_advice WHERE id = ?").get(id) as
-			| { payload: string }
-			| undefined;
-		const advice = row ? parseJson<SentinelEngineSupervisionAdvice | null>(row.payload, null) : null;
-		if (!advice) return null;
-		const next: SentinelEngineSupervisionAdvice = { ...advice, status, sentAt };
-		this.db.prepare("UPDATE engine_supervision_advice SET payload = ? WHERE id = ?").run(JSON.stringify(next), id);
-		return next;
-	}
-
-	/** Delete an engine with its tasks and event logs. The manager ensures it is not running. */
-	deleteEngine(id: string): void {
-		this.db.prepare("DELETE FROM engine_reports WHERE engine_id = ?").run(id);
-		this.db.prepare("DELETE FROM engine_events WHERE owner_id = ?").run(id);
-		this.db.prepare("DELETE FROM engine_supervision_state WHERE engine_id = ?").run(id);
-		this.db.prepare("DELETE FROM engine_supervision_advice WHERE engine_id = ?").run(id);
-		const tasks = this.db.prepare("SELECT id FROM engine_tasks WHERE engine_id = ?").all(id) as unknown as {
-			id: string;
-		}[];
-		for (const task of tasks) {
-			this.db.prepare("DELETE FROM engine_events WHERE owner_id = ?").run(task.id);
-			this.db.prepare("DELETE FROM engine_tasks WHERE id = ?").run(task.id);
-		}
-		this.db.prepare("DELETE FROM engines WHERE id = ?").run(id);
 	}
 
 	addTargets(id: string, targets: SentinelEngineTarget[]): void {
@@ -627,115 +719,849 @@ export class EngineStore {
 		this.db.prepare("UPDATE engines SET targets = ? WHERE id = ?").run(JSON.stringify(merged), id);
 	}
 
-	createTask(input: {
+	deleteEngine(id: string): void {
+		this.inTransaction(() => {
+			this.db.prepare("DELETE FROM engine_reports WHERE engine_id = ?").run(id);
+			this.db.prepare("DELETE FROM engine_submissions WHERE engine_id = ?").run(id);
+			this.db.prepare("DELETE FROM engine_events WHERE owner_id = ?").run(id);
+
+			const members = this.db.prepare("SELECT id FROM swarm_members WHERE engine_id = ?").all(id) as Array<{
+				id: string;
+			}>;
+			for (const member of members) {
+				this.db.prepare("DELETE FROM engine_events WHERE owner_id = ?").run(member.id);
+			}
+			this.db.prepare("DELETE FROM swarm_resource_locks WHERE engine_id = ?").run(id);
+			this.db.prepare("DELETE FROM swarm_reviews WHERE engine_id = ?").run(id);
+			this.db.prepare("DELETE FROM swarm_artifacts WHERE engine_id = ?").run(id);
+			this.db.prepare("DELETE FROM swarm_assignments WHERE engine_id = ?").run(id);
+			this.db.prepare("DELETE FROM swarm_deliveries WHERE engine_id = ?").run(id);
+			this.db.prepare("DELETE FROM swarm_posts WHERE engine_id = ?").run(id);
+			this.db.prepare("DELETE FROM swarm_members WHERE engine_id = ?").run(id);
+
+			const tasks = this.db.prepare("SELECT id FROM engine_tasks WHERE engine_id = ?").all(id) as Array<{
+				id: string;
+			}>;
+			for (const task of tasks) {
+				this.db.prepare("DELETE FROM engine_events WHERE owner_id = ?").run(task.id);
+				this.db.prepare("DELETE FROM engine_tasks WHERE id = ?").run(task.id);
+			}
+			this.db.prepare("DELETE FROM engines WHERE id = ?").run(id);
+		});
+	}
+
+	// --- Swarm members -------------------------------------------------------
+
+	createMember(input: {
+		engineId: string;
+		role: SentinelSwarmMemberRole;
+		name: string;
+		handle: string;
+		groupName?: string | null;
+		presetId?: string | null;
+		presetName?: string | null;
+		modelEntryId?: string | null;
+		modelLabel?: string | null;
+		workspace?: string | null;
+	}): SentinelSwarmMember {
+		const now = Date.now();
+		const id = `member-${randomUUID()}`;
+		const normalizedGroup = input.groupName ? normalizeSwarmHandle(input.groupName) || null : null;
+		this.db
+			.prepare(
+				`INSERT INTO swarm_members (
+					id, engine_id, role, name, handle, group_name, preset_id, preset_name,
+					model_entry_id, model_label, workspace, session_id, status, state_reason,
+					state_detail, last_post_seq, usage, vulns, created_at, updated_at, removed_at
+				) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 'waiting', 'idle', NULL, NULL, NULL, 0, ?, ?, NULL)`,
+			)
+			.run(
+				id,
+				input.engineId,
+				input.role,
+				input.name,
+				input.handle,
+				normalizedGroup,
+				input.presetId ?? null,
+				input.presetName ?? null,
+				input.modelEntryId ?? null,
+				input.modelLabel ?? null,
+				input.workspace ?? null,
+				now,
+				now,
+			);
+		const member = this.getMember(id);
+		if (!member) throw new Error("成员持久化读取失败");
+		return member;
+	}
+
+	getMember(id: string): SentinelSwarmMember | undefined {
+		const row = this.db.prepare("SELECT * FROM swarm_members WHERE id = ?").get(id) as unknown as
+			| MemberRow
+			| undefined;
+		return row ? memberFromRow(row) : undefined;
+	}
+
+	getMemberByHandle(engineId: string, handle: string): SentinelSwarmMember | undefined {
+		const normalized = normalizeSwarmHandle(handle);
+		if (!normalized) return undefined;
+		const row = this.db
+			.prepare("SELECT * FROM swarm_members WHERE engine_id = ? AND handle = ?")
+			.get(engineId, normalized) as unknown as MemberRow | undefined;
+		return row ? memberFromRow(row) : undefined;
+	}
+
+	listMembers(engineId: string): SentinelSwarmMember[] {
+		const rows = this.db
+			.prepare("SELECT * FROM swarm_members WHERE engine_id = ? ORDER BY created_at ASC")
+			.all(engineId) as unknown as MemberRow[];
+		return rows.map(memberFromRow);
+	}
+
+	/**
+	 * A member's model is not among the fields: it is chosen in `createMember`
+	 * and never changes afterwards.
+	 */
+	updateMember(
+		id: string,
+		patch: Partial<
+			Pick<
+				SentinelSwarmMember,
+				"groupName" | "sessionId" | "status" | "stateReason" | "stateDetail" | "lastPostSeq" | "usage" | "removedAt"
+			>
+		>,
+	): SentinelSwarmMember | undefined {
+		const current = this.getMember(id);
+		if (!current) return undefined;
+		const next: SentinelSwarmMember = { ...current, ...patch, updatedAt: Date.now() };
+		this.db
+			.prepare(
+				`UPDATE swarm_members SET
+					group_name = ?, session_id = ?, status = ?, state_reason = ?, state_detail = ?,
+					last_post_seq = ?, usage = ?, updated_at = ?, removed_at = ?
+				 WHERE id = ?`,
+			)
+			.run(
+				next.groupName,
+				next.sessionId,
+				next.status,
+				next.stateReason,
+				next.stateDetail,
+				next.lastPostSeq,
+				next.usage ? JSON.stringify(next.usage) : null,
+				next.updatedAt,
+				next.removedAt,
+				id,
+			);
+		return next;
+	}
+
+	incrementMemberVulns(memberId: string): void {
+		this.db
+			.prepare("UPDATE swarm_members SET vulns = vulns + 1, updated_at = ? WHERE id = ?")
+			.run(Date.now(), memberId);
+	}
+
+	getMemberRuntimeState(memberId: string): SwarmMemberRuntimeState {
+		const row = this.db
+			.prepare(
+				"SELECT budget_baseline, budget_started_at, error_streak, resume_kind FROM swarm_members WHERE id = ?",
+			)
+			.get(memberId) as
+			| {
+					budget_baseline: string | null;
+					budget_started_at: number | null;
+					error_streak: number;
+					resume_kind: string | null;
+			  }
+			| undefined;
+		if (!row) return { budgetBaseline: null, budgetStartedAt: null, errorStreak: 0, resumeKind: null };
+		const resumeKind =
+			row.resume_kind === "manual" || row.resume_kind === "scheduled" || row.resume_kind === "restart"
+				? row.resume_kind
+				: null;
+		return {
+			budgetBaseline: row.budget_baseline ? parseJson<SentinelGoalUsage | null>(row.budget_baseline, null) : null,
+			budgetStartedAt: row.budget_started_at,
+			errorStreak: Number(row.error_streak ?? 0),
+			resumeKind,
+		};
+	}
+
+	setMemberRuntimeState(memberId: string, patch: Partial<SwarmMemberRuntimeState>): void {
+		const current = this.getMemberRuntimeState(memberId);
+		const next: SwarmMemberRuntimeState = { ...current, ...patch };
+		this.db
+			.prepare(
+				"UPDATE swarm_members SET budget_baseline = ?, budget_started_at = ?, error_streak = ?, resume_kind = ?, updated_at = ? WHERE id = ?",
+			)
+			.run(
+				next.budgetBaseline ? JSON.stringify(next.budgetBaseline) : null,
+				next.budgetStartedAt,
+				next.errorStreak,
+				next.resumeKind,
+				Date.now(),
+				memberId,
+			);
+	}
+
+	clearResumeKinds(engineId?: string): void {
+		if (engineId) {
+			this.db.prepare("UPDATE swarm_members SET resume_kind = NULL WHERE engine_id = ?").run(engineId);
+		} else {
+			this.db.prepare("UPDATE swarm_members SET resume_kind = NULL").run();
+		}
+	}
+
+	listMembersWithPendingDeliveries(engineId: string): string[] {
+		const rows = this.db
+			.prepare(
+				`SELECT DISTINCT d.recipient_member_id AS member_id
+				 FROM swarm_deliveries d
+				 JOIN swarm_members m ON m.id = d.recipient_member_id
+				 WHERE d.engine_id = ? AND d.status = 'pending' AND m.status != 'removed'
+				 ORDER BY d.post_seq ASC`,
+			)
+			.all(engineId) as Array<{ member_id: string }>;
+		return rows.map((row) => row.member_id);
+	}
+
+	// --- Blackboard posts & transactional deliveries -------------------------
+
+	/**
+	 * Atomically append one post to the engine's ordered blackboard and insert
+	 * `pending` delivery rows for every resolved recipient member.
+	 */
+	createPostAndDeliveries(input: {
+		engineId: string;
+		authorMemberId: string | null;
+		authorName: string;
+		authorRole: SentinelSwarmAuthorRole;
+		kind: SentinelSwarmPostKind;
+		body: string;
+		explicitMentions?: readonly string[];
+		/**
+		 * Text scanned for inline `@tokens`; defaults to `body`. A structured post
+		 * (brief, assignment, artifact, review, system) names members in its body
+		 * without meaning to notify them, so it passes "" and names recipients
+		 * explicitly instead.
+		 */
+		mentionText?: string;
+		evidenceRefs?: readonly SentinelSwarmEvidenceRef[];
+		assignmentId?: string | null;
+		artifactId?: string | null;
+		reviewId?: string | null;
+		/** Optional override for recipient ids (still filtered to active non-removed members). */
+		extraRecipientIds?: readonly string[];
+	}): { post: SentinelSwarmPost; deliveries: SentinelSwarmDelivery[] } {
+		return this.inTransaction(() => {
+			const now = Date.now();
+			const members = this.listMembers(input.engineId);
+			const activeIds = new Set(members.filter((member) => member.status !== "removed").map((member) => member.id));
+			const resolved = resolveSwarmMentions({
+				body: input.mentionText ?? input.body,
+				explicitMentions: input.explicitMentions,
+				members,
+				authorMemberId: input.authorMemberId,
+			});
+			const recipients = new Set(resolved.recipientMemberIds);
+			for (const extra of input.extraRecipientIds ?? []) {
+				if (extra !== input.authorMemberId && activeIds.has(extra)) recipients.add(extra);
+			}
+			const evidenceRefs = normalizeEvidenceRefs(input.evidenceRefs);
+			const seqRow = this.db
+				.prepare("SELECT COALESCE(MAX(seq), 0) AS max_seq FROM swarm_posts WHERE engine_id = ?")
+				.get(input.engineId) as { max_seq: number };
+			const seq = Number(seqRow.max_seq) + 1;
+			const postId = `post-${randomUUID()}`;
+			this.db
+				.prepare(
+					`INSERT INTO swarm_posts (
+						id, engine_id, seq, author_member_id, author_name, author_role, kind,
+						mentions, body, evidence_refs, assignment_id, artifact_id, review_id, created_at
+					) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				)
+				.run(
+					postId,
+					input.engineId,
+					seq,
+					input.authorMemberId,
+					input.authorName,
+					input.authorRole,
+					input.kind,
+					JSON.stringify(resolved.mentions),
+					input.body,
+					JSON.stringify(evidenceRefs),
+					input.assignmentId ?? null,
+					input.artifactId ?? null,
+					input.reviewId ?? null,
+					now,
+				);
+			if (input.authorMemberId) {
+				this.db
+					.prepare("UPDATE swarm_members SET last_post_seq = ?, updated_at = ? WHERE id = ?")
+					.run(seq, now, input.authorMemberId);
+			}
+			const deliveries: SentinelSwarmDelivery[] = [];
+			const insertDelivery = this.db.prepare(
+				`INSERT INTO swarm_deliveries (
+					id, engine_id, post_id, post_seq, recipient_member_id, status, created_at, delivered_at, acked_at
+				) VALUES (?, ?, ?, ?, ?, 'pending', ?, NULL, NULL)`,
+			);
+			for (const recipientId of recipients) {
+				const deliveryId = `dlv-${randomUUID()}`;
+				insertDelivery.run(deliveryId, input.engineId, postId, seq, recipientId, now);
+				deliveries.push({
+					id: deliveryId,
+					engineId: input.engineId,
+					postId,
+					postSeq: seq,
+					recipientMemberId: recipientId,
+					status: "pending",
+					createdAt: now,
+					deliveredAt: null,
+					ackedAt: null,
+				});
+			}
+			const post: SentinelSwarmPost = {
+				id: postId,
+				engineId: input.engineId,
+				seq,
+				authorMemberId: input.authorMemberId,
+				authorName: input.authorName,
+				authorRole: input.authorRole,
+				kind: input.kind,
+				mentions: resolved.mentions,
+				body: input.body,
+				evidenceRefs,
+				assignmentId: input.assignmentId ?? null,
+				artifactId: input.artifactId ?? null,
+				reviewId: input.reviewId ?? null,
+				createdAt: now,
+			};
+			return { post, deliveries };
+		});
+	}
+
+	listPosts(engineId: string, options: { afterSeq?: number; limit?: number } = {}): SentinelSwarmPost[] {
+		const afterSeq = options.afterSeq ?? 0;
+		const limit = options.limit ?? 500;
+		const rows = this.db
+			.prepare("SELECT * FROM swarm_posts WHERE engine_id = ? AND seq > ? ORDER BY seq ASC LIMIT ?")
+			.all(engineId, afterSeq, limit) as unknown as PostRow[];
+		return rows.map(postFromRow);
+	}
+
+	countPosts(engineId: string): number {
+		const row = this.db.prepare("SELECT COUNT(*) AS count FROM swarm_posts WHERE engine_id = ?").get(engineId) as {
+			count: number;
+		};
+		return Number(row.count ?? 0);
+	}
+
+	getPost(postId: string): SentinelSwarmPost | undefined {
+		const row = this.db.prepare("SELECT * FROM swarm_posts WHERE id = ?").get(postId) as unknown as
+			| PostRow
+			| undefined;
+		return row ? postFromRow(row) : undefined;
+	}
+
+	listPendingDeliveries(memberId: string): SentinelSwarmDelivery[] {
+		const rows = this.db
+			.prepare(
+				"SELECT * FROM swarm_deliveries WHERE recipient_member_id = ? AND status = 'pending' ORDER BY post_seq ASC",
+			)
+			.all(memberId) as unknown as DeliveryRow[];
+		return rows.map(deliveryFromRow);
+	}
+
+	listEngineDeliveries(engineId: string): SentinelSwarmDelivery[] {
+		const rows = this.db
+			.prepare("SELECT * FROM swarm_deliveries WHERE engine_id = ? ORDER BY post_seq ASC")
+			.all(engineId) as unknown as DeliveryRow[];
+		return rows.map(deliveryFromRow);
+	}
+
+	/** Atomically claim all currently pending deliveries for one member before a wake turn. */
+	claimPendingDeliveries(memberId: string): { deliveries: SentinelSwarmDelivery[]; posts: SentinelSwarmPost[] } {
+		return this.inTransaction(() => {
+			const pending = this.listPendingDeliveries(memberId);
+			if (pending.length === 0) return { deliveries: [], posts: [] };
+			const now = Date.now();
+			const update = this.db.prepare(
+				"UPDATE swarm_deliveries SET status = 'delivered', delivered_at = ? WHERE id = ? AND status = 'pending'",
+			);
+			const claimed: SentinelSwarmDelivery[] = [];
+			const posts: SentinelSwarmPost[] = [];
+			for (const delivery of pending) {
+				const result = update.run(now, delivery.id);
+				if (Number(result.changes ?? 0) > 0) {
+					claimed.push({ ...delivery, status: "delivered", deliveredAt: now });
+					const post = this.getPost(delivery.postId);
+					if (post) posts.push(post);
+				}
+			}
+			return { deliveries: claimed, posts };
+		});
+	}
+
+	ackDeliveries(deliveryIds: readonly string[]): void {
+		if (deliveryIds.length === 0) return;
+		const now = Date.now();
+		this.inTransaction(() => {
+			const update = this.db.prepare("UPDATE swarm_deliveries SET status = 'acked', acked_at = ? WHERE id = ?");
+			for (const id of deliveryIds) update.run(now, id);
+		});
+	}
+
+	/** Return un-acked deliveries back to `pending` when a turn failed or was paused mid-flight. */
+	requeueDeliveries(deliveryIds: readonly string[]): void {
+		if (deliveryIds.length === 0) return;
+		this.inTransaction(() => {
+			const update = this.db.prepare(
+				"UPDATE swarm_deliveries SET status = 'pending', delivered_at = NULL WHERE id = ? AND status = 'delivered'",
+			);
+			for (const id of deliveryIds) update.run(id);
+		});
+	}
+
+	skipPendingDeliveriesForMember(memberId: string): void {
+		this.db
+			.prepare(
+				"UPDATE swarm_deliveries SET status = 'skipped' WHERE recipient_member_id = ? AND status IN ('pending', 'delivered')",
+			)
+			.run(memberId);
+	}
+
+	skipPendingDeliveriesForEngine(engineId: string): void {
+		this.db
+			.prepare(
+				"UPDATE swarm_deliveries SET status = 'skipped' WHERE engine_id = ? AND status IN ('pending', 'delivered')",
+			)
+			.run(engineId);
+	}
+
+	// --- Assignments, versioned artifacts & independent reviews --------------
+
+	createAssignment(input: {
 		engineId: string;
 		title: string;
 		objective: string;
 		target: string | null;
-		workspace: string;
-		roundLimit: number;
-		attempt: number;
-		criteria?: string[];
-		/** The preset agent this task runs as; null means the default agent. */
-		presetId?: string | null;
-		presetName?: string | null;
-	}): SentinelEngineTask {
-		const engine = this.getEngine(input.engineId);
-		const seq = engine ? engine.tasks.length : 0;
-		// The task list is bounded so a runaway commander cannot grow the row
-		// count forever; the oldest finished tasks fall off the front.
-		if (engine && engine.tasks.length >= MAX_TASKS_KEPT) {
-			const removable = engine.tasks.filter((task) => task.status === "done").slice(0, 10);
-			for (const task of removable) this.db.prepare("DELETE FROM engine_tasks WHERE id = ?").run(task.id);
-		}
-		const task: SentinelEngineTask = {
-			id: `task-${randomUUID()}`,
-			engineId: input.engineId,
-			title: input.title,
-			objective: input.objective,
-			target: input.target,
-			workspace: input.workspace,
-			status: "queued",
-			attempt: input.attempt,
-			roundLimit: input.roundLimit,
-			criteria: input.criteria ?? [],
-			presetId: input.presetId ?? null,
-			presetName: input.presetName ?? null,
-			pendingContinue: null,
-			sessionId: null,
-			startedAt: null,
-			endedAt: null,
-			summary: null,
-			error: null,
-			usage: null,
-			vulns: 0,
-			autoResume: false,
-		};
-		this.db
-			.prepare(
-				`INSERT INTO engine_tasks (id, engine_id, title, objective, target, workspace, status, attempt, criteria, round_limit, preset_id, preset_name, session_id, auto_resume, seq)
-				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`,
-			)
-			.run(
-				task.id,
-				task.engineId,
-				task.title,
-				task.objective,
-				task.target,
-				task.workspace,
-				task.status,
-				task.attempt,
-				JSON.stringify(task.criteria),
-				task.roundLimit,
-				task.presetId,
-				task.presetName,
-				task.autoResume ? 1 : 0,
+		ownerMemberId: string;
+		ownerName: string;
+		verifierMemberId?: string | null;
+		verifierName?: string | null;
+		scopeRules?: string;
+		criteria?: readonly string[];
+		requiresReview?: boolean;
+	}): SentinelSwarmAssignment {
+		return this.inTransaction(() => {
+			const now = Date.now();
+			const seqRow = this.db
+				.prepare("SELECT COALESCE(MAX(seq), 0) AS max_seq FROM swarm_assignments WHERE engine_id = ?")
+				.get(input.engineId) as { max_seq: number };
+			const seq = Number(seqRow.max_seq) + 1;
+			const id = `assign-${randomUUID()}`;
+			const criteria = [...new Set((input.criteria ?? []).map((item) => item.trim()).filter(Boolean))].slice(0, 30);
+			const requiresReview = input.requiresReview !== false;
+			this.db
+				.prepare(
+					`INSERT INTO swarm_assignments (
+						id, engine_id, seq, title, objective, target, owner_member_id, owner_name,
+						verifier_member_id, verifier_name, scope_rules, criteria, requires_review,
+						status, latest_artifact_id, latest_review_id, created_at, updated_at
+					) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'assigned', NULL, NULL, ?, ?)`,
+				)
+				.run(
+					id,
+					input.engineId,
+					seq,
+					input.title,
+					input.objective,
+					input.target,
+					input.ownerMemberId,
+					input.ownerName,
+					input.verifierMemberId ?? null,
+					input.verifierName ?? null,
+					(input.scopeRules ?? "").trim(),
+					JSON.stringify(criteria),
+					requiresReview ? 1 : 0,
+					now,
+					now,
+				);
+			return {
+				id,
+				engineId: input.engineId,
 				seq,
-			);
-		return task;
+				title: input.title,
+				objective: input.objective,
+				target: input.target,
+				ownerMemberId: input.ownerMemberId,
+				ownerName: input.ownerName,
+				verifierMemberId: input.verifierMemberId ?? null,
+				verifierName: input.verifierName ?? null,
+				scopeRules: (input.scopeRules ?? "").trim(),
+				criteria,
+				requiresReview,
+				status: "assigned",
+				latestArtifactId: null,
+				latestReviewId: null,
+				createdAt: now,
+				updatedAt: now,
+			};
+		});
 	}
 
-	/** One validated finding reached the hub from this task; atomic so a concurrent updateTask cannot lose it. */
-	incrementTaskVulns(id: string): void {
-		this.db.prepare("UPDATE engine_tasks SET vulns = vulns + 1 WHERE id = ?").run(id);
+	getAssignment(id: string): SentinelSwarmAssignment | undefined {
+		const row = this.db.prepare("SELECT * FROM swarm_assignments WHERE id = ?").get(id) as unknown as
+			| AssignmentRow
+			| undefined;
+		return row ? assignmentFromRow(row) : undefined;
 	}
 
-	updateTask(id: string, patch: Partial<Omit<SentinelEngineTask, "id" | "engineId">>): void {
-		const current = this.getTask(id);
-		if (!current) return;
-		const next = { ...current, ...patch };
+	listAssignments(engineId: string): SentinelSwarmAssignment[] {
+		const rows = this.db
+			.prepare("SELECT * FROM swarm_assignments WHERE engine_id = ? ORDER BY seq ASC")
+			.all(engineId) as unknown as AssignmentRow[];
+		return rows.map(assignmentFromRow);
+	}
+
+	updateAssignment(
+		id: string,
+		patch: Partial<
+			Pick<
+				SentinelSwarmAssignment,
+				| "title"
+				| "objective"
+				| "target"
+				| "ownerMemberId"
+				| "ownerName"
+				| "verifierMemberId"
+				| "verifierName"
+				| "scopeRules"
+				| "criteria"
+				| "requiresReview"
+				| "status"
+				| "latestArtifactId"
+				| "latestReviewId"
+			>
+		>,
+	): SentinelSwarmAssignment | undefined {
+		const current = this.getAssignment(id);
+		if (!current) return undefined;
+		const next: SentinelSwarmAssignment = { ...current, ...patch, updatedAt: Date.now() };
+		// A new owner has not started the work the previous one had in hand.
+		if (
+			patch.ownerMemberId !== undefined &&
+			patch.ownerMemberId !== current.ownerMemberId &&
+			next.status === "in_progress"
+		) {
+			next.status = "assigned";
+		}
 		this.db
 			.prepare(
-				`UPDATE engine_tasks SET status = ?, criteria = ?, preset_id = ?, preset_name = ?, session_id = ?, started_at = ?, ended_at = ?, summary = ?,
-				 error = ?, usage = ?, vulns = ?, title = ?, objective = ?, round_limit = ?, pending_continue = ?, auto_resume = ? WHERE id = ?`,
+				`UPDATE swarm_assignments SET
+					title = ?, objective = ?, target = ?, owner_member_id = ?, owner_name = ?,
+					verifier_member_id = ?, verifier_name = ?, scope_rules = ?, criteria = ?,
+					requires_review = ?, status = ?, latest_artifact_id = ?, latest_review_id = ?,
+					updated_at = ?
+				 WHERE id = ?`,
 			)
 			.run(
-				next.status,
-				JSON.stringify(next.criteria),
-				next.presetId,
-				next.presetName,
-				next.sessionId,
-				next.startedAt,
-				next.endedAt,
-				next.summary,
-				next.error,
-				next.usage ? JSON.stringify(next.usage) : null,
-				next.vulns,
 				next.title,
 				next.objective,
-				next.roundLimit,
-				next.pendingContinue ? JSON.stringify(next.pendingContinue) : null,
-				next.autoResume ? 1 : 0,
+				next.target,
+				next.ownerMemberId,
+				next.ownerName,
+				next.verifierMemberId,
+				next.verifierName,
+				next.scopeRules,
+				JSON.stringify(next.criteria),
+				next.requiresReview ? 1 : 0,
+				next.status,
+				next.latestArtifactId,
+				next.latestReviewId,
+				next.updatedAt,
 				id,
 			);
+		return next;
 	}
+
+	/**
+	 * Submit a new versioned candidate artifact for an assignment.
+	 * Prior versions are marked `superseded` and the assignment's `latestReviewId`
+	 * is cleared so an old approval can never validate a newer version.
+	 */
+	submitArtifact(input: {
+		engineId: string;
+		assignmentId: string;
+		authorMemberId: string;
+		authorName: string;
+		summary: string;
+		conclusion: string;
+		evidenceRefs?: readonly SentinelSwarmEvidenceRef[];
+	}): { artifact: SentinelSwarmArtifact; assignment: SentinelSwarmAssignment } {
+		return this.inTransaction(() => {
+			const assignment = this.getAssignment(input.assignmentId);
+			if (!assignment || assignment.engineId !== input.engineId) {
+				throw new Error(`分工 ${input.assignmentId} 不存在或不属于当前工程`);
+			}
+			if (assignment.status === "cancelled") {
+				throw new Error(`分工 ${assignment.id} 已取消，不能提交成果`);
+			}
+			if (assignment.ownerMemberId !== input.authorMemberId) {
+				throw new Error(`只有分工负责人 @${assignment.ownerName} 可以提交成果`);
+			}
+			const versionRow = this.db
+				.prepare("SELECT COALESCE(MAX(version), 0) AS max_ver FROM swarm_artifacts WHERE assignment_id = ?")
+				.get(input.assignmentId) as { max_ver: number };
+			const version = Number(versionRow.max_ver) + 1;
+			const now = Date.now();
+			const artifactId = `art-${randomUUID()}`;
+			const evidenceRefs = normalizeEvidenceRefs(input.evidenceRefs);
+
+			// Older versions become superseded; prior approvals remain bound to their old version only.
+			this.db
+				.prepare(
+					"UPDATE swarm_artifacts SET status = 'superseded' WHERE assignment_id = ? AND status != 'superseded'",
+				)
+				.run(input.assignmentId);
+
+			const artifactStatus: SentinelSwarmArtifactStatus = "submitted";
+			this.db
+				.prepare(
+					`INSERT INTO swarm_artifacts (
+						id, engine_id, assignment_id, version, author_member_id, author_name,
+						summary, conclusion, evidence_refs, status, created_at
+					) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				)
+				.run(
+					artifactId,
+					input.engineId,
+					input.assignmentId,
+					version,
+					input.authorMemberId,
+					input.authorName,
+					input.summary,
+					input.conclusion,
+					JSON.stringify(evidenceRefs),
+					artifactStatus,
+					now,
+				);
+
+			// The assignment keeps `submitted` whether or not a review is required: `approved`
+			// is reserved for an independent verifier's verdict, and `assignmentSettled` treats
+			// a review-free submission as settled on its own.
+			this.db
+				.prepare(
+					`UPDATE swarm_assignments SET
+						status = 'submitted', latest_artifact_id = ?, latest_review_id = NULL, updated_at = ?
+					 WHERE id = ?`,
+				)
+				.run(artifactId, now, input.assignmentId);
+
+			const artifact: SentinelSwarmArtifact = {
+				id: artifactId,
+				engineId: input.engineId,
+				assignmentId: input.assignmentId,
+				version,
+				authorMemberId: input.authorMemberId,
+				authorName: input.authorName,
+				summary: input.summary,
+				conclusion: input.conclusion,
+				evidenceRefs,
+				status: artifactStatus,
+				createdAt: now,
+			};
+			const updatedAssignment = this.getAssignment(input.assignmentId);
+			if (!updatedAssignment) throw new Error("分工更新读取失败");
+			return { artifact, assignment: updatedAssignment };
+		});
+	}
+
+	getArtifact(id: string): SentinelSwarmArtifact | undefined {
+		const row = this.db.prepare("SELECT * FROM swarm_artifacts WHERE id = ?").get(id) as unknown as
+			| ArtifactRow
+			| undefined;
+		return row ? artifactFromRow(row) : undefined;
+	}
+
+	listArtifacts(engineId: string): SentinelSwarmArtifact[] {
+		const rows = this.db
+			.prepare("SELECT * FROM swarm_artifacts WHERE engine_id = ? ORDER BY created_at ASC, version ASC")
+			.all(engineId) as unknown as ArtifactRow[];
+		return rows.map(artifactFromRow);
+	}
+
+	/**
+	 * Record an independent verifier review bound to one exact artifact version.
+	 * Rejects self-review and rejects reviewing a superseded artifact version.
+	 */
+	submitReview(input: {
+		engineId: string;
+		artifactId: string;
+		verifierMemberId: string;
+		verifierName: string;
+		verdict: SentinelSwarmReviewVerdict;
+		summary: string;
+		issues?: readonly string[];
+		checkedEvidence?: readonly SentinelSwarmEvidenceRef[];
+	}): { review: SentinelSwarmReview; artifact: SentinelSwarmArtifact; assignment: SentinelSwarmAssignment } {
+		return this.inTransaction(() => {
+			const artifact = this.getArtifact(input.artifactId);
+			if (!artifact || artifact.engineId !== input.engineId) {
+				throw new Error(`成果 ${input.artifactId} 不存在或不属于当前工程`);
+			}
+			if (artifact.authorMemberId === input.verifierMemberId) {
+				throw new Error("独立复核限制：成员不能复核自己提交的成果");
+			}
+			if (artifact.status === "superseded") {
+				throw new Error(`成果 ${artifact.id} (v${artifact.version}) 已被更新版本取代，请复核最新版本`);
+			}
+			const assignment = this.getAssignment(artifact.assignmentId);
+			if (!assignment) throw new Error("成果对应的分工不存在");
+			if (assignment.latestArtifactId !== artifact.id) {
+				throw new Error(`成果 ${artifact.id} 不是分工 ${assignment.id} 的最新版本，不能作为当前版本复核`);
+			}
+
+			const now = Date.now();
+			const reviewId = `rev-${randomUUID()}`;
+			const issues = (input.issues ?? [])
+				.map((item) => item.trim())
+				.filter(Boolean)
+				.slice(0, 30);
+			const checkedEvidence = normalizeEvidenceRefs(input.checkedEvidence);
+
+			this.db
+				.prepare(
+					`INSERT INTO swarm_reviews (
+						id, engine_id, assignment_id, artifact_id, artifact_version,
+						verifier_member_id, verifier_name, verdict, summary, issues, checked_evidence, created_at
+					) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				)
+				.run(
+					reviewId,
+					input.engineId,
+					assignment.id,
+					artifact.id,
+					artifact.version,
+					input.verifierMemberId,
+					input.verifierName,
+					input.verdict,
+					input.summary,
+					JSON.stringify(issues),
+					JSON.stringify(checkedEvidence),
+					now,
+				);
+
+			this.db.prepare("UPDATE swarm_artifacts SET status = ? WHERE id = ?").run(input.verdict, artifact.id);
+			this.db
+				.prepare(
+					"UPDATE swarm_assignments SET status = ?, latest_review_id = ?, verifier_member_id = COALESCE(verifier_member_id, ?), verifier_name = COALESCE(verifier_name, ?), updated_at = ? WHERE id = ?",
+				)
+				.run(input.verdict, reviewId, input.verifierMemberId, input.verifierName, now, assignment.id);
+
+			const review: SentinelSwarmReview = {
+				id: reviewId,
+				engineId: input.engineId,
+				assignmentId: assignment.id,
+				artifactId: artifact.id,
+				artifactVersion: artifact.version,
+				verifierMemberId: input.verifierMemberId,
+				verifierName: input.verifierName,
+				verdict: input.verdict,
+				summary: input.summary,
+				issues,
+				checkedEvidence,
+				createdAt: now,
+			};
+			const updatedArtifact = this.getArtifact(artifact.id);
+			const updatedAssignment = this.getAssignment(assignment.id);
+			if (!updatedArtifact || !updatedAssignment) throw new Error("复核状态读取失败");
+			return { review, artifact: updatedArtifact, assignment: updatedAssignment };
+		});
+	}
+
+	listReviews(engineId: string): SentinelSwarmReview[] {
+		const rows = this.db
+			.prepare("SELECT * FROM swarm_reviews WHERE engine_id = ? ORDER BY created_at ASC")
+			.all(engineId) as unknown as ReviewRow[];
+		return rows.map(reviewFromRow);
+	}
+
+	// --- Exclusive resource locks --------------------------------------------
+
+	acquireResourceLock(input: {
+		engineId: string;
+		resourceKey: string;
+		ownerMemberId: string;
+		ownerName: string;
+		assignmentId?: string | null;
+	}): { ok: true; lock: SentinelSwarmResourceLock } | { ok: false; holder: SentinelSwarmResourceLock } {
+		return this.inTransaction(() => {
+			const key = input.resourceKey.trim().toLowerCase();
+			const existing = this.db
+				.prepare("SELECT * FROM swarm_resource_locks WHERE engine_id = ? AND resource_key = ?")
+				.get(input.engineId, key) as unknown as LockRow | undefined;
+			if (existing) {
+				const holder = lockFromRow(existing);
+				if (holder.ownerMemberId === input.ownerMemberId) return { ok: true, lock: holder };
+				return { ok: false, holder };
+			}
+			const now = Date.now();
+			this.db
+				.prepare(
+					"INSERT INTO swarm_resource_locks (engine_id, resource_key, owner_member_id, owner_name, assignment_id, acquired_at) VALUES (?, ?, ?, ?, ?, ?)",
+				)
+				.run(input.engineId, key, input.ownerMemberId, input.ownerName, input.assignmentId ?? null, now);
+			return {
+				ok: true,
+				lock: {
+					engineId: input.engineId,
+					resourceKey: key,
+					ownerMemberId: input.ownerMemberId,
+					ownerName: input.ownerName,
+					assignmentId: input.assignmentId ?? null,
+					acquiredAt: now,
+				},
+			};
+		});
+	}
+
+	releaseResourceLock(engineId: string, resourceKey: string, ownerMemberId?: string): boolean {
+		const key = resourceKey.trim().toLowerCase();
+		const result = ownerMemberId
+			? this.db
+					.prepare(
+						"DELETE FROM swarm_resource_locks WHERE engine_id = ? AND resource_key = ? AND owner_member_id = ?",
+					)
+					.run(engineId, key, ownerMemberId)
+			: this.db
+					.prepare("DELETE FROM swarm_resource_locks WHERE engine_id = ? AND resource_key = ?")
+					.run(engineId, key);
+		return Number(result.changes ?? 0) > 0;
+	}
+
+	releaseMemberLocks(memberId: string): void {
+		this.db.prepare("DELETE FROM swarm_resource_locks WHERE owner_member_id = ?").run(memberId);
+	}
+
+	listResourceLocks(engineId: string): SentinelSwarmResourceLock[] {
+		const rows = this.db
+			.prepare("SELECT * FROM swarm_resource_locks WHERE engine_id = ? ORDER BY acquired_at ASC")
+			.all(engineId) as unknown as LockRow[];
+		return rows.map(lockFromRow);
+	}
+
+	// --- Execution events & legacy task reads --------------------------------
 
 	getTask(id: string): SentinelEngineTask | undefined {
 		const row = this.db.prepare("SELECT * FROM engine_tasks WHERE id = ?").get(id) as unknown as TaskRow | undefined;
 		return row ? taskFromRow(row) : undefined;
 	}
 
-	/** Append one event to an owner (engine id for the commander, task id for a worker). */
+	/** Append one event to an owner (engine id, member id, or legacy task id). */
 	appendEvent(ownerId: string, event: SentinelEngineEvent): void {
 		let payload = JSON.stringify(event);
 		if (payload.length > MAX_EVENT_BYTES) {
@@ -761,21 +1587,31 @@ export class EngineStore {
 		return events;
 	}
 
-	/** Running tasks left behind by a previous process come back as paused. */
-	interruptRunning(): number {
-		const result = this.db
-			.prepare(`UPDATE engine_tasks SET status = 'paused', ended_at = ? WHERE status IN ('running', 'queued')`)
-			.run(Date.now());
-		return Number(result.changes ?? 0);
-	}
-
 	/**
-	 * A restart is not a scheduled pause: nothing of the old run is live, so no
-	 * task keeps the plan's marker. The interrupted work stays paused until the
-	 * operator clicks 继续, which puts back all of it, not only what a plan paused.
+	 * Process-restart cleanup:
+	 * - Legacy running/queued tasks become paused.
+	 * - Swarm `working` members return to `waiting` with `state_reason = 'paused'`.
+	 * - Swarm `delivered` (un-acked) deliveries revert to `pending` so resuming
+	 *   the Swarm never drops a notification that was interrupted mid-turn.
 	 */
-	clearAutoResume(): void {
-		this.db.prepare("UPDATE engine_tasks SET auto_resume = 0").run();
+	interruptRunning(): number {
+		return this.inTransaction(() => {
+			const now = Date.now();
+			const legacy = this.db
+				.prepare(
+					"UPDATE engine_tasks SET status = 'paused', ended_at = ?, auto_resume = 0 WHERE status IN ('running', 'queued')",
+				)
+				.run(now);
+			const members = this.db
+				.prepare(
+					"UPDATE swarm_members SET status = 'waiting', state_reason = 'paused', state_detail = '服务重启中断', resume_kind = 'restart', updated_at = ? WHERE status = 'working'",
+				)
+				.run(now);
+			this.db
+				.prepare("UPDATE swarm_deliveries SET status = 'pending', delivered_at = NULL WHERE status = 'delivered'")
+				.run();
+			return Number(legacy.changes ?? 0) + Number(members.changes ?? 0);
+		});
 	}
 
 	close(): void {
@@ -783,10 +1619,20 @@ export class EngineStore {
 	}
 }
 
-function engineFromRow(row: EngineRow, tasks: SentinelEngineTask[]): SentinelEngine {
+function engineFromRow(
+	row: EngineRow,
+	architecture: SentinelEngineArchitecture,
+	tasks: SentinelEngineTask[],
+	members: SentinelSwarmMember[],
+	assignments: SentinelSwarmAssignment[],
+	artifacts: SentinelSwarmArtifact[],
+	reviews: SentinelSwarmReview[],
+	postCount: number,
+): SentinelEngine {
 	return {
 		reportTemplate: row.report_template ? (JSON.parse(row.report_template) as AnyReportTemplateSnapshot) : null,
 		id: row.id,
+		architecture,
 		submissionSource: row.submission_source ?? undefined,
 		projectId: row.project_id,
 		projectName: row.project_name,
@@ -795,18 +1641,11 @@ function engineFromRow(row: EngineRow, tasks: SentinelEngineTask[]): SentinelEng
 		pauseNote: row.pause_note,
 		targets: parseJson(row.targets, []) as SentinelEngineTarget[],
 		doctrines: parseJson(row.doctrines, []) as string[],
-		// A row written before the column existed reads as no restriction, which is
-		// how it ran.
 		presetIds: parseJson(row.preset_ids, []) as string[],
-		// A row written before the column existed reads as optional, which is how it ran.
 		presetOptional: row.preset_optional !== 0,
 		limits: parseJson(row.limits, null) as unknown as SentinelEngineLimits,
-		// See `gateModeFromRow` for the values an earlier build left behind.
 		gateMode: gateModeFromRow(row.gate_mode),
 		capabilities: capabilitiesFromRow(row.capabilities),
-		supervision: supervisionFromRow(row.supervision),
-		// A row written before the column existed reads as off, which is how it ran.
-		syncWorkLinks: row.sync_work_links === 1,
 		createdAt: row.created_at,
 		startedAt: row.started_at,
 		endedAt: row.ended_at,
@@ -814,6 +1653,11 @@ function engineFromRow(row: EngineRow, tasks: SentinelEngineTask[]): SentinelEng
 		report: row.report,
 		reportVersions: [],
 		reproduction: row.reproduction ? parseCodeReproductionResult(parseJson(row.reproduction, null)) : null,
+		members,
+		assignments,
+		artifacts,
+		reviews,
+		postCount,
 		tasks,
 	};
 }
@@ -844,34 +1688,129 @@ function taskFromRow(row: TaskRow): SentinelEngineTask {
 	};
 }
 
-/**
- * Supervision settings from an operator's input or a stored row. Anything that
- * is not an enabled setting with known strategies reads as "no supervision",
- * which is how an engine ran before the switch.
- */
-export function normalizeEngineSupervision(value: unknown): SentinelEngineSupervision | null {
-	if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-	const record = value as Partial<SentinelEngineSupervision>;
-	if (record.enabled !== true) return null;
-	const strategies: SentinelSupervisorStrategyRef[] = [];
-	if (Array.isArray(record.strategies)) {
-		for (const entry of record.strategies) {
-			if (!entry || typeof entry !== "object") continue;
-			const strategy = (entry as { strategy?: unknown }).strategy;
-			if (typeof strategy !== "string" || !KNOWN_STRATEGIES.has(strategy)) continue;
-			const customStrategyId = (entry as { customStrategyId?: unknown }).customStrategyId;
-			strategies.push({
-				strategy: strategy as SentinelSupervisorStrategy,
-				customStrategyId: typeof customStrategyId === "string" ? customStrategyId : null,
-			});
-		}
-	}
+function memberFromRow(row: MemberRow): SentinelSwarmMember {
 	return {
-		enabled: true,
-		mode: record.mode === "observe" ? "observe" : "intervene",
-		delivery: record.delivery === "confirm" ? "confirm" : "auto",
-		strategies,
-		note: typeof record.note === "string" ? record.note.slice(0, 200) : "",
+		id: row.id,
+		engineId: row.engine_id,
+		role: row.role as SentinelSwarmMemberRole,
+		name: row.name,
+		handle: row.handle,
+		groupName: row.group_name,
+		presetId: row.preset_id,
+		presetName: row.preset_name,
+		modelEntryId: row.model_entry_id,
+		modelLabel: row.model_label,
+		workspace: row.workspace,
+		sessionId: row.session_id,
+		status: row.status as SentinelSwarmMemberStatus,
+		stateReason: row.state_reason as SentinelSwarmMemberStateReason,
+		stateDetail: row.state_detail,
+		lastPostSeq: row.last_post_seq,
+		usage: row.usage ? (parseJson(row.usage, null) as unknown as SentinelGoalUsage | null) : null,
+		vulns: row.vulns,
+		createdAt: row.created_at,
+		updatedAt: row.updated_at,
+		removedAt: row.removed_at,
+	};
+}
+
+function postFromRow(row: PostRow): SentinelSwarmPost {
+	return {
+		id: row.id,
+		engineId: row.engine_id,
+		seq: row.seq,
+		authorMemberId: row.author_member_id,
+		authorName: row.author_name,
+		authorRole: row.author_role as SentinelSwarmAuthorRole,
+		kind: row.kind as SentinelSwarmPostKind,
+		mentions: parseJson(row.mentions, []) as SentinelSwarmMention[],
+		body: row.body,
+		evidenceRefs: parseJson(row.evidence_refs, []) as SentinelSwarmEvidenceRef[],
+		assignmentId: row.assignment_id,
+		artifactId: row.artifact_id,
+		reviewId: row.review_id,
+		createdAt: row.created_at,
+	};
+}
+
+function deliveryFromRow(row: DeliveryRow): SentinelSwarmDelivery {
+	return {
+		id: row.id,
+		engineId: row.engine_id,
+		postId: row.post_id,
+		postSeq: row.post_seq,
+		recipientMemberId: row.recipient_member_id,
+		status: row.status as SentinelSwarmDeliveryStatus,
+		createdAt: row.created_at,
+		deliveredAt: row.delivered_at,
+		ackedAt: row.acked_at,
+	};
+}
+
+function assignmentFromRow(row: AssignmentRow): SentinelSwarmAssignment {
+	return {
+		id: row.id,
+		engineId: row.engine_id,
+		seq: row.seq,
+		title: row.title,
+		objective: row.objective,
+		target: row.target,
+		ownerMemberId: row.owner_member_id,
+		ownerName: row.owner_name,
+		verifierMemberId: row.verifier_member_id,
+		verifierName: row.verifier_name,
+		scopeRules: row.scope_rules,
+		criteria: parseJson(row.criteria, []) as string[],
+		requiresReview: row.requires_review !== 0,
+		status: row.status as SentinelSwarmAssignmentStatus,
+		latestArtifactId: row.latest_artifact_id,
+		latestReviewId: row.latest_review_id,
+		createdAt: row.created_at,
+		updatedAt: row.updated_at,
+	};
+}
+
+function artifactFromRow(row: ArtifactRow): SentinelSwarmArtifact {
+	return {
+		id: row.id,
+		engineId: row.engine_id,
+		assignmentId: row.assignment_id,
+		version: row.version,
+		authorMemberId: row.author_member_id,
+		authorName: row.author_name,
+		summary: row.summary,
+		conclusion: row.conclusion,
+		evidenceRefs: parseJson(row.evidence_refs, []) as SentinelSwarmEvidenceRef[],
+		status: row.status as SentinelSwarmArtifactStatus,
+		createdAt: row.created_at,
+	};
+}
+
+function reviewFromRow(row: ReviewRow): SentinelSwarmReview {
+	return {
+		id: row.id,
+		engineId: row.engine_id,
+		assignmentId: row.assignment_id,
+		artifactId: row.artifact_id,
+		artifactVersion: row.artifact_version,
+		verifierMemberId: row.verifier_member_id,
+		verifierName: row.verifier_name,
+		verdict: row.verdict as SentinelSwarmReviewVerdict,
+		summary: row.summary,
+		issues: parseJson(row.issues, []) as string[],
+		checkedEvidence: parseJson(row.checked_evidence, []) as SentinelSwarmEvidenceRef[],
+		createdAt: row.created_at,
+	};
+}
+
+function lockFromRow(row: LockRow): SentinelSwarmResourceLock {
+	return {
+		engineId: row.engine_id,
+		resourceKey: row.resource_key,
+		ownerMemberId: row.owner_member_id,
+		ownerName: row.owner_name,
+		assignmentId: row.assignment_id,
+		acquiredAt: row.acquired_at,
 	};
 }
 
@@ -880,29 +1819,12 @@ export function isEngineGateMode(value: unknown): value is SentinelEngineGateMod
 	return value === "auto" || value === "ai" || value === "rule-block" || value === "rule-ai";
 }
 
-/**
- * The gate of a row as it is used again. A row written before the column existed
- * ran ungated and reads as `auto`. `rule` is what an earlier build stored for its
- * rule gate, which sent a match to the judge: it reads as that gate, not as the
- * loosest one.
- */
 function gateModeFromRow(raw: unknown): SentinelEngineGateMode {
 	if (isEngineGateMode(raw)) return raw;
 	if (raw === "rule") return "rule-ai";
 	return "auto";
 }
 
-/** Supervision settings read back from a row. */
-function supervisionFromRow(raw: string | null): SentinelEngineSupervision | null {
-	if (!raw) return null;
-	return normalizeEngineSupervision(parseJson<unknown>(raw, null));
-}
-
-/**
- * Worker capabilities, from a create input or a stored row. Only a real boolean
- * `true` turns a switch on, so a hand-edited row or an older client cannot
- * widen what a worker may mount by accident.
- */
 export function normalizeCapabilities(
 	value: Partial<SentinelEngineCapabilities> | null | undefined,
 ): SentinelEngineCapabilities {
@@ -913,15 +1835,11 @@ export function normalizeCapabilities(
 	};
 }
 
-/** Worker capabilities read back from a row; a row without the column has none. */
 function capabilitiesFromRow(raw: string | null): SentinelEngineCapabilities {
 	if (!raw) return normalizeCapabilities(null);
 	return normalizeCapabilities(parseJson<Partial<SentinelEngineCapabilities> | null>(raw, null));
 }
 
-const KNOWN_STRATEGIES = new Set(["steady", "validation", "offensive", "stealth", "guarded"]);
-
-/** Corrupt schedule JSON must not leave a row looking scheduled with no plan. */
 function scheduleFromRow(raw: string | null): SentinelEngineSchedule | null {
 	if (!raw) return null;
 	const value = parseJson<Partial<SentinelEngineSchedule> | null>(raw, null);
@@ -964,7 +1882,6 @@ function parseJson<T>(raw: string, fallback: T): T {
 	}
 }
 
-/** A corrupted continuation row must not keep a task permanently queued. */
 function continueFromRow(raw: string | null): SentinelEngineTaskContinue | null {
 	if (!raw) return null;
 	const value = parseJson<Partial<SentinelEngineTaskContinue> | null>(raw, null);

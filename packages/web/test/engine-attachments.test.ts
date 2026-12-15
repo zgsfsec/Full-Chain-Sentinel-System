@@ -3,9 +3,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
 import { deleteDoctrine, listDoctrines, resolveDoctrines, saveDoctrine } from "../src/doctrines.ts";
-import { buildCommanderBrief } from "../src/engine.ts";
+import { buildCoordinatorBrief } from "../src/engine.ts";
 import { EngineStore } from "../src/engine-store.ts";
-import { parseTargetLines } from "../src/worker.ts";
+import { parseTargetLines } from "../src/swarm-member-runner.ts";
 import { engineTargetText } from "../webui/src/engine-targets.ts";
 
 const roots: string[] = [];
@@ -60,10 +60,7 @@ describe("engineering target attachments", () => {
 				if (!saved) throw new Error("Engine was not persisted");
 				expect(saved.targets).toEqual(targets);
 				for (const kind of ["initial", "resume"] as const) {
-					const brief = buildCommanderBrief(saved, resolveDoctrines(root, saved.doctrines), [], kind, {
-						bash: false,
-						read: false,
-					});
+					const brief = buildCoordinatorBrief(saved, resolveDoctrines(root, saved.doctrines), [], [], kind);
 					for (const file of files) expect(brief).toContain(file.path);
 					expect(brief).toContain("先派发附件分析任务");
 					expect(brief).toContain("CTF 竞赛-夺旗");
@@ -127,10 +124,7 @@ test("a code audit engagement retains its doctrine and injects the audit brief o
 		const engine = reopened.getEngine(id);
 		if (!engine) throw new Error("Engine was not persisted");
 		expect(engine.doctrines).toEqual(["code-audit"]);
-		const brief = buildCommanderBrief(engine, resolveDoctrines(root, engine.doctrines), [], "resume", {
-			bash: false,
-			read: false,
-		});
+		const brief = buildCoordinatorBrief(engine, resolveDoctrines(root, engine.doctrines), [], [], "resume");
 		expect(brief).toContain("代码审计");
 		expect(brief).toContain("你的目标是源代码审计");
 		expect(brief).toContain("第一优先级为远程命令执行 RCE");

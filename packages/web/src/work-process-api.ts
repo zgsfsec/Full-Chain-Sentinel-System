@@ -39,9 +39,9 @@ export async function handleWorkProcessApi(
 		const projectId = url.searchParams.get("projectId");
 		const kind = url.searchParams.get("kind");
 		const id = url.searchParams.get("id");
-		if (!projectId || projectId.length > 200 || (kind !== "session" && kind !== "engine")) {
+		if (!projectId || projectId.length > 200 || kind !== "session") {
 			response.statusCode = 400;
-			throw new Error("请指定项目和对话或工程类型");
+			throw new Error("请指定项目与对话类型（工程模式已改为协作画板，不再提供工作链路反推）");
 		}
 		if (path === "/api/work-processes") {
 			response.end(JSON.stringify({ items: await processes.list(projectId, kind) }));
@@ -51,7 +51,7 @@ export async function handleWorkProcessApi(
 			response.statusCode = 400;
 			throw new Error("工作链路对象 id 无效");
 		}
-		const ref: WorkProcessRef = processes.resolve({ projectId, kind, id });
+		const ref: WorkProcessRef = { projectId, kind, id };
 		if (path === "/api/work-processes/evidence") {
 			const result = await processes.original(ref, url.searchParams.get("evidenceId") ?? "");
 			if (!authorized()) {

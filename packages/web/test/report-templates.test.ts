@@ -3,7 +3,7 @@ import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { buildCommanderBrief, EngineManager } from "../src/engine.ts";
+import { buildCoordinatorBrief, EngineManager } from "../src/engine.ts";
 import { normalizeSchedule } from "../src/engine-schedule.ts";
 import { EngineStore } from "../src/engine-store.ts";
 import type { SentinelEngineCreateInput } from "../src/protocol.ts";
@@ -57,7 +57,12 @@ import { writeTestModel } from "./model-fixtures.ts";
 
 const builtinIds = BUILTIN_REPORT_TEMPLATES.map((template) => template.id);
 const htmlBuiltinIds = BUILTIN_HTML_REPORT_TEMPLATES.map((template) => template.id);
-const engineHooks = () => ({ onChange: () => {}, onCommanderEvent: () => {}, onTaskEvent: () => {} });
+const engineHooks = () => ({
+	onChange: () => {},
+	onCoordinatorEvent: () => {},
+	onMemberEvent: () => {},
+	onPost: () => {},
+});
 const acquire = async (): Promise<never> => {
 	throw new Error("No model or worker expected");
 };
@@ -778,12 +783,12 @@ test("an engineering run names its template when it is created, and nothing is t
 		const restoredHtml = manager.getEngine(ofHtml.id);
 		expect(restoredMarkdown?.reportTemplate).toEqual(ofMarkdown.reportTemplate);
 		expect(restoredHtml?.reportTemplate).toEqual(ofHtml.reportTemplate);
-		const brief = buildCommanderBrief(restoredMarkdown!, [], [], "resume", { bash: false, read: false });
+		const brief = buildCoordinatorBrief(restoredMarkdown!, [], [], [], "resume");
 		expect(brief).toContain("工程总报告按以下模板撰写：");
 		expect(brief).toContain(markdown.markdown);
 		expect(brief).toContain("保留章节标题及顺序");
-		// The commander of an HTML run is told its chapters and its fields, not the page.
-		const htmlBrief = buildCommanderBrief(restoredHtml!, [], [], "resume", { bash: false, read: false });
+		// The coordinator of an HTML run is told its chapters and its fields, not the page.
+		const htmlBrief = buildCoordinatorBrief(restoredHtml!, [], [], [], "resume");
 		expect(htmlBrief).toContain("报告模板：工程交付（HTML 报告）");
 		expect(htmlBrief).toContain("正文必须包含这些二级标题");
 		expect(htmlBrief).toContain("- 结论：结论与建议");
@@ -848,7 +853,7 @@ test("an engine changes its template only before it starts or while it is paused
 	} finally {
 		manager.dispose();
 	}
-	// A running commander already holds its template: the one it started with is the one the report uses.
+	// A running coordinator already holds its template: the one it started with is the one the report uses.
 	writeTestModel(root, { baseUrl: "http://127.0.0.1:9/v1", apiKey: "fixture", modelId: "fixture" });
 	manager = new EngineManager(root, engineHooks(), acquire);
 	try {
@@ -889,8 +894,9 @@ test("an engine from before templates were required does not start until a templ
 		root,
 		{
 			onChange: () => {},
-			onCommanderEvent: () => {},
-			onTaskEvent: () => {},
+			onCoordinatorEvent: () => {},
+			onMemberEvent: () => {},
+			onPost: () => {},
 			beforeStart: async () => {
 				checks += 1;
 				return { ok: true };
@@ -899,7 +905,7 @@ test("an engine from before templates were required does not start until a templ
 		acquire,
 	);
 	try {
-		// Manual resume is refused before anything changes: the commander could not finish without a template.
+		// Manual resume is refused before anything changes: the coordinator could not finish without a template.
 		await expect(manager.resumeEngine(paused.id)).rejects.toThrow("工程还没有报告模板：请先选择报告类型和模板");
 		expect(manager.getEngine(paused.id)?.status).toBe("paused");
 		expect(manager.getEngine(paused.id)?.pauseNote).toBeNull();

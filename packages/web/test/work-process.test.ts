@@ -388,20 +388,16 @@ describe("work process analysis validation", () => {
 });
 
 describe("independent work process queue", () => {
-	test("pauses legacy task-session links on restart after resolving them to their engineering run", () => {
+	test("keeps a stored engineering graph on disk but disables it on restart", () => {
 		const store = new WorkProcessStore(join(dir, "legacy-process.db"));
 		const legacy = workGraph();
-		legacy.id = "task-session";
+		legacy.kind = "engine";
 		legacy.enabled = true;
 		legacy.running = true;
 		legacy.retry = { attempt: 2, at: Date.now() + 60_000, once: false };
 		store.save(legacy);
 		const sources: WorkProcessSources = {
 			list: async () => [],
-			resolve: (ref) =>
-				ref.kind === "session" && ref.id === "task-session"
-					? { projectId: ref.projectId, kind: "engine", id: "engine-1" }
-					: ref,
 			load: async () => {
 				throw new Error("unexpected source load");
 			},
@@ -411,7 +407,7 @@ describe("independent work process queue", () => {
 		const manager = new WorkProcesses(store, sources, complete);
 		resources.push(manager);
 
-		expect(store.get({ projectId: "p1", kind: "session", id: "task-session" })).toMatchObject({
+		expect(store.get({ projectId: "p1", kind: "engine", id: "s1" })).toMatchObject({
 			enabled: false,
 			running: false,
 			error: null,
@@ -760,7 +756,7 @@ describe("independent work process queue", () => {
 		expect((await manager.detail(ref)).enabled).toBe(false);
 	});
 
-	test("drains multiple batches and fairly processes each engine worker", async () => {
+	test("drains multiple batches and fairly processes each lane", async () => {
 		const { manager, snapshot, ref } = harness();
 		snapshot.lanes[0].evidence = Array.from({ length: 28 }, (_, index) => workEvidence(`e${index}`));
 		snapshot.lanes.push({

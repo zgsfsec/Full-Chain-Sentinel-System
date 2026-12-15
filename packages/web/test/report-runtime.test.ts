@@ -272,36 +272,31 @@ test("branch navigation restores the branch's report switch, its template and it
 	expect(session.getActiveToolNames()).toEqual(expect.arrayContaining(reportNames));
 });
 
-test("engineering workers mount no report tools: the commander's final report is the run's only one", async () => {
+test("engineering members mount no report tools: the coordinator's final report is the run's only one", async () => {
 	await runtime.init();
-	// The console conversation opting in changes nothing for a task session.
+	// The console conversation opting in changes nothing for a member session.
 	runtime.setReportsEnabled(true, BUILTIN_PENTEST_TEMPLATE_ID);
-	const worker = await runtime.acquireTaskSession({
+	const member = await runtime.acquireMemberSession({
 		project: projectA,
 		appendPrompt: "worker",
 		presetId: null,
 		taskTitle: "测试任务",
 		engineId: "engine-fixture",
-		taskId: "task-fixture",
+		memberId: "member-fixture",
+		memberRole: "executor",
 		gateMode: "auto",
-		taskSessionId: null,
+		memberSessionId: null,
 		reopen: false,
+		memberTools: [],
 		onFinding: noop,
-		goalPort: {
-			current: () => undefined,
-			submitted: () => 0,
-			progress: noop,
-			complete: noop,
-			blocked: () => ({ streak: 0, accepted: false }),
-		},
 	});
 	// Not even declared, so no restored transcript or tool search can bring one back.
-	const declared = worker.session.getAllTools().map((tool) => tool.name);
+	const declared = member.session.getAllTools().map((tool) => tool.name);
 	for (const name of reportNames) expect(declared).not.toContain(name);
-	// A task conversation cannot opt in on its own either.
-	await runtime.switchSession(worker.manager.getSessionFile()!);
+	// A member conversation cannot opt in on its own either.
+	await runtime.switchSession(member.manager.getSessionFile()!);
 	expect(() => runtime.setReportsEnabled(true, BUILTIN_PENTEST_TEMPLATE_ID)).toThrow("普通对话");
-	worker.release();
+	member.release();
 });
 
 test("a conversation keeps its frozen template through edits, deletion, toggling, switching projects and reopening", async () => {

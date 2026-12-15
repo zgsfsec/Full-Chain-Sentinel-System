@@ -155,11 +155,12 @@ test("work process API: gate, authentication, consent, history, dedicated model,
 			{ headers },
 		);
 		expect(await revisions.json()).toMatchObject({ revisions: [expect.objectContaining({ revision: 1 })] });
+		// An engagement has no work process any more: its board and graph replace the inference.
 		const engineQuery = `projectId=p1&kind=engine&id=${engine.id}`;
-		const engineDetail = await fetch(`${origin}/api/work-processes/detail?${engineQuery}`, { headers });
-		expect(engineDetail.status).toBe(200);
-		expect(await engineDetail.json()).toMatchObject({
-			process: { kind: "engine", nodes: expect.arrayContaining([expect.objectContaining({ kind: "agent" })]) },
+		const refused = await fetch(`${origin}/api/work-processes/detail?${engineQuery}`, { headers });
+		expect(refused.status).toBe(400);
+		expect(await refused.json()).toMatchObject({
+			error: "请指定项目与对话类型（工程模式已改为协作画板，不再提供工作链路反推）",
 		});
 		expect(
 			(
@@ -169,19 +170,9 @@ test("work process API: gate, authentication, consent, history, dedicated model,
 					body: '{"action":"analyze"}',
 				})
 			).status,
-		).toBe(200);
-		await vi.waitFor(async () =>
-			expect(
-				await (await fetch(`${origin}/api/work-processes/detail?${engineQuery}`, { headers })).json(),
-			).toMatchObject({ process: { revision: 1, enabled: false } }),
-		);
-		expect(
-			(
-				await fetch(`${origin}/api/work-processes/detail?${engineQuery.replace("projectId=p1", "projectId=p2")}`, {
-					headers,
-				})
-			).status,
-		).toBe(404);
+		).toBe(400);
+		expect((await fetch(`${origin}/api/work-processes?projectId=p1&kind=engine`, { headers })).status).toBe(400);
+		expect(requests).toHaveLength(2);
 		const enabled = await fetch(control, { method: "POST", headers, body: '{"action":"enable"}' });
 		expect(await enabled.json()).toMatchObject({ process: { enabled: true } });
 		session.appendMessage({ role: "user", content: "继续检查其他接口", timestamp: Date.now() });
@@ -197,7 +188,7 @@ test("work process API: gate, authentication, consent, history, dedicated model,
 		const paused = await fetch(control, { method: "POST", headers, body: '{"action":"pause"}' });
 		expect(echoedHistory).toBe(true);
 		expect(await paused.json()).toMatchObject({ process: { enabled: false, revision: 2 } });
-		expect(requests).toHaveLength(4);
+		expect(requests).toHaveLength(3);
 	} finally {
 		await server.environment;
 		server.close();

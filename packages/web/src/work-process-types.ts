@@ -1,4 +1,9 @@
-/** Evidence-backed, read-only reconstructions of conversations and engineering runs. */
+/**
+ * What a work link was reconstructed from. `engine` is no longer produced: an
+ * engineering run shows its blackboard and mention graph instead. The value
+ * stays in the union so graphs saved before that are still recognized, left on
+ * disk, and never scheduled again.
+ */
 export type WorkProcessKind = "session" | "engine";
 export type WorkNodeStatus = "unknown" | "running" | "done" | "failed" | "blocked" | "abandoned";
 export type WorkEdgeKind = "contains" | "dispatch" | "sequence" | "dependency" | "pivot" | "merge";

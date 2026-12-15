@@ -1,5 +1,5 @@
 /**
- * The commander of an engineering run reads the hub through the runtime's own
+ * The coordinator of an engineering run reads the hub through the runtime's own
  * wiring, not the tool factory's: these tests pin that the limit it is given
  * there (its own run's findings) actually reaches the tools it is handed.
  */
@@ -63,7 +63,7 @@ afterEach(() => {
 	rmSync(root, { recursive: true, force: true });
 });
 
-test("the commander's hub tools list and read its own run's findings only, and offer no way to write", async () => {
+test("the coordinator's hub tools list and read its own run's findings only, and offer no way to write", async () => {
 	const finding = (engineId: string, title: string) =>
 		hub.create({
 			projectId: "a",
@@ -76,12 +76,12 @@ test("the commander's hub tools list and read its own run's findings only, and o
 			description: "d",
 			packet: "GET /",
 			engineId,
-			taskId: `${engineId}-task`,
+			taskId: `${engineId}-member`,
 		});
 	const mine = finding("engine-1", "本工程的漏洞");
 	const theirs = finding("engine-2", "别的工程的漏洞");
 	const engine = { id: "engine-1", projectId: "a", projectName: "A", name: "工程" } as unknown as SentinelEngine;
-	const tools = runtime.commanderVulnTools(engine);
+	const tools = runtime.coordinatorVulnTools(engine);
 	expect(tools.map((tool) => tool.name).sort()).toEqual(["vuln_get", "vuln_list"]);
 	const call = async (name: string, params: Record<string, unknown>) => {
 		const tool = tools.find((item) => item.name === name) as ToolDefinition;
@@ -98,6 +98,6 @@ test("the commander's hub tools list and read its own run's findings only, and o
 	const refused = await call("vuln_get", { id: theirs.label });
 	expect(refused.isError).toBe(true);
 	expect(refused.text).toContain("本工程没有编号为");
-	// A run whose project is gone gives the commander nothing to read.
-	expect(runtime.commanderVulnTools({ ...engine, projectId: "gone" } as SentinelEngine)).toEqual([]);
+	// A run whose project is gone gives the coordinator nothing to read.
+	expect(runtime.coordinatorVulnTools({ ...engine, projectId: "gone" } as SentinelEngine)).toEqual([]);
 });

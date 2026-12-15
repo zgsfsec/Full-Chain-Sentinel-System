@@ -24,7 +24,7 @@ import {
 } from "../src/gatekeeper.ts";
 import { writeGatekeeperConfig } from "../src/gatekeeper-config.ts";
 import type { SentinelEngineGateMode } from "../src/protocol.ts";
-import { SentinelRuntime, type SentinelRuntimeHooks, type TaskSessionOptions } from "../src/sentinel-session.ts";
+import { type MemberSessionOptions, SentinelRuntime, type SentinelRuntimeHooks } from "../src/sentinel-session.ts";
 import { writeTestModel } from "./model-fixtures.ts";
 
 type SessionOptions = Parameters<typeof sdk.createAgentSession>[0];
@@ -136,24 +136,19 @@ function audit(): Array<{ tool: string; approval: string; decision: string; reas
 		.reverse();
 }
 
-function taskOptions(gateMode: SentinelEngineGateMode = "rule-block"): TaskSessionOptions {
+function memberOptions(gateMode: SentinelEngineGateMode = "rule-block"): MemberSessionOptions {
 	return {
 		project: { id: "p1", name: "Project", container: "fixture", cwd },
 		appendPrompt: "worker",
 		presetId: null,
 		taskTitle: "规则",
 		engineId: "e1",
-		taskId: "t1",
+		memberId: "t1",
+		memberRole: "executor",
 		gateMode,
-		taskSessionId: null,
+		memberSessionId: null,
 		reopen: false,
-		goalPort: {
-			current: () => undefined,
-			submitted: () => 0,
-			progress: () => {},
-			complete: () => {},
-			blocked: () => ({ streak: 0, accepted: false }),
-		},
+		memberTools: [],
 		onFinding: () => {},
 	};
 }
@@ -351,9 +346,9 @@ describe("规则·AI 审批", () => {
 	});
 });
 
-describe("a worker, which nobody can answer", () => {
+describe("a Swarm member, which nobody can answer", () => {
 	test("under 规则·拦截 a matched command is blocked like anyone else's", async () => {
-		const worker = await runtime.acquireTaskSession(taskOptions("rule-block"));
+		const member = await runtime.acquireMemberSession(memberOptions("rule-block"));
 		try {
 			const { refused } = await run("systemctl enable backdoor.service", lastBashTool());
 			expect(refused).toContain("您的操作触发风险控制");
@@ -363,13 +358,13 @@ describe("a worker, which nobody can answer", () => {
 			expect(await run("nmap target", lastBashTool())).toEqual({ refused: null });
 			expect(executed).toEqual(["nmap target"]);
 		} finally {
-			worker.release();
+			member.release();
 		}
 	});
 
 	test("under 规则·AI 裁判 the judge decides a matched command, and nothing else is sent to it", async () => {
 		const judge = gatekeeper();
-		const worker = await runtime.acquireTaskSession(taskOptions("rule-ai"));
+		const member = await runtime.acquireMemberSession(memberOptions("rule-ai"));
 		try {
 			expect(await run("nmap target", lastBashTool())).toEqual({ refused: null });
 			expect(await run(DOWNLOAD, lastBashTool())).toEqual({ refused: null });
@@ -377,16 +372,16 @@ describe("a worker, which nobody can answer", () => {
 			expect(judge.calls[0]).toContain(DOWNLOAD);
 			expect(executed).toEqual(["nmap target", DOWNLOAD]);
 		} finally {
-			worker.release();
+			member.release();
 		}
 	});
 
-	test("a worker does not wait for a missing or failing judge either", async () => {
+	test("a member does not wait for a missing or failing judge either", async () => {
 		// The judge role follows the main model, so "no judge" can only be arranged by
 		// making the gatekeeper look the role up and find nothing.
 		const inner = runtime as unknown as { gatekeeper: Gatekeeper & { resolve: () => ResolvedJudgeEndpoint } };
 		const realResolve = inner.gatekeeper.resolve;
-		const worker = await runtime.acquireTaskSession(taskOptions("rule-ai"));
+		const member = await runtime.acquireMemberSession(memberOptions("rule-ai"));
 		try {
 			inner.gatekeeper.resolve = () => ({ config: null, from: null, followedMain: false });
 			expect((await run(DOWNLOAD, lastBashTool())).refused).toContain("按拦截处理");
@@ -399,7 +394,7 @@ describe("a worker, which nobody can answer", () => {
 			expect((await run(DOWNLOAD, lastBashTool())).refused).toContain("按拦截处理");
 			expect(runtime.snapshot().pendingApprovals).toEqual([]);
 		} finally {
-			worker.release();
+			member.release();
 			inner.gatekeeper.resolve = realResolve;
 		}
 		expect(executed).toEqual([]);
@@ -410,14 +405,14 @@ describe("a worker, which nobody can answer", () => {
 		]);
 	});
 
-	test("a task session follows its engine's gate, not the console's mode", async () => {
+	test("a member session follows its engine's gate, not the console's mode", async () => {
 		runtime.setMode("rule-block");
-		const worker = await runtime.acquireTaskSession({ ...taskOptions(), gateMode: "auto" });
+		const member = await runtime.acquireMemberSession({ ...memberOptions(), gateMode: "auto" });
 		try {
 			expect(await run(DESTRUCTION, lastBashTool())).toEqual({ refused: null });
 			expect(executed).toEqual([DESTRUCTION]);
 		} finally {
-			worker.release();
+			member.release();
 		}
 	});
 });

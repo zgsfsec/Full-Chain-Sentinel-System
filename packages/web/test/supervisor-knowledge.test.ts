@@ -587,31 +587,6 @@ test("stopping supervision, or switching to observe, drops a hint that was waiti
 	expect(sent).toEqual([]);
 });
 
-test("in an engineering task a cue analysis counts against the hourly budget", async () => {
-	writeSupervisorConfig(agentDir, { ...SUPERVISOR_DEFAULTS, engineTaskEpisodesPerHour: 1 });
-	supervisor.attach({
-		sessionId: "s3",
-		manager: fakeManager([], "s3"),
-		projectId: "p1",
-		projectName: "项目一",
-		engineId: "e1",
-		taskId: "t1",
-	});
-	supervisor.call = async () => reply(["fastjson"]);
-	supervisor.armTask("s3", "intervene", "auto", []);
-	observe("s3", "c1", JAVA_JSON);
-	await settled();
-	expect(episodes).toHaveLength(1);
-	expect(sent).toHaveLength(1);
-
-	// The hour's one analysis is spent: the next card is matched, and not looked at.
-	observe("s3", "c2", SHIRO_PAGE);
-	await settled();
-	expect(episodes).toHaveLength(1);
-	expect(sent).toHaveLength(1);
-	expect(logTexts()).toContain("budget: 本工程本小时的监督分析次数已用完，暂时只观察");
-});
-
 test("nothing is matched while supervision is not running, and nothing happens when no card matches", async () => {
 	supervisor.call = async () => reply(["fastjson"]);
 	supervisor.arm("s1", "intervene", "auto");

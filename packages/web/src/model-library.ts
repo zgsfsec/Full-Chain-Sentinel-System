@@ -72,7 +72,7 @@ export const SENTINEL_MODEL_ROLE_LABELS: Record<SentinelModelRoleName, string> =
 		return t("监督模型");
 	},
 	get commander() {
-		return t("指挥端点");
+		return t("协调者端点");
 	},
 	get monitor() {
 		return t("监测模型");

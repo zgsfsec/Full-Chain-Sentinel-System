@@ -1,8 +1,7 @@
 /**
- * Regression: an unknown task id in abort_task used to throw an unhandled
- * rejection (through the fire-and-forget tool call) and crash the whole
- * console process. abortTask must answer with a result, never throw — the id
- * is model input, and a hallucinated or stale id is normal traffic.
+ * Guards on the manager's public surface. An id that names nothing is answered
+ * with a reason: it is never written as a row, and a synchronous setter throws
+ * where its caller already expects a throw.
  */
 
 import { mkdtempSync, rmSync } from "node:fs";
@@ -18,14 +17,15 @@ let dir: string;
 let manager: EngineManager;
 
 beforeAll(() => {
-	dir = mkdtempSync(join(tmpdir(), "sentinel-engine-abort-"));
-	// The acquire callback is never reached: every task below fails earlier.
+	dir = mkdtempSync(join(tmpdir(), "sentinel-engine-guards-"));
+	// The acquire callback is never reached: nothing below starts a member.
 	manager = new EngineManager(
 		dir,
 		{
 			onChange: () => {},
-			onCommanderEvent: () => {},
-			onTaskEvent: () => {},
+			onCoordinatorEvent: () => {},
+			onMemberEvent: () => {},
+			onPost: () => {},
 		},
 		async () => {
 			throw new Error("no session expected in this test");
@@ -38,26 +38,26 @@ afterAll(() => {
 	rmSync(dir, { recursive: true, force: true });
 });
 
-test("abortTask with an unknown id reports failure instead of throwing", async () => {
-	const result = await manager.abortTask("task-does-not-exist", "测试");
-	expect(result.ok).toBe(false);
-	expect(result.error).toContain("不存在");
+test("a lifecycle call on an unknown run rejects with a reason and stores nothing", async () => {
+	for (const call of [
+		() => manager.abortEngine("engine-does-not-exist"),
+		() => manager.pauseEngine("engine-does-not-exist"),
+		() => manager.resumeEngine("engine-does-not-exist"),
+		() => manager.steerCoordinator("engine-does-not-exist", "继续"),
+		() => manager.deleteEngine("engine-does-not-exist"),
+	]) {
+		await expect(call()).rejects.toThrow("工程不存在");
+	}
+	expect(manager.listEngines()).toEqual([]);
 });
 
-test("abortTask is a settled promise, so a void call cannot crash the process", async () => {
-	let unhandled = false;
-	const onRejection = () => {
-		unhandled = true;
-	};
-	process.on("unhandledRejection", onRejection);
-	void manager.abortTask("task-also-missing", "测试");
-	await new Promise((resolve) => setImmediate(resolve));
-	process.off("unhandledRejection", onRejection);
-	expect(unhandled).toBe(false);
-});
-
-test("setGateMode refuses an unknown engine instead of writing a row for it", () => {
+test("synchronous setters refuse an unknown run instead of writing a row for it", () => {
 	expect(() => manager.setGateMode("engine-does-not-exist", "ai")).toThrow(/不存在/);
+	expect(() => manager.setPresets("engine-does-not-exist", [])).toThrow(/不存在/);
+	expect(() => manager.setPresetOptional("engine-does-not-exist", true)).toThrow(/不存在/);
+	expect(() => manager.setReportTemplate("engine-does-not-exist", "builtin-pentest")).toThrow(/不存在/);
+	expect(() => manager.cancelSchedule("engine-does-not-exist")).toThrow(/不存在/);
+	expect(manager.listEngines()).toEqual([]);
 });
 
 test("judgeAvailable follows the 守门模型 role, so the AI gate is offered only when one resolves", () => {
@@ -65,7 +65,7 @@ test("judgeAvailable follows the 守门模型 role, so the AI gate is offered on
 	writeTestModel(dir, { baseUrl: "http://127.0.0.1:1/v1", apiKey: "k", modelId: "judge" }, "judge");
 	expect(manager.judgeAvailable()).toBe(true);
 	// 跟随主模型 is an explicit choice now, not a fallback: it still resolves while
-	// 主模型 does, and the commander slot plays no part in the judge chain.
+	// 主模型 does, and the coordinator slot plays no part in the judge chain.
 	setLibraryRole(dir, "judge", "follow-main");
 	writeCommanderModelConfig(dir, { baseUrl: "http://127.0.0.1:1/v1", apiKey: "k", modelId: "commander" });
 	expect(manager.judgeAvailable()).toBe(true);

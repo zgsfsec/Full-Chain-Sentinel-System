@@ -443,7 +443,7 @@ export interface SentinelGateDecision {
 	projectName: string | null;
 	/** Session that issued the command. */
 	sessionId: string | null;
-	/** Which agent issued it: 主代理 / 子代理 / 工程任务「X」. */
+	/** Which agent issued it: 主代理 / 子代理 / 工程成员「X」 (工程任务「X」 on records from before Swarm). */
 	source: string;
 	tool: string;
 	command: string;
@@ -1004,7 +1004,7 @@ export interface SentinelAssetSummary {
 	tech?: string;
 	tags: string[];
 	status: SentinelAssetState;
-	/** Who first reported it: "主代理" / "子代理 <runId>" / "工程任务「…」". */
+	/** Who first reported it: "主代理" / "子代理 <runId>" / "工程成员「…」". */
 	source: string;
 	sessionId?: string;
 	engineId?: string;
@@ -1715,6 +1715,220 @@ export interface SentinelBusinessLogicModel {
 /** Lifecycle of one engineering run. */
 export type SentinelEngineStatus = "scheduled" | "running" | "paused" | "completed" | "stopped";
 
+/** Execution architecture of a stored engineering run. Legacy runs are read-only history. */
+export type SentinelEngineArchitecture = "swarm" | "legacy";
+
+/** Role of a named member inside a Swarm engineering team. */
+export type SentinelSwarmMemberRole = "coordinator" | "executor" | "verifier";
+
+/** External lifecycle state of a Swarm member. */
+export type SentinelSwarmMemberStatus = "working" | "waiting" | "removed";
+
+/** Internal runtime reason explaining why a member is working, waiting, or stopped. */
+export type SentinelSwarmMemberStateReason =
+	| "idle"
+	| "working"
+	| "queued_slot"
+	| "paused"
+	| "model_error"
+	| "quota_error"
+	| "budget_exhausted"
+	| "removed"
+	| "stopped";
+
+/** One named persistent member of a Swarm engineering run. */
+export interface SentinelSwarmMember {
+	id: string;
+	engineId: string;
+	role: SentinelSwarmMemberRole;
+	/** Display name shown on the board and in @mentions. */
+	name: string;
+	/** Case-insensitive normalized mention handle, unique inside the engine. */
+	handle: string;
+	/** Optional group handle (for @group mentions). */
+	groupName: string | null;
+	presetId: string | null;
+	presetName: string | null;
+	/** Optional model library entry id overriding the default role model. */
+	modelEntryId: string | null;
+	/** Captured model display label. */
+	modelLabel: string | null;
+	/** Optional isolated workspace subdirectory under the project work dir. */
+	workspace: string | null;
+	/** Persistent pi session id, created on first start and reused across wakes. */
+	sessionId: string | null;
+	status: SentinelSwarmMemberStatus;
+	stateReason: SentinelSwarmMemberStateReason;
+	stateDetail: string | null;
+	/** Short preview of this member's latest board post. */
+	lastPostSeq: number | null;
+	usage: SentinelGoalUsage | null;
+	/** Findings submitted to the vulnerability hub by this member. */
+	vulns: number;
+	createdAt: number;
+	updatedAt: number;
+	removedAt: number | null;
+}
+
+/** Author role of a blackboard post. */
+export type SentinelSwarmAuthorRole = "coordinator" | "executor" | "verifier" | "operator" | "system";
+
+/** Category of a blackboard post. */
+export type SentinelSwarmPostKind = "brief" | "message" | "assignment" | "artifact" | "review" | "steering" | "system";
+
+/** Target type of an @mention inside a blackboard post. */
+export type SentinelSwarmMentionKind = "member" | "group" | "all";
+
+/** One resolved @mention attached to a blackboard post. */
+export interface SentinelSwarmMention {
+	/** Original token, e.g. "@recon" or "@all". */
+	raw: string;
+	kind: SentinelSwarmMentionKind;
+	/** Normalized handle or "all". */
+	target: string;
+	/** Member ids active at send time that this mention resolved to. */
+	memberIds: string[];
+}
+
+/** Structured reference from a blackboard post or artifact to raw evidence. */
+export interface SentinelSwarmEvidenceRef {
+	kind: "file" | "vuln" | "asset" | "command" | "url" | "session" | "other";
+	/** Path, vulnerability label, asset id, command excerpt, or URL. */
+	ref: string;
+	label?: string;
+}
+
+/** One ordered message on the shared Swarm blackboard. */
+export interface SentinelSwarmPost {
+	id: string;
+	engineId: string;
+	/** Monotonic 1-based sequence number inside the engine. */
+	seq: number;
+	authorMemberId: string | null;
+	authorName: string;
+	authorRole: SentinelSwarmAuthorRole;
+	kind: SentinelSwarmPostKind;
+	mentions: SentinelSwarmMention[];
+	body: string;
+	evidenceRefs: SentinelSwarmEvidenceRef[];
+	assignmentId: string | null;
+	artifactId: string | null;
+	reviewId: string | null;
+	createdAt: number;
+}
+
+/** Processing state of one board notification delivered to one member. */
+export type SentinelSwarmDeliveryStatus = "pending" | "delivered" | "acked" | "skipped";
+
+/** Notification record linking one board post to one notified member. */
+export interface SentinelSwarmDelivery {
+	id: string;
+	engineId: string;
+	postId: string;
+	postSeq: number;
+	recipientMemberId: string;
+	status: SentinelSwarmDeliveryStatus;
+	createdAt: number;
+	deliveredAt: number | null;
+	ackedAt: number | null;
+}
+
+/** Lifecycle status of a coordinator assignment. */
+export type SentinelSwarmAssignmentStatus =
+	| "assigned"
+	| "in_progress"
+	| "submitted"
+	| "in_review"
+	| "approved"
+	| "rework_required"
+	| "insufficient_evidence"
+	| "cancelled";
+
+/** Public work assignment issued by the coordinator. */
+export interface SentinelSwarmAssignment {
+	id: string;
+	engineId: string;
+	seq: number;
+	title: string;
+	objective: string;
+	target: string | null;
+	ownerMemberId: string;
+	ownerName: string;
+	verifierMemberId: string | null;
+	verifierName: string | null;
+	/** Scope constraints, forbidden operations, and resource ownership notes. */
+	scopeRules: string;
+	criteria: string[];
+	/** Whether an independent verifier review is required before finishing the engine. */
+	requiresReview: boolean;
+	status: SentinelSwarmAssignmentStatus;
+	latestArtifactId: string | null;
+	latestReviewId: string | null;
+	createdAt: number;
+	updatedAt: number;
+}
+
+/** Verification status of one versioned candidate artifact. */
+export type SentinelSwarmArtifactStatus =
+	| "submitted"
+	| "approved"
+	| "rework_required"
+	| "insufficient_evidence"
+	| "superseded";
+
+/** One versioned candidate deliverable submitted by an executor. */
+export interface SentinelSwarmArtifact {
+	id: string;
+	engineId: string;
+	assignmentId: string;
+	/** 1-based version within the assignment; new versions supersede older ones. */
+	version: number;
+	authorMemberId: string;
+	authorName: string;
+	summary: string;
+	conclusion: string;
+	evidenceRefs: SentinelSwarmEvidenceRef[];
+	status: SentinelSwarmArtifactStatus;
+	createdAt: number;
+}
+
+/** Outcome of an independent verifier review. */
+export type SentinelSwarmReviewVerdict = "approved" | "rework_required" | "insufficient_evidence";
+
+/** Independent review bound to one exact artifact version. */
+export interface SentinelSwarmReview {
+	id: string;
+	engineId: string;
+	assignmentId: string;
+	artifactId: string;
+	artifactVersion: number;
+	verifierMemberId: string;
+	verifierName: string;
+	verdict: SentinelSwarmReviewVerdict;
+	summary: string;
+	issues: string[];
+	checkedEvidence: SentinelSwarmEvidenceRef[];
+	createdAt: number;
+}
+
+/** Runtime-enforced exclusive lock over a shared account, device, target state, or output path. */
+export interface SentinelSwarmResourceLock {
+	engineId: string;
+	resourceKey: string;
+	ownerMemberId: string;
+	ownerName: string;
+	assignmentId: string | null;
+	acquiredAt: number;
+}
+
+/** Full blackboard state loaded when opening a Swarm engineering run. */
+export interface SentinelSwarmBoardSnapshot {
+	engineId: string;
+	posts: SentinelSwarmPost[];
+	deliveries: SentinelSwarmDelivery[];
+	locks: SentinelSwarmResourceLock[];
+}
+
 /**
  * How an engine's workers get their commands approved. Engineering mode is
  * unattended, so `review` is not offered: a worker would park on an approval
@@ -1869,7 +2083,7 @@ export interface SentinelEngineCapabilities {
 	credentials: boolean;
 }
 
-/** An engineering run: a commander plus its targets, tasks, and report. */
+/** An engineering run: Swarm team (new) or read-only legacy commander run. */
 export interface SentinelEngine {
 	/**
 	 * The template the final report is written against, of either kind: it says
@@ -1879,6 +2093,8 @@ export interface SentinelEngine {
 	 */
 	reportTemplate?: AnyReportTemplateSnapshot | null;
 	id: string;
+	/** Execution architecture: "swarm" for new runs, "legacy" for read-only historical runs. */
+	architecture: SentinelEngineArchitecture;
 	submissionSource?: string;
 	projectId: string;
 	projectName: string;
@@ -1888,56 +2104,50 @@ export interface SentinelEngine {
 	targets: SentinelEngineTarget[];
 	doctrines: string[];
 	/**
-	 * Preset agents the commander may dispatch with. Empty means no restriction:
+	 * Preset agents the coordinator may assign to members. Empty means no restriction:
 	 * the brief lists every enabled preset. A non-empty list narrows the choice,
-	 * and `dispatch_task` refuses a preset outside it.
+	 * and member creation refuses a preset outside it.
 	 */
 	presetIds: string[];
 	/**
-	 * Whether a task may run without a preset, as the default agent. True is how
-	 * every engine behaved before this switch existed, and it stays the default.
-	 * False makes `dispatch_task` refuse a dispatch that names no preset, so every
-	 * worker runs under an identity the operator allowed.
+	 * Whether a member may run without a preset, as the default agent.
 	 */
 	presetOptional: boolean;
 	limits: SentinelEngineLimits;
-	/** How this engine's worker commands are gated; see SentinelEngineGateMode. */
+	/** How this engine's member commands are gated; see SentinelEngineGateMode. */
 	gateMode: SentinelEngineGateMode;
 	/**
-	 * What this run's worker sessions may mount. All three off is how every
-	 * engine created before these switches behaved.
+	 * What this run's member sessions may mount.
 	 */
 	capabilities: SentinelEngineCapabilities;
-	/**
-	 * Supervision of this run: task-level observation of every worker session
-	 * plus the cross-task observer. null means supervision is off, which is how
-	 * every engine created before this switch behaved.
-	 */
-	supervision: SentinelEngineSupervision | null;
-	/**
-	 * Hand this run's recorded work links back to the commander: each task's
-	 * links once they are analyzed, and whatever is still pending when the
-	 * commander's turn ends. Only meaningful while the run records work links;
-	 * off is how every engine created before this switch behaved.
-	 */
-	syncWorkLinks: boolean;
 	createdAt: number;
-	/** When the commander first started; null while the plan is still waiting. */
+	/** When the coordinator first started; null while the plan is still waiting. */
 	startedAt: number | null;
 	endedAt: number | null;
 	/** One-shot schedule; null for engines created with "start now". */
 	schedule: SentinelEngineSchedule | null;
-	/** Final report markdown, once the commander declared the engine done. */
+	/** Final report markdown, once the coordinator declared the engine done. */
 	report: string | null;
 	/** Completed report versions, oldest first; bodies are fetched with engine_report_snapshot.version. */
 	reportVersions: { version: number; createdAt: number }[];
 	/** Explicit reproduction conclusion, when this run reproduces a security fix. */
 	reproduction?: CodeReproductionResult | null;
+	/** Swarm members; empty for legacy runs. */
+	members: SentinelSwarmMember[];
+	/** Swarm assignments; empty for legacy runs. */
+	assignments: SentinelSwarmAssignment[];
+	/** Swarm candidate artifacts; empty for legacy runs. */
+	artifacts: SentinelSwarmArtifact[];
+	/** Swarm independent reviews; empty for legacy runs. */
+	reviews: SentinelSwarmReview[];
+	/** Total blackboard posts recorded for this Swarm run. */
+	postCount: number;
+	/** Legacy tasks, populated only for read-only historical runs; empty for Swarm runs. */
 	tasks: SentinelEngineTask[];
 }
 
 /**
- * One step of the commander's decision log or a worker's process, in the same
+ * One step of the coordinator's decision log or a member's process, in the same
  * shape as the sub-agent events so the console can render both alike.
  */
 export type SentinelEngineEvent = SentinelSubagentEvent;
@@ -2079,13 +2289,6 @@ export interface SentinelSupervisorConfig {
 	longToolCallMs: number;
 	timeoutMs: number;
 	redactSecrets: boolean;
-	/**
-	 * Task-level analyses one engine may spend per hour, across all of its
-	 * workers. Reaching it downgrades the rest of the hour to observation.
-	 */
-	engineTaskEpisodesPerHour: number;
-	/** Cross-task analyses one engine may spend per hour. */
-	engineAnalysesPerHour: number;
 	/** Default for a new conversation; the operator can override it before arming. */
 	defaultStrategy: SentinelSupervisorStrategy;
 	/** Ordered default selection for a new conversation; can contain several strategies. */
@@ -2304,83 +2507,6 @@ export interface SentinelSupervisorDetail {
 	episodes: SentinelSupervisorEpisode[];
 	logs: SentinelSupervisorLog[];
 	advice: SentinelSupervisorAdvice[];
-}
-
-// ---------------------------------------------------------------------------
-// Engine supervision (工程监督)
-// ---------------------------------------------------------------------------
-
-/**
- * Supervision settings of one engineering run. Turning it on arms task-level
- * supervision for every worker session of the engine — running ones included —
- * and starts the cross-task observer. Task sessions are unattended, so the
- * delivery default is `auto`.
- */
-export interface SentinelEngineSupervision {
-	enabled: boolean;
-	mode: SentinelSupervisorMode;
-	delivery: SentinelSupervisorDelivery;
-	/** Strategies applied to every task session and to the cross-task observer. */
-	strategies: SentinelSupervisorStrategyRef[];
-	/** Operator note, capped at 200 characters. */
-	note: string;
-}
-
-/** What the cross-task observer concluded about the whole run. */
-export interface SentinelEngineSupervisionState {
-	progress: SentinelSupervisorProgress;
-	/** One sentence on how the run as a whole is going. */
-	summary: string;
-	/** Cross-task observations, e.g. two tasks testing the same endpoint. */
-	findings: string[];
-	/** Work the observer believes is being repeated across tasks. */
-	duplicateWork: string[];
-	/** What the commander should consider next. */
-	nextActions: string[];
-}
-
-/** Who an engine-level piece of advice is for. */
-export type SentinelEngineSupervisionTarget = "commander" | "task";
-
-/** Why the observer spoke up. */
-export type SentinelEngineSupervisionKind = "duplicate" | "off-track" | "rethink" | "wrap-up" | "other";
-
-export interface SentinelEngineSupervisionAdvice {
-	id: string;
-	engineId: string;
-	at: number;
-	target: SentinelEngineSupervisionTarget;
-	/** The task the advice is about; null for the commander. */
-	taskId: string | null;
-	kind: SentinelEngineSupervisionKind;
-	text: string;
-	status: SentinelSupervisorAdviceStatus;
-	sentAt: number | null;
-}
-
-export type SentinelEngineSupervisionStatus = "idle" | "running" | "error";
-
-/** Live view of one engine's supervision, pushed on every change. */
-export interface SentinelEngineSupervisionView {
-	engineId: string;
-	enabled: boolean;
-	mode: SentinelSupervisorMode;
-	delivery: SentinelSupervisorDelivery;
-	strategies: SentinelSupervisorStrategyRef[];
-	note: string;
-	status: SentinelEngineSupervisionStatus;
-	/** An analysis is in flight. */
-	running: boolean;
-	lastAnalysisAt: number | null;
-	analysisCount: number;
-	usage: SentinelSupervisorUsage;
-	state: SentinelEngineSupervisionState;
-	/** Newest first, bounded. */
-	advice: SentinelEngineSupervisionAdvice[];
-	lastError: string | null;
-	/** Analyses spent in the current hour, against the hourly limit. */
-	budget: { used: number; limit: number };
-	model: SentinelResolvedModelView | null;
 }
 
 /** Snapshot of the runtime state sent on connect and after state changes. */
@@ -2744,25 +2870,30 @@ export type SentinelClientMessage =
 	  }
 	| { type: "list_engines" }
 	| { type: "engine_create"; input: SentinelEngineCreateInput }
-	/** Change an engine's command gate; refused while a task is in flight. */
+	/** Change an engine's command gate; refused while a member is working. */
 	| { type: "engine_set_gate_mode"; id: string; gateMode: SentinelEngineGateMode }
 	/**
 	 * Replace this engine's preset whitelist. An empty list means "no restriction":
-	 * the commander may use any enabled preset, which is what every engine created
-	 * before presets existed does.
+	 * the coordinator may give any enabled preset to a member.
 	 */
 	| { type: "engine_set_presets"; id: string; presetIds: string[] }
 	/**
-	 * Whether the commander may leave a task without a preset, running it as the
-	 * default agent. False means every dispatch must name one of the allowed
-	 * presets, and a dispatch that names none is refused with the list of choices.
+	 * Whether a member may be added without a preset, running as the default
+	 * agent. False means every member must be given one of the allowed presets,
+	 * and adding one without it is refused with the list of choices.
 	 */
 	| { type: "engine_set_preset_optional"; id: string; optional: boolean }
 	/**
 	 * Replace the template the engine's final report is written against; the
 	 * template's kind says whether the report is a Markdown document or a web
 	 * page. Refused while the engine runs or after it finished: a running
-	 * commander already holds its template, and a finished report has been written.
+	 * coordinator already holds its template, and a finished report has been written.
+	 */
+	/**
+	 * Replace the template the engine's final report is written against; the
+	 * template's kind says whether the report is a Markdown document or a web
+	 * page. Refused while the engine runs or after it finished: a running
+	 * coordinator already holds its template, and a finished report has been written.
 	 */
 	| { type: "engine_set_report_template"; id: string; templateId: string }
 	| { type: "engine_pause"; id: string }
@@ -2774,10 +2905,19 @@ export type SentinelClientMessage =
 	| { type: "engine_cancel_schedule"; id: string }
 	| { type: "engine_delete"; id: string }
 	| { type: "engine_add_targets"; id: string; targets: string }
-	| { type: "engine_steer_commander"; id: string; text: string }
-	| { type: "engine_abort_task"; taskId: string }
+	/** Operator steering requirement sent to the Swarm coordinator. */
+	| { type: "engine_steer_coordinator"; id: string; text: string }
+	/** Fetch the Swarm blackboard posts, deliveries, and resource locks for one engine. */
+	| { type: "engine_board"; id: string }
+	/** Fetch one Swarm member's raw execution events (tool calls and status transitions). */
+	| { type: "engine_member_events"; memberId: string }
+	/** Open one Swarm member's persisted conversation in the chat view. */
+	| { type: "engine_open_member_session"; memberId: string }
+	/** Read-only legacy task execution events. */
 	| { type: "engine_task_events"; taskId: string }
+	/** Open a legacy task's persisted conversation in the chat view. */
 	| { type: "engine_open_task_session"; taskId: string }
+	/** Read coordinator / legacy commander execution events. */
 	| { type: "engine_commander_events"; id: string }
 	| { type: "engine_report_snapshot"; id: string; version?: number }
 	| { type: "list_doctrines" }
@@ -2888,17 +3028,6 @@ export type SentinelClientMessage =
 	| { type: "supervisor_advice_action"; id: string; action: "send" | "ignore" }
 	| { type: "save_supervisor_config"; config: SentinelSupervisorConfig }
 	| { type: "test_supervisor" }
-	/**
-	 * Turn engineering supervision on, off, or change its settings. null turns
-	 * it off: every worker session of the engine stops collecting and the
-	 * cross-task observer goes idle.
-	 */
-	| { type: "engine_supervision_set"; engineId: string; supervision: SentinelEngineSupervision | null }
-	/** Analyze the whole run now, regardless of the timer and the hourly budget. */
-	| { type: "engine_supervision_run_now"; engineId: string }
-	/** Every engine's supervision view; sent on connect and on request. */
-	| { type: "engine_supervision_state" }
-	| { type: "engine_supervision_advice_action"; engineId: string; id: string; action: "send" | "ignore" }
 	/**
 	 * Start business modeling in the viewed session. No payload: it only sends
 	 * the modeling instruction to the agent, which decides from what the project
@@ -3201,8 +3330,12 @@ export type SentinelServerMessage =
 	| { type: "plugin_ui_result"; requestId: string; ok: boolean; result?: unknown; error?: string }
 	| { type: "engines"; engines: SentinelEngine[] }
 	| { type: "engine_update"; engine: SentinelEngine }
+	| { type: "engine_post"; engineId: string; post: SentinelSwarmPost }
+	| { type: "engine_board"; board: SentinelSwarmBoardSnapshot }
+	| { type: "engine_member_event"; memberId: string; event: SentinelEngineEvent }
+	| { type: "engine_member_events"; memberId: string; events: SentinelEngineEvent[] }
 	| { type: "engine_commander_event"; engineId: string; event: SentinelEngineEvent }
-	| { type: "engine_task_event"; taskId: string; event: SentinelEngineEvent }
+	/** Reply to `engine_task_events`: a legacy task's stored execution events. Legacy tasks never run again, so there is no live push. */
 	| { type: "engine_task_events"; taskId: string; events: SentinelEngineEvent[] }
 	| { type: "engine_commander_events"; id: string; events: SentinelEngineEvent[] }
 	| { type: "engine_report"; id: string; markdown: string; filename: string }
@@ -3299,9 +3432,6 @@ export type SentinelServerMessage =
 			error?: string;
 	  }
 	| { type: "supervisor_test_result"; result: SentinelTestResult; raw?: string }
-	/** One engine's supervision changed; null means the run has none. */
-	| { type: "engine_supervision"; engineId: string; view: SentinelEngineSupervisionView | null }
-	| { type: "engine_supervision_list"; views: SentinelEngineSupervisionView[] }
 	| { type: "error"; message: string };
 
 /**
@@ -3887,13 +4017,6 @@ export interface SentinelSessionPresetView {
 
 /** Operator input when creating an engineering run. */
 export interface SentinelEngineCreateInput {
-	/** Opt in to recording this engineering run's work links; off when omitted. */
-	recordWorkLinks?: boolean;
-	/**
-	 * Hand recorded work links back to the commander. Requires `recordWorkLinks`;
-	 * off when omitted.
-	 */
-	syncWorkLinks?: boolean;
 	/**
 	 * Names the template the final report is written against, of either kind; its
 	 * kind is what the report is. Required: no template is taken by default.
@@ -3903,23 +4026,17 @@ export interface SentinelEngineCreateInput {
 	/** One target per line, `target [note]`; blank lines dropped. */
 	targets: string;
 	doctrines: string[];
-	/** Preset agents the commander may use; empty or omitted means no restriction. */
+	/** Preset agents the coordinator may assign; empty or omitted means no restriction. */
 	presetIds?: string[];
-	/** Whether a task may run without a preset; omitted means it may. */
+	/** Whether a member may run without a preset; omitted means it may. */
 	presetOptional?: boolean;
 	limits: SentinelEngineLimits;
-	/** Defaults to `auto` when omitted, which is what engines predating it used. */
+	/** Defaults to `auto` when omitted. */
 	gateMode?: SentinelEngineGateMode;
 	/**
-	 * What the run's worker sessions may mount; every omitted switch is off,
-	 * which is how engines predating these switches ran.
+	 * What the run's member sessions may mount; every omitted switch is off.
 	 */
 	capabilities?: Partial<SentinelEngineCapabilities>;
 	/** When set, the engine is saved as scheduled instead of starting immediately. */
 	schedule?: SentinelEngineScheduleInput;
-	/**
-	 * Supervision for this run, chosen while it is created. Omitted or null
-	 * leaves it off; the run's page can turn it on or change it at any time.
-	 */
-	supervision?: SentinelEngineSupervision | null;
 }

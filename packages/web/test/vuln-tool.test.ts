@@ -27,7 +27,7 @@ afterEach(() => {
 	root = "";
 });
 
-function createTools(workDir: string): { tools: ToolDefinition[]; store: VulnerabilityStore } {
+function createTools(workDir: string, source = "测试"): { tools: ToolDefinition[]; store: VulnerabilityStore } {
 	root = mkdtempSync(join(tmpdir(), "sentinel-vuln-tool-"));
 	store = new VulnerabilityStore(join(root, "vulns.db"));
 	return {
@@ -36,7 +36,7 @@ function createTools(workDir: string): { tools: ToolDefinition[]; store: Vulnera
 			store,
 			getProject: () => ({ id: "p1", name: "测试项目" }),
 			getSessionId: () => "s1",
-			getSource: () => "测试",
+			getSource: () => source,
 			getWorkDir: () => workDir,
 		}),
 	};
@@ -138,6 +138,35 @@ test("submissions require a complete executed POC and retain its exact script", 
 	expect(report.markdown).toContain(fixturePoc.command);
 	expect(report.markdown).toContain(fixturePoc.successCriteria);
 	expect(report.markdown).toContain(fixturePoc.output.trim());
+});
+
+test("the report names the member behind a finding, and the task of a finding from before Swarm", async () => {
+	const { tools, store: hub } = createTools(tmpdir(), "工程成员「@recon」");
+	const base = {
+		title: "POC 校验",
+		severity: "high",
+		cvss: 8,
+		target: "example.test",
+		description: "fixture",
+		packet: "GET /",
+		poc: fixturePoc,
+	};
+	const mine = await tool(tools, "vuln_submit").execute("member", base as never);
+	const legacy = createVulnerabilityTools({
+		store: hub,
+		getProject: () => ({ id: "p1", name: "测试项目" }),
+		getSessionId: () => "s1",
+		getSource: () => "工程任务「内网打点」",
+		getWorkDir: () => tmpdir(),
+	});
+	const earlier = await tool(legacy, "vuln_submit").execute("legacy", { ...base, target: "legacy.test" } as never);
+	const report = buildVulnReport({
+		projectId: "p1",
+		projectName: "项目",
+		vulns: [hub.get(earlier.details?.id as string)!, hub.get(mine.details?.id as string)!],
+	});
+	expect(report.markdown).toContain("工程任务「内网打点」");
+	expect(report.markdown).toContain("工程成员「@recon」");
 });
 
 test("Agent edits preserve queued review and cannot replace a model rating", async () => {

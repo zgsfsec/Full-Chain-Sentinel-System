@@ -1,9 +1,9 @@
 /**
  * Tool capabilities chosen when an engineering run is created.
  *
- * A worker mounts the Android toolset, the iOS toolset and the credential tools
- * only when its run was created with them. The switches are fixed for the run:
- * a row written before they existed reads as all off, a value that is not a
+ * A member session mounts the Android toolset, the iOS toolset and the credential
+ * tools only when its run was created with them. The switches are fixed for the
+ * run: a row written before they existed reads as all off, a value that is not a
  * boolean is refused at creation, and a doctrine may suggest the defaults a new
  * run starts with.
  */
@@ -17,7 +17,7 @@ import { ASSET_TOOL_NAME_LIST } from "../src/asset-tool.ts";
 import { CREDENTIAL_TOOL_NAMES } from "../src/credential-tool.ts";
 import { listDoctrines, saveDoctrine } from "../src/doctrines.ts";
 import { DROID_TOOL_NAMES } from "../src/droid-tool.ts";
-import { type EngineHooks, EngineManager, type RuntimeAcquireTaskSession } from "../src/engine.ts";
+import { type EngineHooks, EngineManager, type RuntimeAcquireMemberSession } from "../src/engine.ts";
 import { EngineStore, normalizeCapabilities } from "../src/engine-store.ts";
 import { IOS_TOOL_NAMES } from "../src/ios-tool.ts";
 import type {
@@ -27,10 +27,10 @@ import type {
 	SentinelEngineLimits,
 	SentinelProjectInfo,
 } from "../src/protocol.ts";
-import { SentinelRuntime, type TaskSessionOptions } from "../src/sentinel-session.ts";
+import { type MemberSessionOptions, SentinelRuntime } from "../src/sentinel-session.ts";
 import { openSqliteDatabase } from "../src/sqlite.ts";
+import type { SwarmMemberSession } from "../src/swarm-member-runner.ts";
 import { WEBSEARCH_TOOL_NAMES } from "../src/websearch-tool.ts";
-import type { EngineWorker, WorkerSession } from "../src/worker.ts";
 import { writeTestModel } from "./model-fixtures.ts";
 
 const limits: SentinelEngineLimits = {
@@ -139,14 +139,19 @@ function createInput(capabilities?: SentinelEngineCreateInput["capabilities"]): 
 		presetOptional: true,
 		limits,
 		gateMode: "auto",
-		// Scheduled, so no commander and no environment check are needed here.
+		// Scheduled, so no coordinator and no environment check are needed here.
 		schedule: { timezone: "Asia/Shanghai", startAt: START + 60_000 },
 		capabilities,
 	};
 }
 
 function manager(dir: string): EngineManager {
-	const hooks: EngineHooks = { onChange: () => {}, onCommanderEvent: () => {}, onTaskEvent: () => {} };
+	const hooks: EngineHooks = {
+		onChange: () => {},
+		onCoordinatorEvent: () => {},
+		onMemberEvent: () => {},
+		onPost: () => {},
+	};
 	return new EngineManager(dir, hooks, async () => {
 		throw new Error("no session expected");
 	});
@@ -170,18 +175,17 @@ test("a run keeps the capabilities it was created with, and a non-boolean switch
 });
 
 // ---------------------------------------------------------------------------
-// The worker session
+// The member session
 
 interface LiveEntry {
 	engine: SentinelEngine;
-	workers: Map<string, EngineWorker>;
 }
 
+/** Exercise the real scheduler and store without a provider. */
 interface ManagerInternals {
 	store: EngineStore;
 	live: Map<string, LiveEntry>;
-	startTask(entry: LiveEntry, taskId: string): Promise<void>;
-	promptCommander(entry: LiveEntry, text: string): Promise<void>;
+	schedule(): void;
 }
 
 function fakeSession() {
@@ -189,7 +193,7 @@ function fakeSession() {
 	const emit = (event: AgentSessionEvent) => {
 		for (const listener of listeners) listener(event);
 	};
-	const session: WorkerSession = {
+	const session: SwarmMemberSession = {
 		isStreaming: false,
 		isIdle: true,
 		messages: [],
@@ -197,7 +201,6 @@ function fakeSession() {
 			session.isStreaming = true;
 			session.isIdle = false;
 		}),
-		sendCustomMessage: vi.fn(async () => {}),
 		abort: vi.fn(async () => {
 			session.isStreaming = false;
 			session.isIdle = true;
@@ -211,16 +214,12 @@ function fakeSession() {
 		},
 		getSessionStats: () => ({ tokens: { input: 1, output: 2, total: 3 } }),
 	};
-	const sessionManager = {
-		getSessionId: () => "fake-session",
-		getBranch: () => [],
-		appendCustomEntry: () => {},
-	} as unknown as SessionManager;
+	const sessionManager = { getSessionId: () => "fake-session" } as unknown as SessionManager;
 	return { session, manager: sessionManager, release: vi.fn() };
 }
 
-test("a worker is acquired with the capabilities its run was created with", async () => {
-	const dir = tempDir("sentinel-capabilities-worker-");
+test("a member is woken with the capabilities and the gate its run was created with", async () => {
+	const dir = tempDir("sentinel-capabilities-member-");
 	writeFileSync(
 		join(dir, "projects.json"),
 		JSON.stringify({
@@ -241,33 +240,49 @@ test("a worker is acquired with the capabilities its run was created with", asyn
 	seed.close();
 
 	const fake = fakeSession();
-	const acquire = vi.fn<RuntimeAcquireTaskSession>().mockResolvedValue(fake);
-	const hooks: EngineHooks = { onChange: vi.fn(), onCommanderEvent: vi.fn(), onTaskEvent: vi.fn() };
+	const acquire = vi.fn<RuntimeAcquireMemberSession>().mockResolvedValue(fake);
+	const hooks: EngineHooks = {
+		onChange: vi.fn(),
+		onCoordinatorEvent: vi.fn(),
+		onMemberEvent: vi.fn(),
+		onPost: vi.fn(),
+	};
 	const engines = new EngineManager(dir, hooks, acquire);
 	cleanups.push(() => engines.dispose());
 	const internals = engines as unknown as ManagerInternals;
-	vi.spyOn(internals, "promptCommander").mockResolvedValue();
 	const entry = internals.live.get(engine.id);
 	if (!entry) throw new Error("Missing live engine");
+	const recon = internals.store.createMember({
+		engineId: engine.id,
+		role: "executor",
+		name: "recon",
+		handle: "recon",
+	});
+	internals.store.createPostAndDeliveries({
+		engineId: engine.id,
+		authorMemberId: null,
+		authorName: "operator",
+		authorRole: "operator",
+		kind: "message",
+		body: "@recon 开始。",
+	});
+	// The manager brings a stored run back paused. Mark it running, as a resume
+	// would, without opening a coordinator: only the member's wake is under test.
 	internals.store.setEngineStatus(engine.id, "running", null, null);
 	entry.engine = internals.store.getEngine(engine.id) ?? engine;
+	internals.schedule();
 
-	const task = internals.store.createTask({
+	await vi.waitFor(() => expect(acquire).toHaveBeenCalledOnce());
+	expect(acquire.mock.calls[0]?.[0]).toMatchObject({
+		capabilities: { droid: true, ios: false, credentials: true },
+		gateMode: "auto",
 		engineId: engine.id,
-		title: "Task",
-		objective: "Inspect example.test",
-		target: null,
-		workspace: "test",
-		roundLimit: 3,
-		attempt: 1,
+		memberId: recon.id,
+		memberRole: "executor",
 	});
-	await internals.startTask(entry, task.id);
-
-	expect(acquire).toHaveBeenCalledOnce();
-	expect(acquire.mock.calls[0]?.[0].capabilities).toEqual({ droid: true, ios: false, credentials: true });
 });
 
-function setupRuntime(): { runtime: SentinelRuntime; options: TaskSessionOptions } {
+function setupRuntime(): { runtime: SentinelRuntime; options: MemberSessionOptions } {
 	const dir = tempDir("sentinel-capabilities-session-");
 	const cwd = join(dir, "work");
 	mkdirSync(cwd);
@@ -302,40 +317,37 @@ function setupRuntime(): { runtime: SentinelRuntime; options: TaskSessionOptions
 		runtime,
 		options: {
 			project: { id: "p1", name: "Project", container: "test", cwd },
-			appendPrompt: "Worker capabilities test role.",
+			appendPrompt: "Member capabilities test role.",
 			presetId: null,
-			taskTitle: "Task",
+			taskTitle: "@recon",
 			engineId: "e1",
-			taskId: "t1",
+			memberId: "recon",
+			memberRole: "executor",
 			gateMode: "auto",
-			taskSessionId: null,
+			memberSessionId: null,
 			reopen: false,
-			goalPort: {
-				current: () => undefined,
-				submitted: () => 0,
-				progress: () => {},
-				complete: () => {},
-				blocked: () => ({ streak: 0, accepted: false }),
-			},
+			memberTools: [],
 			onFinding: () => {},
 		},
 	};
 }
 
-test("a task session mounts only the toolsets its run's capabilities allow", async () => {
+test("a member session mounts only the toolsets its run's capabilities allow, and never spawns sub-agents", async () => {
 	const { runtime, options } = setupRuntime();
 	const mount = (names: readonly string[], active: string[]) => names.filter((name) => active.includes(name));
 
-	const plain = await runtime.acquireTaskSession(options);
+	const plain = await runtime.acquireMemberSession(options);
 	const plainTools = plain.session.getActiveToolNames();
 	expect(mount(DROID_TOOL_NAMES, plainTools)).toEqual([]);
 	expect(mount(IOS_TOOL_NAMES, plainTools)).toEqual([]);
 	expect(mount(CREDENTIAL_TOOL_NAMES, plainTools)).toEqual([]);
+	// Members work under their own name; a sub-agent would be an unnamed, unsupervised worker.
+	expect(plainTools).not.toContain("spawn_agent");
 	plain.release();
 
-	const vault = await runtime.acquireTaskSession({
+	const vault = await runtime.acquireMemberSession({
 		...options,
-		taskId: "t-vault",
+		memberId: "recon-vault",
 		capabilities: { droid: false, ios: false, credentials: true },
 	});
 	expect(vault.session.getActiveToolNames()).toEqual(expect.arrayContaining([...CREDENTIAL_TOOL_NAMES]));
@@ -343,9 +355,9 @@ test("a task session mounts only the toolsets its run's capabilities allow", asy
 	expect(mount(IOS_TOOL_NAMES, vault.session.getActiveToolNames())).toEqual([]);
 	vault.release();
 
-	const mobile = await runtime.acquireTaskSession({
+	const mobile = await runtime.acquireMemberSession({
 		...options,
-		taskId: "t-mobile",
+		memberId: "recon-mobile",
 		capabilities: { droid: true, ios: true, credentials: false },
 	});
 	const mobileTools = mobile.session.getActiveToolNames();
@@ -372,7 +384,7 @@ test("every built-in doctrine carries both hints, and only the web playbook sugg
 		expect(doctrine.defaultCapabilities).toBeUndefined();
 });
 
-test("the impersonation mapping doctrine asks for the organisation's identifiers and names only tools the workers hold", () => {
+test("the impersonation mapping doctrine asks for the organisation's identifiers and names only tools the members hold", () => {
 	const doctrine = listDoctrines(tempDir("sentinel-capabilities-impersonation-")).find(
 		(item) => item.id === "impersonation-mapping",
 	);
@@ -381,10 +393,10 @@ test("the impersonation mapping doctrine asks for the organisation's identifiers
 	// The target list holds what identifies the organisation, not hosts to test.
 	expect(doctrine?.targetsHint).toContain("公司全称");
 	expect(doctrine?.targetsHint).toContain("官方域名");
-	// The commander holds none of these; the text has to send it to the workers that do.
+	// The coordinator holds none of these; the text has to send it to the members that do.
 	const tools = [...ASSET_TOOL_NAME_LIST, ...WEBSEARCH_TOOL_NAMES].sort();
 	for (const tool of tools) expect(doctrine?.text).toContain(tool);
-	// A name the text invents would send the commander looking for a tool that does not exist.
+	// A name the text invents would send the coordinator looking for a tool that does not exist.
 	const named = [...new Set(doctrine?.text.match(/\b[a-z]+_(?:search|extract)\b/g) ?? [])].sort();
 	expect(named).toEqual(tools);
 });

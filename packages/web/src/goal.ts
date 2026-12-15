@@ -457,10 +457,9 @@ function listOrNone(items: readonly string[], empty: string): string {
  * The text injected into the session. For the initial run it is the contract the
  * model works under; for a continuation it is that contract plus the progress so
  * far. The objective and the recorded progress are quoted as data: they come from
- * the operator and from earlier model turns. A continuation instruction comes
- * from the commander, so it is authoritative for this round.
+ * the operator and from earlier model turns.
  */
-export function buildGoalContract(goal: SentinelGoal, kind: "initial" | "continue", instruction?: string): string {
+export function buildGoalContract(goal: SentinelGoal, kind: "initial" | "continue"): string {
 	const criteria =
 		goal.criteria.length > 0
 			? goal.criteria.map((item, index) => `  ${index + 1}. ${item}`).join("\n")
@@ -478,14 +477,6 @@ export function buildGoalContract(goal: SentinelGoal, kind: "initial" | "continu
 		"验收标准（完成时必须逐条给出结论与证据）：",
 		criteria,
 	];
-	const continuation = instruction?.trim();
-	if (continuation) {
-		lines.push(
-			"",
-			"指挥官本次续跑指令（针对已有会话，优先执行；与上文目标冲突时以本指令为准并说明）：",
-			continuation,
-		);
-	}
 	if (kind === "continue") {
 		lines.push(
 			"",

@@ -70,8 +70,6 @@ export const SUPERVISOR_ADVICE_CUSTOM_TYPE = "zg-supervisor-advice";
 
 /** One advice per five minutes at most, however many episodes stall. */
 const ADVICE_COOLDOWN_MS = 5 * 60 * 1000;
-/** Rolling window of the per-engine analysis budget. */
-const ENGINE_BUDGET_WINDOW_MS = 60 * 60 * 1000;
 const MAX_RECENT_CALLS = 20;
 const MAX_LOGS = 100;
 const MAX_TESTED = 200;
@@ -423,8 +421,6 @@ export class Supervisor {
 	private readonly hooks: SupervisorHooks;
 	private readonly playbooks: SupervisorPlaybookSource | undefined;
 	private readonly sessions = new Map<string, SupervisorSession>();
-	/** Analyses spent per engine in the current hour, against the hourly cap. */
-	private readonly engineBudget = new Map<string, { windowStart: number; used: number }>();
 	private closed = false;
 	/** The model call; public and mutable so tests can stub it. */
 	call = callSupervisorModel;
@@ -595,70 +591,6 @@ export class Supervisor {
 		);
 		this.emit(session);
 		return this.view(sessionId) as SentinelSupervisorView;
-	}
-
-	/**
-	 * Arm the worker session of an engineering task. Unlike `arm`, the
-	 * conversation already carries its objective, so collection starts at once
-	 * instead of waiting for a first message; and because the engine switch is
-	 * the operator's decision for the whole run, a session whose supervision was
-	 * stopped earlier is armed again.
-	 */
-	armTask(
-		sessionId: string,
-		mode: SentinelSupervisorMode,
-		delivery: "auto" | "confirm",
-		strategies: SentinelSupervisorStrategyEntry[],
-		note = "",
-	): SentinelSupervisorView {
-		const session = this.requireSession(sessionId);
-		const selected: SentinelSupervisorStrategyEntry[] =
-			strategies.length > 0
-				? strategies
-				: [
-						{
-							strategy: "steady",
-							customStrategyId: null,
-							name: SUPERVISOR_STRATEGY_LABELS.steady,
-							instructions: "",
-						},
-					];
-		session.mode = mode;
-		session.delivery = delivery;
-		this.applyStrategies(session, selected, note);
-		const fresh = !session.armed || session.status === "stopped";
-		if (fresh) {
-			session.armedAt = Date.now();
-			session.startedAt = Date.now();
-			this.resetProgress(session);
-		}
-		session.armed = true;
-		session.status = "running";
-		session.endedAt = null;
-		this.persist(session);
-		this.upsert(session);
-		this.log(
-			session,
-			"arm",
-			t("工程监督已覆盖本任务：{mode} · {strategy}", {
-				mode:
-					mode === "observe"
-						? t("观察模式")
-						: t("介入模式（{delivery}）", {
-								delivery: delivery === "auto" ? t("自动发送") : t("确认后发送"),
-							}),
-				strategy: session.strategyName,
-			}),
-		);
-		this.emit(session);
-		return this.view(sessionId) as SentinelSupervisorView;
-	}
-
-	/** Live sessions of one engineering run, whether or not they were armed. */
-	sessionsOfEngine(engineId: string): string[] {
-		return [...this.sessions.values()]
-			.filter((session) => session.engineId === engineId)
-			.map((session) => session.sessionId);
 	}
 
 	start(sessionId: string): void {
@@ -1072,23 +1004,6 @@ export class Supervisor {
 		session.lastAdviceAt = 0;
 	}
 
-	/**
-	 * Spend one analysis of an engine's hourly task budget. A run with eight
-	 * stalled workers must not turn the observer into the main cost of the
-	 * engagement, so the rest of the hour degrades to observation.
-	 */
-	private spendEngineBudget(engineId: string, limit: number): boolean {
-		const now = Date.now();
-		const entry = this.engineBudget.get(engineId);
-		if (!entry || now - entry.windowStart >= ENGINE_BUDGET_WINDOW_MS) {
-			this.engineBudget.set(engineId, { windowStart: now, used: 1 });
-			return true;
-		}
-		if (entry.used >= limit) return false;
-		entry.used += 1;
-		return true;
-	}
-
 	private latestState(manager: SessionManager): Partial<PersistedState> {
 		// All file entries, not the current branch: a compaction can omit older
 		// custom entries from the branch, and the supervisor state is not context.
@@ -1150,19 +1065,6 @@ export class Supervisor {
 			session.pendingTrigger = null;
 			session.batchCalls = [];
 			this.log(session, "error", session.lastError);
-			this.emit(session);
-			return;
-		}
-		// An operator asking for an analysis now always gets one; the hourly cap
-		// only bounds what the engine spends on its own.
-		if (
-			session.engineId &&
-			trigger !== "manual" &&
-			!this.spendEngineBudget(session.engineId, config.engineTaskEpisodesPerHour)
-		) {
-			session.pendingTrigger = null;
-			session.batchCalls = [];
-			this.log(session, "budget", t("本工程本小时的监督分析次数已用完，暂时只观察"));
 			this.emit(session);
 			return;
 		}

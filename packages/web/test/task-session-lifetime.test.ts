@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { afterEach, expect, test, vi } from "vitest";
-import { SentinelRuntime, type TaskSessionOptions } from "../src/sentinel-session.ts";
+import { type MemberSessionOptions, SentinelRuntime } from "../src/sentinel-session.ts";
 import { writeTestModel } from "./model-fixtures.ts";
 
 const cleanups: (() => void)[] = [];
@@ -13,7 +13,7 @@ afterEach(() => {
 	for (const cleanup of cleanups.splice(0).reverse()) cleanup();
 });
 
-function setup(): { runtime: SentinelRuntime; options: TaskSessionOptions } {
+function setup(): { runtime: SentinelRuntime; options: MemberSessionOptions } {
 	const dir = mkdtempSync(join(tmpdir(), "sentinel-task-lifetime-"));
 	cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
 	const cwd = join(dir, "work");
@@ -49,21 +49,16 @@ function setup(): { runtime: SentinelRuntime; options: TaskSessionOptions } {
 		runtime,
 		options: {
 			project: { id: "p1", name: "Project", container: "test", cwd },
-			appendPrompt: "Worker lifecycle test role.",
+			appendPrompt: "Member lifecycle test role.",
 			presetId: null,
 			taskTitle: "Task",
 			engineId: "e1",
-			taskId: "t1",
+			memberId: "t1",
+			memberRole: "executor",
 			gateMode: "auto",
-			taskSessionId: null,
+			memberSessionId: null,
 			reopen: false,
-			goalPort: {
-				current: () => undefined,
-				submitted: () => 0,
-				progress: () => {},
-				complete: () => {},
-				blocked: () => ({ streak: 0, accepted: false }),
-			},
+			memberTools: [],
 			onFinding: () => {},
 		},
 	};
@@ -90,19 +85,19 @@ function persistEvidence(manager: SessionManager): void {
 	});
 }
 
-test("a task session carries the modeling tools: a worker models because its task says so, not because a button was pressed", async () => {
+test("a member session carries the modeling tools: a member models because its briefing says so, not because a button was pressed", async () => {
 	const { runtime, options } = setup();
-	const handle = await runtime.acquireTaskSession(options);
+	const handle = await runtime.acquireMemberSession(options);
 	const active = handle.session.getActiveToolNames();
 	for (const name of ["api_model_read", "api_model_submit", "source_model_submit", "api_model_done"])
 		expect(active).toContain(name);
 	handle.release();
 });
 
-test("finished background tasks dispose live sessions and preserve reopenable history", async () => {
+test("finished background members dispose live sessions and preserve reopenable history", async () => {
 	const { runtime, options } = setup();
 	for (let i = 0; i < 6; i += 1) {
-		const handle = await runtime.acquireTaskSession({ ...options, taskId: `t${i}` });
+		const handle = await runtime.acquireMemberSession({ ...options, memberId: `t${i}` });
 		persistEvidence(handle.manager);
 		const file = handle.manager.getSessionFile();
 		const disposed = vi.spyOn(handle.session, "dispose");
@@ -111,10 +106,10 @@ test("finished background tasks dispose live sessions and preserve reopenable hi
 		// A release ends the session once its extensions have shut down, which is a few ticks later.
 		await vi.waitFor(() => expect(disposed).toHaveBeenCalledTimes(1));
 		expect(file && existsSync(file)).toBe(true);
-		const resumed = await runtime.acquireTaskSession({
+		const resumed = await runtime.acquireMemberSession({
 			...options,
 			reopen: true,
-			taskSessionId: handle.manager.getSessionId(),
+			memberSessionId: handle.manager.getSessionId(),
 		});
 		expect(resumed.session).not.toBe(handle.session);
 		expect(resumed.manager.getSessionId()).toBe(handle.manager.getSessionId());
@@ -125,14 +120,14 @@ test("finished background tasks dispose live sessions and preserve reopenable hi
 	}
 });
 
-test("a delayed release from an old worker cannot dispose a continuation", async () => {
+test("a delayed release from an old member cannot dispose a continuation", async () => {
 	const { runtime, options } = setup();
-	const first = await runtime.acquireTaskSession(options);
+	const first = await runtime.acquireMemberSession(options);
 	persistEvidence(first.manager);
-	const resumed = await runtime.acquireTaskSession({
+	const resumed = await runtime.acquireMemberSession({
 		...options,
 		reopen: true,
-		taskSessionId: first.manager.getSessionId(),
+		memberSessionId: first.manager.getSessionId(),
 	});
 	const disposed = vi.spyOn(resumed.session, "dispose");
 	first.release();
@@ -141,12 +136,12 @@ test("a delayed release from an old worker cannot dispose a continuation", async
 	await vi.waitFor(() => expect(disposed).toHaveBeenCalledTimes(1));
 });
 
-test("viewed task history stays live until the operator switches away", async () => {
+test("viewed member history stays live until the operator switches away", async () => {
 	const { runtime, options } = setup();
-	const handle = await runtime.acquireTaskSession(options);
+	const handle = await runtime.acquireMemberSession(options);
 	persistEvidence(handle.manager);
 	const file = handle.manager.getSessionFile();
-	if (!file) throw new Error("missing task file");
+	if (!file) throw new Error("missing member file");
 	await runtime.switchSession(file);
 	const disposed = vi.spyOn(handle.session, "dispose");
 	handle.release();
@@ -159,7 +154,7 @@ test("viewed task history stays live until the operator switches away", async ()
 
 test("release waits for a busy session to settle", async () => {
 	const { runtime, options } = setup();
-	const handle = await runtime.acquireTaskSession(options);
+	const handle = await runtime.acquireMemberSession(options);
 	let idle: () => void = () => {};
 	const gate = new Promise<void>((resolve) => {
 		idle = resolve;

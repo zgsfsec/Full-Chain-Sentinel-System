@@ -1,0 +1,2069 @@
+/**
+ * The Swarm orchestrator end to end: the real manager, scheduler and SQLite store,
+ * with a fake coordinator session and a fake session per member.
+ *
+ * Pinned here:
+ * - a run starts with a coordinator and nobody else; the coordinator builds the
+ *   team, and only the member a post addresses is woken;
+ * - a waiting member costs nothing: no prompt and no timer until a post reaches it;
+ * - a member runs one turn at a time, and a mention that lands mid-turn is read by
+ *   the very next turn;
+ * - an artifact wakes its verifier, a rework verdict wakes its author in the same
+ *   conversation, and approving a new version is a new decision;
+ * - pause, abort, removal and a failed model call each leave the team in a state the
+ *   operator can see and continue from, and nothing restarts on its own;
+ * - the run cannot be finished while work is open, and a finished run can be reopened;
+ * - the schedule drives all of it, and an old commander run is read-only history.
+ */
+
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { AgentSessionEvent, SessionManager, ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { afterEach, describe, expect, type Mock, test, vi } from "vitest";
+import { resolveDoctrines } from "../src/doctrines.ts";
+import { EngineManager, engineHasWorkInFlight, type RuntimeAcquireMemberSession } from "../src/engine.ts";
+import { EngineStore } from "../src/engine-store.ts";
+import type { EngineSubmission } from "../src/engine-submission.ts";
+import type {
+	SentinelEngine,
+	SentinelEngineCreateInput,
+	SentinelEngineEvent,
+	SentinelEngineLimits,
+	SentinelProjectInfo,
+	SentinelSwarmDelivery,
+	SentinelSwarmMember,
+	SentinelSwarmPost,
+} from "../src/protocol.ts";
+import type { MemberSessionOptions } from "../src/sentinel-session.ts";
+import { EXECUTOR_APPEND_PROMPT, SwarmMemberTurnRunner, VERIFIER_APPEND_PROMPT } from "../src/swarm-member-runner.ts";
+import { createSwarmCoordinatorTools, type SwarmCoordinatorPort } from "../src/swarm-tools.ts";
+import { writeLegacyEngineDatabase } from "./legacy-fixtures.ts";
+
+const LIMITS: SentinelEngineLimits = {
+	concurrency: 2,
+	roundLimit: 3,
+	tokenLimit: null,
+	timeLimitMin: null,
+	maxRetries: 0,
+};
+const READ_ONLY = "旧版指挥官工程为只读历史记录，不能修改或继续运行，请新建 Swarm 工程";
+/** A fixed instant to plan schedules around, so the tests do not depend on the wall clock. */
+const START = Date.UTC(2026, 11, 14, 1, 0, 0);
+const HOUR = 3_600_000;
+
+function input(overrides: Partial<SentinelEngineCreateInput> = {}): SentinelEngineCreateInput {
+	return {
+		name: "内网打点",
+		reportTemplateId: "builtin-pentest",
+		targets: "10.0.0.5\nexample.test 外网入口",
+		doctrines: ["attack-defense-web"],
+		presetOptional: true,
+		limits: LIMITS,
+		gateMode: "auto",
+		...overrides,
+	};
+}
+
+type ToolCall = { text: string; isError: boolean };
+type Member = SentinelSwarmMember;
+type Delivery = SentinelSwarmDelivery;
+type TurnEnd = { aborted?: boolean; error?: string };
+
+async function call(tool: ToolDefinition, params: Record<string, unknown>): Promise<ToolCall> {
+	const result = await tool.execute("tool-1", params, undefined, undefined, {} as never);
+	return {
+		text: result.content.map((item) => (item.type === "text" ? item.text : "")).join(""),
+		isError: result.isError === true,
+	};
+}
+
+function toolNamed(tools: ToolDefinition[], name: string): ToolDefinition {
+	const tool = tools.find((item) => item.name === name);
+	if (!tool) throw new Error(`tool ${name} is not defined`);
+	return tool;
+}
+
+/** Let every pending promise chain run. Nothing here waits on a timer. */
+async function drain(): Promise<void> {
+	for (let index = 0; index < 80; index += 1) await Promise.resolve();
+}
+
+/**
+ * One conversation. A coordinator's turn stays open until a test ends it, the way a
+ * real one stays open for minutes; a member's prompt returns at once and its turn
+ * ends when the test reports the settle.
+ */
+class FakeSession {
+	readonly id: string;
+	readonly prompts: string[] = [];
+	readonly messages: unknown[] = [];
+	isIdle = true;
+	isStreaming = false;
+	abortCount = 0;
+	usage = { tokens: { input: 1, output: 1, total: 2 }, cost: 0 };
+	/**
+	 * When set, `abort()` only returns once `toolReturned()` is called. A real
+	 * session cannot finish aborting while it is still running a tool.
+	 */
+	abortHeldByTool = false;
+	private readonly holdPrompts: boolean;
+	private finishers: Array<() => void> = [];
+	private toolDone: Array<() => void> = [];
+	private handlers = new Set<(event: AgentSessionEvent) => void>();
+
+	constructor(id: string, options: { holdPrompts: boolean }) {
+		this.id = id;
+		this.holdPrompts = options.holdPrompts;
+	}
+
+	subscribe(handler: (event: AgentSessionEvent) => void): () => void {
+		this.handlers.add(handler);
+		return () => this.handlers.delete(handler);
+	}
+
+	getSessionStats() {
+		return this.usage;
+	}
+
+	async prompt(text: string): Promise<void> {
+		this.prompts.push(text);
+		this.isIdle = false;
+		this.isStreaming = true;
+		if (this.holdPrompts) await new Promise<void>((resolve) => this.finishers.push(resolve));
+	}
+
+	/** Open turns that have not been ended yet. */
+	held(): number {
+		return this.finishers.length;
+	}
+
+	/** End the oldest open turn; `last` becomes the assistant's final message. */
+	finish(last?: { stopReason: string; errorMessage?: string }): void {
+		this.messages.push({
+			role: "assistant",
+			stopReason: last?.stopReason ?? "stop",
+			errorMessage: last?.errorMessage,
+			content: [{ type: "text", text: "" }],
+		});
+		this.finishers.shift()?.();
+	}
+
+	/** Report the end of the agent loop the way the real session does. */
+	settle(end: TurnEnd = {}): void {
+		this.isIdle = true;
+		this.isStreaming = false;
+		this.messages.push({
+			role: "assistant",
+			stopReason: end.error ? "error" : end.aborted ? "aborted" : "stop",
+			errorMessage: end.error,
+			content: [{ type: "text", text: end.error ?? "" }],
+		});
+		for (const handler of [...this.handlers])
+			handler({ type: "agent_settled", aborted: end.aborted === true } as AgentSessionEvent);
+	}
+
+	async abort(): Promise<void> {
+		this.abortCount += 1;
+		for (const finish of this.finishers.splice(0)) finish();
+		if (this.abortHeldByTool) await new Promise<void>((resolve) => this.toolDone.push(resolve));
+	}
+
+	/** The tool this session was running has returned. */
+	toolReturned(): void {
+		for (const done of this.toolDone.splice(0)) done();
+	}
+
+	dispose(): void {}
+}
+
+interface EngineLiveInternals {
+	engine: SentinelEngine;
+	coordinator?: FakeSession;
+	lifecycle: number;
+	nudges: number;
+	coordinatorPromptInFlight: boolean;
+	memberPromises: Map<string, Promise<void>>;
+}
+
+/** Exercise the real scheduler and store without a provider. */
+interface ManagerInternals {
+	store: EngineStore;
+	live: Map<string, EngineLiveInternals>;
+	coordinatorPort(entry: EngineLiveInternals): SwarmCoordinatorPort;
+	runScheduler(): Promise<void>;
+}
+
+interface Hooks {
+	onChange: Mock<(engine: SentinelEngine) => void>;
+	onCoordinatorEvent: Mock<(engineId: string, event: SentinelEngineEvent) => void>;
+	onMemberEvent: Mock<(memberId: string, event: SentinelEngineEvent) => void>;
+	onPost: Mock<(engineId: string, post: SentinelSwarmPost) => void>;
+	archiveReport: Mock<
+		(engine: SentinelEngine, report: string, template: unknown, fields: unknown, version: number) => Promise<void>
+	>;
+	beforeStart: Mock<(engine: SentinelEngine) => Promise<{ ok: boolean; error?: string }>>;
+}
+
+interface Run {
+	readonly engineId: string;
+	readonly entry: EngineLiveInternals;
+	coordinator: FakeSession;
+}
+
+interface Harness {
+	readonly dir: string;
+	manager: EngineManager;
+	internals: ManagerInternals;
+	hooks: Hooks;
+	/** Every session the host was asked to open, oldest first. */
+	asks: MemberSessionOptions[];
+	/** Sessions the host refuses to open, by member title, with the error thrown. */
+	acquireFails: Map<string, string>;
+	/** The most sessions one member had open at the same time. */
+	readonly maxConcurrentPerMember: number;
+	/** The run `setup` started. */
+	first: Run;
+	/** The handle of a run the manager already holds. */
+	run(engineId: string): Run;
+	/** Create a run through the manager and give it a coordinator a test can read. */
+	startRun(overrides?: Partial<SentinelEngineCreateInput>, submission?: EngineSubmission): Promise<Run>;
+	/** Give a run a fresh coordinator session, as the manager must whenever it reopens one. */
+	attach(run: Run): void;
+	board(run: Run): SentinelEngine;
+	posts(run: Run): SentinelSwarmPost[];
+	member(run: Run, name: string): Member;
+	/** The member's session; a member that was never woken has none. */
+	session(run: Run, name: string): FakeSession;
+	/** Coordinator tools bound to one port, so a test sees what one coordinator sees. */
+	tools(run: Run): ToolDefinition[];
+	/** The coordinator posts `body` to the board. */
+	post(run: Run, body: string, params?: Record<string, unknown>): Promise<ToolCall>;
+	deliveries(run: Run, name: string): Delivery[];
+	attempts(run: Run, name: string): number;
+	/** End the coordinator's open turn and let what follows settle. */
+	endTurn(run: Run, last?: { stopReason: string; errorMessage?: string }): Promise<void>;
+	/** Report the end of a member's turn and let what follows settle. */
+	settle(run: Run, name: string, end?: TurnEnd): Promise<void>;
+	/** Run one of a member's own tools, as its model would, and let what follows settle. */
+	use(run: Run, name: string, tool: string, params?: Record<string, unknown>): Promise<ToolCall>;
+	/** The coordinator prompt carrying `fragment`; ends the open turn so it can arrive. */
+	told(run: Run, fragment: string): Promise<string>;
+}
+
+const cleanups: Array<() => void | Promise<void>> = [];
+
+afterEach(async () => {
+	for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+	vi.useRealTimers();
+	vi.restoreAllMocks();
+});
+
+function project(dir: string): SentinelProjectInfo {
+	return { id: "p1", name: "测试项目", container: "fake-container", cwd: dir };
+}
+
+/**
+ * One agent directory with a project. `seed` runs before the manager opens the
+ * directory, so it can leave behind what an earlier process would have.
+ */
+async function setup(
+	options: {
+		noRun?: boolean;
+		concurrency?: number;
+		input?: Partial<SentinelEngineCreateInput>;
+		seed?: (dir: string) => void;
+	} = {},
+): Promise<Harness> {
+	const dir = mkdtempSync(join(tmpdir(), "sentinel-swarm-engine-"));
+	cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+	writeFileSync(
+		join(dir, "projects.json"),
+		JSON.stringify({ projects: [{ ...project(dir), workDir: dir, createdAt: "" }] }),
+	);
+	options.seed?.(dir);
+
+	const hooks: Hooks = {
+		onChange: vi.fn<(engine: SentinelEngine) => void>(),
+		onCoordinatorEvent: vi.fn<(engineId: string, event: SentinelEngineEvent) => void>(),
+		onMemberEvent: vi.fn<(memberId: string, event: SentinelEngineEvent) => void>(),
+		onPost: vi.fn<(engineId: string, post: SentinelSwarmPost) => void>(),
+		archiveReport: vi.fn(async () => {}),
+		beforeStart: vi.fn<(engine: SentinelEngine) => Promise<{ ok: boolean; error?: string }>>(),
+	};
+	hooks.beforeStart.mockResolvedValue({ ok: true });
+
+	const asks: MemberSessionOptions[] = [];
+	const acquireFails = new Map<string, string>();
+	const attempts = new Map<string, number>();
+	const sessions = new Map<string, FakeSession>();
+	const open = new Map<string, number>();
+	let maxConcurrentPerMember = 0;
+	const acquire: RuntimeAcquireMemberSession = async (options) => {
+		attempts.set(options.taskTitle, (attempts.get(options.taskTitle) ?? 0) + 1);
+		const failure = acquireFails.get(options.taskTitle);
+		if (failure) throw new Error(failure);
+		asks.push(options);
+		let session = sessions.get(options.memberId);
+		if (!session) {
+			session = new FakeSession(`session-${options.memberId}`, { holdPrompts: false });
+			sessions.set(options.memberId, session);
+		}
+		const count = (open.get(options.memberId) ?? 0) + 1;
+		open.set(options.memberId, count);
+		maxConcurrentPerMember = Math.max(maxConcurrentPerMember, count);
+		const own = session;
+		return {
+			session,
+			manager: { getSessionId: () => own.id } as unknown as SessionManager,
+			release: () => void open.set(options.memberId, (open.get(options.memberId) ?? 1) - 1),
+		};
+	};
+
+	const manager = new EngineManager(dir, { ...hooks }, acquire);
+	cleanups.push(() => manager.dispose());
+	const internals = manager as unknown as ManagerInternals;
+
+	const board = (run: Run): SentinelEngine => {
+		const stored = manager.getEngine(run.engineId);
+		if (!stored) throw new Error("Missing engine");
+		return stored;
+	};
+	const member = (run: Run, name: string): Member => {
+		const found = board(run).members.find((item) => item.name === name);
+		if (!found) throw new Error(`Missing member ${name}`);
+		return found;
+	};
+	const attach = (run: Run): void => {
+		run.coordinator = new FakeSession(`session-coordinator-${run.engineId}`, { holdPrompts: true });
+		run.entry.coordinator = run.coordinator;
+	};
+	const runOf = (engineId: string): Run => {
+		const entry = internals.live.get(engineId);
+		if (!entry) throw new Error(`Run ${engineId} is not live`);
+		return { engineId, entry, coordinator: undefined as unknown as FakeSession };
+	};
+	const endTurn = async (run: Run, last?: { stopReason: string; errorMessage?: string }): Promise<void> => {
+		if (run.coordinator.held() > 0) run.coordinator.finish(last);
+		await drain();
+	};
+
+	const harness: Harness = {
+		dir,
+		manager,
+		internals,
+		hooks,
+		asks,
+		acquireFails,
+		get maxConcurrentPerMember() {
+			return maxConcurrentPerMember;
+		},
+		first: undefined as unknown as Run,
+		run: runOf,
+		startRun: async (overrides = {}, submission) => {
+			// Hold the environment check until the coordinator is attached, so the run
+			// starts the way it does in production but talks to a session a test can read.
+			// A scheduled run has no environment check until its start time.
+			let release: () => void = () => {};
+			if (!overrides.schedule) {
+				hooks.beforeStart.mockImplementationOnce(
+					() =>
+						new Promise<{ ok: boolean; error?: string }>((resolve) => {
+							release = () => resolve({ ok: true });
+						}),
+				);
+			}
+			const changes = hooks.onChange.mock.calls.length;
+			const created = manager.createEngine(
+				project(dir),
+				input({ limits: { ...LIMITS, concurrency: options.concurrency ?? 2 }, ...overrides }),
+				submission,
+			);
+			await vi.waitFor(() => expect(hooks.onChange.mock.calls.length).toBe(changes + 1));
+			const stored = hooks.onChange.mock.calls[changes]?.[0];
+			if (!stored) throw new Error("Missing engine");
+			const run = runOf(stored.id);
+			attach(run);
+			release();
+			if (stored.status === "running") {
+				await vi.waitFor(() => expect(run.coordinator.prompts).toHaveLength(1));
+				run.coordinator.finish();
+			}
+			await created;
+			await drain();
+			return run;
+		},
+		attach,
+		board,
+		posts: (run) => internals.store.listPosts(run.engineId, { limit: 1000 }),
+		member,
+		session: (run, name) => sessionOf(run, name),
+		tools: (run) => createSwarmCoordinatorTools(internals.coordinatorPort(run.entry)),
+		post: async (run, body, params = {}) => {
+			const result = await call(toolNamed(harness.tools(run), "swarm_post"), { body, ...params });
+			await drain();
+			return result;
+		},
+		deliveries: (run, name) =>
+			internals.store
+				.listEngineDeliveries(run.engineId)
+				.filter((item) => item.recipientMemberId === member(run, name).id),
+		attempts: (_run, name) => attempts.get(`@${name}`) ?? 0,
+		endTurn,
+		settle: async (run, name, end) => {
+			sessionOf(run, name).settle(end);
+			await drain();
+		},
+		use: async (run, name, tool, params = {}) => {
+			const options = [...asks].reverse().find((ask) => ask.memberId === member(run, name).id);
+			if (!options) throw new Error(`@${name} has no session to call tools from`);
+			const result = await call(toolNamed(options.memberTools, tool), params);
+			await drain();
+			return result;
+		},
+		told: async (run, fragment) => {
+			await endTurn(run);
+			const found = run.coordinator.prompts.find((text) => text.includes(fragment));
+			if (!found) throw new Error(`The coordinator was not told: ${fragment}`);
+			return found;
+		},
+	};
+	function sessionOf(run: Run, name: string): FakeSession {
+		const found = sessions.get(member(run, name).id);
+		if (!found) throw new Error(`@${name} was never woken`);
+		return found;
+	}
+	if (!options.noRun) harness.first = await harness.startRun(options.input);
+	return harness;
+}
+
+/** Add an executor or verifier the way the coordinator does. */
+async function addMember(
+	h: Harness,
+	run: Run,
+	name: string,
+	role: "executor" | "verifier" = "executor",
+	group?: string,
+): Promise<ToolCall> {
+	const result = await call(toolNamed(h.tools(run), "swarm_add_member"), {
+		name,
+		role,
+		...(group ? { group } : {}),
+		brief: `${name} 负责自己方向的目标排查。`,
+	});
+	await drain();
+	return result;
+}
+
+async function assign(
+	h: Harness,
+	run: Run,
+	owner: string,
+	options: { verifier?: string; requiresReview?: boolean; title?: string; resources?: string[] } = {},
+): Promise<ToolCall> {
+	const result = await call(toolNamed(h.tools(run), "swarm_assign"), {
+		title: options.title ?? `${owner} 的分工`,
+		objective: "验证认证边界并留存证据",
+		owner,
+		...(options.verifier ? { verifier: options.verifier } : {}),
+		...(options.requiresReview === undefined ? {} : { requires_review: options.requiresReview }),
+		...(options.resources ? { exclusive_resources: options.resources } : {}),
+		criteria: ["提供复现请求与响应"],
+	});
+	await drain();
+	return result;
+}
+
+/** Add the member and let its onboarding turn end, so it is waiting. */
+async function addWaiting(
+	h: Harness,
+	run: Run,
+	name: string,
+	role: "executor" | "verifier" = "executor",
+	group?: string,
+): Promise<void> {
+	await addMember(h, run, name, role, group);
+	await h.settle(run, name);
+}
+
+const EVIDENCE = [{ kind: "file", ref: "/work/evidence/login.txt", label: "请求样本" }];
+
+function assignmentOwnedBy(h: Harness, run: Run, owner: string) {
+	const assignment = h.board(run).assignments.find((item) => item.ownerName === owner);
+	if (!assignment) throw new Error(`@${owner} has no assignment`);
+	return assignment;
+}
+
+function memberState(h: Harness, run: Run, name: string): string[] {
+	const member = h.member(run, name);
+	return [member.status, member.stateReason, member.stateDetail ?? "-"];
+}
+
+describe("starting a run", () => {
+	test("a new run is a Swarm run with a briefed coordinator and nobody else", async () => {
+		const h = await setup();
+		const run = h.first;
+		const engine = h.board(run);
+		expect([engine.architecture, engine.status]).toEqual(["swarm", "running"]);
+		expect(engine.startedAt).not.toBeNull();
+		// The coordinator is on its second turn (see below), so it reads as working.
+		expect(engine.members.map((item) => [item.role, item.name, item.handle, item.status, item.stateReason])).toEqual([
+			["coordinator", "coordinator", "coordinator", "working", "working"],
+		]);
+		expect([engine.assignments, engine.postCount, engine.tasks]).toEqual([[], 0, []]);
+
+		expect(run.coordinator.prompts[0]).toContain("Swarm 工程「内网打点」已启动");
+		expect(run.coordinator.prompts[0]).toContain("swarm_add_member");
+		// Its first turn ended without a team, so it was asked to decide, and is waiting on that.
+		expect(run.coordinator.prompts[1]).toContain("全队当前静默且无未结案分工");
+		expect(run.coordinator.held()).toBe(1);
+		expect(h.asks).toEqual([]);
+		expect(h.hooks.beforeStart).toHaveBeenCalledTimes(1);
+		expect(h.hooks.onChange.mock.calls.at(-1)?.[0].status).toBe("running");
+	});
+
+	test("limits are clamped and the target list is cleaned up", async () => {
+		const h = await setup({
+			input: {
+				limits: { concurrency: 99, roundLimit: 0, tokenLimit: -5, timeLimitMin: 2.6, maxRetries: 99 },
+				targets: "  \n 10.0.0.5 \nexample.test, 外网\n\n",
+			},
+		});
+		expect(h.board(h.first).limits).toEqual({
+			concurrency: 20,
+			roundLimit: 3,
+			tokenLimit: null,
+			timeLimitMin: 3,
+			maxRetries: 10,
+		});
+		expect(h.board(h.first).targets).toEqual([{ target: "10.0.0.5" }, { target: "example.test", note: "外网" }]);
+	});
+
+	test("a run whose environment check fails is left paused with the reason", async () => {
+		const h = await setup();
+		h.hooks.beforeStart.mockResolvedValueOnce({ ok: false, error: "容器未运行" });
+		const created = h.manager.createEngine(project(h.dir), input({ name: "第二次" }));
+		await expect(created).rejects.toThrow("容器未运行");
+		const failed = h.manager.listEngines().find((engine) => engine.name === "第二次");
+		if (!failed) throw new Error("Missing engine");
+		expect([failed.status, failed.pauseNote, failed.startedAt]).toEqual([
+			"paused",
+			"启动失败：容器未运行",
+			expect.any(Number),
+		]);
+		expect(h.manager.listEngines()).toHaveLength(2);
+	});
+
+	test("a run with no coordinator model is paused with the reason", async () => {
+		const h = await setup({ noRun: true });
+		await expect(h.manager.createEngine(project(h.dir), input())).rejects.toThrow("协调者模型未配置");
+		const engine = h.manager.listEngines()[0];
+		if (!engine) throw new Error("Missing engine");
+		expect(engine.pauseNote).toBe("启动失败：协调者模型未配置：请先在「设置 → 模型」配置主模型或协调者端点");
+		expect(engine.status).toBe("paused");
+	});
+
+	test("bad input is refused before anything is stored", async () => {
+		const h = await setup({ noRun: true });
+		const cases: Array<[Partial<SentinelEngineCreateInput>, string]> = [
+			[{ name: "   " }, "工程名称不能为空"],
+			[{ targets: " \n " }, "目标列表不能为空（一行一个目标，可带备注）"],
+			[{ doctrines: [] }, "请至少选择一个指挥思路"],
+			[{ doctrines: ["no-such-doctrine"] }, "请至少选择一个指挥思路"],
+			[{ reportTemplateId: "" }, "请选择报告类型和模板"],
+			[{ gateMode: "ai" }, "未配置守门模型"],
+			[{ capabilities: { droid: "yes" as unknown as boolean } }, "工程能力开关格式错误"],
+		];
+		for (const [override, message] of cases) {
+			await expect(h.manager.createEngine(project(h.dir), input(override)), message).rejects.toThrow(message);
+		}
+		expect(h.manager.listEngines()).toEqual([]);
+	});
+
+	test("a submission makes one run however many times it arrives, and stays with its project", async () => {
+		const h = await setup({ noRun: true });
+		const submission = {
+			source: "security-check",
+			key: "req-1",
+			brief: "检查登录面",
+			doctrines: resolveDoctrines(h.dir, ["security-check"]),
+			data: { rules: [{ id: "R-1", name: "弱口令" }] },
+		};
+		const run = await h.startRun({ name: "安全检查" }, submission);
+		const first = h.board(run);
+		const again = await h.manager.createEngine(project(h.dir), input({ name: "安全检查" }), submission);
+		expect(again.id).toBe(first.id);
+		expect([
+			first.submissionSource,
+			h.manager.findSubmittedEngine("security-check", "req-1")?.id,
+			h.manager.getSubmission(first.id)?.brief,
+		]).toEqual(["security-check", first.id, "检查登录面"]);
+		// The submission names the doctrine the run follows.
+		expect(first.doctrines).toEqual(["security-check"]);
+		expect(h.manager.listEngines()).toHaveLength(1);
+		await expect(
+			h.manager.createEngine({ ...project(h.dir), id: "p2" }, input({ name: "安全检查" }), submission),
+		).rejects.toThrow("工程提交所属项目不匹配");
+	});
+
+	test("a quiet run is asked to decide three times and then left paused for the operator", async () => {
+		const h = await setup();
+		const run = h.first;
+		for (let nudge = 2; nudge <= 3; nudge += 1) await h.endTurn(run);
+		await h.endTurn(run);
+
+		const engine = h.board(run);
+		expect([engine.status, engine.pauseNote]).toEqual(["paused", "团队全部静默且协调者未推进，工程已暂停等待操作员"]);
+		// The opening turn, three nudges, and nothing after the pause.
+		expect(run.coordinator.prompts).toHaveLength(4);
+		expect(run.coordinator.prompts.slice(1).every((text) => text.startsWith("全队当前静默"))).toBe(true);
+		expect(run.entry.coordinator).toBeUndefined();
+		expect(memberState(h, run, "coordinator")).toEqual([
+			"waiting",
+			"paused",
+			"团队全部静默且协调者未推进，工程已暂停等待操作员",
+		]);
+	});
+
+	test("a quiet run with an open assignment is told which ones are open", async () => {
+		const h = await setup();
+		const run = h.first;
+		await addWaiting(h, run, "recon");
+		await assign(h, run, "recon", { title: "登录面排查" });
+		await h.settle(run, "recon");
+		await h.endTurn(run);
+		const assignment = assignmentOwnedBy(h, run, "recon");
+		expect(run.coordinator.prompts.at(-1)).toBe(
+			`全队当前静默，但仍有 1 项未结案分工（${assignment.id}[in_progress]）。请推进复核/返工或取消无意义分工。`,
+		);
+	});
+
+	test("work in flight is reported for a running or scheduled run and for nothing else", async () => {
+		const h = await setup();
+		expect(engineHasWorkInFlight(h.board(h.first))).toBe(true);
+		await h.manager.pauseEngine(h.first.engineId);
+		expect(engineHasWorkInFlight(h.board(h.first))).toBe(false);
+	});
+});
+
+describe("building the team", () => {
+	test("adding a member posts a public brief and wakes only that member", async () => {
+		const h = await setup();
+		const run = h.first;
+		const promptsBefore = run.coordinator.prompts.length;
+		const result = await addMember(h, run, "recon", "executor", "web");
+		const recon = h.member(run, "recon");
+		expect(result).toEqual({
+			text: `已添加执行者 @recon（id=${recon.id}），公开说明已发布到黑板 #1 并已唤醒。`,
+			isError: false,
+		});
+
+		expect(h.board(run).members.map((item) => [item.name, item.handle, item.groupName, item.role])).toEqual([
+			["coordinator", "coordinator", null, "coordinator"],
+			["recon", "recon", "web", "executor"],
+		]);
+		const post = h.posts(run)[0];
+		if (!post) throw new Error("Missing post");
+		expect([post.kind, post.authorRole, post.authorName, post.seq]).toEqual([
+			"brief",
+			"coordinator",
+			"coordinator",
+			1,
+		]);
+		expect(post.body).toContain("【成员入队 · 执行者】@recon（分组 @web）");
+		expect(post.body).toContain("recon 负责自己方向的目标排查。");
+		expect(post.mentions.map((item) => item.memberIds)).toEqual([[recon.id]]);
+		expect(h.hooks.onPost).toHaveBeenCalledWith(run.engineId, post);
+
+		// The new member was woken in a session of its own; the coordinator was not.
+		expect(h.session(run, "recon").prompts).toHaveLength(1);
+		expect(h.session(run, "recon").prompts[0]).toContain("工程「内网打点」· 你是 @recon（执行者）。");
+		expect(h.session(run, "recon").prompts[0]).toContain("【成员入队 · 执行者】@recon");
+		expect(run.coordinator.prompts).toHaveLength(promptsBefore);
+		expect(h.deliveries(run, "coordinator")).toEqual([]);
+		expect(memberState(h, run, "recon")).toEqual(["working", "working", "-"]);
+
+		expect(h.asks).toHaveLength(1);
+		expect(h.asks[0]).toMatchObject({
+			engineId: run.engineId,
+			memberId: recon.id,
+			memberRole: "executor",
+			memberSessionId: null,
+			reopen: false,
+			presetId: null,
+			modelEntryId: null,
+			gateMode: "auto",
+			taskTitle: "@recon",
+			project: { id: "p1", name: "测试项目", container: "fake-container", cwd: h.dir },
+		});
+		expect(h.asks[0]?.appendPrompt).toContain(EXECUTOR_APPEND_PROMPT);
+		expect(h.asks[0]?.appendPrompt).not.toContain(VERIFIER_APPEND_PROMPT);
+		expect(h.asks[0]?.memberTools.map((tool) => tool.name)).toContain("swarm_submit_artifact");
+	});
+
+	test("a finished turn returns the member to waiting and consumes what it was told", async () => {
+		const h = await setup();
+		const run = h.first;
+		await addMember(h, run, "recon");
+		await h.settle(run, "recon");
+
+		expect(memberState(h, run, "recon")).toEqual(["waiting", "idle", "-"]);
+		expect(h.member(run, "recon")).toMatchObject({
+			sessionId: `session-${h.member(run, "recon").id}`,
+			usage: { input: 1, output: 1, total: 2, cost: 0 },
+		});
+		expect(h.deliveries(run, "recon").map((item) => item.status)).toEqual(["acked"]);
+		expect(h.session(run, "recon").prompts).toHaveLength(1);
+		expect(h.maxConcurrentPerMember).toBe(1);
+
+		expect(h.internals.store.listEvents(h.member(run, "recon").id).map((event) => [event.kind, event.note])).toEqual([
+			["status", "成员 @recon 开始本轮执行"],
+			["status", "本轮完成，进入等待"],
+		]);
+		expect(h.hooks.onMemberEvent).toHaveBeenCalledWith(
+			h.member(run, "recon").id,
+			expect.objectContaining({ kind: "status", note: "本轮完成，进入等待" }),
+		);
+
+		// Nothing else arrives, so nothing else runs.
+		await drain();
+		expect(h.attempts(run, "recon")).toBe(1);
+	});
+
+	test("a waiting member is woken by a later mention, in the same conversation", async () => {
+		const h = await setup();
+		const run = h.first;
+		await addWaiting(h, run, "recon");
+		const posted = await call(toolNamed(h.tools(run), "swarm_post"), {
+			body: "@recon 请先确认 8080 是否开放。",
+			evidence_refs: EVIDENCE,
+		});
+		expect(posted).toEqual({ text: "已发布黑板消息 #2（通知：@recon）。", isError: false });
+		await drain();
+
+		expect(h.session(run, "recon").prompts).toHaveLength(2);
+		expect(h.session(run, "recon").prompts[1]).toContain("#2 [协调者 @coordinator → @recon] (message)");
+		expect(h.session(run, "recon").prompts[1]).toContain("  证据引用：[file] 请求样本: /work/evidence/login.txt");
+		expect(h.asks.at(-1)).toMatchObject({ memberSessionId: `session-${h.member(run, "recon").id}`, reopen: true });
+		expect(memberState(h, run, "recon")).toEqual(["working", "working", "-"]);
+	});
+
+	test("a mention that lands mid-turn is read by the next turn, and a member never runs two turns at once", async () => {
+		const h = await setup();
+		const run = h.first;
+		await addMember(h, run, "recon");
+		// The member is working when the coordinator posts again.
+		await call(toolNamed(h.tools(run), "swarm_post"), { body: "@recon 补充：也检查 8443。" });
+		expect(h.session(run, "recon").prompts).toHaveLength(1);
+		expect(h.deliveries(run, "recon").map((item) => item.status)).toEqual(["delivered", "pending"]);
+
+		// One more arrives before the member gets to either; a single turn reads both.
+		await call(toolNamed(h.tools(run), "swarm_post"), { body: "@recon 再补充：记录响应头。" });
+		await h.settle(run, "recon");
+
+		expect(h.session(run, "recon").prompts).toHaveLength(2);
+		expect(h.session(run, "recon").prompts[1]).toContain("黑板上有 2 条发给你的新通知");
+		expect(h.session(run, "recon").prompts[1]).toContain("也检查 8443");
+		expect(h.session(run, "recon").prompts[1]).toContain("记录响应头");
+		expect(memberState(h, run, "recon")).toEqual(["working", "working", "-"]);
+		expect(h.maxConcurrentPerMember).toBe(1);
+
+		await h.settle(run, "recon");
+		expect(memberState(h, run, "recon")).toEqual(["waiting", "idle", "-"]);
+		expect(h.deliveries(run, "recon").map((item) => item.status)).toEqual(["acked", "acked", "acked"]);
+	});
+
+	test("@group wakes the group and @all wakes everyone but the author", async () => {
+		const h = await setup({ concurrency: 8 });
+		const run = h.first;
+		await addWaiting(h, run, "recon", "executor", "web");
+		await addWaiting(h, run, "web-1", "executor", "web");
+		await addWaiting(h, run, "auditor", "verifier");
+
+		const group = await call(toolNamed(h.tools(run), "swarm_post"), { body: "@web 汇报当前进度。" });
+		expect(group).toEqual({ text: "已发布黑板消息 #4（通知：@web）。", isError: false });
+		await drain();
+		expect([
+			h.session(run, "recon").prompts.length,
+			h.session(run, "web-1").prompts.length,
+			h.session(run, "auditor").prompts.length,
+		]).toEqual([2, 2, 1]);
+
+		// A member's broadcast reaches the coordinator and the rest of the team, not its author.
+		const all = await h.use(run, "web-1", "swarm_post", { body: "@all 十分钟后同步结论。" });
+		expect(all).toEqual({ text: "已发布黑板消息 #5（通知：@all）。", isError: false });
+		await drain();
+		expect(h.session(run, "auditor").prompts.length).toBe(2);
+		expect(h.session(run, "auditor").prompts[1]).toContain("@all 十分钟后同步结论。");
+		// recon is still on the group post; the broadcast waits for its next turn.
+		await h.settle(run, "recon");
+		expect(h.session(run, "recon").prompts.length).toBe(3);
+		expect(h.session(run, "web-1").prompts.length).toBe(2);
+		expect(await h.told(run, "十分钟后同步结论")).toContain("#5 [执行者 @web-1 → @all] (message)");
+
+		// A second broadcast from the same member at once is refused.
+		const again = await h.use(run, "web-1", "swarm_post", { body: "@all 再广播一次。" });
+		expect(again).toEqual({
+			text: "黑板发帖失败：短时间内请勿重复 @all 广播，请改为精准提及相关成员或 @coordinator。",
+			isError: true,
+		});
+		// A precise mention is not a broadcast.
+		expect((await h.use(run, "web-1", "swarm_post", { body: "@auditor 只发给你。" })).isError).toBe(false);
+	});
+
+	test("a post that mentions nobody wakes nobody", async () => {
+		const h = await setup();
+		const run = h.first;
+		await addWaiting(h, run, "recon");
+		const posted = await call(toolNamed(h.tools(run), "swarm_post"), { body: "今日计划：先确认边界，再逐项排查。" });
+		expect(posted).toEqual({ text: "已发布黑板消息 #2（通知：无（仅公开记录））。", isError: false });
+		await drain();
+		expect(h.session(run, "recon").prompts).toHaveLength(1);
+		expect(h.attempts(run, "recon")).toBe(1);
+	});
+
+	test("a member waits for a free slot and starts when one frees up", async () => {
+		const h = await setup({ concurrency: 1 });
+		const run = h.first;
+		await addMember(h, run, "recon");
+		expect(memberState(h, run, "recon")).toEqual(["working", "working", "-"]);
+		await addMember(h, run, "web-1");
+		expect(memberState(h, run, "web-1")).toEqual(["waiting", "queued_slot", "等待并发槽位"]);
+		expect(h.attempts(run, "web-1")).toBe(0);
+
+		await h.settle(run, "recon");
+		expect(memberState(h, run, "web-1")).toEqual(["working", "working", "-"]);
+		expect(h.session(run, "web-1").prompts).toHaveLength(1);
+	});
+
+	test("a verifier is briefed as a verifier and given review tools only", async () => {
+		const h = await setup();
+		const run = h.first;
+		const result = await addMember(h, run, "auditor", "verifier");
+		expect(result.text).toContain("已添加验证者 @auditor");
+		expect(h.asks[0]).toMatchObject({ memberRole: "verifier" });
+		expect(h.asks[0]?.appendPrompt).toContain(VERIFIER_APPEND_PROMPT);
+		expect(h.asks[0]?.appendPrompt).not.toContain(EXECUTOR_APPEND_PROMPT);
+		expect(h.asks[0]?.memberTools.map((tool) => tool.name).sort()).toEqual([
+			"swarm_post",
+			"swarm_read_board",
+			"swarm_submit_review",
+		]);
+		expect(h.session(run, "auditor").prompts[0]).toContain("你是 @auditor（验证者）");
+	});
+
+	test("bad team changes are refused with a reason", async () => {
+		const h = await setup();
+		const run = h.first;
+		const tools = h.tools(run);
+		await addWaiting(h, run, "recon");
+		await addWaiting(h, run, "auditor", "verifier");
+
+		const add = (params: Record<string, unknown>) => call(toolNamed(tools, "swarm_add_member"), params);
+		expect(await add({ name: "Recon", role: "executor", brief: "重名" })).toEqual({
+			text: "添加成员失败：成员名「Recon」已存在，请换一个不重名的成员标识",
+			isError: true,
+		});
+		expect(await add({ name: "all", role: "executor", brief: "保留名" })).toEqual({
+			text: "添加成员失败：成员名称「all」为保留标识，请换一个名称",
+			isError: true,
+		});
+		expect(await add({ name: "scan", role: "executor", brief: "b", model_entry_id: "nope" })).toEqual({
+			text: "添加成员失败：模型条目「nope」不存在。可用模型：无",
+			isError: true,
+		});
+
+		const give = (params: Record<string, unknown>) =>
+			call(toolNamed(tools, "swarm_assign"), { title: "t", objective: "o", ...params });
+		expect(await give({ owner: "ghost" })).toEqual({
+			text: "分工失败：负责人「ghost」不存在或已移除",
+			isError: true,
+		});
+		expect(await give({ owner: "auditor" })).toEqual({
+			text: "分工失败：成员 @auditor 不是执行者，不能作为分工负责人",
+			isError: true,
+		});
+		expect(await give({ owner: "recon", verifier: "recon" })).toEqual({
+			text: "分工失败：成员 @recon 不是验证者角色",
+			isError: true,
+		});
+
+		const remove = (member: string) => call(toolNamed(tools, "swarm_remove_member"), { member, reason: "测试" });
+		expect(await remove("coordinator")).toEqual({ text: "移除成员失败：不能移除协调者自身", isError: true });
+		expect(await remove("ghost")).toEqual({ text: "移除成员失败：成员「ghost」不存在", isError: true });
+		expect(h.board(run).members).toHaveLength(3);
+	});
+});
+
+describe("review loop", () => {
+	test("an artifact wakes its verifier, a rework verdict wakes its author in the same conversation, and approval is a new decision", async () => {
+		const h = await setup();
+		const run = h.first;
+		await addWaiting(h, run, "recon");
+		await addWaiting(h, run, "auditor", "verifier");
+		const assigned = await assign(h, run, "recon", { verifier: "auditor", title: "登录面排查" });
+		const assignment = assignmentOwnedBy(h, run, "recon");
+		expect(assigned).toEqual({
+			text: `已发布分工 ${assignment.id}「登录面排查」给 @recon（黑板 #3）。直接结束本轮等待成员回报即可。`,
+			isError: false,
+		});
+		// The owner starts working; the named verifier has nothing to look at yet.
+		expect([assignment.status, h.attempts(run, "auditor")]).toEqual(["in_progress", 1]);
+
+		const first = await h.use(run, "recon", "swarm_submit_artifact", {
+			assignment_id: assignment.id,
+			summary: "登录接口越权",
+			conclusion: "已复现并记录请求",
+			evidence_refs: EVIDENCE,
+		});
+		const v1 = h.board(run).artifacts[0];
+		if (!v1) throw new Error("Missing artifact");
+		expect(first).toEqual({
+			text: `已提交候选成果 ${v1.id}（v1），并发布到黑板 #4。请结束本轮等待复核反馈或新通知。`,
+			isError: false,
+		});
+		// The verifier is woken at once, so the assignment is being reviewed.
+		expect(assignmentOwnedBy(h, run, "recon").status).toBe("in_review");
+
+		// The verifier is woken with the artifact named, in its own conversation.
+		expect(h.session(run, "auditor").prompts).toHaveLength(2);
+		expect(h.session(run, "auditor").prompts[1]).toContain(
+			`@auditor 请独立核查原始证据并提交复核结论（artifact_id=${v1.id}）。`,
+		);
+		await h.settle(run, "recon");
+		await h.settle(run, "auditor");
+
+		const rework = await h.use(run, "auditor", "swarm_submit_review", {
+			artifact_id: v1.id,
+			verdict: "rework_required",
+			summary: "缺少修复版本对照",
+			issues: ["补充修复版本的响应"],
+			checked_evidence: EVIDENCE,
+		});
+		expect(rework.isError).toBe(false);
+		expect([h.board(run).artifacts[0]?.status, assignmentOwnedBy(h, run, "recon").status]).toEqual([
+			"rework_required",
+			"rework_required",
+		]);
+		// The author is woken in the conversation it submitted from.
+		expect(h.session(run, "recon").prompts).toHaveLength(3);
+		expect(h.session(run, "recon").prompts[2]).toContain("@recon 请在原会话修正并提交新版本成果。");
+		expect(h.session(run, "recon").prompts[2]).toContain("需补充/返工项：\n- 补充修复版本的响应");
+		expect(h.asks.at(-1)).toMatchObject({
+			memberId: h.member(run, "recon").id,
+			memberSessionId: `session-${h.member(run, "recon").id}`,
+			reopen: true,
+		});
+		expect(await h.told(run, "【独立复核 · 需返工】")).toContain("@recon 请在原会话修正并提交新版本成果。");
+
+		// The second version supersedes the first and is open again.
+		const second = await h.use(run, "recon", "swarm_submit_artifact", {
+			assignment_id: assignment.id,
+			summary: "补齐修复版本对照",
+			conclusion: "对照一致",
+			evidence_refs: EVIDENCE,
+		});
+		const v2 = h.board(run).artifacts[1];
+		if (!v2) throw new Error("Missing artifact");
+		expect(second.text).toContain(`已提交候选成果 ${v2.id}（v2）`);
+		expect(h.board(run).artifacts.map((item) => [item.version, item.status])).toEqual([
+			[1, "superseded"],
+			[2, "submitted"],
+		]);
+		expect(assignmentOwnedBy(h, run, "recon").status).toBe("in_review");
+		expect(h.session(run, "auditor").prompts).toHaveLength(3);
+
+		// The superseded version can no longer be reviewed.
+		const stale = await h.use(run, "auditor", "swarm_submit_review", {
+			artifact_id: v1.id,
+			verdict: "approved",
+			summary: "s",
+			checked_evidence: [],
+		});
+		expect(stale.isError).toBe(true);
+		expect(h.internals.store.listReviews(run.engineId)).toHaveLength(1);
+
+		const approved = await h.use(run, "auditor", "swarm_submit_review", {
+			artifact_id: v2.id,
+			verdict: "approved",
+			summary: "独立复测一致",
+			checked_evidence: EVIDENCE,
+		});
+		expect(approved.text).toContain("（结论：approved，版本：v2）");
+		expect([h.board(run).artifacts[1]?.status, assignmentOwnedBy(h, run, "recon").status]).toEqual([
+			"approved",
+			"approved",
+		]);
+		// Approval is for the coordinator; the author is not woken again.
+		expect(await h.told(run, "【独立复核 · 通过】")).toContain("@coordinator 请汇总推进或收尾。");
+		expect(h.session(run, "recon").prompts).toHaveLength(3);
+		await h.settle(run, "auditor");
+		expect(
+			h.internals.store.listReviews(run.engineId).map((review) => [review.artifactVersion, review.verdict]),
+		).toEqual([
+			[1, "rework_required"],
+			[2, "approved"],
+		]);
+	});
+
+	test("a submission on a review-free assignment settles it and tells only the coordinator", async () => {
+		const h = await setup();
+		const run = h.first;
+		await addWaiting(h, run, "recon");
+		const assigned = await assign(h, run, "recon", { requiresReview: false });
+		expect(assigned.isError).toBe(false);
+		const submitted = await h.use(run, "recon", "swarm_submit_artifact", {
+			assignment_id: assignmentOwnedBy(h, run, "recon").id,
+			summary: "未发现入口",
+			conclusion: "条件不足",
+			evidence_refs: [],
+		});
+		expect(submitted.isError).toBe(false);
+		expect(assignmentOwnedBy(h, run, "recon").status).toBe("submitted");
+		expect(await h.told(run, "该分工免独立复核，成果已提交。")).toContain(
+			"@coordinator 该分工免独立复核，成果已提交。",
+		);
+	});
+
+	test("a member submits only for its own assignment, and a held resource is refused to the next member", async () => {
+		const h = await setup();
+		const run = h.first;
+		await addWaiting(h, run, "recon");
+		await addWaiting(h, run, "web-1");
+		const assigned = await assign(h, run, "recon", { resources: ["account:admin"] });
+		expect(assigned.isError).toBe(false);
+		const assignment = assignmentOwnedBy(h, run, "recon");
+
+		const foreign = await h.use(run, "web-1", "swarm_submit_artifact", {
+			assignment_id: assignment.id,
+			summary: "s",
+			conclusion: "c",
+			evidence_refs: [],
+		});
+		expect(foreign.text).toBe("提交成果失败：只有分工负责人 @recon 可以提交成果");
+		expect(h.board(run).artifacts).toEqual([]);
+		// The assignment already holds the resource for its owner.
+		const taken = await h.use(run, "web-1", "swarm_acquire_lock", { resource_key: "account:admin" });
+		expect(taken.text).toBe("获取资源锁失败：资源「account:admin」当前被 @recon 独占，请协调后再使用。");
+		expect((await h.use(run, "recon", "swarm_acquire_lock", { resource_key: "device:pixel" })).isError).toBe(false);
+		expect((await h.use(run, "web-1", "swarm_release_lock", { resource_key: "device:pixel" })).text).toBe(
+			"释放资源锁失败：你当前未持有资源锁「device:pixel」",
+		);
+		// A second assignment cannot claim what the first holds.
+		const clash = await assign(h, run, "web-1", { title: "撞锁", resources: ["account:admin"] });
+		expect(clash).toEqual({
+			text: "分工失败：独占资源「account:admin」已被 @recon 占用，请调整分工或等其释放",
+			isError: true,
+		});
+		expect(h.board(run).assignments).toHaveLength(1);
+		expect((await h.use(run, "recon", "swarm_release_lock", { resource_key: "account:admin" })).isError).toBe(false);
+	});
+
+	test("an assignment can be reassigned, re-scoped and cancelled in public", async () => {
+		const h = await setup();
+		const run = h.first;
+		const tools = h.tools(run);
+		await addWaiting(h, run, "recon");
+		await addWaiting(h, run, "web-1");
+		await assign(h, run, "recon", { title: "旧分工" });
+		await h.settle(run, "recon");
+		const id = assignmentOwnedBy(h, run, "recon").id;
+		expect(assignmentOwnedBy(h, run, "recon").status).toBe("in_progress");
+
+		const reassigned = await call(toolNamed(tools, "swarm_update_assignment"), {
+			assignment_id: id,
+			owner: "web-1",
+			criteria: ["新标准"],
+		});
+		await drain();
+		// The new owner has not started the work the previous one had in hand.
+		expect(reassigned.text).toBe(`已更新分工 ${id}（状态：assigned）。`);
+		expect(assignmentOwnedBy(h, run, "web-1")).toMatchObject({ id, ownerName: "web-1", criteria: ["新标准"] });
+		// The new owner is told and starts at once; the old one is not woken again.
+		expect(h.session(run, "web-1").prompts.at(-1)).toContain("【分工调整】");
+		expect(assignmentOwnedBy(h, run, "web-1").status).toBe("in_progress");
+		expect(h.session(run, "recon").prompts).toHaveLength(2);
+
+		const cancelled = await call(toolNamed(tools, "swarm_update_assignment"), {
+			assignment_id: id,
+			cancel_reason: "目标已下线",
+		});
+		expect(cancelled).toEqual({ text: `已更新分工 ${id}（状态：cancelled）。`, isError: false });
+		expect(h.posts(run).at(-1)?.body).toBe(`【分工取消】${id}「旧分工」已取消：目标已下线`);
+
+		const unknown = await call(toolNamed(tools, "swarm_update_assignment"), { assignment_id: "nope" });
+		expect(unknown.text).toBe("更新分工失败：分工 nope 不存在");
+		const notVerifier = await call(toolNamed(tools, "swarm_update_assignment"), {
+			assignment_id: id,
+			verifier: "recon",
+		});
+		expect(notVerifier.text).toBe("更新分工失败：验证者「recon」无效或不是活跃验证者");
+		const removed = await call(toolNamed(tools, "swarm_remove_member"), { member: "web-1", reason: "换人" });
+		expect(removed.isError).toBe(false);
+		const removedOwner = await call(toolNamed(tools, "swarm_update_assignment"), {
+			assignment_id: id,
+			owner: "web-1",
+		});
+		expect(removedOwner.text).toBe("更新分工失败：新负责人「web-1」无效或不是活跃执行者");
+	});
+});
+
+describe("the finish gate", () => {
+	test("the run cannot be finished while members are working or assignments are open", async () => {
+		const h = await setup({ concurrency: 1 });
+		const run = h.first;
+		await addWaiting(h, run, "recon");
+		await addWaiting(h, run, "web-1");
+		await assign(h, run, "recon", { title: "登录面排查" });
+		await assign(h, run, "web-1", { title: "边界确认" });
+		const finish = toolNamed(h.tools(run), "swarm_finish");
+		const a1 = assignmentOwnedBy(h, run, "recon").id;
+		const a2 = assignmentOwnedBy(h, run, "web-1").id;
+
+		// recon is working; web-1 holds a notification and is waiting for the only slot.
+		expect((await call(finish, { report: "# 报告" })).text).toBe(
+			"不能结束工程：还有 1 名成员正在执行（@recon），请等他们完成或先移除",
+		);
+		await h.settle(run, "recon");
+		expect(memberState(h, run, "web-1")).toEqual(["working", "working", "-"]);
+		expect((await call(finish, { report: "# 报告" })).text).toBe(
+			"不能结束工程：还有 1 名成员正在执行（@web-1），请等他们完成或先移除",
+		);
+
+		// Nobody is working, but both assignments are open.
+		await h.settle(run, "web-1");
+		const unsettled = await call(finish, { report: "# 报告" });
+		expect(unsettled.text).toBe(
+			`不能结束工程：还有 2 项必需分工未结案（${a1}[in_progress]、${a2}[in_progress]）：请等待提交/独立复核通过，或用 swarm_update_assignment 明确取消`,
+		);
+
+		// Cancel both, then finish.
+		const update = toolNamed(h.tools(run), "swarm_update_assignment");
+		for (const id of [a1, a2]) await call(update, { assignment_id: id, cancel_reason: "范围已缩小" });
+		const done = await call(finish, { report: "  # 总报告\n\n结论。  ", fields: { cve: "无" } });
+		expect(done).toEqual({ text: "工程已结束，总报告已归档。", isError: false });
+		const engine = h.board(run);
+		expect([engine.status, engine.report, engine.pauseNote, engine.reproduction]).toEqual([
+			"completed",
+			"# 总报告\n\n结论。",
+			null,
+			null,
+		]);
+		expect(engine.endedAt).not.toBeNull();
+		expect(engine.reportVersions.map((item) => item.version)).toEqual([1]);
+		expect(engine.reportTemplate?.id).toBe("builtin-pentest");
+		expect(h.hooks.archiveReport.mock.calls).toHaveLength(1);
+		const [archivedEngine, archivedReport, , archivedFields, archivedVersion] = h.hooks.archiveReport.mock
+			.calls[0] as unknown[];
+		expect([archivedEngine, archivedReport, archivedFields, archivedVersion]).toEqual([
+			expect.objectContaining({ id: run.engineId, status: "running" }),
+			"# 总报告\n\n结论。",
+			{ cve: "无" },
+			1,
+		]);
+		expect(h.manager.reportSnapshot(run.engineId, 1)).toEqual({
+			filename: "内网打点-总报告-v1.md",
+			markdown: "# 总报告\n\n结论。",
+		});
+		// Finishing again is refused: the run is no longer running.
+		expect((await call(finish, { report: "再来" })).text).toBe(
+			"不能结束工程：工程未在运行中，不能结束；请先继续工程",
+		);
+	});
+
+	test("a failed archive leaves the run running so the report can be fixed and resubmitted", async () => {
+		const h = await setup();
+		const run = h.first;
+		h.hooks.archiveReport.mockRejectedValueOnce(new Error("磁盘已满"));
+		const failed = await call(toolNamed(h.tools(run), "swarm_finish"), { report: "# 报告" });
+		expect(failed).toEqual({ text: "不能结束工程：报告归档失败，请修正后重试：磁盘已满", isError: true });
+		expect(h.board(run).status).toBe("running");
+		expect((await call(toolNamed(h.tools(run), "swarm_finish"), { report: "# 报告" })).isError).toBe(false);
+		expect(h.board(run).reportVersions.map((item) => item.version)).toEqual([1]);
+	});
+
+	test("a 1-day reproduction run needs a reproduction conclusion backed by an approved reproduction", async () => {
+		const h = await setup({ input: { doctrines: ["oss-1day-repro"] } });
+		const run = h.first;
+		const finish = toolNamed(h.tools(run), "swarm_finish");
+		const reproduction = {
+			outcome: "confirmed",
+			summary: "崩溃已复现",
+			pocPath: "/work/poc.c",
+			vulnerableEvidence: "/work/vuln.txt",
+			fixedEvidence: "/work/fixed.txt",
+		};
+		const needReproduction =
+			"不能结束工程：请提交有效的 reproduction 结论及依据；confirmed 必须包含 pocPath、vulnerableEvidence 和 fixedEvidence。";
+
+		expect((await call(finish, { report: "# 报告" })).text).toBe(needReproduction);
+		expect(
+			(await call(finish, { report: "# 报告", reproduction: { outcome: "confirmed", summary: "缺证据" } })).text,
+		).toBe(needReproduction);
+		expect((await call(finish, { report: "# 报告", reproduction })).text).toBe(
+			"不能结束工程：尚无独立验证者复核通过的复现成果，请先完成独立复核，或使用 inconclusive / failed 如实记录阻塞。",
+		);
+		const honest = await call(finish, {
+			report: "# 报告",
+			reproduction: { outcome: "inconclusive", summary: "缺少可编译的修复版本" },
+		});
+		expect(honest.isError).toBe(false);
+		expect(h.board(run).reproduction).toEqual({ outcome: "inconclusive", summary: "缺少可编译的修复版本" });
+	});
+
+	test("coordinator tools do nothing while the run is paused, and the coordinator can pause from inside its own turn", async () => {
+		const h = await setup();
+		const run = h.first;
+		await addWaiting(h, run, "recon");
+		await h.manager.pauseEngine(run.engineId);
+		// The paused run holds no coordinator session; tools bound to the run as it is now refuse.
+		const tools = h.tools(run);
+		const paused = "工程未在运行中，不能执行该操作";
+		expect((await call(toolNamed(tools, "swarm_post"), { body: "x" })).text).toBe(`黑板发帖失败：${paused}`);
+		expect((await call(toolNamed(tools, "swarm_finish"), { report: "# 报告" })).text).toBe(
+			"不能结束工程：工程未在运行中，不能结束；请先继续工程",
+		);
+		expect((await h.use(run, "recon", "swarm_post", { body: "x" })).text).toBe(
+			"黑板发帖失败：工程未在运行中，不能发布黑板消息",
+		);
+
+		h.attach(run);
+		const resuming = h.manager.resumeEngine(run.engineId);
+		await vi.waitFor(() => expect(run.coordinator.prompts).toHaveLength(1));
+		run.coordinator.finish();
+		await resuming;
+		await drain();
+		expect(h.board(run).status).toBe("running");
+
+		// A real session cannot finish aborting while the tool that asked for it is still
+		// running, so the pause must not wait for that abort.
+		run.coordinator.abortHeldByTool = true;
+		const pausing = call(toolNamed(h.tools(run), "swarm_pause"), { reason: "等待授权" });
+		const settled = await Promise.race([
+			pausing.then(() => "returned"),
+			new Promise((resolve) => setTimeout(() => resolve("hung"), 500)),
+		]);
+		expect(settled).toBe("returned");
+		expect(await pausing).toEqual({
+			text: "工程已暂停：等待授权\n本轮回复到此结束，不要再调用工具；操作员处理后会在工程层继续运行。",
+			isError: false,
+		});
+		expect([h.board(run).status, h.board(run).pauseNote]).toEqual(["paused", "协调者暂停：等待授权"]);
+		expect(memberState(h, run, "coordinator")).toEqual(["waiting", "paused", "协调者暂停：等待授权"]);
+		// The manager has already let go of the session; it is released once the abort can finish.
+		expect(run.entry.coordinator).toBeUndefined();
+		run.coordinator.toolReturned();
+		await drain();
+		// A pause asked for twice is refused the second time.
+		expect((await call(toolNamed(h.tools(run), "swarm_pause"), { reason: "再暂停" })).text).toBe(
+			"暂停失败：工程未在运行中",
+		);
+	});
+});
+
+describe("pause and resume", () => {
+	test("pausing stops working members, keeps what they were told, and resumes them in the same conversations", async () => {
+		const h = await setup();
+		const run = h.first;
+		await addWaiting(h, run, "recon");
+		await assign(h, run, "recon", { title: "登录面排查" });
+		expect(h.session(run, "recon").prompts).toHaveLength(2);
+
+		await h.manager.pauseEngine(run.engineId);
+		expect([h.board(run).status, h.board(run).pauseNote]).toEqual(["paused", "操作员暂停"]);
+		expect(h.session(run, "recon").abortCount).toBe(1);
+		expect(memberState(h, run, "recon")).toEqual(["waiting", "paused", "操作员暂停"]);
+		expect(h.deliveries(run, "recon").map((item) => item.status)).toEqual(["acked", "pending"]);
+		expect(h.internals.store.getMemberRuntimeState(h.member(run, "recon").id).resumeKind).toBe("manual");
+		expect(run.coordinator.abortCount).toBe(1);
+		expect(run.entry.coordinator).toBeUndefined();
+		expect(memberState(h, run, "coordinator")).toEqual(["waiting", "paused", "操作员暂停"]);
+
+		// What the interrupted turn reports later changes nothing.
+		const attempts = h.attempts(run, "recon");
+		h.session(run, "recon").settle();
+		await drain();
+		expect([h.attempts(run, "recon"), h.session(run, "recon").prompts.length]).toEqual([attempts, 2]);
+		expect(memberState(h, run, "recon")).toEqual(["waiting", "paused", "操作员暂停"]);
+
+		// The operator can still widen the run; the coordinator reads it after resuming.
+		h.manager.addTargets(run.engineId, "10.0.0.9\n10.0.0.10 备用");
+		expect(h.board(run).targets).toHaveLength(4);
+		expect(h.posts(run).at(-1)).toMatchObject({
+			kind: "steering",
+			authorRole: "operator",
+			body: "操作员追加了 2 个目标：\n- 10.0.0.9\n- 10.0.0.10（备用）",
+		});
+		expect(h.deliveries(run, "coordinator").at(-1)?.status).toBe("pending");
+		await expect(h.manager.pauseEngine(run.engineId)).rejects.toThrow("只有运行中的工程才能暂停");
+
+		h.attach(run);
+		const resuming = h.manager.resumeEngine(run.engineId);
+		await vi.waitFor(() => expect(run.coordinator.prompts).toHaveLength(1));
+		expect(run.coordinator.prompts[0]).toContain("Swarm 工程已恢复运行。");
+		expect(run.coordinator.prompts[0]).toContain("- @recon [执行者] 等待，漏洞：0");
+		run.coordinator.finish();
+		await resuming;
+		await drain();
+
+		expect(h.board(run).status).toBe("running");
+		expect(h.session(run, "recon").prompts).toHaveLength(3);
+		expect(h.session(run, "recon").prompts[2]).toContain("【公开分工");
+		expect(h.asks.at(-1)).toMatchObject({ memberSessionId: `session-${h.member(run, "recon").id}`, reopen: true });
+		expect(h.internals.store.getMemberRuntimeState(h.member(run, "recon").id).resumeKind).toBeNull();
+		expect(await h.told(run, "操作员追加了 2 个目标")).toContain("操作员追加了 2 个目标");
+		await expect(h.manager.resumeEngine(run.engineId)).rejects.toThrow("只有已暂停的工程才能继续");
+	});
+
+	test("a run interrupted by a restart comes back paused, and the interrupted member is told which writes were left unconfirmed", async () => {
+		const h = await setup({
+			noRun: true,
+			seed: (dir) => {
+				const store = new EngineStore(join(dir, "engines.db"));
+				const engine = store.createEngine({
+					projectId: "p1",
+					projectName: "测试项目",
+					name: "重启恢复",
+					targets: [{ target: "10.0.0.5" }],
+					doctrines: ["attack-defense-web"],
+					limits: LIMITS,
+					gateMode: "auto",
+					reportTemplate: { id: "builtin-pentest", name: "渗透测试报告", revision: "seeded", markdown: "## 结论" },
+				});
+				const recon = store.createMember({ engineId: engine.id, role: "executor", name: "recon", handle: "recon" });
+				store.updateMember(recon.id, { status: "working", stateReason: "working" });
+				store.appendEvent(recon.id, {
+					seq: 1,
+					kind: "tool_start",
+					at: 1,
+					toolName: "bash",
+					toolCallId: "call-1",
+					args: { command: "curl -s 10.0.0.5" },
+				});
+				store.appendEvent(recon.id, { seq: 2, kind: "tool_start", at: 2, toolName: "read", toolCallId: "call-2" });
+				store.close();
+			},
+		});
+		const stored = h.manager.listEngines()[0];
+		if (!stored) throw new Error("Missing engine");
+		expect([stored.status, stored.pauseNote]).toEqual(["paused", "服务重启，工程已暂停；点「继续」恢复"]);
+		expect(memberState(h, h.run(stored.id), "recon")).toEqual(["waiting", "paused", "服务重启中断"]);
+
+		const run = h.run(stored.id);
+		h.attach(run);
+		const resuming = h.manager.resumeEngine(stored.id);
+		await vi.waitFor(() => expect(run.coordinator.prompts).toHaveLength(1));
+		run.coordinator.finish();
+		await resuming;
+		await drain();
+
+		expect(h.session(run, "recon").prompts).toHaveLength(1);
+		const wake = h.session(run, "recon").prompts[0] as string;
+		expect(wake).toContain("【重启恢复提醒 — 待核实外部写操作】");
+		expect(wake).toContain("- bash (call-1)");
+		expect(wake).not.toContain("call-2");
+		expect(wake).toContain("【工程恢复】此前执行因暂停或服务重启中断，请从中断处继续你的分工。");
+		// The reminder belongs to that one wake.
+		await h.settle(run, "recon");
+		await h.post(run, "@recon 继续。");
+		expect(h.session(run, "recon").prompts[1]).not.toContain("重启恢复提醒");
+		expect(h.internals.store.getMemberRuntimeState(h.member(run, "recon").id).resumeKind).toBeNull();
+	});
+});
+
+describe("stopping things", () => {
+	test("aborting the run stops everyone, drops what was pending, and ignores what they report afterwards", async () => {
+		const h = await setup();
+		const run = h.first;
+		await addWaiting(h, run, "recon");
+		await assign(h, run, "recon");
+		await h.post(run, "@recon 顺带看一下 8080。");
+		const attempts = h.attempts(run, "recon");
+
+		await h.manager.abortEngine(run.engineId);
+		expect([h.board(run).status, h.board(run).pauseNote]).toEqual(["stopped", "操作员终止"]);
+		expect(h.session(run, "recon").abortCount).toBe(1);
+		expect(memberState(h, run, "recon")).toEqual(["waiting", "stopped", "工程已终止"]);
+		expect(memberState(h, run, "coordinator")).toEqual(["waiting", "stopped", "工程已终止"]);
+		expect(h.deliveries(run, "recon").map((item) => item.status)).toEqual(["acked", "skipped", "skipped"]);
+		expect(engineHasWorkInFlight(h.board(run))).toBe(false);
+
+		// A late settle, a late prompt end, and a second abort change nothing.
+		h.session(run, "recon").settle();
+		await h.endTurn(run);
+		await h.manager.abortEngine(run.engineId);
+		expect([
+			h.attempts(run, "recon"),
+			h.session(run, "recon").prompts.length,
+			h.session(run, "recon").abortCount,
+		]).toEqual([attempts, 2, 1]);
+
+		const stopped = "工程未在运行中，不能执行该操作";
+		expect((await call(toolNamed(h.tools(run), "swarm_post"), { body: "x" })).text).toBe(`黑板发帖失败：${stopped}`);
+		await expect(h.manager.resumeEngine(run.engineId)).rejects.toThrow("只有已暂停的工程才能继续");
+		await expect(h.manager.pauseEngine(run.engineId)).rejects.toThrow("只有运行中的工程才能暂停");
+		await expect(h.manager.steerCoordinator(run.engineId, "继续")).rejects.toThrow(
+			"只有运行中或已完成的工程可以向协调者追加要求",
+		);
+		await expect(h.manager.steerCoordinator("no-such-run", "继续")).rejects.toThrow("工程不存在");
+	});
+
+	test("removing a member mid-turn ends its turn, frees its resources and blocks later wakes", async () => {
+		const h = await setup();
+		const run = h.first;
+		const tools = h.tools(run);
+		await addWaiting(h, run, "recon");
+		await assign(h, run, "recon", { resources: ["account:admin"] });
+		expect((await h.use(run, "recon", "swarm_acquire_lock", { resource_key: "device:pixel" })).isError).toBe(false);
+		await h.post(run, "@recon 还有一条。");
+		const attempts = h.attempts(run, "recon");
+
+		const removed = await call(toolNamed(tools, "swarm_remove_member"), { member: " Recon ", reason: " 越界操作 " });
+		expect(removed).toEqual({ text: "成员  Recon  已永久移除。", isError: false });
+		const recon = h.member(run, "recon");
+		expect(recon).toMatchObject({
+			status: "removed",
+			stateReason: "removed",
+			stateDetail: "越界操作",
+			removedAt: expect.any(Number),
+		});
+		expect(h.session(run, "recon").abortCount).toBe(1);
+		expect(h.internals.store.listResourceLocks(run.engineId)).toEqual([]);
+		expect(h.deliveries(run, "recon").map((item) => item.status)).toEqual(["acked", "skipped", "skipped"]);
+		expect(h.posts(run).at(-1)).toMatchObject({
+			kind: "system",
+			authorRole: "coordinator",
+			body: "已永久移除成员 recon：越界操作",
+		});
+		expect([h.attempts(run, "recon"), h.session(run, "recon").prompts.length]).toEqual([attempts, 2]);
+
+		// A later mention is stored for the record and reaches nobody.
+		await h.post(run, "@recon 还在吗？");
+		expect(h.deliveries(run, "recon")).toHaveLength(3);
+		expect((await h.use(run, "recon", "swarm_post", { body: "我还在" })).text).toBe(
+			"黑板发帖失败：你已被移出团队，不能再发帖",
+		);
+		expect(await call(toolNamed(tools, "swarm_remove_member"), { member: "recon", reason: "再来一次" })).toEqual({
+			text: "成员 recon 已永久移除。",
+			isError: false,
+		});
+
+		// Its open assignment still blocks finishing until the coordinator deals with it.
+		const assignment = assignmentOwnedBy(h, run, "recon");
+		expect((await call(toolNamed(tools, "swarm_finish"), { report: "# 报告" })).text).toContain(
+			`还有 1 项必需分工未结案（${assignment.id}[in_progress]）`,
+		);
+		await call(toolNamed(tools, "swarm_update_assignment"), {
+			assignment_id: assignment.id,
+			cancel_reason: "成员已移除",
+		});
+		expect((await call(toolNamed(tools, "swarm_finish"), { report: "# 报告" })).isError).toBe(false);
+	});
+
+	test("a member whose model call fails is held with its notifications until something new reaches it", async () => {
+		const h = await setup();
+		const run = h.first;
+		h.acquireFails.set("@recon", "HTTP 429 Too Many Requests");
+		const added = await addMember(h, run, "recon");
+		expect(added.isError).toBe(false);
+		expect(memberState(h, run, "recon")).toEqual(["waiting", "quota_error", "HTTP 429 Too Many Requests"]);
+		expect(h.deliveries(run, "recon").map((item) => item.status)).toEqual(["pending"]);
+		expect(h.internals.store.getMemberRuntimeState(h.member(run, "recon").id).errorStreak).toBe(1);
+		expect(await h.told(run, "遇到额度/限流错误")).toContain(
+			"成员 @recon 遇到额度/限流错误，已保留待处理通知并停止自动重试：HTTP 429 Too Many Requests。",
+		);
+
+		// Nothing retries on its own, and no session was ever opened.
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(h.attempts(run, "recon")).toBe(1);
+		expect(h.asks.filter((ask) => ask.taskTitle === "@recon")).toEqual([]);
+
+		// A new message to the member is one controlled retry.
+		h.acquireFails.clear();
+		await h.post(run, "@recon 再试一次。");
+		expect([h.attempts(run, "recon"), h.session(run, "recon").prompts.length]).toEqual([2, 1]);
+		await h.settle(run, "recon");
+		expect(memberState(h, run, "recon")).toEqual(["waiting", "idle", "-"]);
+
+		// A model error during a turn is held the same way. Nothing switches the
+		// member's model afterwards: the coordinator has no such tool, and the notice
+		// it gets offers the ways out that do exist.
+		await h.post(run, "@recon 再跑一轮。");
+		await h.settle(run, "recon", { error: "model not found" });
+		expect(memberState(h, run, "recon")).toEqual(["waiting", "model_error", "model not found"]);
+		expect(h.deliveries(run, "recon").at(-1)?.status).toBe("pending");
+		expect(h.tools(run).map((tool) => tool.name)).not.toContain("swarm_set_member_model");
+		expect(await h.told(run, "成员 @recon 遇到模型错误")).toContain(
+			"成员的模型不能更换：可把分工转给其他成员，或发送新消息触发一次受控重试",
+		);
+	});
+
+	test("a turn that keeps ending aborted is retried twice and then held", async () => {
+		const h = await setup();
+		const run = h.first;
+		await addMember(h, run, "recon");
+		await h.settle(run, "recon", { aborted: true });
+		expect(h.session(run, "recon").prompts).toHaveLength(2);
+		await h.settle(run, "recon", { aborted: true });
+		expect(h.session(run, "recon").prompts).toHaveLength(3);
+		await h.settle(run, "recon", { aborted: true });
+
+		expect(memberState(h, run, "recon")).toEqual(["waiting", "model_error", "成员执行被中止"]);
+		expect(h.deliveries(run, "recon").map((item) => item.status)).toEqual(["pending"]);
+		expect(await h.told(run, "连续 3 轮执行被中止")).toContain(
+			"成员 @recon 连续 3 轮执行被中止，已停止自动唤醒并保留待处理通知：成员执行被中止。",
+		);
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		expect([h.attempts(run, "recon"), h.session(run, "recon").prompts.length]).toEqual([3, 3]);
+	});
+
+	test("the token budget parks a member for the rest of the run; a turn time limit only ends that turn", async () => {
+		const h = await setup({ input: { limits: { ...LIMITS, tokenLimit: 10 } } });
+		const run = h.first;
+		const tools = h.tools(run);
+		await addMember(h, run, "recon");
+		h.session(run, "recon").usage = { tokens: { input: 20, output: 5, total: 25 }, cost: 0 };
+		await h.settle(run, "recon");
+		expect(memberState(h, run, "recon")).toEqual(["waiting", "budget_exhausted", "超出成员 token 上限（已用 25）"]);
+		expect(h.deliveries(run, "recon").map((item) => item.status)).toEqual(["acked"]);
+		expect(await h.told(run, "已用尽本工程的 token 预算")).toContain(
+			"成员 @recon 已用尽本工程的 token 预算并停止执行：超出成员 token 上限（已用 25）。",
+		);
+		await h.post(run, "@recon 还在吗？");
+		expect([h.attempts(run, "recon"), h.deliveries(run, "recon").at(-1)?.status]).toEqual([1, "pending"]);
+		// A parked member is not work the coordinator has to wait for.
+		expect((await call(toolNamed(tools, "swarm_finish"), { report: "# 报告" })).isError).toBe(false);
+
+		const cut = await h.startRun({ name: "超时" });
+		const timeLimit = vi.spyOn(SwarmMemberTurnRunner.prototype, "runTurn").mockResolvedValueOnce({
+			kind: "time_limit_exhausted",
+			detail: "超出单轮时间上限（1 分钟）",
+			usage: { input: 5, output: 1, total: 6, cost: 0 },
+			sessionId: null,
+		});
+		await addMember(h, cut, "recon");
+		timeLimit.mockRestore();
+		expect(memberState(h, cut, "recon")).toEqual(["waiting", "idle", "-"]);
+		expect(h.member(cut, "recon").usage).toEqual({ input: 5, output: 1, total: 6, cost: 0 });
+		expect(h.deliveries(cut, "recon").map((item) => item.status)).toEqual(["acked"]);
+		expect(await h.told(cut, "本轮超出单轮时间上限")).toContain(
+			"成员 @recon 本轮超出单轮时间上限，已被中止并回到等待：超出单轮时间上限（1 分钟）。",
+		);
+		await h.post(cut, "@recon 重新开始。");
+		expect(h.session(cut, "recon").prompts).toHaveLength(1);
+	});
+
+	test("members of all runs share eight slots, and a run with a member still waiting for one cannot be finished", async () => {
+		const h = await setup({ noRun: true });
+		const busy: Run[] = [];
+		for (let index = 0; index < 4; index += 1) {
+			const run = await h.startRun({ name: `占用 ${index + 1}` });
+			await addMember(h, run, "recon");
+			await addMember(h, run, "web-1");
+			busy.push(run);
+		}
+		const late = await h.startRun({ name: "排队" });
+		await addMember(h, late, "recon");
+		expect(memberState(h, late, "recon")).toEqual(["waiting", "queued_slot", "等待并发槽位"]);
+		expect((await call(toolNamed(h.tools(late), "swarm_finish"), { report: "# 报告" })).text).toBe(
+			"不能结束工程：还有成员存在未处理的黑板通知（@recon），请等待处理完毕",
+		);
+
+		// One slot frees up far away, and the waiting member starts.
+		await h.settle(busy[0] as Run, "recon");
+		expect(memberState(h, late, "recon")).toEqual(["working", "working", "-"]);
+		expect(h.session(late, "recon").prompts).toHaveLength(1);
+	});
+});
+
+describe("a coordinator that cannot run", () => {
+	test("a failed model call holds the coordinator with its notifications and pauses the run instead of retrying", async () => {
+		const h = await setup();
+		const run = h.first;
+		await addMember(h, run, "recon");
+		const reported = await h.use(run, "recon", "swarm_post", { body: "@coordinator 发现登录接口越权。" });
+		expect(reported.isError).toBe(false);
+		const prompts = run.coordinator.prompts.length;
+
+		await h.endTurn(run, { stopReason: "error", errorMessage: "HTTP 500 Internal Server Error" });
+		expect(memberState(h, run, "coordinator")).toEqual([
+			"waiting",
+			"model_error",
+			"协调者运行失败：HTTP 500 Internal Server Error",
+		]);
+		expect(h.hooks.onCoordinatorEvent).toHaveBeenCalledWith(
+			run.engineId,
+			expect.objectContaining({
+				kind: "status",
+				status: "error",
+				note: "协调者运行失败：HTTP 500 Internal Server Error",
+			}),
+		);
+		// The report was not consumed, nothing was asked again, and a member still working keeps the run up.
+		expect(h.deliveries(run, "coordinator").at(-1)?.status).toBe("pending");
+		expect(h.board(run).status).toBe("running");
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(run.coordinator.prompts).toHaveLength(prompts);
+
+		// Once nobody is working, the run is paused for the operator with the reason.
+		await h.settle(run, "recon");
+		const note = "协调者模型调用失败，工程已暂停等待操作员：协调者运行失败：HTTP 500 Internal Server Error";
+		expect([h.board(run).status, h.board(run).pauseNote]).toEqual(["paused", note]);
+		expect(memberState(h, run, "coordinator")).toEqual(["waiting", "paused", note]);
+
+		// Resuming opens a fresh coordinator turn, and the held report is what it reads next.
+		h.attach(run);
+		const resuming = h.manager.resumeEngine(run.engineId);
+		await vi.waitFor(() => expect(run.coordinator.prompts).toHaveLength(1));
+		run.coordinator.finish();
+		await resuming;
+		await drain();
+		expect(h.board(run).status).toBe("running");
+		expect(memberState(h, run, "coordinator")).toEqual(["working", "working", "-"]);
+		expect(run.coordinator.prompts[1]).toContain("#2 [执行者 @recon → @coordinator] (message)");
+		expect(h.deliveries(run, "coordinator").at(-1)?.status).toBe("delivered");
+		await h.endTurn(run);
+		expect(h.deliveries(run, "coordinator").at(-1)?.status).toBe("acked");
+		// The report is dealt with; what the coordinator has open now is the quiet-team prompt.
+		expect(run.coordinator.prompts.at(-1)).toContain("全队当前静默");
+	});
+
+	test("a quota error and an error without a message are told apart", async () => {
+		const h = await setup({ noRun: true });
+		// A member left working keeps each run up, so the hold itself can be read.
+		const quota = await h.startRun({ name: "限流" });
+		await addMember(h, quota, "recon");
+		await h.endTurn(quota, { stopReason: "error", errorMessage: "429 Too Many Requests" });
+		expect(memberState(h, quota, "coordinator")).toEqual([
+			"waiting",
+			"quota_error",
+			"协调者运行失败：429 Too Many Requests",
+		]);
+		expect(h.board(quota).status).toBe("running");
+
+		const blank = await h.startRun({ name: "无说明" });
+		await addMember(h, blank, "recon");
+		await h.endTurn(blank, { stopReason: "error", errorMessage: undefined });
+		expect(memberState(h, blank, "coordinator")).toEqual(["waiting", "model_error", "协调者运行失败：模型请求失败"]);
+		expect(h.board(blank).status).toBe("running");
+	});
+});
+
+describe("the coordinator's own tools", () => {
+	test("re-reading the whole board in a tight loop is refused; reading one assignment or artifact is not", async () => {
+		const h = await setup();
+		const run = h.first;
+		await addWaiting(h, run, "recon");
+		await assign(h, run, "recon");
+		const read = toolNamed(h.tools(run), "swarm_read_board");
+		for (let index = 0; index < 6; index += 1) expect((await call(read, {})).isError).toBe(false);
+		await expect(call(read, {})).rejects.toThrow(
+			"读取黑板过于频繁：成员会在黑板汇报，提及你的通知会自动唤醒你，无需反复查看。",
+		);
+		expect((await call(read, { assignment_id: assignmentOwnedBy(h, run, "recon").id })).isError).toBe(false);
+		expect((await call(read, { artifact_id: "nope" })).text).toBe("成果 nope 不存在。");
+	});
+
+	test("the coordinator reads the run's structured input in bounded pages", async () => {
+		const h = await setup({ noRun: true });
+		const submission = {
+			source: "security-check",
+			key: "req-2",
+			brief: "检查规则",
+			doctrines: resolveDoctrines(h.dir, ["security-check"]),
+			data: {
+				rules: Array.from({ length: 3 }, (_, index) => ({ id: `R-${index + 1}`, name: `规则 ${index + 1}` })),
+				ips: ["10.0.0.1", "10.0.0.2"],
+			},
+		};
+		const run = await h.startRun({ name: "读输入" }, submission);
+		const read = toolNamed(h.tools(run), "swarm_read_input");
+		expect((await call(read, { section: "rules", offset: 1, limit: 1 })).text).toBe(
+			'共 3 条规则（当前返回 1..2）：\n[\n  {\n    "id": "R-2",\n    "name": "规则 2"\n  }\n]',
+		);
+		expect((await call(read, { rule_id: "R-3" })).text).toBe('{\n  "id": "R-3",\n  "name": "规则 3"\n}');
+		expect((await call(read, { rule_id: "R-9" })).text).toBe("未找到规则 R-9。");
+		expect((await call(read, { section: "ips" })).text).toBe("共 2 个 IP（当前返回 0..2）：\n10.0.0.1\n10.0.0.2");
+		expect(JSON.parse((await call(read, {})).text)).toMatchObject({
+			source: "security-check",
+			brief: "检查规则",
+			rulesCount: 3,
+			ips: ["10.0.0.1", "10.0.0.2"],
+		});
+
+		const bare = await h.startRun({ name: "无输入" });
+		expect((await call(toolNamed(h.tools(bare), "swarm_read_input"), {})).text).toBe(
+			"当前工程没有附加结构化提交输入。",
+		);
+	});
+});
+
+describe("steering and reopening", () => {
+	test("steering a running run queues the operator's requirement for the coordinator and puts it on the board", async () => {
+		const h = await setup();
+		const run = h.first;
+		run.entry.nudges = 4;
+		const prompts = run.coordinator.prompts.length;
+
+		await h.manager.steerCoordinator(run.engineId, "  优先检查登录面。  ");
+		expect(h.posts(run).at(-1)).toMatchObject({
+			kind: "steering",
+			authorName: "operator",
+			authorRole: "operator",
+			body: "优先检查登录面。",
+		});
+		expect(h.hooks.onCoordinatorEvent).toHaveBeenCalledWith(
+			run.engineId,
+			expect.objectContaining({ kind: "text", text: "优先检查登录面。", from: "operator" }),
+		);
+		expect(run.entry.nudges).toBe(0);
+		// The requirement waits behind the open turn and is delivered as one prompt.
+		expect(run.coordinator.prompts).toHaveLength(prompts);
+		await h.endTurn(run);
+		expect(run.coordinator.prompts).toHaveLength(prompts + 1);
+		expect(run.coordinator.prompts.at(-1)).toContain("操作员要求：优先检查登录面。");
+
+		await expect(h.manager.steerCoordinator(run.engineId, "   ")).rejects.toThrow("消息不能为空");
+		await expect(h.manager.steerCoordinator("no-such-run", "继续")).rejects.toThrow("工程不存在");
+	});
+
+	test("a question on a finished run is answered without reopening it; a tool call reopens it and the next report is a new version", async () => {
+		const h = await setup();
+		const run = h.first;
+		const finish = () =>
+			call(toolNamed(h.tools(run), "swarm_finish"), { report: `# 报告 v${h.board(run).reportVersions.length + 1}` });
+		expect((await finish()).isError).toBe(false);
+		expect(h.board(run).status).toBe("completed");
+		// A finished run keeps no coordinator session open.
+		await h.endTurn(run);
+		expect(run.entry.coordinator).toBeUndefined();
+
+		h.attach(run);
+		const asked = h.manager.steerCoordinator(run.engineId, "漏洞总数是多少？");
+		await vi.waitFor(() => expect(run.coordinator.prompts).toHaveLength(1));
+		expect(run.coordinator.prompts[0]).toContain("工程当前已完成。操作员消息：漏洞总数是多少？");
+		run.coordinator.finish();
+		await asked;
+		await drain();
+		expect(h.board(run).status).toBe("completed");
+		expect(h.board(run).reportVersions).toHaveLength(1);
+		expect(run.entry.coordinator).toBeUndefined();
+
+		// Asking for more work lets the coordinator's tools run again.
+		h.attach(run);
+		const steered = h.manager.steerCoordinator(run.engineId, "请补查 8443 端口");
+		await vi.waitFor(() => expect(run.coordinator.prompts).toHaveLength(1));
+		expect((await addMember(h, run, "recon")).isError).toBe(false);
+		await h.settle(run, "recon");
+		expect(h.board(run).status).toBe("running");
+		expect(h.hooks.onCoordinatorEvent).toHaveBeenCalledWith(
+			run.engineId,
+			expect.objectContaining({ kind: "status", status: "running", note: "操作员追加工作，工程恢复执行" }),
+		);
+		run.coordinator.finish();
+		await steered;
+		await assign(h, run, "recon");
+		await h.settle(run, "recon");
+		await call(toolNamed(h.tools(run), "swarm_update_assignment"), {
+			assignment_id: assignmentOwnedBy(h, run, "recon").id,
+			cancel_reason: "无需复核",
+		});
+		expect((await finish()).isError).toBe(false);
+		expect(h.board(run).reportVersions.map((item) => item.version)).toEqual([1, 2]);
+		expect(h.hooks.archiveReport).toHaveBeenCalledTimes(2);
+		expect(h.manager.reportSnapshot(run.engineId, 2).filename).toBe("内网打点-总报告-v2.md");
+	});
+
+	test("reopening is refused, and the run stays finished, when its environment is no longer usable", async () => {
+		const h = await setup();
+		const run = h.first;
+		expect((await call(toolNamed(h.tools(run), "swarm_finish"), { report: "# 报告" })).isError).toBe(false);
+		await h.endTurn(run);
+		h.hooks.beforeStart.mockResolvedValueOnce({ ok: false, error: "容器未运行" });
+		const reopened = await call(toolNamed(h.tools(run), "swarm_add_member"), {
+			name: "recon",
+			role: "executor",
+			brief: "b",
+		});
+		expect(reopened).toEqual({ text: "添加成员失败：容器未运行", isError: true });
+		expect(h.board(run).status).toBe("completed");
+		expect(h.board(run).members).toHaveLength(1);
+	});
+});
+
+describe("deleting", () => {
+	test("deleting a run stops it first and removes it with everything it owned", async () => {
+		const h = await setup();
+		const run = h.first;
+		await addWaiting(h, run, "recon");
+		await assign(h, run, "recon");
+		const recon = h.session(run, "recon");
+		await h.manager.deleteEngine(run.engineId);
+		expect(h.manager.getEngine(run.engineId)).toBeUndefined();
+		expect(h.manager.listEngines()).toEqual([]);
+		expect(h.internals.live.size).toBe(0);
+		expect(recon.abortCount).toBe(1);
+		expect(h.internals.store.listPosts(run.engineId)).toEqual([]);
+		await expect(h.manager.deleteEngine(run.engineId)).rejects.toThrow("工程不存在");
+	});
+});
+
+describe("the schedule", () => {
+	/** Freeze the clock an hour before the plan starts. */
+	function clockAtStart(): void {
+		vi.useFakeTimers({ toFake: ["Date"] });
+		vi.setSystemTime(START - HOUR);
+	}
+
+	/**
+	 * Move the clock and run the scheduler once, as its timer would. A start or a
+	 * resume opens a coordinator turn; every turn this pass opened is ended here.
+	 */
+	async function clock(h: Harness, time: number): Promise<void> {
+		vi.setSystemTime(time);
+		const pass = h.internals.runScheduler();
+		await drain();
+		for (const entry of h.internals.live.values()) {
+			while (entry.coordinator?.held()) entry.coordinator.finish();
+		}
+		await pass;
+		await drain();
+	}
+
+	test("a scheduled run does nothing until its start time, then starts like any other", async () => {
+		clockAtStart();
+		const h = await setup({ noRun: true });
+		const run = await h.startRun({
+			schedule: {
+				timezone: "UTC",
+				startAt: START,
+				pauseAt: START + HOUR,
+				resumeAt: START + 2 * HOUR,
+				deadlineAt: START + 3 * HOUR,
+				repeatDaily: false,
+			},
+		});
+		expect(h.board(run)).toMatchObject({
+			status: "scheduled",
+			startedAt: null,
+			schedule: { phase: "waiting_start", applied: [] },
+		});
+		expect(run.coordinator.prompts).toEqual([]);
+		await clock(h, START - 1);
+		expect([h.board(run).status, h.hooks.beforeStart.mock.calls.length]).toEqual(["scheduled", 0]);
+
+		await clock(h, START);
+		expect([h.board(run).status, h.board(run).startedAt]).toEqual(["running", START]);
+		expect(h.board(run).schedule).toMatchObject({ phase: "running", applied: ["start"] });
+		expect(run.coordinator.prompts[0]).toContain("Swarm 工程「内网打点」已启动");
+		expect(h.hooks.beforeStart).toHaveBeenCalledTimes(1);
+	});
+
+	test("a scheduled start whose environment is not usable pauses the run and retires the plan", async () => {
+		clockAtStart();
+		const h = await setup({ noRun: true });
+		h.hooks.beforeStart.mockResolvedValueOnce({ ok: false, error: "容器未运行" });
+		const run = await h.startRun({ schedule: { timezone: "UTC", startAt: START, repeatDaily: false } });
+		await clock(h, START);
+		expect([h.board(run).status, h.board(run).pauseNote]).toEqual(["paused", "定时启动失败：容器未运行"]);
+		expect(h.board(run).schedule).toMatchObject({ phase: "finished", finishedReason: "start_failed" });
+	});
+
+	test("the scheduled pause and resume hand members back their work", async () => {
+		clockAtStart();
+		const h = await setup({ noRun: true });
+		const run = await h.startRun({
+			schedule: {
+				timezone: "UTC",
+				startAt: START,
+				pauseAt: START + HOUR,
+				resumeAt: START + 2 * HOUR,
+				repeatDaily: false,
+			},
+		});
+		await clock(h, START);
+		await addMember(h, run, "recon");
+		expect(memberState(h, run, "recon")).toEqual(["working", "working", "-"]);
+
+		await clock(h, START + HOUR);
+		expect([h.board(run).status, h.board(run).pauseNote]).toEqual(["paused", "定时暂停，将在计划时间自动恢复"]);
+		expect(h.session(run, "recon").abortCount).toBe(1);
+		expect(memberState(h, run, "recon")).toEqual(["waiting", "paused", "定时暂停，将在计划时间自动恢复"]);
+		expect(h.board(run).schedule).toMatchObject({ phase: "paused", applied: ["start", "pause"] });
+		// Nothing runs while paused, even when something is posted.
+		h.manager.addTargets(run.engineId, "10.0.0.9");
+		expect(h.attempts(run, "recon")).toBe(1);
+
+		h.attach(run);
+		await clock(h, START + 2 * HOUR);
+		expect(h.board(run).schedule).toMatchObject({ phase: "running", applied: ["start", "pause", "resume"] });
+		expect(run.coordinator.prompts[0]).toContain("Swarm 工程已恢复运行。");
+		expect(h.board(run).status).toBe("running");
+		// The member is woken again for what it was told before the pause, in the same session.
+		expect([h.attempts(run, "recon"), h.session(run, "recon").prompts.length]).toEqual([2, 2]);
+		expect(h.session(run, "recon").prompts[1]).toContain("【成员入队 · 执行者】@recon");
+		expect(h.internals.store.getMemberRuntimeState(h.member(run, "recon").id).resumeKind).toBeNull();
+	});
+
+	test("a run still going at its deadline is paused and its schedule retired", async () => {
+		clockAtStart();
+		const h = await setup({ noRun: true });
+		const run = await h.startRun({
+			schedule: { timezone: "UTC", startAt: START, deadlineAt: START + HOUR, repeatDaily: false },
+		});
+		await clock(h, START);
+		expect(h.board(run).status).toBe("running");
+
+		await clock(h, START + HOUR);
+		expect([h.board(run).status, h.board(run).pauseNote]).toEqual([
+			"paused",
+			"定时计划到点，工程未完成，已暂停；计划已停用",
+		]);
+		expect(h.board(run).schedule).toMatchObject({ phase: "finished", finishedReason: "deadline" });
+		expect(run.entry.coordinator).toBeUndefined();
+	});
+
+	test("a manual pause or a finish retires the schedule, so no later time fires", async () => {
+		clockAtStart();
+		const h = await setup({ noRun: true });
+		const run = await h.startRun({
+			schedule: {
+				timezone: "UTC",
+				startAt: START,
+				pauseAt: START + HOUR,
+				resumeAt: START + 2 * HOUR,
+				repeatDaily: false,
+			},
+		});
+		await clock(h, START);
+		await h.manager.pauseEngine(run.engineId);
+		expect(h.board(run).schedule).toMatchObject({ phase: "finished", finishedReason: "manual" });
+		await clock(h, START + HOUR);
+		await clock(h, START + 2 * HOUR);
+		expect(h.board(run).status).toBe("paused");
+
+		vi.setSystemTime(START - HOUR);
+		const finished = await h.startRun({
+			name: "按点收尾",
+			schedule: { timezone: "UTC", startAt: START, repeatDaily: false },
+		});
+		await clock(h, START);
+		expect((await call(toolNamed(h.tools(finished), "swarm_finish"), { report: "# 报告" })).isError).toBe(false);
+		expect(h.board(finished).schedule).toMatchObject({ phase: "finished", finishedReason: "completed" });
+	});
+
+	test("a schedule can be edited or cancelled before the run starts; cancelling stops the run", async () => {
+		clockAtStart();
+		const h = await setup({ noRun: true });
+		const run = await h.startRun({ schedule: { timezone: "UTC", startAt: START, repeatDaily: false } });
+		h.manager.setSchedule(run.engineId, { timezone: "UTC", startAt: START + HOUR, repeatDaily: false });
+		expect(h.board(run).schedule?.startAt).toBe(START + HOUR);
+		expect(() =>
+			h.manager.setSchedule(run.engineId, {
+				timezone: "UTC",
+				startAt: START + 2 * HOUR,
+				pauseAt: START + 3 * HOUR,
+				resumeAt: START + 2 * HOUR,
+				repeatDaily: false,
+			}),
+		).toThrow("恢复时间必须晚于暂停时间");
+
+		h.manager.cancelSchedule(run.engineId);
+		expect([h.board(run).status, h.board(run).pauseNote]).toEqual(["stopped", "计划已取消"]);
+		expect(h.board(run).schedule).toMatchObject({ phase: "finished", finishedReason: "canceled" });
+		expect(() => h.manager.cancelSchedule(run.engineId)).toThrow("该工程没有生效中的定时计划");
+	});
+
+	test("a daily run queues its next occurrence when one finishes", async () => {
+		clockAtStart();
+		const h = await setup({ noRun: true });
+		const run = await h.startRun({ schedule: { timezone: "UTC", startAt: START, repeatDaily: true } });
+		await clock(h, START);
+		expect((await call(toolNamed(h.tools(run), "swarm_finish"), { report: "# 第一轮" })).isError).toBe(false);
+		expect(h.board(run).schedule).toMatchObject({ phase: "finished", finishedReason: "completed" });
+
+		const engines = h.manager.listEngines();
+		expect(engines.map((engine) => engine.status).sort()).toEqual(["completed", "scheduled"]);
+		const next = engines.find((engine) => engine.status === "scheduled");
+		if (!next) throw new Error("Missing next run");
+		expect([next.name, next.startedAt, next.schedule?.startAt, next.schedule?.repeatDaily, next.doctrines]).toEqual([
+			"内网打点",
+			null,
+			START + 24 * HOUR,
+			true,
+			["attack-defense-web"],
+		]);
+		expect(next.targets).toEqual(h.board(run).targets);
+		expect(h.internals.live.has(next.id)).toBe(true);
+	});
+});
+
+describe("an old commander run", () => {
+	const seedLegacy = (dir: string): void =>
+		writeLegacyEngineDatabase(
+			join(dir, "engines.db"),
+			LIMITS,
+			[{ id: "old-1", name: "旧工程", status: "running" }],
+			[
+				{
+					id: "task-1",
+					engineId: "old-1",
+					title: "Web 面侦察",
+					objective: "找入口",
+					target: null,
+					status: "done",
+					vulns: 2,
+				},
+			],
+		);
+
+	test("is read-only history: it can be read and deleted, and nothing else", async () => {
+		const h = await setup({ noRun: true, seed: seedLegacy });
+		const legacy = h.manager.listEngines()[0];
+		if (!legacy) throw new Error("Missing legacy run");
+		// A run that was executing when the old release stopped is not picked up again.
+		expect([legacy.architecture, legacy.status, legacy.pauseNote]).toEqual([
+			"legacy",
+			"stopped",
+			"旧版指挥官工程仅作只读历史保留，已停止执行",
+		]);
+		expect(legacy.members).toEqual([]);
+		expect(legacy.tasks.map((task) => [task.id, task.status, task.vulns])).toEqual([["task-1", "done", 2]]);
+		expect(engineHasWorkInFlight(legacy)).toBe(false);
+		expect(h.manager.taskEvents("task-1")).toEqual([]);
+		expect(h.manager.reportSnapshot("old-1").markdown).toContain("## 历史任务看板");
+		expect(h.manager.taskSessionIndex().size).toBe(0);
+
+		const id = legacy.id;
+		const refused: Array<[label: string, act: () => unknown]> = [
+			["pause", () => h.manager.pauseEngine(id)],
+			["resume", () => h.manager.resumeEngine(id)],
+			["abort", () => h.manager.abortEngine(id)],
+			["steer", () => h.manager.steerCoordinator(id, "继续")],
+			["addTargets", () => h.manager.addTargets(id, "10.0.0.9")],
+			["setGateMode", () => h.manager.setGateMode(id, "auto")],
+			["setPresets", () => h.manager.setPresets(id, [])],
+			["setPresetOptional", () => h.manager.setPresetOptional(id, true)],
+			["setReportTemplate", () => h.manager.setReportTemplate(id, "builtin-pentest")],
+			[
+				"setSchedule",
+				() => h.manager.setSchedule(id, { timezone: "UTC", startAt: START + HOUR, repeatDaily: false }),
+			],
+			["cancelSchedule", () => h.manager.cancelSchedule(id)],
+		];
+		for (const [label, act] of refused) await expect(Promise.resolve().then(act), label).rejects.toThrow(READ_ONLY);
+
+		// A Swarm run created next to it is untouched by the guard.
+		const fresh = await h.startRun({ name: "新工程" });
+		expect(h.board(fresh).architecture).toBe("swarm");
+		expect(
+			h.manager
+				.listEngines()
+				.map((engine) => engine.architecture)
+				.sort(),
+		).toEqual(["legacy", "swarm"]);
+
+		await h.manager.deleteEngine(id);
+		expect(h.manager.listEngines().map((engine) => engine.id)).toEqual([fresh.engineId]);
+	});
+});

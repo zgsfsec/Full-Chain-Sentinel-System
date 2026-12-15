@@ -5,7 +5,7 @@ import * as sdk from "@earendil-works/pi-coding-agent";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { CREDENTIAL_TOOL_NAMES } from "../src/credential-tool.ts";
 import { parseCredential } from "../src/credential-types.ts";
-import { SentinelRuntime } from "../src/sentinel-session.ts";
+import { type MemberSessionOptions, SentinelRuntime } from "../src/sentinel-session.ts";
 import { readSessionCredentials } from "../src/session-credentials.ts";
 import { writeTestModel } from "./model-fixtures.ts";
 
@@ -177,36 +177,31 @@ test("switching project during verification setup cannot send its instruction in
 	expect(prompt).not.toHaveBeenCalled();
 });
 
-test("engine worker credentials require explicit capability and stay project-bound on resume", async () => {
+test("Swarm member credentials require explicit capability and stay project-bound on resume", async () => {
 	const created = vi.spyOn(sdk, "createAgentSession");
 	await runtime.init();
 	const own = runtime.credentialStore.save("a", [
 		parseCredential({ type: "Linux", host: "192.0.2.1", password: "fixture-secret" }),
 	])[0];
 	const other = runtime.credentialStore.save("b", [parseCredential({ type: "Linux", host: "192.0.2.2" })])[0];
-	const options = {
+	const options: MemberSessionOptions = {
 		project: projectA,
 		appendPrompt: "worker",
 		presetId: null,
 		taskTitle: "check",
 		engineId: "e1",
-		taskId: "t1",
-		gateMode: "auto" as const,
-		taskSessionId: null,
+		memberId: "t1",
+		memberRole: "executor",
+		gateMode: "auto",
+		memberSessionId: null,
 		reopen: false,
+		memberTools: [],
 		onFinding: () => {},
-		goalPort: {
-			current: () => undefined,
-			submitted: () => 0,
-			progress: () => {},
-			complete: () => {},
-			blocked: () => ({ streak: 0, accepted: false }),
-		},
 	};
-	const plain = await runtime.acquireTaskSession(options);
+	const plain = await runtime.acquireMemberSession(options);
 	expect(plain.session.getActiveToolNames().some((name) => CREDENTIAL_TOOL_NAMES.includes(name))).toBe(false);
 	plain.release();
-	const worker = await runtime.acquireTaskSession({ ...options, taskId: "t2", credentials: { scope: "project" } });
+	const worker = await runtime.acquireMemberSession({ ...options, memberId: "t2", credentials: { scope: "project" } });
 	expect(worker.session.getActiveToolNames()).toEqual(expect.arrayContaining([...CREDENTIAL_TOOL_NAMES]));
 	expect(worker.session.systemPrompt).toContain("凭据客户端选择");
 	const tools = created.mock.calls.at(-1)![0]!.customTools!;
@@ -218,14 +213,14 @@ test("engine worker credentials require explicit capability and stay project-bou
 	expect(
 		(await read.execute("other", { id: other.id, purpose: "verify" }, undefined, undefined, {} as never)).isError,
 	).toBe(true);
-	// Persist one entry so the runtime can reopen the ordinary task transcript.
+	// Persist one entry so the runtime can reopen the member transcript.
 	worker.manager.appendMessage({ role: "user", content: "Check selected target", timestamp: Date.now() });
 	const sessionId = worker.manager.getSessionId();
 	worker.release();
-	const resumed = await runtime.acquireTaskSession({
+	const resumed = await runtime.acquireMemberSession({
 		...options,
-		taskId: "t2",
-		taskSessionId: sessionId,
+		memberId: "t2",
+		memberSessionId: sessionId,
 		reopen: true,
 		credentials: { scope: "project" },
 	});

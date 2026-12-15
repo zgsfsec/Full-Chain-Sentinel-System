@@ -30,8 +30,6 @@ beforeEach(() => {
 			{ id: "p2", name: "另一项目", cwd },
 		],
 		engines: () => [],
-		commanderEvents: () => [],
-		taskEvents: () => [],
 		active: () => ({ id: null, projectId: null, running: [] }),
 	});
 });

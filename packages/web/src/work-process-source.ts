@@ -20,8 +20,6 @@ export interface WorkProject {
 }
 export interface WorkProcessSources {
 	list(projectId: string, kind: WorkProcessRef["kind"]): Promise<WorkProcessSource[]>;
-	/** Task conversations are represented inside their owning engineering graph. */
-	resolve?(ref: WorkProcessRef): WorkProcessRef;
 	load(ref: WorkProcessRef): Promise<WorkSourceSnapshot>;
 	original(ref: WorkProcessRef, entry: WorkEvidence): Promise<{ text: string; truncated: boolean }>;
 }
@@ -29,9 +27,8 @@ export interface WorkProcessSources {
 interface SourceOptions {
 	agentDir: string;
 	projects(): WorkProject[];
+	/** Engineering runs, so their member sessions can be left out of the conversation list. */
 	engines(): SentinelEngine[];
-	commanderEvents(id: string): SentinelSubagentEvent[];
-	taskEvents(id: string): SentinelSubagentEvent[];
 	active(): { id: string | null; projectId: string | null; running: string[] };
 }
 
@@ -125,7 +122,8 @@ export function sessionWorkEvidence(content: string, ownerId: string, limit = 60
 	return result;
 }
 
-export function engineWorkEvidence(events: SentinelSubagentEvent[], ownerId: string, limit = 6000): WorkEvidence[] {
+/** Turns recorded agent events (a sub-agent's log) into evidence, leaving thinking out. */
+export function agentEventEvidence(events: SentinelSubagentEvent[], ownerId: string, limit = 6000): WorkEvidence[] {
 	return events
 		.filter((event) => event.kind !== "thinking")
 		.map((event) =>
@@ -169,132 +167,6 @@ function taskStatus(status: string): WorkNodeStatus {
 	return status === "running" || status === "done" || status === "failed" || status === "blocked" ? status : "unknown";
 }
 
-/** Stored engine/task membership supplies the hierarchy even if an old event was truncated. */
-export function engineWorkSnapshot(
-	engine: SentinelEngine,
-	commander: SentinelSubagentEvent[],
-	taskEvents: (id: string) => SentinelSubagentEvent[],
-): WorkSourceSnapshot {
-	const briefText = engine.targets.map((target) => `${target.target} ${target.note ?? ""}`).join("\n");
-	const brief = evidence({
-		id: `${engine.id}:brief:${createHash("sha256").update(briefText).digest("hex").slice(0, 16)}`,
-		ownerId: engine.id,
-		at: engine.createdAt,
-		kind: "instruction",
-		text: briefText,
-		entryId: engine.id,
-	});
-	const root = workStructuralNode({
-		id: "root",
-		ownerId: engine.id,
-		parentId: null,
-		kind: "root",
-		title: engine.name,
-		intent: briefText,
-		evidenceIds: [brief.id],
-		startedAt: engine.createdAt,
-		updatedAt: engine.endedAt ?? engine.startedAt ?? engine.createdAt,
-		status: taskStatus(engine.status),
-	});
-	const actor = workStructuralNode({
-		id: `commander:${engine.id}`,
-		ownerId: engine.id,
-		parentId: root.id,
-		kind: "agent",
-		title: "指挥 Agent",
-		intent: "分解工程目标并协调任务执行",
-		evidenceIds: [brief.id],
-		startedAt: engine.startedAt ?? engine.createdAt,
-		status: root.status,
-	});
-	const snapshot: WorkSourceSnapshot = {
-		source: {
-			projectId: engine.projectId,
-			projectName: engine.projectName,
-			kind: "engine",
-			id: engine.id,
-			title: engine.name,
-			updatedAt: root.updatedAt,
-			active: engine.status === "running",
-		},
-		nodes: [root, actor],
-		edges: [
-			{
-				id: `contains:${actor.id}`,
-				from: root.id,
-				to: actor.id,
-				kind: "contains",
-				basis: "recorded",
-				reason: "工程指挥关系",
-				evidenceIds: [brief.id],
-			},
-		],
-		lanes: [
-			{ ownerId: engine.id, parentId: actor.id, evidence: [brief, ...engineWorkEvidence(commander, engine.id)] },
-		],
-	};
-	for (const task of engine.tasks) {
-		const id = `task:${task.id}`;
-		const taskText = `任务：${task.title}\n目标：${task.objective}\n状态：${task.status}\n结论：${task.summary ?? task.error ?? "暂无"}`;
-		const metadata = evidence({
-			id: `${task.id}:task:${createHash("sha256").update(taskText).digest("hex").slice(0, 16)}`,
-			ownerId: task.id,
-			at: task.startedAt ?? engine.createdAt,
-			entryId: task.id,
-			kind: "instruction",
-			text: taskText,
-		});
-		const dispatch = snapshot.lanes[0].evidence.filter(
-			(event) =>
-				event.kind === "tool_end" &&
-				event.toolName === "dispatch_task" &&
-				event.status === "ok" &&
-				event.text.includes(task.id),
-		);
-		snapshot.nodes.push(
-			workStructuralNode({
-				id,
-				ownerId: task.id,
-				parentId: actor.id,
-				kind: "task",
-				title: task.title,
-				intent: task.objective,
-				status: taskStatus(task.status),
-				startedAt: task.startedAt ?? engine.createdAt,
-				updatedAt: task.endedAt ?? task.startedAt ?? engine.createdAt,
-				outcomes: task.summary || task.error ? [task.summary ?? task.error ?? ""] : [],
-				evidenceIds: [metadata.id],
-			}),
-		);
-		snapshot.edges.push({
-			id: `dispatch:${task.id}`,
-			from: actor.id,
-			to: id,
-			kind: "dispatch",
-			basis: "recorded",
-			reason: "工程任务派发记录",
-			evidenceIds: [metadata.id, ...dispatch.map((event) => event.id)],
-		});
-		snapshot.lanes.push({
-			ownerId: task.id,
-			parentId: id,
-			evidence: [metadata, ...engineWorkEvidence(taskEvents(task.id), task.id)],
-		});
-	}
-	if (engine.report) {
-		const report = evidence({
-			id: `${engine.id}:report`,
-			ownerId: engine.id,
-			at: engine.endedAt ?? root.updatedAt,
-			entryId: engine.id,
-			kind: "assistant",
-			text: engine.report,
-		});
-		snapshot.lanes[0].evidence.push(report);
-	}
-	return snapshot;
-}
-
 export class RecordedWorkProcessSources implements WorkProcessSources {
 	private readonly options: SourceOptions;
 	private readonly files = new Map<string, { signature: string; title: string | null; evidence: WorkEvidence[] }>();
@@ -303,40 +175,23 @@ export class RecordedWorkProcessSources implements WorkProcessSources {
 		this.options = options;
 	}
 
-	resolve(ref: WorkProcessRef): WorkProcessRef {
-		if (ref.kind !== "session") return ref;
-		const engine = this.options
-			.engines()
-			.find((entry) => entry.projectId === ref.projectId && entry.tasks.some((task) => task.sessionId === ref.id));
-		return engine ? { projectId: ref.projectId, kind: "engine", id: engine.id } : ref;
-	}
-
 	async list(projectId: string, kind: WorkProcessRef["kind"]): Promise<WorkProcessSource[]> {
 		const project = this.options.projects().find((entry) => entry.id === projectId);
 		if (!project) throw new Error("项目不存在");
-		if (kind === "engine")
-			return this.options
-				.engines()
-				.filter((engine) => engine.projectId === projectId)
-				.map((engine) => ({
-					id: engine.id,
-					kind,
-					projectId,
-					projectName: project.name,
-					title: engine.name,
-					updatedAt: engine.endedAt ?? engine.startedAt ?? engine.createdAt,
-					active: engine.status === "running",
-				}));
+		if (kind === "engine") return [];
 		const active = this.options.active();
 		const sessions = await SessionManager.list(project.cwd, getSessionDirPath(project.cwd, this.options.agentDir));
-		const taskSessions = new Set(
+		const engineSessions = new Set(
 			this.options
 				.engines()
 				.filter((engine) => engine.projectId === projectId)
-				.flatMap((engine) => engine.tasks.flatMap((task) => (task.sessionId ? [task.sessionId] : []))),
+				.flatMap((engine) => [
+					...engine.tasks.flatMap((task) => (task.sessionId ? [task.sessionId] : [])),
+					...engine.members.flatMap((member) => (member.sessionId ? [member.sessionId] : [])),
+				]),
 		);
 		const result: WorkProcessSource[] = sessions
-			.filter((session) => !taskSessions.has(session.id))
+			.filter((session) => !engineSessions.has(session.id))
 			.map((session) => ({
 				id: session.id,
 				kind,
@@ -349,7 +204,7 @@ export class RecordedWorkProcessSources implements WorkProcessSources {
 		if (
 			active.projectId === projectId &&
 			active.id &&
-			!taskSessions.has(active.id) &&
+			!engineSessions.has(active.id) &&
 			!result.some((source) => source.id === active.id)
 		) {
 			result.unshift({
@@ -390,7 +245,7 @@ export class RecordedWorkProcessSources implements WorkProcessSources {
 				},
 				limit,
 			);
-			const records = [brief, ...engineWorkEvidence(run.events ?? [], ownerId, limit), status];
+			const records = [brief, ...agentEventEvidence(run.events ?? [], ownerId, limit), status];
 			if (run.result)
 				records.push(
 					evidence(
@@ -440,13 +295,7 @@ export class RecordedWorkProcessSources implements WorkProcessSources {
 		const project = this.options.projects().find((entry) => entry.id === ref.projectId);
 		if (!project) throw new Error("项目不存在");
 		if (ref.kind === "engine") {
-			const engine = this.options.engines().find((entry) => entry.id === ref.id && entry.projectId === project.id);
-			if (!engine) throw new Error("工程不存在");
-			const snapshot = engineWorkSnapshot(engine, this.options.commanderEvents(engine.id), this.options.taskEvents);
-			for (const task of engine.tasks)
-				if (task.sessionId)
-					this.appendSubagents(snapshot, task.sessionId, `task:${task.id}`, subagentEvidenceLimit);
-			return snapshot;
+			throw new Error("工程模式已改为协作画板，不再提供工作链路反推");
 		}
 		const path = SessionManager.findById(project.cwd, ref.id, getSessionDirPath(project.cwd, this.options.agentDir));
 		const active = this.options.active();
@@ -525,22 +374,7 @@ export class RecordedWorkProcessSources implements WorkProcessSources {
 					(item) => item.id === entry.id,
 				);
 		} else {
-			const engine = this.options
-				.engines()
-				.find((engine) => engine.id === ref.id && engine.projectId === ref.projectId);
-			if (engine && entry.ownerId === engine.id) {
-				found = engineWorkEvidence(this.options.commanderEvents(engine.id), engine.id, 256_000).find(
-					(item) => item.id === entry.id,
-				);
-				if (entry.id.startsWith(`${engine.id}:brief:`)) found = entry;
-				if (entry.id === `${engine.id}:report` && engine.report)
-					found = evidence({ ...entry, text: engine.report, truncated: false }, 256_000);
-			} else if (engine?.tasks.some((task) => task.id === entry.ownerId)) {
-				found = engineWorkEvidence(this.options.taskEvents(entry.ownerId), entry.ownerId, 256_000).find(
-					(item) => item.id === entry.id,
-				);
-				if (entry.id.startsWith(`${entry.ownerId}:task:`)) found = entry;
-			}
+			throw new Error("工程模式已改为协作画板，不再提供工作链路反推");
 		}
 		if (!found) throw new Error("原始记录不存在或已删除");
 		return { text: found.text, truncated: found.truncated };

@@ -4,7 +4,6 @@ import type { CredentialStore } from "./credential-store.ts";
 import { parseCredentialRefs } from "./credentials.ts";
 import { listDoctrines } from "./doctrines.ts";
 import type { EngineManager } from "./engine.ts";
-import { normalizeEngineSupervision } from "./engine-store.ts";
 import type { SentinelEngineCreateInput, SentinelProjectInfo } from "./protocol.ts";
 import { checkObject, checkString } from "./security-check-input.ts";
 import { SecurityCheckStore } from "./security-check-store.ts";
@@ -25,8 +24,6 @@ function engineInput(value: unknown): SentinelEngineCreateInput {
 	}
 	if (input.gateMode !== "auto" && input.gateMode !== "ai") throw new Error("执行模式无效");
 	if (typeof input.presetOptional !== "boolean") throw new Error("预设 Agent 配置无效");
-	if (typeof input.recordWorkLinks !== "undefined" && typeof input.recordWorkLinks !== "boolean")
-		throw new Error("记录工作链路选项必须为布尔值");
 	// A security check is an engineering run the operator starts from a form: like any other, it names its report template.
 	const reportTemplateId = checkString(input.reportTemplateId, "报告模板", 200);
 	let schedule: SentinelEngineCreateInput["schedule"];
@@ -47,7 +44,6 @@ function engineInput(value: unknown): SentinelEngineCreateInput {
 		};
 	}
 	return {
-		recordWorkLinks: input.recordWorkLinks,
 		name: checkString(input.name, "工程名称", 256),
 		reportTemplateId,
 		targets: checkString(input.targets, "目标", 256 * 1024, true),
@@ -55,9 +51,6 @@ function engineInput(value: unknown): SentinelEngineCreateInput {
 		presetIds: stringList(input.presetIds, "预设 Agent"),
 		presetOptional: input.presetOptional,
 		gateMode: input.gateMode,
-		// Supervision is optional and normalised by the engine store; a value that
-		// is not an enabled setting reads as "off", like an engine created without it.
-		supervision: normalizeEngineSupervision(input.supervision),
 		schedule,
 		limits: {
 			concurrency: limits.concurrency as number,

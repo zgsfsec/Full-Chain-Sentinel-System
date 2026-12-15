@@ -4,7 +4,7 @@
  * One plan is a single absolute timeline: start, an optional pause/resume pair,
  * and an optional deadline. The manager owns the timer and the engine lifecycle;
  * this module only validates the input and answers "what is due now?" so the
- * same rules can be unit-tested without a commander or a container.
+ * same rules can be unit-tested without a coordinator or a container.
  */
 
 import { t } from "./i18n.ts";

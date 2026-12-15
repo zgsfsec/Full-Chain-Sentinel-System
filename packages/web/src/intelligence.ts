@@ -139,7 +139,7 @@ export class IntelligenceManager {
 					items: batch.items,
 				});
 				this.creating.add(attempt.id);
-				// Opening a commander can take a model round-trip. Keep other batches
+				// Opening a coordinator can take a model round-trip. Keep other batches
 				// and operator actions responsive while the ordinary engine starts.
 				void this.engines
 					.createEngine(project, request.input, request.submission)
@@ -167,9 +167,16 @@ export class IntelligenceManager {
 				engine.status === "completed"
 					? engine.report?.trim() &&
 						batch.items.every((item) =>
-							engine.tasks.some(
-								(task) => task.status === "done" && (task.target === null || task.target === item.ip),
-							),
+							engine.architecture === "swarm"
+								? engine.assignments.some(
+										(assignment) =>
+											(assignment.status === "approved" ||
+												(assignment.status === "submitted" && !assignment.requiresReview)) &&
+											(assignment.target === null || assignment.target === item.ip),
+									)
+								: engine.tasks.some(
+										(task) => task.status === "done" && (task.target === null || task.target === item.ip),
+									),
 						)
 						? "succeeded"
 						: "failed"

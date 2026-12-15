@@ -293,18 +293,6 @@ test("the injected contract carries the objective, the criteria, and the data bo
 	// The open round is the last entry; the conclusion still comes from the one
 	// that just closed.
 	expect(continuation).toContain("上一轮结论：已完成：扫完端口");
-
-	// A commander continuation adds its instruction above the recorded progress,
-	// and the data boundary still applies to the objective text.
-	const directed = buildGoalContract(
-		startRound(withProgress, "continue", 1700),
-		"continue",
-		"  重试被 429 中断的端口扫描  ",
-	);
-	expect(directed).toContain("指挥官本次续跑指令");
-	expect(directed).toContain("重试被 429 中断的端口扫描");
-	expect(directed).toContain("以本指令为准");
-	expect(buildGoalContract(goal, "initial", "   ")).not.toContain("指挥官本次续跑指令");
 });
 
 test("refundRound gives a consumed continuation back, never below zero", () => {

@@ -738,7 +738,7 @@ export class VulnerabilityStore {
 		if (filters.search?.trim()) {
 			const pattern = likePattern(filters.search.trim());
 			// `source` is included so an operator can search the origin text
-			// ("主代理", "子代理 …", "工程任务「…」") the list shows.
+			// ("主代理", "子代理 …", "工程成员「…」") the list shows.
 			conditions.push(
 				"(label LIKE ? ESCAPE '\\' OR title LIKE ? ESCAPE '\\' OR COALESCE(category, '') LIKE ? ESCAPE '\\' OR description LIKE ? ESCAPE '\\' OR source LIKE ? ESCAPE '\\')",
 			);
