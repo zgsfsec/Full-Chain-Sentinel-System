@@ -54,8 +54,11 @@ import {
 	buildSwarmCanvas,
 	fitSwarmCanvas,
 	fitSwarmCanvasWidth,
+	fitSwarmCanvasZone,
 	layoutSwarmCanvas,
 	memberCardId,
+	offsetSwarmCanvasLayout,
+	routeSwarmCanvasEdge,
 	zoomedSwarmCanvas,
 	type SwarmCanvasCard,
 	type SwarmCanvasCardKind,
@@ -97,6 +100,19 @@ export interface SwarmCanvasProps {
 
 type Selection = { type: "card"; id: string } | { type: "path"; id: string };
 type Offset = { dx: number; dy: number };
+/** The DOM of one line attached to the card being dragged: its visible path, hit twin and moving dot. */
+interface LiveDragEdge {
+	path: SwarmCanvasPath;
+	line: SVGPathElement;
+	hit: SVGPathElement | null;
+	motion: SVGAnimationElement | null;
+}
+/** The member block of the card being dragged: its frame and label, and the cards that decide its bounds. */
+interface LiveDragZone {
+	rect: SVGRectElement | null;
+	label: HTMLElement | null;
+	cards: string[];
+}
 type Drag =
 	| { kind: "pan"; startX: number; startY: number; x: number; y: number }
 	| {
@@ -108,6 +124,8 @@ type Drag =
 			startOffset: Offset;
 			current: Offset;
 			moved: boolean;
+			edges: LiveDragEdge[];
+			zone: LiveDragZone | null;
 	  };
 type View = { x: number; y: number; scale: number };
 interface Bounds {
@@ -256,6 +274,8 @@ export const SwarmCanvas = memo(
 			() => buildSwarmCanvas(members, posts, assignments, artifacts, reviews),
 			[members, posts, assignments, artifacts, reviews],
 		);
+		const modelRef = useRef(model);
+		modelRef.current = model;
 		const visible = useCallback((seq: number | null): boolean => seq === null || cursor === null || seq <= cursor, [cursor]);
 		/** The part of the viewport the floating controls leave free for the board. */
 		const area = useMemo(
@@ -267,6 +287,8 @@ export const SwarmCanvas = memo(
 		);
 		const layout = useMemo(() => layoutSwarmCanvas(model, NO_SIZES, visible), [model, visible]);
 		layoutRef.current = layout;
+		/** The board with every dragged card at its moved place: lines re-routed and member blocks refitted. */
+		const placed = useMemo(() => offsetSwarmCanvasLayout(layout, model, offsets), [layout, model, offsets]);
 		const hasCards = model.cards.length > 0;
 		const cardById = useMemo(() => new Map(model.cards.map((card) => [card.id, card])), [model]);
 		const laneRole = useMemo(() => new Map(model.lanes.map((lane) => [lane.id, lane.role])), [model]);
@@ -274,31 +296,30 @@ export const SwarmCanvas = memo(
 
 		/** The board including cards dragged out of their place. */
 		const bounds = useMemo<Bounds>(() => {
-			const nodes = Object.entries(layout.nodes);
-			if (nodes.length === 0) return { left: 0, top: 0, width: layout.width, height: layout.height };
+			const nodes = Object.values(placed.nodes);
+			if (nodes.length === 0) return { left: 0, top: 0, width: placed.width, height: placed.height };
 			let left = Infinity;
 			let top = Infinity;
 			let right = -Infinity;
 			let bottom = -Infinity;
-			for (const [id, node] of nodes) {
-				const offset = offsets[id] ?? NO_OFFSET;
-				left = Math.min(left, node.x + offset.dx);
-				top = Math.min(top, node.y + offset.dy);
-				right = Math.max(right, node.x + node.w + offset.dx);
-				bottom = Math.max(bottom, node.y + node.h + offset.dy);
+			for (const node of nodes) {
+				left = Math.min(left, node.x);
+				top = Math.min(top, node.y);
+				right = Math.max(right, node.x + node.w);
+				bottom = Math.max(bottom, node.y + node.h);
 			}
 			left -= 24;
 			top -= 24;
 			return { left, top, width: right - left + 24, height: bottom - top + 24 };
-		}, [layout, offsets]);
+		}, [placed]);
 		boundsRef.current = bounds;
 
 		/** A box around each line, wide enough for its curve, for viewport culling. */
 		const edgeBoxes = useMemo(() => {
 			const boxes = new Map<string, { left: number; top: number; right: number; bottom: number }>();
-			for (const path of layout.paths) {
-				const from = layout.nodes[path.from];
-				const to = layout.nodes[path.to];
+			for (const path of placed.paths) {
+				const from = placed.nodes[path.from];
+				const to = placed.nodes[path.to];
 				if (!from || !to) continue;
 				boxes.set(path.id, {
 					left: Math.min(from.x, to.x) - 40,
@@ -308,7 +329,7 @@ export const SwarmCanvas = memo(
 				});
 			}
 			return boxes;
-		}, [layout]);
+		}, [placed]);
 		edgeBoxRef.current = edgeBoxes;
 
 		/** What each member has on the board, for its card. */
@@ -662,6 +683,54 @@ export const SwarmCanvas = memo(
 				if (!id) return;
 				stopAnimation();
 				const offset = offsetsRef.current[id] ?? NO_OFFSET;
+				const base = layoutRef.current;
+				const world = worldRef.current;
+				const edges: LiveDragEdge[] = [];
+				if (base && world) {
+					const touching = new Map<string, SwarmCanvasPath>();
+					for (const path of base.paths) {
+						if (path.from === id || path.to === id) touching.set(path.id, path);
+					}
+					if (touching.size > 0) {
+						for (const group of world.querySelectorAll<SVGGElement>(".swarm-edge-group")) {
+							if (group.classList.contains("is-offscreen")) continue;
+							const pathId = group.dataset.id;
+							const path = pathId ? touching.get(pathId) : undefined;
+							const line = path ? group.querySelector<SVGPathElement>(".swarm-edge") : null;
+							if (!path || !line) continue;
+							// Hidden mention lines are not drawn while dragging; the render after the
+							// drop re-routes every line from the stored offset.
+							if (path.kind === "mention" && !group.classList.contains("is-shown") && !group.classList.contains("is-lit")) continue;
+							edges.push({
+								path,
+								line,
+								hit: group.querySelector<SVGPathElement>(".swarm-edge-hit"),
+								motion: group.querySelector<SVGAnimationElement>("animateMotion"),
+							});
+						}
+					}
+				}
+				// A card of a member block drags its block's frame and label along, so the
+				// role-coloured box always encloses the cards that belong to that member.
+				const cards = modelRef.current.cards;
+				const card = cards.find((item) => item.id === id);
+				let zone: LiveDragZone | null = null;
+				if (card && (card.kind === "member" || card.kind === "post") && base && world) {
+					const zoneId = card.laneId;
+					if (base.zones.some((item) => item.id === zoneId && item.kind === "lane")) {
+						zone = {
+							rect:
+								[...world.querySelectorAll<SVGRectElement>(".swarm-canvas__zone")].find((item) => item.dataset.zone === zoneId) ??
+								null,
+							label:
+								[...world.querySelectorAll<HTMLElement>(".swarm-canvas__lane-label")].find((item) => item.dataset.zone === zoneId) ??
+								null,
+							cards: cards
+								.filter((item) => (item.kind === "member" || item.kind === "post") && item.laneId === zoneId)
+								.map((item) => item.id),
+						};
+					}
+				}
 				drag.current = {
 					kind: "card",
 					id,
@@ -671,6 +740,8 @@ export const SwarmCanvas = memo(
 					startOffset: offset,
 					current: offset,
 					moved: false,
+					edges,
+					zone,
 				};
 			},
 			[stopAnimation],
@@ -694,10 +765,47 @@ export const SwarmCanvas = memo(
 			const scale = viewRef.current.scale;
 			const offset = { dx: current.startOffset.dx + dx / scale, dy: current.startOffset.dy + dy / scale };
 			current.current = offset;
-			const node = layoutRef.current?.nodes[current.id];
+			const base = layoutRef.current;
+			const node = base?.nodes[current.id];
 			if (node) {
 				current.element.style.left = `${node.x + offset.dx}px`;
 				current.element.style.top = `${node.y + offset.dy}px`;
+			}
+			if (!base) return;
+			// Keep every line attached to the card while it moves, and refit the block
+			// frame around the cards so nothing is left hovering at the old place.
+			const placedCard = (cardId: string): SwarmCanvasNode | undefined => {
+				const baseNode = base.nodes[cardId];
+				if (!baseNode) return undefined;
+				const applied = cardId === current.id ? offset : (offsetsRef.current[cardId] ?? NO_OFFSET);
+				return { id: baseNode.id, x: baseNode.x + applied.dx, y: baseNode.y + applied.dy, w: baseNode.w, h: baseNode.h };
+			};
+			for (const live of current.edges) {
+				const from = placedCard(live.path.from);
+				const to = placedCard(live.path.to);
+				if (!from || !to) continue;
+				const d = routeSwarmCanvasEdge(from, to);
+				live.line.setAttribute("d", d);
+				live.hit?.setAttribute("d", d);
+				live.motion?.setAttribute("path", d);
+			}
+			if (current.zone) {
+				const zoneCards: SwarmCanvasNode[] = [];
+				for (const cardId of current.zone.cards) {
+					const placedNode = placedCard(cardId);
+					if (placedNode) zoneCards.push(placedNode);
+				}
+				const fitted = fitSwarmCanvasZone(zoneCards);
+				if (fitted) {
+					current.zone.rect?.setAttribute("x", String(fitted.x - 10));
+					current.zone.rect?.setAttribute("y", String(fitted.y + 8));
+					current.zone.rect?.setAttribute("width", String(fitted.w + 20));
+					current.zone.rect?.setAttribute("height", String(fitted.h));
+					if (current.zone.label) {
+						current.zone.label.style.left = `${fitted.x}px`;
+						current.zone.label.style.top = `${fitted.y}px`;
+					}
+				}
 			}
 		};
 		const onPointerUp = (event: ReactPointerEvent<HTMLDivElement>): void => {
@@ -832,12 +940,12 @@ export const SwarmCanvas = memo(
 		// moved: a member status update keeps the same picture.
 		const edgeSignature = useMemo(() => {
 			const parts: string[] = [];
-			for (const zone of layout.zones) parts.push(`z:${zone.id}:${zone.x}:${zone.y}:${zone.w}:${zone.h}:${zone.role ?? ""}`);
-			for (const path of layout.paths) parts.push(`e:${path.id}:${path.d}:${edgeTone(path)}`);
+			for (const zone of placed.zones) parts.push(`z:${zone.id}:${zone.x}:${zone.y}:${zone.w}:${zone.h}:${zone.role ?? ""}`);
+			for (const path of placed.paths) parts.push(`e:${path.id}:${path.d}:${edgeTone(path)}`);
 			return parts.join("|");
-		}, [layout]);
-		const edgeSourceRef = useRef({ layout });
-		edgeSourceRef.current = { layout };
+		}, [placed]);
+		const edgeSourceRef = useRef({ layout: placed });
+		edgeSourceRef.current = { layout: placed };
 		const edges = useMemo<ReactNode>(() => {
 			const { layout } = edgeSourceRef.current;
 			const showDots = layout.paths.length > 0 && layout.paths.length <= FLOW_DOT_MAX;
@@ -865,6 +973,7 @@ export const SwarmCanvas = memo(
 						<rect
 							key={`zone-${zone.id}`}
 							className={`swarm-canvas__zone is-${zone.kind}${zone.role ? ` role-${zone.role}` : ""}`}
+							data-zone={zone.id}
 							x={zone.x - 10}
 							y={zone.kind === "work" ? zone.y - 6 : zone.y + 8}
 							width={zone.w + 20}
@@ -912,7 +1021,7 @@ export const SwarmCanvas = memo(
 		const cards = useMemo(
 			() => (
 				<>
-					{layout.zones.map((zone) => {
+					{placed.zones.map((zone) => {
 						if (zone.kind === "work") {
 							return (
 								<Fragment key={`zone-${zone.id}`}>
@@ -935,6 +1044,7 @@ export const SwarmCanvas = memo(
 							<div
 								key={`label-${zone.id}`}
 								className={`swarm-canvas__lane-label role-${lane.role}`}
+								data-zone={zone.id}
 								style={{ top: zone.y, left: zone.x }}
 							>
 								{lane.role !== "operator" && lane.role !== "system" ? `${t(role.label)} · ` : ""}
@@ -958,7 +1068,7 @@ export const SwarmCanvas = memo(
 					})}
 				</>
 			),
-			[layout, model, offsets, memberStats, onCardPointerDown],
+			[placed, layout, model, offsets, memberStats, onCardPointerDown],
 		);
 
 		if (model.cards.length === 0) {

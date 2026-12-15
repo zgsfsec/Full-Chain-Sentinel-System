@@ -9,9 +9,11 @@ import {
 	buildSwarmCanvasLanes,
 	fitSwarmCanvas,
 	fitSwarmCanvasWidth,
+	fitSwarmCanvasZone,
 	laneOfPost,
 	layoutSwarmCanvas,
 	memberCardId,
+	offsetSwarmCanvasLayout,
 	WORK_ZONE,
 	zoomedSwarmCanvas,
 } from "./swarm-canvas.ts";
@@ -202,6 +204,25 @@ test("measured heights decide the layout: a long review makes its row taller and
 	expect(layout.nodes[memberCardId(RECON.id)]?.y).toBe(434);
 	expect(layout.nodes["post:8"]?.y).toBe(434);
 	expect([layout.width, layout.height]).toEqual([1260, 904]);
+});
+
+test("dragging a card moves its lines with it and refits its member block around the cards", () => {
+	const model = build();
+	const layout = layoutSwarmCanvas(model, {}, LIVE);
+	// With nothing dragged the board is the layout itself.
+	expect(offsetSwarmCanvasLayout(layout, model, {})).toBe(layout);
+	const moved = offsetSwarmCanvasLayout(layout, model, { "post:1": { dx: 100, dy: -40 } });
+	expect(moved.nodes["post:1"]).toEqual({ id: "post:1", x: 874, y: 208, w: 208, h: 118 });
+	// Its two lines now end and start on the card's new borders.
+	expect(moved.paths.find((path) => path.id === "author:post:1")?.d).toBe("M 488 312 C 679 312, 679 267, 870 267");
+	expect(moved.paths.find((path) => path.id === "mention:post-1:m-recon")?.d).toBe("M 872 267 C 805 267, 805 312, 738 312");
+	// The member's block grows to keep all three cards inside it, label included.
+	expect(moved.zones.find((zone) => zone.id === RECON.id)).toMatchObject({ x: 526, y: 182, w: 556, h: 332 });
+	// A line that touches no moved card is left exactly as it was.
+	expect(moved.paths.find((path) => path.id === "artifact:art-1")?.d).toBe(layout.paths.find((path) => path.id === "artifact:art-1")?.d);
+	// The live drag handler fits the same block from the cards' current places.
+	expect(fitSwarmCanvasZone([])).toBeNull();
+	expect(fitSwarmCanvasZone([{ x: 10, y: 20, w: 208, h: 100 }])).toEqual({ x: 10, y: -6, w: 208, h: 126 });
 });
 
 test("a member with many messages wraps into a grid block instead of one tall strip", () => {

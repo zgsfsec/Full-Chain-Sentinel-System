@@ -391,6 +391,12 @@ export interface SwarmCanvasLayout {
 	height: number;
 }
 
+/** How far a card has been dragged from its laid-out place, in board units. */
+export interface SwarmCanvasOffset {
+	dx: number;
+	dy: number;
+}
+
 type HeightOf = (card: SwarmCanvasCard) => number;
 type AssignmentCard = Extract<SwarmCanvasCard, { kind: "assignment" }>;
 type ArtifactCard = Extract<SwarmCanvasCard, { kind: "artifact" }>;
@@ -675,41 +681,13 @@ export function layoutSwarmCanvas(
 	// arrow at the card it points at. Two cards side by side are joined on their
 	// facing sides; two cards one above the other on their top and bottom; the
 	// nearer side wins when both apply, so a short link stays short.
-	const route = (from: SwarmCanvasNode, to: SwarmCanvasNode): string => {
-		const fcx = from.x + from.w / 2;
-		const fcy = from.y + from.h / 2;
-		const tcx = to.x + to.w / 2;
-		const tcy = to.y + to.h / 2;
-		const right = to.x - (from.x + from.w);
-		const left = from.x - (to.x + to.w);
-		const below = to.y - (from.y + from.h);
-		const above = from.y - (to.y + to.h);
-		const xGap = right >= 0 ? right : left >= 0 ? left : null;
-		const yGap = below >= 0 ? below : above >= 0 ? above : null;
-		if (xGap !== null && (yGap === null || xGap <= yGap)) {
-			const forward = right >= 0;
-			const x1 = forward ? from.x + from.w + 2 : from.x - 2;
-			const x2 = forward ? to.x - 4 : to.x + to.w + 4;
-			const mx = (x1 + x2) / 2;
-			return `M ${x1} ${fcy} C ${mx} ${fcy}, ${mx} ${tcy}, ${x2} ${tcy}`;
-		}
-		if (yGap !== null) {
-			const down = below >= 0;
-			const y1 = down ? from.y + from.h + 2 : from.y - 2;
-			const y2 = down ? to.y - 4 : to.y + to.h + 4;
-			const my = (y1 + y2) / 2;
-			return `M ${fcx} ${y1} C ${fcx} ${my}, ${tcx} ${my}, ${tcx} ${y2}`;
-		}
-		const mx = (fcx + tcx) / 2;
-		return `M ${fcx} ${fcy} C ${mx} ${fcy}, ${mx} ${tcy}, ${tcx} ${tcy}`;
-	};
 	const paths: SwarmCanvasPath[] = [];
 	for (const edge of model.edges) {
 		if (!visible(edge.seq)) continue;
 		const from = nodes[edge.from];
 		const to = nodes[edge.to];
 		if (!from || !to) continue;
-		paths.push({ ...edge, d: route(from, to) });
+		paths.push({ ...edge, d: routeSwarmCanvasEdge(from, to) });
 	}
 	return {
 		nodes,
@@ -718,6 +696,111 @@ export function layoutSwarmCanvas(
 		width: MARGIN * 2 + best.usedCols * COLUMN_STEP - (COLUMN_STEP - CARD_WIDTH),
 		height: MARGIN * 2 + best.bottom,
 	};
+}
+
+/**
+ * The curve from one card border to another, ending in an arrow at the card
+ * the line points at. Two cards side by side are joined on their facing sides;
+ * two cards one above the other on their top and bottom; the nearer side wins
+ * when both apply, so a short link stays short. The drag handler calls this
+ * every frame to keep a moved card's lines attached to it.
+ */
+export function routeSwarmCanvasEdge(from: SwarmCanvasNode, to: SwarmCanvasNode): string {
+	const fcx = from.x + from.w / 2;
+	const fcy = from.y + from.h / 2;
+	const tcx = to.x + to.w / 2;
+	const tcy = to.y + to.h / 2;
+	const right = to.x - (from.x + from.w);
+	const left = from.x - (to.x + to.w);
+	const below = to.y - (from.y + from.h);
+	const above = from.y - (to.y + to.h);
+	const xGap = right >= 0 ? right : left >= 0 ? left : null;
+	const yGap = below >= 0 ? below : above >= 0 ? above : null;
+	if (xGap !== null && (yGap === null || xGap <= yGap)) {
+		const forward = right >= 0;
+		const x1 = forward ? from.x + from.w + 2 : from.x - 2;
+		const x2 = forward ? to.x - 4 : to.x + to.w + 4;
+		const mx = (x1 + x2) / 2;
+		return `M ${x1} ${fcy} C ${mx} ${fcy}, ${mx} ${tcy}, ${x2} ${tcy}`;
+	}
+	if (yGap !== null) {
+		const down = below >= 0;
+		const y1 = down ? from.y + from.h + 2 : from.y - 2;
+		const y2 = down ? to.y - 4 : to.y + to.h + 4;
+		const my = (y1 + y2) / 2;
+		return `M ${fcx} ${y1} C ${fcx} ${my}, ${tcx} ${my}, ${tcx} ${y2}`;
+	}
+	const mx = (fcx + tcx) / 2;
+	return `M ${fcx} ${fcy} C ${mx} ${fcy}, ${mx} ${tcy}, ${tcx} ${tcy}`;
+}
+
+/**
+ * The block around one member's cards, in the same shape `layoutSwarmCanvas`
+ * gives a zone: the top-left of its first card, and the height including the
+ * label strip over the cards.
+ */
+export function fitSwarmCanvasZone(cards: ReadonlyArray<Pick<SwarmCanvasNode, "x" | "y" | "w" | "h">>): { x: number; y: number; w: number; h: number } | null {
+	if (cards.length === 0) return null;
+	let minX = Number.POSITIVE_INFINITY;
+	let minY = Number.POSITIVE_INFINITY;
+	let maxX = Number.NEGATIVE_INFINITY;
+	let maxY = Number.NEGATIVE_INFINITY;
+	for (const card of cards) {
+		minX = Math.min(minX, card.x);
+		minY = Math.min(minY, card.y);
+		maxX = Math.max(maxX, card.x + card.w);
+		maxY = Math.max(maxY, card.y + card.h);
+	}
+	return { x: minX, y: minY - ZONE_HEAD, w: maxX - minX, h: maxY - minY + ZONE_HEAD };
+}
+
+/**
+ * The board after cards have been dragged: every card sits at its laid-out
+ * place plus its offset, every line is routed again between the cards' new
+ * borders, and each member's block grows, shrinks or moves to keep its cards
+ * inside it. The workflow zone keeps its panel and captions as laid out. With
+ * no offsets at all the layout comes back unchanged.
+ */
+export function offsetSwarmCanvasLayout(
+	layout: SwarmCanvasLayout,
+	model: SwarmCanvasModel,
+	offsets: Readonly<Record<string, SwarmCanvasOffset | undefined>>,
+): SwarmCanvasLayout {
+	const nodes: Record<string, SwarmCanvasNode> = {};
+	let moved = false;
+	for (const [id, node] of Object.entries(layout.nodes)) {
+		const offset = offsets[id];
+		if (!offset || (offset.dx === 0 && offset.dy === 0)) {
+			nodes[id] = node;
+			continue;
+		}
+		moved = true;
+		nodes[id] = { ...node, x: node.x + offset.dx, y: node.y + offset.dy };
+	}
+	if (!moved) return layout;
+	const paths = layout.paths.map((path) => {
+		const from = nodes[path.from];
+		const to = nodes[path.to];
+		if (!from || !to) return path;
+		const d = routeSwarmCanvasEdge(from, to);
+		return d === path.d ? path : { ...path, d };
+	});
+	const laneCards = new Map<string, SwarmCanvasNode[]>();
+	for (const card of model.cards) {
+		if (card.kind !== "member" && card.kind !== "post") continue;
+		const node = nodes[card.id];
+		if (!node) continue;
+		const list = laneCards.get(card.laneId) ?? [];
+		list.push(node);
+		laneCards.set(card.laneId, list);
+	}
+	const zones = layout.zones.map((zone) => {
+		if (zone.kind !== "lane") return zone;
+		const fitted = fitSwarmCanvasZone(laneCards.get(zone.id) ?? []);
+		if (!fitted) return zone;
+		return { ...zone, ...fitted };
+	});
+	return { ...layout, nodes, paths, zones };
 }
 
 /** The view that shows a whole bounds inside a viewport, never larger than `max`. */
