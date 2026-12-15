@@ -41,7 +41,7 @@ import {
 	Typography,
 } from "antd";
 import type { ReactNode } from "react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CredentialView } from "../../../src/credential-types.ts";
 import type { SecurityCheckRuleSummary } from "../../../src/security-check-types.ts";
 import { engineTargetText } from "../engine-targets.ts";
@@ -331,6 +331,8 @@ function doctrineCapabilities(doctrine: SentinelDoctrineView | undefined): Senti
 
 export interface EnginePageProps {
 	initialBoardId?: string | null;
+	/** Which tab an opened run starts on; its usual tab when omitted. */
+	initialWorkspaceTab?: string;
 	engines: SentinelEngine[];
 	doctrines: SentinelDoctrineView[];
 	presets: SentinelPresetView[];
@@ -364,7 +366,11 @@ export function EnginePage(props: EnginePageProps) {
 	const [openAssignmentId, setOpenAssignmentId] = useState<string | null>(null);
 	const [highlightSeq, setHighlightSeq] = useState<number | null>(null);
 	/** Which tab of an opened run is shown: the canvas for a Swarm run, the commander's feed for a legacy one. */
-	const [workspaceTab, setWorkspaceTab] = useState("canvas");
+	const [workspaceTab, setWorkspaceTab] = useState(
+		() =>
+			props.initialWorkspaceTab ??
+			(props.engines.find((engine) => engine.id === props.initialBoardId)?.architecture === "legacy" ? "commander" : "canvas"),
+	);
 	const [report, setReport] = useState<{ markdown: string; filename: string } | null>(null);
 	const [editingSchedule, setEditingSchedule] = useState(false);
 	const [page, setPage] = useState(1);
@@ -382,6 +388,27 @@ export function EnginePage(props: EnginePageProps) {
 	}, [lastPage]);
 
 	const board = useMemo(() => props.engines.find((engine) => engine.id === boardId) ?? null, [props.engines, boardId]);
+	const openCommanderEvents = props.onOpenCommanderEvents;
+	const openMemberEvents = props.onOpenMemberEvents;
+	const openMemberSession = props.onOpenMemberSession;
+	const jumpToPost = useCallback((seq: number) => {
+		setHighlightSeq(seq);
+		setWorkspaceTab("board");
+	}, []);
+	const talkToCoordinator = useCallback(() => setWorkspaceTab("coordinator"), []);
+	const openAssignment = useCallback((assignmentId: string, _artifactId?: string | null) => {
+		setOpenAssignmentId(assignmentId);
+	}, []);
+	const inspectMember = useCallback(
+		(member: SentinelSwarmMember) => {
+			setOpenMember(member);
+			if (!boardId) return;
+			if (member.role === "coordinator") openCommanderEvents(boardId);
+			else openMemberEvents(member.id);
+		},
+		[boardId, openCommanderEvents, openMemberEvents],
+	);
+	const openSession = useCallback((member: SentinelSwarmMember) => openMemberSession(member.id), [openMemberSession]);
 	const scheduleActive = !!board?.schedule && board.schedule.phase !== "finished";
 	useEffect(() => {
 		if (board?.status !== "scheduled") setEditingSchedule(false);
@@ -487,12 +514,6 @@ export function EnginePage(props: EnginePageProps) {
 					: running
 						? t(" · 已运行 {duration}", { duration: formatDuration(elapsed) })
 						: t(" · 历时 {duration}", { duration: formatDuration(elapsed) });
-
-		const jumpToPost = (seq: number) => {
-			setHighlightSeq(seq);
-			setWorkspaceTab("board");
-		};
-		const talkToCoordinator = () => setWorkspaceTab("coordinator");
 
 		return (
 			<Page
@@ -672,7 +693,6 @@ export function EnginePage(props: EnginePageProps) {
 								{
 									key: "commander",
 									label: t("历史指挥官记录"),
-									forceRender: true,
 									children: (
 										<CommanderFeed
 											key={board.id}
@@ -689,7 +709,6 @@ export function EnginePage(props: EnginePageProps) {
 								{
 									key: "tasks",
 									label: t("历史任务 ({count})", { count: board.tasks.length }),
-									forceRender: true,
 									children: (
 										<TaskBoard
 											engine={board}
@@ -711,22 +730,20 @@ export function EnginePage(props: EnginePageProps) {
 									{
 										key: "canvas",
 										label: t("协作画板"),
-										forceRender: true,
 										children: (
 											<SwarmCanvas
+												key={board.id}
+												engineId={board.id}
+												active={workspaceTab === "canvas"}
 												members={board.members}
 												posts={posts}
 												assignments={board.assignments}
 												artifacts={board.artifacts}
 												reviews={board.reviews}
 												onJumpToPost={jumpToPost}
-												onOpenAssignment={(assignmentId, artifactId) => setOpenAssignmentId(assignmentId)}
-												onInspectEvents={(member) => {
-													setOpenMember(member);
-													if (member.role === "coordinator") props.onOpenCommanderEvents(board.id);
-													else props.onOpenMemberEvents(member.id);
-												}}
-												onOpenSession={(member) => props.onOpenMemberSession(member.id)}
+												onOpenAssignment={openAssignment}
+												onInspectEvents={inspectMember}
+												onOpenSession={openSession}
 												onTalkToCoordinator={talkToCoordinator}
 											/>
 										),
@@ -734,7 +751,6 @@ export function EnginePage(props: EnginePageProps) {
 									{
 										key: "board",
 										label: t("消息 ({count})", { count: posts.length || board.postCount }),
-										forceRender: true,
 										children: (
 											<SwarmBoardView
 												active={workspaceTab === "board"}
@@ -743,28 +759,24 @@ export function EnginePage(props: EnginePageProps) {
 												artifacts={board.artifacts}
 												reviews={board.reviews}
 												highlightSeq={highlightSeq}
-												onOpenAssignment={(assignmentId) => setOpenAssignmentId(assignmentId)}
+												onOpenAssignment={openAssignment}
 											/>
 										),
 									},
 									{
 										key: "members",
 										label: t("成员 ({count})", { count: board.members.length }),
-										forceRender: true,
 										children: (
 											<SwarmMembersView
+												active={workspaceTab === "members"}
 												members={board.members}
 												assignments={board.assignments}
 												artifacts={board.artifacts}
 												reviews={board.reviews}
 												posts={posts}
-												onInspectEvents={(member) => {
-													setOpenMember(member);
-													if (member.role === "coordinator") props.onOpenCommanderEvents(board.id);
-													else props.onOpenMemberEvents(member.id);
-												}}
-												onOpenSession={(member) => props.onOpenMemberSession(member.id)}
-												onOpenAssignment={(assignmentId) => setOpenAssignmentId(assignmentId)}
+												onInspectEvents={inspectMember}
+												onOpenSession={openSession}
+												onOpenAssignment={openAssignment}
 												onJumpToPost={jumpToPost}
 												onTalkToCoordinator={talkToCoordinator}
 											/>
@@ -780,7 +792,6 @@ export function EnginePage(props: EnginePageProps) {
 												{t("协调者")}
 											</span>
 										),
-										forceRender: true,
 										children: (
 											<CommanderFeed
 												key={board.id}

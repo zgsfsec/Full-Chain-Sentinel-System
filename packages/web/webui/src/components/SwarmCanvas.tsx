@@ -1,3 +1,14 @@
+/**
+ * The collaboration canvas: a lane per member, dragged and zoomed as one
+ * surface.
+ *
+ * Pan, zoom and card drags write to the DOM directly on the next animation
+ * frame, so moving the board never re-renders React. Only the new data, a
+ * selection, a filter or the replay cursor do. Cards outside the viewport are
+ * hidden with a class, the same way an edge whose cards are both out of view
+ * is. A cancelled frame or view change keeps the old picture on screen.
+ */
+
 import {
 	FullscreenExitOutlined,
 	MinusOutlined,
@@ -11,8 +22,18 @@ import {
 	TeamOutlined,
 } from "@ant-design/icons";
 import { Button, Drawer, Empty, Input, Segmented, Select, Slider, Tag, Tooltip, Typography } from "antd";
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-import { flushSync } from "react-dom";
+import {
+	memo,
+	useCallback,
+	useEffect,
+	useLayoutEffect,
+	useMemo,
+	useRef,
+	useState,
+	type PointerEvent as ReactPointerEvent,
+	type ReactNode,
+	type RefObject,
+} from "react";
 import { t } from "../i18n.ts";
 import {
 	artifactStatusLabel,
@@ -34,10 +55,10 @@ import {
 	fitSwarmCanvasWidth,
 	layoutSwarmCanvas,
 	memberCardId,
-	swarmCanvasColumns,
 	zoomedSwarmCanvas,
 	type SwarmCanvasCard,
 	type SwarmCanvasCardKind,
+	type SwarmCanvasLayout,
 	type SwarmCanvasNode,
 	type SwarmCanvasPath,
 	type SwarmCanvasSize,
@@ -56,6 +77,10 @@ import "./swarm-canvas.css";
 const { Text } = Typography;
 
 export interface SwarmCanvasProps {
+	/** The run whose view is remembered; without it the view is not saved. */
+	engineId?: string;
+	/** Whether the canvas tab is showing. A hidden canvas holds its last render. */
+	active?: boolean;
 	members: readonly SentinelSwarmMember[];
 	posts: readonly SentinelSwarmPost[];
 	assignments: readonly SentinelSwarmAssignment[];
@@ -73,7 +98,16 @@ type Selection = { type: "card"; id: string } | { type: "path"; id: string };
 type Offset = { dx: number; dy: number };
 type Drag =
 	| { kind: "pan"; startX: number; startY: number; x: number; y: number }
-	| { kind: "card"; id: string; startX: number; startY: number; offsetX: number; offsetY: number; moved: boolean };
+	| {
+			kind: "card";
+			id: string;
+			element: HTMLElement;
+			startX: number;
+			startY: number;
+			startOffset: Offset;
+			current: Offset;
+			moved: boolean;
+	  };
 type View = { x: number; y: number; scale: number };
 interface Bounds {
 	left: number;
@@ -85,16 +119,17 @@ interface Bounds {
 const MINIMAP = { w: 200, h: 120 };
 /** What the floating controls take: the toolbars on top, the replay bar below. */
 const INSET = { top: 56, bottom: 64 };
-/**
- * Below `enter` the cards turn compact (one line each, so the whole board fits
- * at a readable size); they stay so until the zoom passes `exit`. A fit in
- * compact form never zooms past `fitMax`, which is below `exit`: the fit itself
- * never switches the form back. A fit shows the whole board only while that
- * stays at least `wholeMin`; a taller board is shown from its top instead.
- */
-const COMPACT = { enter: 0.6, exit: 0.8, fitMax: 0.85, wholeMin: 0.45 };
+/** A board that fits whole at this zoom or better is shown whole; otherwise as wide as the viewport from its top. */
+const WHOLE_MIN = 0.45;
+const FIT_MAX = 1;
+const ZOOM_MIN = 0.25;
+const ZOOM_MAX = 2;
+const VIEW_KEY_PREFIX = "sentinel.swarm-canvas.view.v1.";
 const PLAY_STEP_MS = 450;
 const NO_OFFSET: Offset = { dx: 0, dy: 0 };
+const NO_SIZES: Record<string, SwarmCanvasSize | undefined> = {};
+const useIsomorphicLayoutEffect = typeof window === "undefined" ? useEffect : useLayoutEffect;
+
 const KIND_FILTERS: Array<{ value: "all" | SwarmCanvasCardKind; label: string }> = [
 	{ value: "all", label: "全部" },
 	{ value: "post", label: "消息" },
@@ -110,6 +145,31 @@ const ROLE_FILTERS = [
 	{ value: "operator", label: "操作员" },
 	{ value: "system", label: "系统" },
 ];
+
+function readStoredView(engineId: string | undefined): View | null {
+	if (!engineId) return null;
+	try {
+		const raw = globalThis.localStorage?.getItem(VIEW_KEY_PREFIX + engineId);
+		if (!raw) return null;
+		const value = JSON.parse(raw) as Partial<View> | null;
+		if (!value || typeof value !== "object") return null;
+		const { x, y, scale } = value;
+		if (typeof x !== "number" || typeof y !== "number" || typeof scale !== "number") return null;
+		if (![x, y, scale].every(Number.isFinite) || scale < ZOOM_MIN || scale > ZOOM_MAX) return null;
+		return { x, y, scale };
+	} catch {
+		return null;
+	}
+}
+
+function storeView(engineId: string | undefined, view: View): void {
+	if (!engineId) return;
+	try {
+		globalThis.localStorage?.setItem(VIEW_KEY_PREFIX + engineId, JSON.stringify(view));
+	} catch {
+		// A blocked or full storage only costs the remembered view.
+	}
+}
 
 /** Whether a card is the work of a member: what they wrote, own, produced or reviewed. */
 function isWorkOf(card: SwarmCanvasCard, memberId: string): boolean {
@@ -127,791 +187,1023 @@ function isWorkOf(card: SwarmCanvasCard, memberId: string): boolean {
 	}
 }
 
-/** A CSS attribute selector for a card or line id. */
-const attr = (id: string): string => `[data-id=${JSON.stringify(id)}]`;
-/** Matches any of the ids; an empty set matches nothing (an empty `:is()` would be invalid). */
-const isRule = (ids: ReadonlySet<string>): string => (ids.size ? `:is(${[...ids].map(attr).join(",")})` : "[data-id~=swarm-nothing]");
+export const SwarmCanvas = memo(
+	function SwarmCanvas({
+		engineId,
+		members,
+		posts,
+		assignments,
+		artifacts,
+		reviews,
+		onJumpToPost,
+		onOpenAssignment,
+		onInspectEvents,
+		onOpenSession,
+		onTalkToCoordinator,
+	}: SwarmCanvasProps) {
+		const viewportRef = useRef<HTMLDivElement | null>(null);
+		const worldRef = useRef<HTMLDivElement | null>(null);
+		const percentRef = useRef<HTMLButtonElement | null>(null);
+		const minimapWindowRef = useRef<SVGRectElement | null>(null);
+		const [viewport, setViewport] = useState({ w: 0, h: 0 });
+		const viewportSizeRef = useRef(viewport);
+		viewportSizeRef.current = viewport;
+		const [offsets, setOffsets] = useState<Record<string, Offset>>({});
+		const offsetsRef = useRef(offsets);
+		offsetsRef.current = offsets;
+		const [selected, setSelected] = useState<Selection | null>(null);
+		/** The drawer with a card's details. A jump from the team panel or the search only selects and centres. */
+		const [inspectorOpen, setInspectorOpen] = useState(false);
+		const [query, setQuery] = useState("");
+		const [kindFilter, setKindFilter] = useState<"all" | SwarmCanvasCardKind>("all");
+		const [roleFilter, setRoleFilter] = useState("all");
+		const [cursor, setCursor] = useState<number | null>(null);
+		const [playing, setPlaying] = useState(false);
+		const [teamOpen, setTeamOpen] = useState(true);
+		const [dragging, setDragging] = useState(false);
+		const drag = useRef<Drag | null>(null);
+		const viewRef = useRef<View>({ x: 0, y: 0, scale: 1 });
+		const layoutRef = useRef<SwarmCanvasLayout | null>(null);
+		const boundsRef = useRef<Bounds>({ left: 0, top: 0, width: 0, height: 0 });
+		const edgeBoxRef = useRef(new Map<string, { left: number; top: number; right: number; bottom: number }>());
+		const initialised = useRef(false);
+		const loadedEngine = useRef<string | undefined>(undefined);
+		const rafRef = useRef(0);
+		const animRef = useRef(0);
+		const saveRef = useRef(0);
+		const engineIdRef = useRef(engineId);
+		engineIdRef.current = engineId;
 
-export function SwarmCanvas({
-	members,
-	posts,
-	assignments,
-	artifacts,
-	reviews,
-	onJumpToPost,
-	onOpenAssignment,
-	onInspectEvents,
-	onOpenSession,
-	onTalkToCoordinator,
-}: SwarmCanvasProps) {
-	const viewportRef = useRef<HTMLDivElement | null>(null);
-	const worldRef = useRef<HTMLDivElement | null>(null);
-	const [viewport, setViewport] = useState({ w: 0, h: 0 });
-	const [view, setView] = useState<View>({ x: 0, y: 0, scale: 1 });
-	const [sizes, setSizes] = useState<Record<string, SwarmCanvasSize | undefined>>({});
-	const [offsets, setOffsets] = useState<Record<string, Offset>>({});
-	const [selected, setSelected] = useState<Selection | null>(null);
-	/** The drawer with a card's details. A jump from the team panel or the search only selects and centres. */
-	const [inspectorOpen, setInspectorOpen] = useState(false);
-	const [hovered, setHovered] = useState<string | null>(null);
-	const [query, setQuery] = useState("");
-	const [kindFilter, setKindFilter] = useState<"all" | SwarmCanvasCardKind>("all");
-	const [roleFilter, setRoleFilter] = useState("all");
-	const [cursor, setCursor] = useState<number | null>(null);
-	const [playing, setPlaying] = useState(false);
-	const [teamOpen, setTeamOpen] = useState(true);
-	const [compact, setCompact] = useState(false);
-	const [dragging, setDragging] = useState(false);
-	const drag = useRef<Drag | null>(null);
-	/** Once the operator pans or zooms, the canvas stops refitting itself around new cards. */
-	const userMoved = useRef(false);
-	const viewRef = useRef(view);
-	viewRef.current = view;
-	const sizesRef = useRef(sizes);
-	sizesRef.current = sizes;
-	const offsetsRef = useRef(offsets);
-	offsetsRef.current = offsets;
-	const layoutRef = useRef<{ nodes: Record<string, SwarmCanvasNode> }>({ nodes: {} });
-
-	const model = useMemo(
-		() => buildSwarmCanvas(members, posts, assignments, artifacts, reviews),
-		[members, posts, assignments, artifacts, reviews],
-	);
-	const visible = useCallback((seq: number | null): boolean => seq === null || cursor === null || seq <= cursor, [cursor]);
-	/** The part of the viewport the floating controls leave free for the board. */
-	const area = useMemo(
-		() => ({
-			w: Math.max(240, viewport.w - (teamOpen ? 336 : 16) - 16),
-			h: Math.max(160, viewport.h - INSET.top - INSET.bottom),
-		}),
-		[viewport, teamOpen],
-	);
-	const single = useMemo(() => layoutSwarmCanvas(model, sizes, visible, { compact }), [model, sizes, visible, compact]);
-	// A long board continues in a second column to the right where the viewport is
-	// wide for its height. That is for the overview: read at full size, a board
-	// is one column and is scrolled.
-	const columns = compact ? swarmCanvasColumns(single.height, area, true) : 1;
-	const layout = useMemo(
-		() => (columns === 1 ? single : layoutSwarmCanvas(model, sizes, visible, { compact, columns })),
-		[single, columns, model, sizes, visible, compact],
-	);
-	layoutRef.current = layout;
-	const cardById = useMemo(() => new Map(model.cards.map((card) => [card.id, card])), [model]);
-	const laneRole = useMemo(() => new Map(model.lanes.map((lane) => [lane.id, lane.role])), [model]);
-	const entities = useMemo(() => ({ assignments, artifacts, reviews }), [assignments, artifacts, reviews]);
-
-	/** What each member has on the board, for its card. */
-	const memberStats = useMemo(() => {
-		const stats = new Map<string, { posts: number; assignments: number; reviews: number }>();
-		for (const card of model.cards) {
-			if (card.kind === "member") stats.set(card.member.id, { posts: 0, assignments: 0, reviews: 0 });
-		}
-		for (const card of model.cards) {
-			if (card.kind === "post") {
-				const entry = stats.get(card.post.authorMemberId ?? "");
-				if (entry) entry.posts += 1;
-			} else if (card.kind === "assignment") {
-				const entry = stats.get(card.assignment.ownerMemberId);
-				if (entry) entry.assignments += 1;
-			} else if (card.kind === "review") {
-				const entry = stats.get(card.review.verifierMemberId);
-				if (entry) entry.reviews += 1;
+		const model = useMemo(
+			() => buildSwarmCanvas(members, posts, assignments, artifacts, reviews),
+			[members, posts, assignments, artifacts, reviews],
+		);
+		const visible = useCallback((seq: number | null): boolean => seq === null || cursor === null || seq <= cursor, [cursor]);
+		/** The part of the viewport the floating controls leave free for the board. */
+		const area = useMemo(
+			() => ({
+				w: Math.max(240, viewport.w - (teamOpen ? 336 : 16) - 16),
+				h: Math.max(160, viewport.h - INSET.top - INSET.bottom),
+			}),
+			[viewport, teamOpen],
+		);
+		const layout = useMemo(() => layoutSwarmCanvas(model, NO_SIZES, visible), [model, visible]);
+		layoutRef.current = layout;
+		/** A lane's tint covers what it holds, not the empty columns of the other lanes. */
+		const laneBandWidths = useMemo(() => {
+			const right = new Map<string, number>();
+			for (const card of model.cards) {
+				const node = layout.nodes[card.id];
+				if (!node) continue;
+				const edge = node.x + node.w;
+				if (edge > (right.get(card.laneId) ?? 0)) right.set(card.laneId, edge);
 			}
-		}
-		return stats;
-	}, [model]);
+			const widths = new Map<string, number>();
+			for (const band of layout.laneBands) {
+				const edge = right.get(band.id);
+				widths.set(band.id, edge === undefined ? Math.min(band.w, 280) : Math.min(band.w, Math.max(260, edge - band.x + 16)));
+			}
+			return widths;
+		}, [layout, model.cards]);
+		const hasCards = model.cards.length > 0;
+		const cardById = useMemo(() => new Map(model.cards.map((card) => [card.id, card])), [model]);
+		const laneRole = useMemo(() => new Map(model.lanes.map((lane) => [lane.id, lane.role])), [model]);
+		const entities = useMemo(() => ({ assignments, artifacts, reviews }), [assignments, artifacts, reviews]);
 
-	/** The board including cards dragged out of their place. */
-	const bounds = useMemo<Bounds>(() => {
-		const nodes = Object.entries(layout.nodes);
-		if (nodes.length === 0) return { left: 0, top: 0, width: layout.width, height: layout.height };
-		const points = nodes.map(([id, node]) => {
-			const offset = offsets[id] ?? NO_OFFSET;
-			return { left: node.x + offset.dx, top: node.y + offset.dy, right: node.x + node.w + offset.dx, bottom: node.y + node.h + offset.dy };
-		});
-		const left = Math.min(...points.map((point) => point.left)) - 24;
-		const top = Math.min(...points.map((point) => point.top)) - 24;
-		return {
-			left,
-			top,
-			width: Math.max(...points.map((point) => point.right)) - left + 24,
-			height: Math.max(...points.map((point) => point.bottom)) - top + 24,
-		};
-	}, [layout, offsets]);
+		/** The board including cards dragged out of their place. */
+		const bounds = useMemo<Bounds>(() => {
+			const nodes = Object.entries(layout.nodes);
+			if (nodes.length === 0) return { left: 0, top: 0, width: layout.width, height: layout.height };
+			let left = Infinity;
+			let top = Infinity;
+			let right = -Infinity;
+			let bottom = -Infinity;
+			for (const [id, node] of nodes) {
+				const offset = offsets[id] ?? NO_OFFSET;
+				left = Math.min(left, node.x + offset.dx);
+				top = Math.min(top, node.y + offset.dy);
+				right = Math.max(right, node.x + node.w + offset.dx);
+				bottom = Math.max(bottom, node.y + node.h + offset.dy);
+			}
+			left -= 24;
+			top -= 24;
+			return { left, top, width: right - left + 24, height: bottom - top + 24 };
+		}, [layout, offsets]);
+		boundsRef.current = bounds;
 
-	/**
-	 * The view a fit lands on. The whole board when that stays readable
-	 * (at least `COMPACT.wholeMin`); a board taller than that is shown as wide
-	 * as the viewport, from its top, and the rest is reached by scrolling.
-	 */
-	const fittedView = useCallback((): View => {
-		const max = compact ? COMPACT.fitMax : 1;
-		const whole = fitSwarmCanvas(bounds, area, max);
-		const fitted = whole.scale >= COMPACT.wholeMin ? whole : fitSwarmCanvasWidth(bounds, area, max);
-		return { scale: fitted.scale, x: fitted.x + 16 - bounds.left * fitted.scale, y: fitted.y + INSET.top - bounds.top * fitted.scale };
-	}, [bounds, area, compact]);
+		/** A box around each line, wide enough for its curve, for viewport culling. */
+		const edgeBoxes = useMemo(() => {
+			const boxes = new Map<string, { left: number; top: number; right: number; bottom: number }>();
+			for (const path of layout.paths) {
+				const from = layout.nodes[path.from];
+				const to = layout.nodes[path.to];
+				if (!from || !to) continue;
+				boxes.set(path.id, {
+					left: Math.min(from.x, to.x) - 40,
+					top: Math.min(from.y, to.y) - 40,
+					right: Math.max(from.x + from.w, to.x + to.w) + 40,
+					bottom: Math.max(from.y + from.h, to.y + to.h) + 40,
+				});
+			}
+			return boxes;
+		}, [layout]);
+		edgeBoxRef.current = edgeBoxes;
 
-	/**
-	 * Shows the whole board. When the full cards are too many to fit whole at a
-	 * readable zoom, they switch to their compact form, which keeps one line of
-	 * each and so fits.
-	 */
-	const applyFit = useCallback((): void => {
-		if (viewport.w === 0 || viewport.h === 0) return;
-		userMoved.current = false;
-		if (!compact && fitSwarmCanvas(bounds, area).scale < COMPACT.enter) {
-			setCompact(true);
-			return;
-		}
-		setView(fittedView());
-	}, [fittedView, compact, viewport, bounds, area]);
-
-	// Until the operator moves the view, a new card refits the board into it.
-	useEffect(() => {
-		if (userMoved.current) return;
-		applyFit();
-	}, [applyFit]);
-
-	/** The compact form follows the zoom, with room between the two thresholds so it does not flicker. */
-	const compactAt = useCallback((scale: number): void => {
-		if (scale < COMPACT.enter) setCompact(true);
-		else if (scale > COMPACT.exit) setCompact(false);
-	}, []);
-
-	useEffect(() => {
-		const node = viewportRef.current;
-		if (!node) return;
-		const observer = new ResizeObserver((entries) => {
-			const entry = entries[0];
-			if (!entry) return;
-			const next = { w: entry.contentRect.width, h: entry.contentRect.height };
-			// Before the first paint, so the board is never seen unrefitted.
-			flushSync(() => setViewport(next));
-		});
-		observer.observe(node);
-		return () => observer.disconnect();
-	}, []);
-
-	// The browser measures each card once it is drawn, and the layout follows
-	// the measurements. A card's size depends on its text and width only, never
-	// on where it is placed, so this settles after one pass.
-	const nodeIds = Object.keys(layout.nodes).join("\n");
-	useEffect(() => {
-		const world = worldRef.current;
-		if (!world) return;
-		const observer = new ResizeObserver((entries) => {
-			const next = { ...sizesRef.current };
-			let changed = false;
-			for (const entry of entries) {
-				const id = (entry.target as HTMLElement).dataset.id;
-				const box = entry.borderBoxSize[0];
-				if (!id || !box || box.blockSize === 0) continue;
-				if (next[id]?.h !== box.blockSize) {
-					next[id] = { w: box.inlineSize, h: box.blockSize };
-					changed = true;
+		/** What each member has on the board, for its card. */
+		const memberStats = useMemo(() => {
+			const stats = new Map<string, { posts: number; assignments: number; reviews: number }>();
+			for (const card of model.cards) {
+				if (card.kind === "member") stats.set(card.member.id, { posts: 0, assignments: 0, reviews: 0 });
+			}
+			for (const card of model.cards) {
+				if (card.kind === "post") {
+					const entry = stats.get(card.post.authorMemberId ?? "");
+					if (entry) entry.posts += 1;
+				} else if (card.kind === "assignment") {
+					const entry = stats.get(card.assignment.ownerMemberId);
+					if (entry) entry.assignments += 1;
+				} else if (card.kind === "review") {
+					const entry = stats.get(card.review.verifierMemberId);
+					if (entry) entry.reviews += 1;
 				}
 			}
-			if (changed) flushSync(() => setSizes(next));
-		});
-		for (const card of world.querySelectorAll<HTMLElement>(".swarm-cc")) observer.observe(card);
-		return () => observer.disconnect();
-	}, [nodeIds]);
+			return stats;
+		}, [model]);
 
-	// A plain wheel pans; a trackpad pinch or ctrl+wheel zooms around the pointer.
-	useEffect(() => {
-		const node = viewportRef.current;
-		if (!node) return;
-		const onWheel = (event: WheelEvent): void => {
-			event.preventDefault();
-			userMoved.current = true;
-			centreTarget.current = null;
-			if (event.ctrlKey || event.metaKey) {
-				const rect = node.getBoundingClientRect();
-				const px = event.clientX - rect.left;
-				const py = event.clientY - rect.top;
-				setView((current) => {
-					const scale = zoomedSwarmCanvas(current.scale, event.deltaY);
-					return { scale, x: px - (px - current.x) * (scale / current.scale), y: py - (py - current.y) * (scale / current.scale) };
-				});
-				compactAt(zoomedSwarmCanvas(viewRef.current.scale, event.deltaY));
+		/**
+		 * The view a fit lands on. The whole board when that stays readable;
+		 * a board taller than that is shown as wide as the viewport, from its top.
+		 */
+		const computeFit = useCallback((): View => {
+			const whole = fitSwarmCanvas(bounds, area, FIT_MAX);
+			const fitted = whole.scale >= WHOLE_MIN ? whole : fitSwarmCanvasWidth(bounds, area, FIT_MAX);
+			return { scale: fitted.scale, x: fitted.x + 16 - bounds.left * fitted.scale, y: fitted.y + INSET.top - bounds.top * fitted.scale };
+		}, [bounds, area]);
+
+		/** Write the current view to the DOM: transform, dot grid, zoom label, minimap window, culling. */
+		const applyNow = useCallback(() => {
+			const world = worldRef.current;
+			const view = viewRef.current;
+			if (world) world.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.scale})`;
+			const node = viewportRef.current;
+			if (node) {
+				node.style.backgroundSize = `${26 * view.scale}px ${26 * view.scale}px`;
+				node.style.backgroundPosition = `${view.x}px ${view.y}px`;
+			}
+			if (percentRef.current) percentRef.current.textContent = `${Math.round(view.scale * 100)}%`;
+			const size = viewportSizeRef.current;
+			const box = boundsRef.current;
+			const viewWindow = minimapWindowRef.current;
+			if (viewWindow && box.width > 0 && box.height > 0) {
+				const ms = Math.min(MINIMAP.w / box.width, MINIMAP.h / box.height);
+				const left = (-view.x / view.scale - box.left) * ms;
+				const top = (-view.y / view.scale - box.top) * ms;
+				const x = Math.max(0, left);
+				const y = Math.max(0, top);
+				viewWindow.setAttribute("x", String(x));
+				viewWindow.setAttribute("y", String(y));
+				viewWindow.setAttribute("width", String(Math.max(0, Math.min(box.width * ms, left + (size.w / view.scale) * ms) - x)));
+				viewWindow.setAttribute("height", String(Math.max(0, Math.min(box.height * ms, top + (size.h / view.scale) * ms) - y)));
+			}
+			if (!world || size.w === 0 || size.h === 0) return;
+			const pad = 160 / view.scale;
+			const vx0 = -view.x / view.scale - pad;
+			const vy0 = -view.y / view.scale - pad;
+			const vx1 = (size.w - view.x) / view.scale + pad;
+			const vy1 = (size.h - view.y) / view.scale + pad;
+			const current = drag.current;
+			const dragged = current?.kind === "card" ? current.id : "";
+			const nodes = layoutRef.current?.nodes;
+			if (nodes) {
+				for (const element of world.querySelectorAll<HTMLElement>(".swarm-cc")) {
+					const id = element.dataset.id;
+					const card = id ? nodes[id] : undefined;
+					if (!id || !card) continue;
+					const offset = offsetsRef.current[id];
+					const x = card.x + (offset?.dx ?? 0);
+					const y = card.y + (offset?.dy ?? 0);
+					const outside = x + card.w < vx0 || x > vx1 || y + card.h < vy0 || y > vy1;
+					element.classList.toggle("is-offscreen", outside && id !== dragged);
+				}
+			}
+			for (const group of world.querySelectorAll<SVGGElement>(".swarm-edge-group")) {
+				const id = group.dataset.id;
+				const line = id ? edgeBoxRef.current.get(id) : undefined;
+				if (!line) continue;
+				group.classList.toggle("is-offscreen", line.right < vx0 || line.left > vx1 || line.bottom < vy0 || line.top > vy1);
+			}
+		}, []);
+
+		const scheduleApply = useCallback(() => {
+			if (rafRef.current) return;
+			rafRef.current = requestAnimationFrame(() => {
+				rafRef.current = 0;
+				applyNow();
+			});
+		}, [applyNow]);
+
+		const saveSoon = useCallback(() => {
+			if (!engineIdRef.current) return;
+			window.clearTimeout(saveRef.current);
+			saveRef.current = window.setTimeout(() => storeView(engineIdRef.current, viewRef.current), 350);
+		}, []);
+
+		const stopAnimation = useCallback(() => {
+			if (animRef.current) {
+				cancelAnimationFrame(animRef.current);
+				animRef.current = 0;
+			}
+		}, []);
+
+		const animateTo = useCallback(
+			(target: View, ms = 200) => {
+				stopAnimation();
+				const from = { ...viewRef.current };
+				const started = performance.now();
+				const step = (now: number) => {
+					const progress = Math.min(1, (now - started) / ms);
+					const ease = 1 - Math.pow(1 - progress, 3);
+					viewRef.current = {
+						x: from.x + (target.x - from.x) * ease,
+						y: from.y + (target.y - from.y) * ease,
+						scale: from.scale + (target.scale - from.scale) * ease,
+					};
+					applyNow();
+					if (progress < 1) animRef.current = requestAnimationFrame(step);
+					else {
+						animRef.current = 0;
+						saveSoon();
+					}
+				};
+				animRef.current = requestAnimationFrame(step);
+			},
+			[applyNow, saveSoon, stopAnimation],
+		);
+
+		const applyFit = useCallback(
+			(animate: boolean): void => {
+				if (viewportSizeRef.current.w === 0 || viewportSizeRef.current.h === 0) return;
+				stopAnimation();
+				const target = computeFit();
+				if (animate) animateTo(target, 220);
+				else {
+					viewRef.current = target;
+					applyNow();
+				}
+			},
+			[computeFit, animateTo, applyNow, stopAnimation],
+		);
+
+		const zoomBy = useCallback(
+			(factor: number): void => {
+				const current = viewRef.current;
+				const scale = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, current.scale * factor));
+				const { w, h } = viewportSizeRef.current;
+				// Buttons zoom around what is on screen, not the middle of an empty
+				// column: the board is wider than the cards shown at its top.
+				let cx = w / 2;
+				let cy = h / 2;
+				const viewportNode = viewportRef.current;
+				if (viewportNode) {
+					const vp = viewportNode.getBoundingClientRect();
+					let left = Infinity;
+					let top = Infinity;
+					let right = -Infinity;
+					let bottom = -Infinity;
+					for (const element of viewportNode.querySelectorAll<HTMLElement>(".swarm-cc")) {
+						if (element.classList.contains("is-offscreen")) continue;
+						const rect = element.getBoundingClientRect();
+						const l = Math.max(rect.left, vp.left);
+						const t = Math.max(rect.top, vp.top);
+						const r = Math.min(rect.right, vp.right);
+						const b = Math.min(rect.bottom, vp.bottom);
+						if (r <= l || b <= t) continue;
+						if (l < left) left = l;
+						if (t < top) top = t;
+						if (r > right) right = r;
+						if (b > bottom) bottom = b;
+					}
+					if (left < right && top < bottom) {
+						cx = (left + right) / 2 - vp.left;
+						cy = (top + bottom) / 2 - vp.top;
+					}
+				}
+				const target = {
+					scale,
+					x: cx - (cx - current.x) * (scale / current.scale),
+					y: cy - (cy - current.y) * (scale / current.scale),
+				};
+				stopAnimation();
+				animateTo(target, 160);
+			},
+			[animateTo, stopAnimation],
+		);
+
+		// The viewport measures itself once it is on screen; before that the board is not shown.
+		useIsomorphicLayoutEffect(() => {
+			const node = viewportRef.current;
+			if (!node) return;
+			const update = (w: number, h: number): void => {
+				if (w === 0 || h === 0) return;
+				viewportSizeRef.current = { w, h };
+				setViewport((previous) => (previous.w === w && previous.h === h ? previous : { w, h }));
+			};
+			const rect = node.getBoundingClientRect();
+			update(rect.width, rect.height);
+			const observer = new ResizeObserver((entries) => {
+				const entry = entries[0];
+				if (entry) update(entry.contentRect.width, entry.contentRect.height);
+			});
+			observer.observe(node);
+			return () => observer.disconnect();
+		}, [hasCards]);
+
+		// The first view of a run: the one it was left at, or a fit that is readable from the start.
+		useIsomorphicLayoutEffect(() => {
+			if (!hasCards || viewport.w === 0 || viewport.h === 0) return;
+			const engine = engineId ?? "";
+			if (initialised.current) {
+				if (loadedEngine.current === engine) return;
+				loadedEngine.current = engine;
+				viewRef.current = readStoredView(engineId) ?? computeFit();
+				applyNow();
+				setSelected(null);
+				setInspectorOpen(false);
+				setOffsets({});
 				return;
 			}
-			setView((current) => ({ ...current, x: current.x - event.deltaX, y: current.y - event.deltaY }));
-		};
-		node.addEventListener("wheel", onWheel, { passive: false });
-		return () => node.removeEventListener("wheel", onWheel);
-	}, [compactAt]);
+			initialised.current = true;
+			loadedEngine.current = engine;
+			viewRef.current = readStoredView(engineId) ?? computeFit();
+			applyNow();
+		}, [hasCards, viewport, computeFit, applyNow, engineId]);
 
-	useEffect(() => {
-		if (!playing) return;
-		if (cursor === null || cursor >= model.maxSeq) {
-			setPlaying(false);
-			return;
-		}
-		const timer = window.setTimeout(() => setCursor((current) => (current === null ? 0 : Math.min(model.maxSeq, current + 1))), PLAY_STEP_MS);
-		return () => window.clearTimeout(timer);
-	}, [playing, cursor, model.maxSeq]);
+		// New cards, dragged cards or another viewport change the minimap and what is in view.
+		useIsomorphicLayoutEffect(() => {
+			if (initialised.current) applyNow();
+		}, [bounds, layout, viewport, applyNow]);
 
-	/** The zoom a button steps by, around the middle of the viewport. */
-	const zoomBy = useCallback(
-		(factor: number): void => {
-			userMoved.current = true;
-			setView((current) => {
-				const scale = Math.min(2, Math.max(0.3, current.scale * factor));
-				compactAt(scale);
-				return {
-					scale,
-					x: (viewport.w / 2) * (1 - scale / current.scale) + (current.x * scale) / current.scale,
-					y: (viewport.h / 2) * (1 - scale / current.scale) + (current.y * scale) / current.scale,
-				};
-			});
-		},
-		[viewport, compactAt],
-	);
+		useEffect(
+			() => () => {
+				window.clearTimeout(saveRef.current);
+				if (rafRef.current) cancelAnimationFrame(rafRef.current);
+				if (animRef.current) cancelAnimationFrame(animRef.current);
+				storeView(engineIdRef.current, viewRef.current);
+			},
+			[],
+		);
 
-	/** Centres a card, and shows it in full: jumping to a member is a request to read its lane. */
-	const centreTarget = useRef<string | null>(null);
-	const centreView = useCallback(
-		(cardId: string, scale: number): View | null => {
-			const node = layoutRef.current.nodes[cardId];
-			if (!node) return null;
-			const offset = offsetsRef.current[cardId] ?? NO_OFFSET;
-			return {
-				scale,
-				x: viewport.w / 2 - (node.x + offset.dx + node.w / 2) * scale,
-				y: viewport.h / 2 - (node.y + offset.dy + node.h / 2) * scale,
+		// A plain wheel pans; a trackpad pinch or ctrl+wheel zooms around the pointer.
+		useEffect(() => {
+			const node = viewportRef.current;
+			if (!node) return;
+			const onWheel = (event: WheelEvent): void => {
+				event.preventDefault();
+				stopAnimation();
+				const current = viewRef.current;
+				if (event.ctrlKey || event.metaKey) {
+					const rect = node.getBoundingClientRect();
+					const px = event.clientX - rect.left;
+					const py = event.clientY - rect.top;
+					const scale = zoomedSwarmCanvas(current.scale, event.deltaY);
+					viewRef.current = {
+						scale,
+						x: px - (px - current.x) * (scale / current.scale),
+						y: py - (py - current.y) * (scale / current.scale),
+					};
+				} else {
+					viewRef.current = { ...current, x: current.x - event.deltaX, y: current.y - event.deltaY };
+				}
+				scheduleApply();
+				saveSoon();
 			};
-		},
-		[viewport],
-	);
-	const centreOn = useCallback(
-		(cardId: string): void => {
-			userMoved.current = true;
-			const scale = Math.max(viewRef.current.scale, 0.9);
-			centreTarget.current = compact && scale > COMPACT.exit ? cardId : null;
-			compactAt(scale);
-			setView(centreView(cardId, scale) ?? viewRef.current);
-		},
-		[centreView, compactAt, compact],
-	);
-	/**
-	 * A jump from the team panel closes the panel: it covered the right of the
-	 * lane, where the assignment, its artifacts and their reviews are. It comes
-	 * back when the member is no longer selected.
-	 */
-	const panelHiddenForJump = useRef(false);
-	const restoreTeamPanel = (): void => {
-		if (!panelHiddenForJump.current) return;
-		panelHiddenForJump.current = false;
-		setTeamOpen(true);
-	};
-	// Leaving the compact form grows the lane around the card it was centred on,
-	// and the browser's measurements arrive over a frame or two: keep the card
-	// centred until the layout has settled. A pan or a zoom gives up on it.
-	useEffect(() => {
-		const id = centreTarget.current;
-		if (!id) return;
-		const next = centreView(id, viewRef.current.scale);
-		if (next) setView(next);
-		const timer = window.setTimeout(() => {
-			centreTarget.current = null;
-		}, 400);
-		return () => window.clearTimeout(timer);
-	}, [layout, centreView]);
+			node.addEventListener("wheel", onWheel, { passive: false });
+			return () => node.removeEventListener("wheel", onWheel);
+		}, [hasCards, scheduleApply, saveSoon, stopAnimation]);
 
-	const onViewportPointerDown = (event: ReactPointerEvent<HTMLDivElement>): void => {
-		if (event.button !== 0) return;
-		centreTarget.current = null;
-		if (!drag.current) {
-			drag.current = { kind: "pan", startX: event.clientX, startY: event.clientY, x: view.x, y: view.y };
-			userMoved.current = true;
-		}
-		setDragging(true);
-		// Capture here, on the viewport, wherever the press started: the move and
-		// the release are then delivered to these handlers in every case.
-		event.currentTarget.setPointerCapture(event.pointerId);
-	};
-	const onCardPointerDown = useCallback((event: ReactPointerEvent<HTMLElement>): void => {
-		if (event.button !== 0) return;
-		const id = event.currentTarget.dataset.id;
-		if (!id) return;
-		centreTarget.current = null;
-		const offset = offsetsRef.current[id] ?? NO_OFFSET;
-		drag.current = { kind: "card", id, startX: event.clientX, startY: event.clientY, offsetX: offset.dx, offsetY: offset.dy, moved: false };
-	}, []);
-	const onCardEnter = useCallback((event: ReactPointerEvent<HTMLElement>): void => {
-		setHovered(event.currentTarget.dataset.id ?? null);
-	}, []);
-	const onCardLeave = useCallback((): void => setHovered(null), []);
-	const onPointerMove = (event: ReactPointerEvent<HTMLDivElement>): void => {
-		const current = drag.current;
-		if (!current) return;
-		const dx = event.clientX - current.startX;
-		const dy = event.clientY - current.startY;
-		if (current.kind === "pan") {
-			setView((latest) => ({ ...latest, x: current.x + dx, y: current.y + dy }));
-			return;
-		}
-		if (!current.moved && Math.hypot(dx, dy) < 4) return;
-		// A card put somewhere by hand is where it stays: the board stops refitting around it.
-		if (!current.moved) userMoved.current = true;
-		current.moved = true;
-		const scale = viewRef.current.scale;
-		setOffsets((previous) => ({ ...previous, [current.id]: { dx: current.offsetX + dx / scale, dy: current.offsetY + dy / scale } }));
-	};
-	const onPointerUp = (event: ReactPointerEvent<HTMLDivElement>): void => {
-		const current = drag.current;
-		drag.current = null;
-		setDragging(false);
-		if (!current) return;
-		const moved = Math.hypot(event.clientX - current.startX, event.clientY - current.startY) >= 4;
-		// A press without movement is a click: on a card it opens the card, on the background it clears.
-		if (current.kind === "card" && !moved) {
-			const again = selected?.type === "card" && selected.id === current.id;
-			setSelected(again ? null : { type: "card", id: current.id });
-			setInspectorOpen(!again);
-			if (again) restoreTeamPanel();
-		} else if (current.kind === "pan" && !moved) {
+		useEffect(() => {
+			if (!playing) return;
+			if (cursor === null || cursor >= model.maxSeq) {
+				setPlaying(false);
+				return;
+			}
+			const timer = window.setTimeout(() => setCursor((current) => (current === null ? 0 : Math.min(model.maxSeq, current + 1))), PLAY_STEP_MS);
+			return () => window.clearTimeout(timer);
+		}, [playing, cursor, model.maxSeq]);
+
+		/** Centres a card, and shows it in full: jumping to a member is a request to read its lane. */
+		const centreOn = useCallback(
+			(cardId: string): void => {
+				const node = layoutRef.current?.nodes[cardId];
+				if (!node) return;
+				const offset = offsetsRef.current[cardId] ?? NO_OFFSET;
+				const scale = Math.max(viewRef.current.scale, 0.9);
+				const { w, h } = viewportSizeRef.current;
+				animateTo(
+					{
+						scale,
+						x: w / 2 - (node.x + offset.dx + node.w / 2) * scale,
+						y: h / 2 - (node.y + offset.dy + node.h / 2) * scale,
+					},
+					180,
+				);
+			},
+			[animateTo],
+		);
+
+		const navigateMinimap = useCallback(
+			(x: number, y: number): void => {
+				stopAnimation();
+				const { w, h } = viewportSizeRef.current;
+				const current = viewRef.current;
+				viewRef.current = { ...current, x: w / 2 - x * current.scale, y: h / 2 - y * current.scale };
+				scheduleApply();
+				saveSoon();
+			},
+			[scheduleApply, saveSoon, stopAnimation],
+		);
+
+		/**
+		 * A jump from the team panel closes the panel: it covered the right of the
+		 * lane, where the assignment, its artifacts and their reviews are. It comes
+		 * back when the member is no longer selected.
+		 */
+		const panelHiddenForJump = useRef(false);
+		const restoreTeamPanel = (): void => {
+			if (!panelHiddenForJump.current) return;
+			panelHiddenForJump.current = false;
+			setTeamOpen(true);
+		};
+
+		const onViewportPointerDown = (event: ReactPointerEvent<HTMLDivElement>): void => {
+			if (event.button !== 0) return;
+			stopAnimation();
+			if (!drag.current) {
+				const view = viewRef.current;
+				drag.current = { kind: "pan", startX: event.clientX, startY: event.clientY, x: view.x, y: view.y };
+			}
+			setDragging(true);
+			// Capture here, on the viewport, wherever the press started: the move and
+			// the release are then delivered to these handlers in every case.
+			try {
+				event.currentTarget.setPointerCapture(event.pointerId);
+			} catch {
+				// A synthetic pointer has no active pointer to capture; the events still arrive.
+			}
+		};
+		const onCardPointerDown = useCallback(
+			(event: ReactPointerEvent<HTMLElement>): void => {
+				if (event.button !== 0) return;
+				const id = event.currentTarget.dataset.id;
+				if (!id) return;
+				stopAnimation();
+				const offset = offsetsRef.current[id] ?? NO_OFFSET;
+				drag.current = {
+					kind: "card",
+					id,
+					element: event.currentTarget,
+					startX: event.clientX,
+					startY: event.clientY,
+					startOffset: offset,
+					current: offset,
+					moved: false,
+				};
+			},
+			[stopAnimation],
+		);
+		const onPointerMove = (event: ReactPointerEvent<HTMLDivElement>): void => {
+			const current = drag.current;
+			if (!current) return;
+			const dx = event.clientX - current.startX;
+			const dy = event.clientY - current.startY;
+			if (current.kind === "pan") {
+				if (dx === 0 && dy === 0) return;
+				viewRef.current = { ...viewRef.current, x: current.x + dx, y: current.y + dy };
+				scheduleApply();
+				return;
+			}
+			if (!current.moved && Math.hypot(dx, dy) < 4) return;
+			if (!current.moved) {
+				current.moved = true;
+				current.element.classList.add("is-dragging");
+			}
+			const scale = viewRef.current.scale;
+			const offset = { dx: current.startOffset.dx + dx / scale, dy: current.startOffset.dy + dy / scale };
+			current.current = offset;
+			const node = layoutRef.current?.nodes[current.id];
+			if (node) {
+				current.element.style.left = `${node.x + offset.dx}px`;
+				current.element.style.top = `${node.y + offset.dy}px`;
+			}
+		};
+		const onPointerUp = (event: ReactPointerEvent<HTMLDivElement>): void => {
+			const current = drag.current;
+			drag.current = null;
+			setDragging(false);
+			if (!current) return;
+			const moved = Math.hypot(event.clientX - current.startX, event.clientY - current.startY) >= 4;
+			if (current.kind === "card") {
+				current.element.classList.remove("is-dragging");
+				if (moved) {
+					const next = current.current;
+					setOffsets((previous) => ({ ...previous, [current.id]: next }));
+				} else {
+					// A press without movement is a click: on a card it opens the card.
+					const again = selected?.type === "card" && selected.id === current.id;
+					setSelected(again ? null : { type: "card", id: current.id });
+					setInspectorOpen(!again);
+					if (again) restoreTeamPanel();
+				}
+				return;
+			}
+			if (moved) {
+				saveSoon();
+				return;
+			}
+			// A click on the background clears the selection.
 			setSelected(null);
 			setInspectorOpen(false);
 			restoreTeamPanel();
-		}
-	};
-
-	const keyword = query.trim().toLowerCase();
-	const matches = useMemo(() => {
-		const set = new Set<string>();
-		if (!keyword) return set;
-		for (const card of model.cards) {
-			if (card.text.toLowerCase().includes(keyword) || (card.seq !== null && `#${card.seq}` === keyword)) set.add(card.id);
-		}
-		return set;
-	}, [model, keyword]);
-	const filterKept = useMemo(() => {
-		const set = new Set<string>();
-		for (const [id, card] of cardById) {
-			if (kindFilter !== "all" && card.kind !== kindFilter) continue;
-			if (roleFilter !== "all" && laneRole.get(card.laneId) !== roleFilter) continue;
-			if (keyword && !matches.has(id)) continue;
-			set.add(id);
-		}
-		return set;
-	}, [cardById, laneRole, kindFilter, roleFilter, keyword, matches]);
-	const filtersActive = kindFilter !== "all" || roleFilter !== "all" || Boolean(keyword);
-	const focusId = selected?.type === "card" ? selected.id : selected ? null : hovered;
-	/** The cards and lines that belong to what is selected or hovered; everything else fades. */
-	const highlight = useMemo(() => {
-		const cards = new Set<string>();
-		const paths = new Set<string>();
-		const link = (id: string): void => {
-			cards.add(id);
-			for (const path of layout.paths) {
-				if (path.from !== id && path.to !== id) continue;
-				paths.add(path.id);
-				cards.add(path.from);
-				cards.add(path.to);
-			}
 		};
-		if (selected?.type === "path") {
-			const path = layout.paths.find((item) => item.id === selected.id);
-			if (path) {
-				paths.add(path.id);
-				cards.add(path.from);
-				cards.add(path.to);
+
+		const keyword = query.trim().toLowerCase();
+		const matches = useMemo(() => {
+			const set = new Set<string>();
+			if (!keyword) return set;
+			for (const card of model.cards) {
+				if (card.text.toLowerCase().includes(keyword) || (card.seq !== null && `#${card.seq}` === keyword)) set.add(card.id);
 			}
-		} else if (focusId) {
-			// A member's card lights up everything the member did, not only lines into the card.
-			const member = cardById.get(focusId);
-			if (member?.kind === "member") {
-				for (const card of model.cards) {
-					if (isWorkOf(card, member.member.id)) link(card.id);
+			return set;
+		}, [model, keyword]);
+		const filterKept = useMemo(() => {
+			const set = new Set<string>();
+			for (const [id, card] of cardById) {
+				if (kindFilter !== "all" && card.kind !== kindFilter) continue;
+				if (roleFilter !== "all" && laneRole.get(card.laneId) !== roleFilter) continue;
+				if (keyword && !matches.has(id)) continue;
+				set.add(id);
+			}
+			return set;
+		}, [cardById, laneRole, kindFilter, roleFilter, keyword, matches]);
+		const filtersActive = kindFilter !== "all" || roleFilter !== "all" || Boolean(keyword);
+
+		/** The cards and lines that belong to the selected card or line; everything else fades. */
+		const highlight = useMemo(() => {
+			const cards = new Set<string>();
+			const paths = new Set<string>();
+			const link = (id: string, withMentions: boolean): void => {
+				cards.add(id);
+				for (const path of layout.paths) {
+					if (path.from !== id && path.to !== id) continue;
+					// Mention lines cross lanes; a member's whole work would draw a rope of them.
+					if (!withMentions && path.kind === "mention") continue;
+					paths.add(path.id);
+					cards.add(path.from);
+					cards.add(path.to);
 				}
+			};
+			if (selected?.type === "path") {
+				const path = layout.paths.find((item) => item.id === selected.id);
+				if (path) {
+					paths.add(path.id);
+					cards.add(path.from);
+					cards.add(path.to);
+				}
+			} else if (selected?.type === "card") {
+				// A member's card lights up everything the member did, not only lines into the card.
+				const member = cardById.get(selected.id);
+				if (member?.kind === "member") {
+					for (const card of model.cards) {
+						if (isWorkOf(card, member.member.id)) link(card.id, false);
+					}
+				}
+				link(selected.id, member?.kind !== "member");
 			}
-			link(focusId);
-		}
-		return { active: selected !== null || hovered !== null, cards, paths };
-	}, [selected, focusId, layout.paths, cardById, model.cards]);
-	// Fading is done with one stylesheet rather than through every card's
-	// props, so hovering costs a style recalculation and not a re-render.
-	const fadeCss = useMemo(() => {
-		const rules: string[] = [];
-		if (highlight.active) {
-			rules.push(`.swarm-canvas .swarm-cc:not(${isRule(highlight.cards)}){opacity:.28}`);
-			rules.push(`.swarm-canvas .swarm-edge:not(${isRule(highlight.paths)}){opacity:.05}`);
-			rules.push(`.swarm-canvas .swarm-edge${isRule(highlight.paths)}{opacity:1;stroke-width:2}`);
-		}
-		if (filtersActive) {
+			return { active: selected !== null, cards, paths };
+		}, [selected, layout.paths, cardById, model.cards]);
+		const filterDimmed = useMemo(() => {
+			if (!filtersActive) return null;
 			const dropped = new Set<string>();
 			for (const card of model.cards) {
 				if (!filterKept.has(card.id)) dropped.add(card.id);
 			}
-			rules.push(`.swarm-canvas .swarm-cc${isRule(dropped)}{opacity:.15}`);
-		}
-		if (selected) {
-			rules.push(`.swarm-canvas .swarm-cc${attr(selected.id)}{outline:2px solid var(--ant-color-primary);outline-offset:2px}`);
-		}
-		return rules.join("\n");
-	}, [highlight, filtersActive, filterKept, model.cards, selected]);
+			return dropped;
+		}, [filtersActive, filterKept, model.cards]);
 
-	const matchList = [...matches];
-	const selectMatch = (): void => {
-		if (!matchList.length) return;
-		const index = matchList.indexOf(selected?.id ?? "");
-		const id = matchList[(index + 1) % matchList.length];
-		setSelected({ type: "card", id });
-		setInspectorOpen(false);
-		centreOn(id);
-	};
+		// Fading and highlights are classes on the cards and lines themselves, not
+		// a rewrite of the whole stylesheet: hovering and selecting stay cheap.
+		useEffect(() => {
+			const world = worldRef.current;
+			if (!world) return;
+			const active = highlight.active;
+			const selectedCard = selected?.type === "card" ? selected.id : null;
+			const selectedPath = selected?.type === "path" ? selected.id : null;
+			for (const element of world.querySelectorAll<HTMLElement>(".swarm-cc")) {
+				const id = element.dataset.id ?? "";
+				const lit = active && highlight.cards.has(id);
+				element.classList.toggle("is-dim", (active && !lit) || (filterDimmed?.has(id) ?? false));
+				element.classList.toggle("is-lit", lit);
+				element.classList.toggle("is-selected", selectedCard === id);
+			}
+			for (const group of world.querySelectorAll<SVGGElement>(".swarm-edge-group")) {
+				const id = group.dataset.id ?? "";
+				const lit = active && highlight.paths.has(id);
+				group.classList.toggle("is-dim", active && !lit);
+				group.classList.toggle("is-lit", lit);
+				group.classList.toggle("is-selected", selectedPath === id);
+			}
+		}, [highlight, filterDimmed, selected, layout, model]);
 
-	const edges = useMemo(
-		() => (
-			<svg className="swarm-canvas__edges" width={layout.width} height={layout.height} aria-hidden="true">
-				<defs>
-					<marker id="swarm-canvas-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-						<path d="M 0 0 L 10 5 L 0 10 z" fill="context-stroke" />
-					</marker>
-				</defs>
-				{layout.laneBands.map((band) => (
-					<rect key={band.id} className="swarm-canvas__lane" x={band.x} y={band.y} width={band.w} height={band.h} rx={12} />
-				))}
-				{layout.paths.map((path) => (
-					<g key={path.id}>
-						<path className={`swarm-edge swarm-edge--${path.kind} ${edgeTone(path, cardById)}`} data-id={path.id} d={path.d} markerEnd="url(#swarm-canvas-arrow)" />
-						{/* The visible line is thin; this transparent twin is what the pointer hits. */}
-						<path
-							className="swarm-edge-hit"
-							d={path.d}
-							onPointerDown={(event) => event.stopPropagation()}
+		const matchList = [...matches];
+		const selectMatch = (): void => {
+			if (!matchList.length) return;
+			const index = matchList.indexOf(selected?.id ?? "");
+			const id = matchList[(index + 1) % matchList.length];
+			setSelected({ type: "card", id });
+			setInspectorOpen(false);
+			centreOn(id);
+		};
+
+		// The edges and lane tints are redrawn only when a line or a band really
+		// moved: a member status update keeps the same picture.
+		const edgeSignature = useMemo(() => {
+			const parts: string[] = [];
+			for (const band of layout.laneBands) {
+				parts.push(`b:${band.id}:${band.x}:${band.y}:${laneBandWidths.get(band.id) ?? band.w}:${band.h}`);
+			}
+			for (const path of layout.paths) parts.push(`e:${path.id}:${path.d}:${edgeTone(path, cardById)}`);
+			return parts.join("|");
+		}, [layout, laneBandWidths, cardById]);
+		const edgeSourceRef = useRef({ layout, cardById, laneBandWidths });
+		edgeSourceRef.current = { layout, cardById, laneBandWidths };
+		const edges = useMemo<ReactNode>(() => {
+			const { layout, cardById, laneBandWidths } = edgeSourceRef.current;
+			return (
+				<svg className="swarm-canvas__edges" width={layout.width} height={layout.height} aria-hidden="true">
+					<defs>
+						<marker id="swarm-canvas-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+							<path d="M 0 0 L 10 5 L 0 10 z" fill="context-stroke" />
+						</marker>
+					</defs>
+					{layout.laneBands.map((band) => (
+						<rect key={band.id} className="swarm-canvas__lane" x={band.x} y={band.y} width={laneBandWidths.get(band.id) ?? band.w} height={band.h} rx={12} />
+					))}
+					{layout.paths.map((path) => (
+						<g key={path.id} className={`swarm-edge-group${path.kind === "mention" ? " is-mention" : ""}`} data-id={path.id}>
+							<path
+								className={`swarm-edge swarm-edge--${path.kind} ${edgeTone(path, cardById)}`}
+								data-id={path.id}
+								d={path.d}
+								markerEnd={path.kind === "mention" ? undefined : "url(#swarm-canvas-arrow)"}
+							/>
+							{/* The visible line is thin; this transparent twin is what the pointer hits. */}
+							<path
+								className="swarm-edge-hit"
+								d={path.d}
+								onPointerDown={(event) => event.stopPropagation()}
+								onClick={() => {
+									setSelected({ type: "path", id: path.id });
+									setInspectorOpen(true);
+								}}
+							/>
+						</g>
+					))}
+				</svg>
+			);
+		}, [edgeSignature]);
+
+		const cards = useMemo(
+			() => (
+				<>
+					{layout.laneBands.map((band) => {
+						const lane = model.lanes.find((item) => item.id === band.id);
+						if (!lane) return null;
+						const role = ROLE_META[lane.role];
+						const who = lane.role === "operator" || lane.role === "system" ? t(role.label) : `@${lane.name}`;
+						return (
+							<div
+								key={`label-${band.id}`}
+								className={`swarm-canvas__lane-label role-${lane.role}`}
+								style={{ top: band.y, left: band.x + 10 }}
+							>
+								{lane.role === "executor" || lane.role === "verifier" ? `${t(role.label)} · ` : ""}
+								{who}
+							</div>
+						);
+					})}
+					{model.cards.map((card) => {
+						const node = layout.nodes[card.id];
+						if (!node) return null;
+						return (
+							<CanvasCard
+								key={card.id}
+								card={card}
+								node={node}
+								offset={offsets[card.id] ?? NO_OFFSET}
+								stats={card.kind === "member" ? memberStats.get(card.member.id) : undefined}
+								onPointerDown={onCardPointerDown}
+							/>
+						);
+					})}
+				</>
+			),
+			[layout, model, offsets, memberStats, onCardPointerDown],
+		);
+
+		if (model.cards.length === 0) {
+			return (
+				<div className="swarm-canvas swarm-canvas--empty">
+					<Empty description={t("黑板暂无消息，等待协调者组建团队与分工")} />
+				</div>
+			);
+		}
+
+		const selectedCard = selected?.type === "card" ? cardById.get(selected.id) : undefined;
+		const selectedPath = selected?.type === "path" ? layout.paths.find((path) => path.id === selected.id) : undefined;
+		const live = cursor === null;
+		const count = (kind: SwarmCanvasCardKind): number => model.cards.filter((card) => card.kind === kind).length;
+		const working = members.filter((member) => member.status === "working").length;
+		const livePosts = model.cards.filter((card) => card.kind === "post").length;
+		const stats = t("成员 {members} · 消息 {posts} · 分工 {assignments} · 成果 {artifacts} · 复核 {reviews}", {
+			members: members.length,
+			posts: livePosts,
+			assignments: count("assignment"),
+			artifacts: count("artifact"),
+			reviews: count("review"),
+		});
+
+		return (
+			<div className={`swarm-canvas${dragging ? " is-dragging" : ""}`}>
+				<div
+					ref={viewportRef}
+					className="swarm-canvas__viewport"
+					onPointerDown={onViewportPointerDown}
+					onPointerMove={onPointerMove}
+					onPointerUp={onPointerUp}
+					onPointerCancel={onPointerUp}
+				>
+					<div
+						ref={worldRef}
+						className="swarm-canvas__world"
+						style={{ width: layout.width, height: layout.height }}
+					>
+						{edges}
+						{cards}
+					</div>
+				</div>
+
+				<div className="swarm-canvas__float swarm-canvas__zoom">
+					<Tooltip title={t("缩小")}>
+						<Button size="small" type="text" icon={<MinusOutlined />} onClick={() => zoomBy(1 / 1.2)} />
+					</Tooltip>
+					<button type="button" ref={percentRef} className="swarm-canvas__percent" onClick={() => applyFit(true)} title={t("适应画布")}>
+						100%
+					</button>
+					<Tooltip title={t("放大")}>
+						<Button size="small" type="text" icon={<PlusOutlined />} onClick={() => zoomBy(1.2)} />
+					</Tooltip>
+					<Tooltip title={t("适应画布")}>
+						<Button size="small" type="text" icon={<FullscreenExitOutlined />} onClick={() => applyFit(true)} />
+					</Tooltip>
+					<Tooltip title={t("一键整理：拖动过的卡片回到默认位置")}>
+						<Button size="small" type="text" icon={<ReloadOutlined />} onClick={() => setOffsets({})} disabled={Object.keys(offsets).length === 0} />
+					</Tooltip>
+					<span className="swarm-canvas__stats">
+						{stats}
+						{working > 0 && <Tag color="processing">{t("{count} 个成员工作中", { count: working })}</Tag>}
+					</span>
+				</div>
+
+				<div className="swarm-canvas__float swarm-canvas__tools">
+					<Input
+						size="small"
+						allowClear
+						prefix={<SearchOutlined />}
+						placeholder={t("搜索成员、消息、分工…")}
+						value={query}
+						onChange={(event) => setQuery(event.target.value)}
+						onPressEnter={selectMatch}
+						style={{ width: 200 }}
+					/>
+					{keyword ? (
+						<button type="button" className="swarm-canvas__matches" onClick={selectMatch}>
+							{matchList.length ? t("{count} 处匹配 · 回车逐个查看", { count: matchList.length }) : t("没有匹配")}
+						</button>
+					) : null}
+					<Segmented
+						size="small"
+						value={kindFilter}
+						onChange={(value) => setKindFilter(value as "all" | SwarmCanvasCardKind)}
+						options={KIND_FILTERS.map((item) => ({ value: item.value, label: t(item.label) }))}
+					/>
+					<Select size="small" value={roleFilter} onChange={setRoleFilter} style={{ width: 112 }} options={ROLE_FILTERS.map((item) => ({ value: item.value, label: t(item.label) }))} />
+					<Tooltip title={t("成员状态")}>
+						<Button size="small" type={teamOpen ? "primary" : "default"} icon={<TeamOutlined />} onClick={() => setTeamOpen((open) => !open)} />
+					</Tooltip>
+				</div>
+
+				{teamOpen && (
+					<aside className="swarm-canvas__float swarm-canvas__team">
+						<header className="swarm-canvas__team-head">
+							<Text strong>{t("成员状态")}</Text>
+							<Text type="secondary">{t("工作中 {working} / 共 {count}", { working, count: members.length })}</Text>
+						</header>
+						{members.length === 0 ? (
+							<Text type="secondary">{t("暂无团队成员")}</Text>
+						) : (
+							[...members]
+								.sort((left, right) => Number(right.status === "working") - Number(left.status === "working") || left.createdAt - right.createdAt)
+								.map((member) => {
+									const state = memberStateMeta(member);
+									const last = posts.find((post) => post.seq === member.lastPostSeq);
+									return (
+										<button
+											type="button"
+											key={member.id}
+											className={`swarm-canvas__member is-${member.status}${
+												selectedCard?.kind === "member" && selectedCard.member.id === member.id ? " is-on" : ""
+											}`}
+											onClick={() => {
+												setSelected({ type: "card", id: memberCardId(member.id) });
+												setInspectorOpen(false);
+												panelHiddenForJump.current = teamOpen;
+												setTeamOpen(false);
+												centreOn(memberCardId(member.id));
+											}}
+										>
+											<span className={`swarm-cc__avatar role-${member.role}`}>{member.name.slice(0, 1).toUpperCase()}</span>
+											<span className="swarm-canvas__member-text">
+												<span className="swarm-canvas__member-name">
+													@{member.name}
+													<span className="swarm-canvas__member-role">{t(ROLE_META[member.role].label)}</span>
+												</span>
+												<span className="swarm-canvas__member-state">
+													{member.status === "working"
+														? t("工作中")
+														: member.status === "removed"
+															? t("已移除")
+															: (state.reason?.label ?? t("等待"))}
+													{last && member.status !== "removed" ? ` · ${postHeadline(last, entities)}` : ""}
+												</span>
+											</span>
+										</button>
+									);
+								})
+						)}
+					</aside>
+				)}
+
+				<div className="swarm-canvas__float swarm-canvas__replay">
+					<Tooltip title={t("回到开头")}>
+						<Button
+							size="small"
+							type="text"
+							icon={<StepBackwardOutlined />}
+							disabled={cursor !== null && cursor <= 0}
 							onClick={() => {
-								setSelected({ type: "path", id: path.id });
-								setInspectorOpen(true);
+								setPlaying(false);
+								setCursor(0);
 							}}
 						/>
-					</g>
-				))}
-			</svg>
-		),
-		[layout, cardById],
-	);
-
-	const cards = useMemo(
-		() => (
-			<>
-				{layout.laneBands.map((band) => {
-					const lane = model.lanes.find((item) => item.id === band.id);
-					if (!lane) return null;
-					const role = ROLE_META[lane.role];
-					const who = lane.role === "operator" || lane.role === "system" ? t(role.label) : `@${lane.name}`;
-					return (
-						<div
-							key={`label-${band.id}`}
-							className={`swarm-canvas__lane-label role-${lane.role}`}
-							style={{ top: band.y, left: band.x + 10 }}
-						>
-							{lane.role === "executor" || lane.role === "verifier" ? `${t(role.label)} · ` : ""}
-							{who}
-						</div>
-					);
-				})}
-				{model.cards.map((card) => {
-					const node = layout.nodes[card.id];
-					if (!node) return null;
-					return (
-						<CanvasCard
-							key={card.id}
-							card={card}
-							node={node}
-							offset={offsets[card.id] ?? NO_OFFSET}
-							stats={card.kind === "member" ? memberStats.get(card.member.id) : undefined}
-							onPointerDown={onCardPointerDown}
-							onEnter={onCardEnter}
-							onLeave={onCardLeave}
+					</Tooltip>
+					<Tooltip title={t("上一条")}>
+						<Button
+							size="small"
+							type="text"
+							icon={<StepForwardOutlined rotate={180} />}
+							disabled={cursor !== null && cursor <= 0}
+							onClick={() => setCursor((current) => (current === null ? Math.max(0, model.maxSeq - 1) : Math.max(0, current - 1)))}
 						/>
-					);
-				})}
-			</>
-		),
-		[layout, model, offsets, memberStats, onCardPointerDown, onCardEnter, onCardLeave],
-	);
-
-	if (model.cards.length === 0) {
-		return (
-			<div className="swarm-canvas swarm-canvas--empty">
-				<Empty description={t("黑板暂无消息，等待协调者组建团队与分工")} />
-			</div>
-		);
-	}
-
-	const selectedCard = selected?.type === "card" ? cardById.get(selected.id) : undefined;
-	const selectedPath = selected?.type === "path" ? layout.paths.find((path) => path.id === selected.id) : undefined;
-	const live = cursor === null;
-	const count = (kind: SwarmCanvasCardKind): number => model.cards.filter((card) => card.kind === kind).length;
-	const working = members.filter((member) => member.status === "working").length;
-	const livePosts = model.cards.filter((card) => card.kind === "post").length;
-	const stats = t("成员 {members} · 消息 {posts} · 分工 {assignments} · 成果 {artifacts} · 复核 {reviews}", {
-		members: members.length,
-		posts: livePosts,
-		assignments: count("assignment"),
-		artifacts: count("artifact"),
-		reviews: count("review"),
-	});
-
-	return (
-		<div className={`swarm-canvas${dragging ? " is-dragging" : ""}${compact ? " is-compact" : ""}`}>
-			<div
-				ref={viewportRef}
-				className="swarm-canvas__viewport"
-				style={{ backgroundSize: `${22 * view.scale}px ${22 * view.scale}px`, backgroundPosition: `${view.x}px ${view.y}px` }}
-				onPointerDown={onViewportPointerDown}
-				onPointerMove={onPointerMove}
-				onPointerUp={onPointerUp}
-				onPointerCancel={onPointerUp}
-			>
-				<div
-					ref={worldRef}
-					className="swarm-canvas__world"
-					style={{ width: layout.width, height: layout.height, transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})` }}
-				>
-					<style>{fadeCss}</style>
-					{edges}
-					{cards}
-				</div>
-			</div>
-
-			<div className="swarm-canvas__float swarm-canvas__zoom">
-				<Tooltip title={t("缩小")}>
-					<Button size="small" type="text" icon={<MinusOutlined />} onClick={() => zoomBy(1 / 1.2)} />
-				</Tooltip>
-				<button type="button" className="swarm-canvas__percent" onClick={applyFit} title={t("适应画布")}>
-					{Math.round(view.scale * 100)}%
-				</button>
-				<Tooltip title={t("放大")}>
-					<Button size="small" type="text" icon={<PlusOutlined />} onClick={() => zoomBy(1.2)} />
-				</Tooltip>
-				<Tooltip title={t("适应画布")}>
-					<Button size="small" type="text" icon={<FullscreenExitOutlined />} onClick={applyFit} />
-				</Tooltip>
-				<Tooltip title={t("一键整理：拖动过的卡片回到默认位置")}>
-					<Button size="small" type="text" icon={<ReloadOutlined />} onClick={() => setOffsets({})} disabled={Object.keys(offsets).length === 0} />
-				</Tooltip>
-				<span className="swarm-canvas__stats">
-					{stats}
-					{working > 0 && <Tag color="processing">{t("{count} 个成员工作中", { count: working })}</Tag>}
-				</span>
-			</div>
-
-			<div className="swarm-canvas__float swarm-canvas__tools">
-				<Input
-					size="small"
-					allowClear
-					prefix={<SearchOutlined />}
-					placeholder={t("搜索成员、消息、分工…")}
-					value={query}
-					onChange={(event) => setQuery(event.target.value)}
-					onPressEnter={selectMatch}
-					style={{ width: 200 }}
-				/>
-				{keyword && (
-					<button type="button" className="swarm-canvas__matches" onClick={selectMatch}>
-						{matchList.length ? t("{count} 处匹配 · 回车逐个查看", { count: matchList.length }) : t("没有匹配")}
-					</button>
-				)}
-				<Segmented
-					size="small"
-					value={kindFilter}
-					onChange={(value) => setKindFilter(value as "all" | SwarmCanvasCardKind)}
-					options={KIND_FILTERS.map((item) => ({ value: item.value, label: t(item.label) }))}
-				/>
-				<Select size="small" value={roleFilter} onChange={setRoleFilter} style={{ width: 112 }} options={ROLE_FILTERS.map((item) => ({ value: item.value, label: t(item.label) }))} />
-				<Tooltip title={t("成员状态")}>
-					<Button size="small" type={teamOpen ? "primary" : "default"} icon={<TeamOutlined />} onClick={() => setTeamOpen((open) => !open)} />
-				</Tooltip>
-			</div>
-
-			{teamOpen && (
-				<aside className="swarm-canvas__float swarm-canvas__team">
-					<header className="swarm-canvas__team-head">
-						<Text strong>{t("成员状态")}</Text>
-						<Text type="secondary">{t("工作中 {working} / 共 {count}", { working, count: members.length })}</Text>
-					</header>
-					{members.length === 0 ? (
-						<Text type="secondary">{t("暂无团队成员")}</Text>
-					) : (
-						[...members]
-							.sort((left, right) => Number(right.status === "working") - Number(left.status === "working") || left.createdAt - right.createdAt)
-							.map((member) => {
-								const state = memberStateMeta(member);
-								const last = posts.find((post) => post.seq === member.lastPostSeq);
-								return (
-									<button
-										type="button"
-										key={member.id}
-										className={`swarm-canvas__member is-${member.status}${
-											selectedCard?.kind === "member" && selectedCard.member.id === member.id ? " is-on" : ""
-										}`}
-										onClick={() => {
-											setSelected({ type: "card", id: memberCardId(member.id) });
-											setInspectorOpen(false);
-											panelHiddenForJump.current = teamOpen;
-											setTeamOpen(false);
-											centreOn(memberCardId(member.id));
-										}}
-									>
-										<span className={`swarm-cc__avatar role-${member.role}`}>{member.name.slice(0, 1).toUpperCase()}</span>
-										<span className="swarm-canvas__member-text">
-											<span className="swarm-canvas__member-name">
-												@{member.name}
-												<span className="swarm-canvas__member-role">{t(ROLE_META[member.role].label)}</span>
-											</span>
-											<span className="swarm-canvas__member-state">
-												{member.status === "working"
-													? t("工作中")
-													: member.status === "removed"
-														? t("已移除")
-														: (state.reason?.label ?? t("等待"))}
-												{last && member.status !== "removed" ? ` · ${postHeadline(last, entities)}` : ""}
-											</span>
-										</span>
-									</button>
-								);
-							})
+					</Tooltip>
+					<Tooltip title={playing ? t("暂停回放") : t("回放")}>
+						<Button
+							size="small"
+							type="text"
+							icon={playing ? <PauseCircleOutlined /> : <PlayCircleOutlined />}
+							onClick={() => {
+								if (live) setCursor(0);
+								setPlaying((value) => !value);
+							}}
+						/>
+					</Tooltip>
+					<Tooltip title={t("下一条")}>
+						<Button
+							size="small"
+							type="text"
+							icon={<StepForwardOutlined />}
+							disabled={live || (cursor ?? 0) >= model.maxSeq}
+							onClick={() => {
+								setPlaying(false);
+								setCursor((current) => Math.min(model.maxSeq, (current ?? 0) + 1));
+							}}
+						/>
+					</Tooltip>
+					<Slider
+						className="swarm-canvas__slider"
+						min={0}
+						max={Math.max(1, model.maxSeq)}
+						value={live ? model.maxSeq : cursor ?? 0}
+						disabled={model.maxSeq === 0}
+						onChange={(value) => {
+							setPlaying(false);
+							setCursor(value >= model.maxSeq ? null : value);
+						}}
+						tooltip={{ formatter: (value) => `#${value}` }}
+					/>
+					<span className="swarm-canvas__cursor">{live ? t("实时") : `#${cursor} / #${model.maxSeq}`}</span>
+					{!live && (
+						<Button size="small" type="link" onClick={() => setCursor(null)}>
+							{t("回到最新")}
+						</Button>
 					)}
-				</aside>
-			)}
+				</div>
 
-			<div className="swarm-canvas__float swarm-canvas__replay">
-				<Tooltip title={t("回到开头")}>
-					<Button
-						size="small"
-						type="text"
-						icon={<StepBackwardOutlined />}
-						disabled={cursor !== null && cursor <= 0}
-						onClick={() => {
-							setPlaying(false);
-							setCursor(0);
-						}}
-					/>
-				</Tooltip>
-				<Tooltip title={t("上一条")}>
-					<Button
-						size="small"
-						type="text"
-						icon={<StepForwardOutlined rotate={180} />}
-						disabled={cursor !== null && cursor <= 0}
-						onClick={() => setCursor((current) => (current === null ? Math.max(0, model.maxSeq - 1) : Math.max(0, current - 1)))}
-					/>
-				</Tooltip>
-				<Tooltip title={playing ? t("暂停回放") : t("回放")}>
-					<Button
-						size="small"
-						type="text"
-						icon={playing ? <PauseCircleOutlined /> : <PlayCircleOutlined />}
-						onClick={() => {
-							if (live) setCursor(0);
-							setPlaying((value) => !value);
-						}}
-					/>
-				</Tooltip>
-				<Tooltip title={t("下一条")}>
-					<Button
-						size="small"
-						type="text"
-						icon={<StepForwardOutlined />}
-						disabled={live || (cursor ?? 0) >= model.maxSeq}
-						onClick={() => {
-							setPlaying(false);
-							setCursor((current) => Math.min(model.maxSeq, (current ?? 0) + 1));
-						}}
-					/>
-				</Tooltip>
-				<Slider
-					className="swarm-canvas__slider"
-					min={0}
-					max={Math.max(1, model.maxSeq)}
-					value={live ? model.maxSeq : cursor ?? 0}
-					disabled={model.maxSeq === 0}
-					onChange={(value) => {
-						setPlaying(false);
-						setCursor(value >= model.maxSeq ? null : value);
-					}}
-					tooltip={{ formatter: (value) => `#${value}` }}
+				<Minimap
+					bounds={bounds}
+					nodes={layout.nodes}
+					offsets={offsets}
+					cardById={cardById}
+					windowRef={minimapWindowRef}
+					onNavigate={navigateMinimap}
 				/>
-				<span className="swarm-canvas__cursor">{live ? t("实时") : `#${cursor} / #${model.maxSeq}`}</span>
-				{!live && (
-					<Button size="small" type="link" onClick={() => setCursor(null)}>
-						{t("回到最新")}
-					</Button>
-				)}
-			</div>
 
-			<Minimap bounds={bounds} nodes={layout.nodes} offsets={offsets} cardById={cardById} view={view} viewport={viewport} onNavigate={(x, y) => {
-				userMoved.current = true;
-				setView((current) => ({ ...current, x: viewport.w / 2 - x * current.scale, y: viewport.h / 2 - y * current.scale }));
-			}} />
-
-			<Drawer
-				className="swarm-inspector-drawer"
-				width={480}
-				open={inspectorOpen && selected !== null}
-				onClose={() => {
-					setInspectorOpen(false);
-					setSelected(null);
-					restoreTeamPanel();
-				}}
-				title={selectedCard ? <InspectorTitle card={selectedCard} /> : selectedPath ? t("这条连线的来源") : null}
-			>
-				{selectedCard ? (
-					<InspectorBody
-						card={selectedCard}
-						posts={posts}
-						assignments={assignments}
-						artifacts={artifacts}
-						reviews={reviews}
-						onJumpToPost={onJumpToPost}
-						onOpenAssignment={onOpenAssignment}
-						onInspectEvents={onInspectEvents}
-					onOpenSession={onOpenSession}
-					onTalkToCoordinator={() => {
-						// The conversation takes over from the canvas: nothing of it stays selected or open.
+				<Drawer
+					className="swarm-inspector-drawer"
+					width={480}
+					open={inspectorOpen && selected !== null}
+					onClose={() => {
 						setInspectorOpen(false);
 						setSelected(null);
 						restoreTeamPanel();
-						onTalkToCoordinator();
 					}}
-					/>
-				) : selectedPath ? (
-					<PathInspector path={selectedPath} posts={posts} onJumpToPost={onJumpToPost} />
-				) : null}
-			</Drawer>
-		</div>
+					title={selectedCard ? <InspectorTitle card={selectedCard} /> : selectedPath ? t("这条连线的来源") : null}
+				>
+					{selectedCard ? (
+						<InspectorBody
+							card={selectedCard}
+							posts={posts}
+							assignments={assignments}
+							artifacts={artifacts}
+							reviews={reviews}
+							onJumpToPost={onJumpToPost}
+							onOpenAssignment={onOpenAssignment}
+							onInspectEvents={onInspectEvents}
+							onOpenSession={onOpenSession}
+							onTalkToCoordinator={() => {
+								// The conversation takes over from the canvas: nothing of it stays selected or open.
+								setInspectorOpen(false);
+								setSelected(null);
+								restoreTeamPanel();
+								onTalkToCoordinator();
+							}}
+						/>
+					) : selectedPath ? (
+						<PathInspector path={selectedPath} posts={posts} onJumpToPost={onJumpToPost} />
+					) : null}
+				</Drawer>
+			</div>
+		);
+	},
+	sameSwarmCanvasProps,
+);
+
+function sameSwarmCanvasProps(previous: SwarmCanvasProps, next: SwarmCanvasProps): boolean {
+	if (previous.engineId !== next.engineId) return false;
+	if (previous.active === false && next.active === false) return true;
+	return (
+		previous.active === next.active &&
+		previous.members === next.members &&
+		previous.posts === next.posts &&
+		previous.assignments === next.assignments &&
+		previous.artifacts === next.artifacts &&
+		previous.reviews === next.reviews &&
+		previous.onJumpToPost === next.onJumpToPost &&
+		previous.onOpenAssignment === next.onOpenAssignment &&
+		previous.onInspectEvents === next.onInspectEvents &&
+		previous.onOpenSession === next.onOpenSession &&
+		previous.onTalkToCoordinator === next.onTalkToCoordinator
 	);
 }
 
 /** The colour family a line is drawn in: its verdict, or the role of who wrote the post behind it. */
 function edgeTone(path: SwarmCanvasPath, cardById: ReadonlyMap<string, SwarmCanvasCard>): string {
+	if (path.kind === "mention") return "tone-mention";
 	if (path.kind === "review" || path.kind === "rework") return `tone-${verdictTone(path.verdict ?? "approved")}`;
 	if (path.kind === "artifact") return "tone-flow";
 	const from = cardById.get(path.from);
 	return `role-${from?.kind === "post" ? from.post.authorRole : "coordinator"}`;
 }
 
-function Minimap({
-	bounds,
-	nodes,
-	offsets,
-	cardById,
-	view,
-	viewport,
-	onNavigate,
-}: {
+interface MinimapProps {
 	bounds: Bounds;
 	nodes: Record<string, SwarmCanvasNode>;
 	offsets: Record<string, Offset>;
 	cardById: ReadonlyMap<string, SwarmCanvasCard>;
-	view: View;
-	viewport: { w: number; h: number };
+	windowRef: RefObject<SVGRectElement | null>;
 	onNavigate(worldX: number, worldY: number): void;
-}) {
+}
+
+const Minimap = memo(function Minimap({ bounds, nodes, offsets, cardById, windowRef, onNavigate }: MinimapProps) {
 	const scale = Math.min(MINIMAP.w / bounds.width, MINIMAP.h / bounds.height);
 	const toWorld = (event: ReactPointerEvent<SVGSVGElement>): { x: number; y: number } => {
 		const rect = event.currentTarget.getBoundingClientRect();
@@ -920,18 +1212,6 @@ function Minimap({
 			y: ((event.clientY - rect.top) / rect.height) * MINIMAP.h / scale + bounds.top,
 		};
 	};
-	const at = (id: string, node: SwarmCanvasNode): { x: number; y: number } => ({
-		x: (node.x + (offsets[id]?.dx ?? 0) - bounds.left) * scale,
-		y: (node.y + (offsets[id]?.dy ?? 0) - bounds.top) * scale,
-	});
-	// The part of the board the viewport shows. It stops at the board's edge: the
-	// minimap draws the board and nothing outside it.
-	const viewLeft = (-view.x / view.scale - bounds.left) * scale;
-	const viewTop = (-view.y / view.scale - bounds.top) * scale;
-	const viewX = Math.max(0, viewLeft);
-	const viewY = Math.max(0, viewTop);
-	const viewWidth = Math.max(0, Math.min(bounds.width * scale, viewLeft + (viewport.w / view.scale) * scale) - viewX);
-	const viewHeight = Math.max(0, Math.min(bounds.height * scale, viewTop + (viewport.h / view.scale) * scale) - viewY);
 	return (
 		<svg
 			className="swarm-canvas__minimap"
@@ -950,28 +1230,38 @@ function Minimap({
 		>
 			<rect className="swarm-canvas__minimap-bg" x={0} y={0} width={MINIMAP.w} height={MINIMAP.h} rx={8} />
 			{Object.entries(nodes).map(([id, node]) => {
-				const point = at(id, node);
+				const offset = offsets[id] ?? NO_OFFSET;
 				return (
 					<rect
 						key={id}
 						className={`swarm-canvas__minimap-card is-${cardById.get(id)?.kind ?? "post"}`}
-						x={point.x}
-						y={point.y}
+						x={(node.x + offset.dx - bounds.left) * scale}
+						y={(node.y + offset.dy - bounds.top) * scale}
 						width={Math.max(1.5, node.w * scale)}
 						height={Math.max(1.5, node.h * scale)}
 						rx={1}
 					/>
 				);
 			})}
-			<rect
-				className="swarm-canvas__minimap-view"
-				x={viewX}
-				y={viewY}
-				width={viewWidth}
-				height={viewHeight}
-			/>
+			<rect ref={windowRef} className="swarm-canvas__minimap-view" x={0} y={0} width={0} height={0} />
 		</svg>
 	);
+}, sameMinimapProps);
+
+function sameMinimapProps(previous: MinimapProps, next: MinimapProps): boolean {
+	if (previous.onNavigate !== next.onNavigate || previous.windowRef !== next.windowRef || previous.offsets !== next.offsets) return false;
+	const left = previous.bounds;
+	const right = next.bounds;
+	if (left.left !== right.left || left.top !== right.top || left.width !== right.width || left.height !== right.height) return false;
+	const ids = Object.keys(previous.nodes);
+	if (ids.length !== Object.keys(next.nodes).length) return false;
+	for (const id of ids) {
+		const before = previous.nodes[id];
+		const after = next.nodes[id];
+		if (!after || before.x !== after.x || before.y !== after.y || before.w !== after.w || before.h !== after.h) return false;
+		if (previous.cardById.get(id)?.kind !== next.cardById.get(id)?.kind) return false;
+	}
+	return true;
 }
 
 interface CanvasCardProps {
@@ -980,13 +1270,11 @@ interface CanvasCardProps {
 	offset: Offset;
 	stats?: { posts: number; assignments: number; reviews: number };
 	onPointerDown(event: ReactPointerEvent<HTMLElement>): void;
-	onEnter(event: ReactPointerEvent<HTMLElement>): void;
-	onLeave(): void;
 }
 
-const CanvasCard = memo(function CanvasCard({ card, node, offset, stats, onPointerDown, onEnter, onLeave }: CanvasCardProps) {
-	const style = { left: node.x + offset.dx, top: node.y + offset.dy, width: node.w };
-	const handlers = { "data-id": card.id, onPointerDown, onPointerEnter: onEnter, onPointerLeave: onLeave };
+const CanvasCard = memo(function CanvasCard({ card, node, offset, stats, onPointerDown }: CanvasCardProps) {
+	const style = { left: node.x + offset.dx, top: node.y + offset.dy, width: node.w, height: node.h };
+	const handlers = { "data-id": card.id, onPointerDown };
 	switch (card.kind) {
 		case "member": {
 			const { member } = card;
@@ -1049,13 +1337,13 @@ const CanvasCard = memo(function CanvasCard({ card, node, offset, stats, onPoint
 					<div className="swarm-cc__body">{markdownPreview(post.body)}</div>
 					{(post.mentions.length > 0 || post.evidenceRefs.length > 0) && (
 						<footer className="swarm-cc__foot">
-							{post.mentions.slice(0, 4).map((mention) => (
-								<Tag key={`${post.id}-${mention.raw}`} bordered={false} color="processing">
+							{post.mentions.slice(0, 3).map((mention) => (
+								<span key={`${post.id}-${mention.raw}`} className="swarm-cc__mention">
 									{mention.raw}
-								</Tag>
+								</span>
 							))}
-							{post.mentions.length > 4 && <span>+{post.mentions.length - 4}</span>}
-							{post.evidenceRefs.length > 0 && <span>{t("{count} 条证据", { count: post.evidenceRefs.length })}</span>}
+							{post.mentions.length > 3 && <span>+{post.mentions.length - 3}</span>}
+							{post.evidenceRefs.length > 0 && <span className="swarm-cc__evidence">{t("{count} 条证据", { count: post.evidenceRefs.length })}</span>}
 						</footer>
 					)}
 				</article>
@@ -1130,7 +1418,37 @@ const CanvasCard = memo(function CanvasCard({ card, node, offset, stats, onPoint
 			);
 		}
 	}
-});
+}, sameCanvasCardProps);
+
+function sameCanvasCardProps(previous: CanvasCardProps, next: CanvasCardProps): boolean {
+	if (previous.onPointerDown !== next.onPointerDown) return false;
+	if (
+		previous.node.x !== next.node.x ||
+		previous.node.y !== next.node.y ||
+		previous.node.w !== next.node.w ||
+		previous.node.h !== next.node.h
+	)
+		return false;
+	if (previous.offset.dx !== next.offset.dx || previous.offset.dy !== next.offset.dy) return false;
+	const left = previous.stats;
+	const right = next.stats;
+	if ((left === undefined) !== (right === undefined)) return false;
+	if (left && right && (left.posts !== right.posts || left.assignments !== right.assignments || left.reviews !== right.reviews)) return false;
+	if (previous.card === next.card) return true;
+	if (previous.card.id !== next.card.id || previous.card.kind !== next.card.kind) return false;
+	switch (previous.card.kind) {
+		case "member":
+			return next.card.kind === "member" && previous.card.member === next.card.member;
+		case "post":
+			return next.card.kind === "post" && previous.card.post === next.card.post;
+		case "assignment":
+			return next.card.kind === "assignment" && previous.card.assignment === next.card.assignment;
+		case "artifact":
+			return next.card.kind === "artifact" && previous.card.artifact === next.card.artifact;
+		case "review":
+			return next.card.kind === "review" && previous.card.review === next.card.review;
+	}
+}
 
 function InspectorTitle({ card }: { card: SwarmCanvasCard }) {
 	switch (card.kind) {

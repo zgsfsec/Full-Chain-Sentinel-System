@@ -54,10 +54,11 @@ const CONVERSATION: SentinelSubagentEvent[] = [
 	{ seq: 4, at: 4, kind: "text", text: "已把「越权排查」交给 @recon。" },
 ];
 
-function workspace(run: SentinelEngine, events: SentinelSubagentEvent[] = CONVERSATION): string {
+function workspace(run: SentinelEngine, events: SentinelSubagentEvent[] = CONVERSATION, tab?: string): string {
 	return renderToStaticMarkup(
 		<EnginePage
 			initialBoardId={run.id}
+			initialWorkspaceTab={tab}
 			engines={[run]}
 			doctrines={[]}
 			presets={[]}
@@ -92,18 +93,21 @@ function tabs(html: string): Array<{ html: string; text: string }> {
 const BOX = 'aria-label="给协调者的指令"';
 
 test("the workspace has four tabs, and the box to write to the coordinator is only in the tab named for it", () => {
-	const html = workspace(engine());
-	expect(tabs(html).map((tab) => tab.text)).toEqual(["协作画板", "消息 (9)", "成员 (3)", "协调者"]);
-	// One box in the whole workspace, in the last pane: under the conversation.
-	expect(html.match(new RegExp(BOX, "g"))).toHaveLength(1);
-	const box = html.indexOf(BOX);
-	const panes = [...html.matchAll(/role="tabpanel"/g)].map((match) => match.index ?? -1);
-	expect(panes).toHaveLength(4);
-	expect(panes[3]).toBeLessThan(box);
+	const canvas = workspace(engine());
+	expect(tabs(canvas).map((tab) => tab.text)).toEqual(["协作画板", "消息 (9)", "成员 (3)", "协调者"]);
+	// Unopened tabs are not mounted: the canvas has no box, and no other pane is in the markup.
+	expect(canvas).not.toContain(BOX);
+	expect([...canvas.matchAll(/role="tabpanel"/g)]).toHaveLength(1);
+	const coordinator = workspace(engine(), CONVERSATION, "coordinator");
+	expect(coordinator.match(new RegExp(BOX, "g"))).toHaveLength(1);
+	const box = coordinator.indexOf(BOX);
+	const panes = [...coordinator.matchAll(/role="tabpanel"/g)].map((match) => match.index ?? -1);
+	expect(panes).toHaveLength(1);
+	expect(panes[0]).toBeLessThan(box);
 });
 
 test("the tab shows what the operator said, what the coordinator did about it, and what it answered", () => {
-	const html = workspace(engine());
+	const html = workspace(engine(), CONVERSATION, "coordinator");
 	const pane = html.slice(html.lastIndexOf('role="tabpanel"'));
 	// The operator's words come first, the answer is above the box.
 	expect(pane.indexOf("补充越权检查")).toBeLessThan(pane.indexOf("已把「越权排查」交给 @recon。"));
@@ -121,7 +125,7 @@ test("the tab carries a dot while the coordinator works, and none while it waits
 });
 
 test("a paused run keeps the conversation readable and the box closed", () => {
-	const html = workspace(engine({ status: "paused" }));
+	const html = workspace(engine({ status: "paused" }), CONVERSATION, "coordinator");
 	expect(html).toContain("工程未运行，暂时不能对话");
 	expect(html).toMatch(/<textarea[^>]*disabled=""[^>]*>/);
 });

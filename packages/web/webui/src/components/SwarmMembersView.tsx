@@ -1,6 +1,6 @@
 import { Button, Empty, Table, Tag, Tooltip, Typography } from "antd";
 import type { ColumnsType } from "antd/es/table";
-import { useMemo } from "react";
+import { memo, useMemo } from "react";
 import { t } from "../i18n.ts";
 import {
 	assignmentStatusLabel,
@@ -22,6 +22,8 @@ import type {
 const { Text } = Typography;
 
 export interface SwarmMembersViewProps {
+	/** Whether the members tab is the one shown. A hidden table holds its last render. */
+	active?: boolean;
 	members: readonly SentinelSwarmMember[];
 	assignments: readonly SentinelSwarmAssignment[];
 	artifacts: readonly SentinelSwarmArtifact[];
@@ -35,7 +37,8 @@ export interface SwarmMembersViewProps {
 	onTalkToCoordinator(): void;
 }
 
-export function SwarmMembersView({
+export const SwarmMembersView = memo(function SwarmMembersView({
+	active = true,
 	members,
 	assignments,
 	artifacts,
@@ -224,5 +227,22 @@ export function SwarmMembersView({
 				scroll={{ x: 1040 }}
 			/>
 		</div>
+	);
+}, sameSwarmMembersViewProps);
+
+function sameSwarmMembersViewProps(previous: SwarmMembersViewProps, next: SwarmMembersViewProps): boolean {
+	if (previous.active === false && next.active === false) return true;
+	return (
+		previous.active === next.active &&
+		previous.members === next.members &&
+		previous.assignments === next.assignments &&
+		previous.artifacts === next.artifacts &&
+		previous.reviews === next.reviews &&
+		previous.posts === next.posts &&
+		previous.onInspectEvents === next.onInspectEvents &&
+		previous.onOpenSession === next.onOpenSession &&
+		previous.onOpenAssignment === next.onOpenAssignment &&
+		previous.onJumpToPost === next.onJumpToPost &&
+		previous.onTalkToCoordinator === next.onTalkToCoordinator
 	);
 }

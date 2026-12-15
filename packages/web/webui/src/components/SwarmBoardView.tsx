@@ -1,5 +1,5 @@
 import { Empty, Input, Select, Space, Switch, Tag, Typography } from "antd";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { t } from "../i18n.ts";
 import {
 	artifactStatusLabel,
@@ -55,7 +55,7 @@ export interface SwarmBoardViewProps {
 }
 
 /** The board as one chronological feed: every post in order, formatted. */
-export function SwarmBoardView({
+export const SwarmBoardView = memo(function SwarmBoardView({
 	posts,
 	assignments,
 	artifacts,
@@ -280,5 +280,18 @@ export function SwarmBoardView({
 				</div>
 			)}
 		</div>
+	);
+}, sameSwarmBoardViewProps);
+
+function sameSwarmBoardViewProps(previous: SwarmBoardViewProps, next: SwarmBoardViewProps): boolean {
+	if (previous.active === false && next.active === false) return true;
+	return (
+		previous.active === next.active &&
+		previous.posts === next.posts &&
+		previous.assignments === next.assignments &&
+		previous.artifacts === next.artifacts &&
+		previous.reviews === next.reviews &&
+		previous.highlightSeq === next.highlightSeq &&
+		previous.onOpenAssignment === next.onOpenAssignment
 	);
 }

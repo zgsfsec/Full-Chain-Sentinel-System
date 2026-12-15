@@ -1,5 +1,5 @@
 import { Badge, Empty, Typography } from "antd";
-import { useEffect, useMemo, useRef } from "react";
+import { memo, useEffect, useMemo, useRef } from "react";
 import { commanderEntries } from "../commander-process.ts";
 import { t } from "../i18n.ts";
 import { formatMs, toolSummary } from "../subagent-process.ts";
@@ -21,15 +21,7 @@ function clock(at: number): string {
 	return new Date(at).toLocaleTimeString("zh-CN", { hour12: false });
 }
 
-export function CommanderFeed({
-	engineId,
-	status,
-	project,
-	events,
-	onSend,
-	active = true,
-	readOnly = false,
-}: {
+interface CommanderFeedProps {
 	engineId: string;
 	status: SentinelEngine["status"];
 	project: SentinelProjectInfo | null;
@@ -37,7 +29,17 @@ export function CommanderFeed({
 	onSend: (message: unknown) => void;
 	active?: boolean;
 	readOnly?: boolean;
-}) {
+}
+
+export const CommanderFeed = memo(function CommanderFeed({
+	engineId,
+	status,
+	project,
+	events,
+	onSend,
+	active = true,
+	readOnly = false,
+}: CommanderFeedProps) {
 	const feed = useRef<HTMLDivElement>(null);
 	const follow = useRef(true);
 	const entries = useMemo(() => commanderEntries(events), [events]);
@@ -204,5 +206,18 @@ export function CommanderFeed({
 				/>
 			)}
 		</section>
+	);
+}, sameCommanderFeedProps);
+
+function sameCommanderFeedProps(previous: CommanderFeedProps, next: CommanderFeedProps): boolean {
+	if (previous.active === false && next.active === false) return true;
+	return (
+		previous.active === next.active &&
+		previous.engineId === next.engineId &&
+		previous.status === next.status &&
+		previous.project === next.project &&
+		previous.events === next.events &&
+		previous.onSend === next.onSend &&
+		previous.readOnly === next.readOnly
 	);
 }

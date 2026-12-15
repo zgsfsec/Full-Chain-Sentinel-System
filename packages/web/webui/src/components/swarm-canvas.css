@@ -72,36 +72,59 @@
 .swarm-canvas__lane {
 	fill: var(--ant-color-fill-quaternary);
 	stroke: var(--ant-color-border-secondary);
-	stroke-dasharray: 2 6;
+	stroke-opacity: 0.65;
+	stroke-dasharray: 3 7;
 }
 
 .swarm-canvas__lane-label {
 	position: absolute;
-	margin-top: 3px;
-	font-size: 12px;
+	display: inline-flex;
+	align-items: center;
+	box-sizing: border-box;
+	height: 20px;
+	margin-top: 6px;
+	padding: 0 8px 0 6px;
+	font-size: 11px;
 	font-weight: 600;
-	line-height: 1.2;
+	line-height: 18px;
 	color: var(--role, var(--ant-color-text-secondary));
+	white-space: nowrap;
+	background: var(--ant-color-bg-elevated);
+	border: 1px solid var(--ant-color-border-secondary);
+	border-left: 3px solid var(--role, var(--ant-color-border));
+	border-radius: 999px;
+	box-shadow: 0 1px 2px rgb(16 24 40 / 4%);
 	pointer-events: none;
 }
 
 /* ---------- Lines ---------- */
 
-.swarm-edge {
-	fill: none;
-	stroke: var(--ant-color-text-tertiary);
-	stroke-width: 1.6;
-	opacity: 0.85;
-	pointer-events: none;
-	transition:
-		opacity 0.15s,
-		stroke-width 0.15s;
+.swarm-edge-group.is-offscreen {
+	visibility: hidden;
 }
 
-.swarm-edge--mention {
-	stroke-dasharray: 4 5;
-	stroke-width: 1.4;
-	opacity: 0.6;
+/* Mention lines cross lanes: they stay out of the way until a card shows its own. */
+.swarm-edge-group.is-mention:not(.is-lit) {
+	visibility: hidden;
+}
+
+.swarm-edge {
+	fill: none;
+	stroke: var(--ant-color-text-quaternary);
+	stroke-width: 1.5;
+	opacity: 0.55;
+	pointer-events: none;
+	transition:
+		opacity 0.16s,
+		stroke-width 0.16s;
+}
+
+.swarm-edge--mention,
+.swarm-edge.tone-mention {
+	stroke: var(--ant-color-text-quaternary);
+	stroke-dasharray: 3 5;
+	stroke-width: 1.2;
+	opacity: 0.36;
 }
 
 .swarm-edge--rework {
@@ -140,11 +163,25 @@
 	stroke: var(--ant-color-error);
 }
 
+.swarm-edge-group.is-dim .swarm-edge {
+	opacity: 0.05;
+}
+
+.swarm-edge-group.is-lit .swarm-edge {
+	opacity: 1;
+	stroke-width: 2;
+}
+
+.swarm-edge-group.is-selected .swarm-edge {
+	opacity: 1;
+	stroke-width: 2.4;
+}
+
 /* The visible line is thin; this transparent twin is what the pointer hits. */
 .swarm-edge-hit {
 	fill: none;
 	stroke: transparent;
-	stroke-width: 14;
+	stroke-width: 13;
 	pointer-events: stroke;
 	cursor: pointer;
 }
@@ -175,38 +212,74 @@
 	position: absolute;
 	display: flex;
 	flex-direction: column;
-	gap: 6px;
+	gap: 4px;
 	box-sizing: border-box;
-	padding: 10px 12px 10px 11px;
-	font-size: 12.5px;
-	line-height: 1.5;
+	padding: 8px 10px 8px 9px;
+	overflow: hidden;
+	font-size: 12px;
+	line-height: 1.45;
 	color: var(--ant-color-text);
 	background: var(--ant-color-bg-elevated);
 	border: 1px solid var(--ant-color-border-secondary);
 	border-left: 3px solid var(--role, var(--ant-color-border));
 	border-radius: 10px;
 	box-shadow: 0 1px 2px rgb(16 24 40 / 5%);
-	cursor: pointer;
+	cursor: grab;
 	user-select: none;
+	contain: layout style;
 	transition:
-		left 0.18s ease-out,
-		top 0.18s ease-out,
-		opacity 0.15s,
-		box-shadow 0.15s,
-		border-color 0.15s;
+		opacity 0.16s,
+		box-shadow 0.16s,
+		border-color 0.16s;
 }
 
-.swarm-canvas.is-dragging .swarm-cc {
-	transition: opacity 0.15s;
+.swarm-cc .ant-tag {
+	margin-inline-end: 0;
+	padding-inline: 5px;
+	font-size: 10.5px;
+	line-height: 16px;
+	border-radius: 4px;
+}
+
+.swarm-cc.is-offscreen {
+	visibility: hidden;
+}
+
+.swarm-cc.is-dim {
+	opacity: 0.22;
+}
+
+.swarm-cc.is-dim:hover {
+	opacity: 1;
+}
+
+.swarm-cc.is-lit {
+	z-index: 1;
+}
+
+.swarm-cc.is-selected {
+	z-index: 3;
+	box-shadow:
+		0 0 0 2px var(--ant-color-primary-border),
+		0 8px 20px rgb(16 24 40 / 12%);
+}
+
+.swarm-cc.is-dragging {
+	z-index: 4;
+	cursor: grabbing;
+	box-shadow: 0 12px 28px rgb(16 24 40 / 18%);
+	transition: none;
 }
 
 .swarm-cc:hover {
 	z-index: 2;
-	border-color: var(--ant-color-primary);
-	box-shadow: 0 4px 14px rgb(16 24 40 / 10%);
+	box-shadow:
+		0 0 0 1px var(--ant-color-primary-border),
+		0 6px 18px rgb(16 24 40 / 10%);
 }
 
 .swarm-cc--member {
+	padding-top: 7px;
 	border-left-width: 4px;
 }
 
@@ -217,17 +290,18 @@
 
 .swarm-cc__head {
 	display: flex;
+	flex: none;
 	align-items: center;
-	gap: 6px;
+	gap: 5px;
 	min-width: 0;
 }
 
 .swarm-cc__avatar {
 	display: grid;
 	flex: none;
-	width: 24px;
-	height: 24px;
-	font-size: 12px;
+	width: 22px;
+	height: 22px;
+	font-size: 11px;
 	font-weight: 700;
 	color: #fff;
 	background: var(--role, var(--sw-role-system));
@@ -257,12 +331,13 @@
 }
 
 .swarm-cc__tags,
-.swarm-cc__state,
-.swarm-cc__foot {
+.swarm-cc__state {
 	display: flex;
+	flex: none;
 	flex-wrap: wrap;
-	gap: 4px 10px;
-	font-size: 11.5px;
+	align-items: center;
+	gap: 3px 6px;
+	font-size: 11px;
 	color: var(--ant-color-text-tertiary);
 }
 
@@ -270,9 +345,23 @@
 	display: none;
 }
 
-.swarm-cc__detail {
+.swarm-cc__foot {
+	display: flex;
+	flex: none;
+	flex-wrap: nowrap;
+	align-items: center;
+	gap: 3px 8px;
+	margin-top: auto;
 	overflow: hidden;
-	font-size: 12px;
+	font-size: 11px;
+	color: var(--ant-color-text-tertiary);
+	white-space: nowrap;
+}
+
+.swarm-cc__detail {
+	flex: none;
+	overflow: hidden;
+	font-size: 11px;
 	color: var(--ant-color-text-secondary);
 	text-overflow: ellipsis;
 	white-space: nowrap;
@@ -280,7 +369,7 @@
 
 .swarm-cc__seq {
 	font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
-	font-size: 11.5px;
+	font-size: 11px;
 	color: var(--ant-color-text-tertiary);
 }
 
@@ -292,12 +381,14 @@
 }
 
 .swarm-cc__time {
+	flex: none;
 	margin-left: auto;
-	font-size: 11px;
+	font-size: 10.5px;
 	color: var(--ant-color-text-quaternary);
 }
 
 .swarm-cc__badge {
+	flex: none;
 	font-weight: 600;
 }
 
@@ -305,6 +396,8 @@
 .swarm-cc__body {
 	display: -webkit-box;
 	overflow: hidden;
+	font-size: 11.5px;
+	line-height: 1.5;
 	white-space: pre-wrap;
 	overflow-wrap: anywhere;
 	-webkit-box-orient: vertical;
@@ -319,8 +412,9 @@
 .swarm-cc__title {
 	display: -webkit-box;
 	overflow: hidden;
-	font-size: 13px;
+	font-size: 12.5px;
 	font-weight: 600;
+	line-height: 1.35;
 	-webkit-box-orient: vertical;
 	-webkit-line-clamp: 2;
 }
@@ -341,38 +435,17 @@
 	--role: var(--ant-color-error);
 }
 
-/* ---------- Compact form (zoomed out to see the whole board) ----------
-   Each card keeps its heading and one line, so the board fits at a size
-   where that line can still be read. The text stays with the card: only
-   what is shown changes. */
-.swarm-canvas.is-compact .swarm-cc {
-	gap: 3px;
-	padding: 5px 8px 5px 7px;
+.swarm-cc__mention {
+	padding: 0 5px;
+	font-size: 10.5px;
+	line-height: 16px;
+	color: var(--ant-color-primary);
+	background: var(--ant-color-primary-bg);
+	border-radius: 999px;
 }
 
-.swarm-canvas.is-compact .swarm-cc__body {
-	-webkit-line-clamp: 1;
-}
-
-.swarm-canvas.is-compact .swarm-cc__title {
-	font-size: 12.5px;
-	-webkit-line-clamp: 1;
-}
-
-.swarm-canvas.is-compact .swarm-cc__tags,
-.swarm-canvas.is-compact .swarm-cc__detail,
-.swarm-canvas.is-compact .swarm-cc__foot {
-	display: none;
-}
-
-.swarm-canvas.is-compact .swarm-cc__avatar {
-	width: 20px;
-	height: 20px;
-	font-size: 11px;
-}
-
-.swarm-canvas.is-compact .swarm-edge-hit {
-	stroke-width: 10;
+.swarm-cc__evidence {
+	color: var(--ant-color-text-tertiary);
 }
 
 /* ---------- Floating controls ---------- */
