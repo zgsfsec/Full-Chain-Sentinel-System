@@ -201,12 +201,12 @@ function WorkProcessList({ projectId, kind, onSelect }: { projectId: string; kin
 	const filtered = (items ?? []).filter((item) => (state === "all" || item.state === state) && `${item.title}\n${item.intent}`.toLocaleLowerCase().includes(needle));
 	return <>
 		{error ? <Alert type="error" showIcon title={error} action={<Button onClick={() => setRefresh((value) => value + 1)}>{tx("重试", "Retry")}</Button>} /> : null}
-		<Space wrap className="work-process__filters"><Input.Search allowClear placeholder={tx("搜索对话、工程或意图", "Search name or intent")} aria-label={tx("搜索工作链路", "Search work links")} value={search} onChange={(event) => setSearch(event.target.value)} />
-			<Select aria-label={tx("分析状态", "Analysis state")} value={state} onChange={setState} options={[{ value: "all", label: tx("全部状态", "All states") }, ...Object.entries(STATE_LABELS).map(([value, labels]) => ({ value, label: tx(labels[0], labels[1]) }))]} />
-			<Button icon={<ReloadOutlined />} onClick={() => setRefresh((value) => value + 1)}>{tx("刷新", "Refresh")}</Button>
-		</Space>
-		<Table<WorkProcessItem> rowKey="id" size="small" loading={!items && !error} dataSource={filtered} scroll={{ x: 760 }} pagination={{ pageSize: 20, showSizeChanger: false, hideOnSinglePage: true }}
-			locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={tx("暂无匹配的对话或工程。创建后可在这里手动开启分析。", "No matching conversations or engineering runs. Create one, then enable analysis here.")} /> }}
+			<Space wrap className="work-process__filters"><Input.Search allowClear placeholder={tx("搜索对话或意图", "Search conversation or intent")} aria-label={tx("搜索工作链路", "Search work links")} value={search} onChange={(event) => setSearch(event.target.value)} />
+				<Select aria-label={tx("分析状态", "Analysis state")} value={state} onChange={setState} options={[{ value: "all", label: tx("全部状态", "All states") }, ...Object.entries(STATE_LABELS).map(([value, labels]) => ({ value, label: tx(labels[0], labels[1]) }))]} />
+				<Button icon={<ReloadOutlined />} onClick={() => setRefresh((value) => value + 1)}>{tx("刷新", "Refresh")}</Button>
+			</Space>
+			<Table<WorkProcessItem> rowKey="id" size="small" loading={!items && !error} dataSource={filtered} scroll={{ x: 760 }} pagination={{ pageSize: 20, showSizeChanger: false, hideOnSinglePage: true }}
+				locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={tx("暂无匹配的对话。发起普通对话后可在这里手动开启工作链路分析。", "No matching conversations. Start a conversation, then enable work link analysis here.")} /> }}
 			columns={[
 				{ title: tx("名称", "Name"), dataIndex: "title", render: (title: string, item) => <Button type="link" className="work-process__name" onClick={() => onSelect(item)}>{title}</Button> },
 				{ title: tx("状态", "State"), dataIndex: "state", width: 120, render: (value: WorkProcessItem["state"]) => <Tag color={value === "error" ? "error" : value === "watching" ? "success" : undefined}>{tx(STATE_LABELS[value][0], STATE_LABELS[value][1])}</Tag> },
@@ -218,21 +218,19 @@ function WorkProcessList({ projectId, kind, onSelect }: { projectId: string; kin
 	</>;
 }
 
-export function WorkProcessPage({ projects, activeProjectId, initialTarget, initialKind = "session" }: {
-	projects: SentinelProjectInfo[]; activeProjectId: string | null; initialTarget?: WorkProcessRef | null; initialKind?: WorkProcessKind;
+export function WorkProcessPage({ projects, activeProjectId, initialTarget }: {
+	projects: SentinelProjectInfo[]; activeProjectId: string | null; initialTarget?: WorkProcessRef | null;
 }) {
 	const [projectId, setProjectId] = useState(initialTarget?.projectId ?? activeProjectId ?? projects[0]?.id ?? "");
-	const [kind, setKind] = useState<WorkProcessKind>(initialTarget?.kind ?? initialKind);
-	const [target, setTarget] = useState<WorkProcessRef | null>(initialTarget ?? null);
+	const [target, setTarget] = useState<WorkProcessRef | null>(initialTarget?.kind === "session" ? initialTarget : null);
 	useEffect(() => {
 		if (!projectId && projects.length) setProjectId(activeProjectId ?? projects[0].id);
 	}, [projectId, projects, activeProjectId]);
 	return target ? <WorkProcessDetail key={JSON.stringify(target)} target={target} onBack={() => setTarget(null)} /> : <div className="work-process">
 		<div className="work-process__heading"><div><Title level={3}><ApartmentOutlined /> {tx("工作链路", "Work links")}</Title>
-			<Text type="secondary">{tx("沿着目标、行动与证据，查看 Agent 如何推进工作。", "Trace how agents advance through goals, actions and evidence.")}</Text></div>
+			<Text type="secondary">{tx("沿着目标、行动与证据，查看普通对话中 Agent 如何推进工作（工程模式请前往工程页查看协作画板）。", "Trace how agents advance through goals, actions and evidence in conversations.")}</Text></div>
 			<Select aria-label={tx("筛选项目", "Filter project")} value={projectId || undefined} placeholder={tx("选择项目", "Select project")} onChange={setProjectId} options={projects.map((project) => ({ value: project.id, label: project.name }))} />
 		</div>
-		<Space className="work-process__tabs"><Button type={kind === "session" ? "primary" : "default"} onClick={() => setKind("session")}>{tx("对话", "Conversations")}</Button><Button type={kind === "engine" ? "primary" : "default"} onClick={() => setKind("engine")}>{tx("工程", "Engineering")}</Button></Space>
-		{projectId ? <WorkProcessList key={`${projectId}:${kind}`} projectId={projectId} kind={kind} onSelect={setTarget} /> : <Empty description={tx("请先创建或选择项目", "Create or select a project first")} />}
+		{projectId ? <WorkProcessList key={`${projectId}:session`} projectId={projectId} kind="session" onSelect={setTarget} /> : <Empty description={tx("请先创建或选择项目", "Create or select a project first")} />}
 	</div>;
 }

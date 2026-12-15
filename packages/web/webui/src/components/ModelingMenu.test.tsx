@@ -2,9 +2,10 @@
  * The 业务建模 menu's content, rendered without its portal.
  *
  * 开始建模 is only the instruction, so it is always offered — outside an
- * engineering task, whose modeling is dispatched by its commander. 结束建模
- * closes the run in force, so it needs one. While the agent runs the instruction
- * is queued after the turn rather than refused, and the run cannot be ended.
+ * engagement member's conversation, whose modeling the coordinator arranges.
+ * 结束建模 closes the run in force, so it needs one. While the agent runs the
+ * instruction is queued after the turn rather than refused, and the run cannot
+ * be ended.
  */
 
 import { type ComponentProps, createElement } from "react";
@@ -82,11 +83,11 @@ test("while the agent runs, the instruction is queued and the run cannot be ende
 	expect(running[1]?.title).toBe("Agent 正在运行，先中止或等本轮结束");
 });
 
-test("an engineering task's conversation gets its modeling from the commander", () => {
+test("an engagement member's conversation gets its modeling from the coordinator", () => {
 	const task = buttons(render({ taskSession: true }));
 	expect(task[0]?.disabled).toBe(true);
-	expect(task[0]?.title).toBe("工程任务的会话由指挥官安排业务建模，不能在这里开始");
-	// A run the commander's worker opened is still the operator's to end.
+	expect(task[0]?.title).toBe("工程成员的会话由协调者安排业务建模，不能在这里开始");
+	// A run a member opened is still the operator's to end.
 	const taskRun = buttons(render({ taskSession: true, modeling: run }));
 	expect(taskRun[0]?.disabled).toBe(true);
 	expect(taskRun[1]?.disabled).toBe(false);

@@ -16,7 +16,7 @@
 import { Button, Typography } from "antd";
 import { t } from "../i18n.ts";
 import type { SentinelModelingState } from "../types.ts";
-import { PickerShell, type PickerAnchor } from "../ui/PickerShell.tsx";
+import { type PickerAnchor, PickerShell } from "../ui/PickerShell.tsx";
 
 const { Text } = Typography;
 
@@ -25,7 +25,7 @@ interface ModelingMenuProps {
 	modeling: SentinelModelingState | null;
 	/** The agent is running: the instruction is queued after the turn, and the run cannot be ended. */
 	streaming: boolean;
-	/** An engineering task's conversation. Its commander dispatches modeling; the operator does not. */
+	/** An engagement member's conversation. Its coordinator arranges modeling; the operator does not. */
 	taskSession: boolean;
 	onStart(): void;
 	onEnd(): void;
@@ -34,7 +34,13 @@ interface ModelingMenuProps {
 
 export function ModelingMenu(props: ModelingMenuProps & { anchor: PickerAnchor }) {
 	return (
-		<PickerShell anchor={props.anchor} title={t("业务建模")} width={320} className="modeling-menu" onClose={props.onClose}>
+		<PickerShell
+			anchor={props.anchor}
+			title={t("业务建模")}
+			width={320}
+			className="modeling-menu"
+			onClose={props.onClose}
+		>
 			<ModelingMenuBody {...props} />
 		</PickerShell>
 	);
@@ -55,7 +61,7 @@ export function ModelingMenuBody(props: ModelingMenuProps) {
 				disabled={props.taskSession}
 				title={
 					props.taskSession
-						? t("工程任务的会话由指挥官安排业务建模，不能在这里开始")
+						? t("工程成员的会话由协调者安排业务建模，不能在这里开始")
 						: props.streaming
 							? t("Agent 正在运行：建模指令会排到本轮之后")
 							: t("把建模指令发给 Agent：有流量就还原接口，工作目录里有源码就读源码")

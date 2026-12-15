@@ -8,8 +8,9 @@
  */
 
 import { DownOutlined, FileTextOutlined, PlusOutlined, ReadOutlined, SettingOutlined } from "@ant-design/icons";
-import { ProTable } from "@ant-design/pro-components";
 import type { ProColumns } from "@ant-design/pro-components";
+import { ProTable } from "@ant-design/pro-components";
+import type { UploadFile } from "antd";
 import {
 	Alert,
 	Badge,
@@ -39,25 +40,13 @@ import {
 	Tag,
 	Typography,
 } from "antd";
-import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import type { UploadFile } from "antd";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { CredentialView } from "../../../src/credential-types.ts";
 import type { SecurityCheckRuleSummary } from "../../../src/security-check-types.ts";
-import { securityCheckRequest } from "../security-check-api.ts";
-import { type ReportTemplateChoice, ReportTemplatePicker, reportKindLabel, reportKindOf } from "./ReportTemplateSelect.tsx";
-import { EngineTabs, SecurityCheckRules } from "./SecurityChecksPage.tsx";
-import { SecurityCheckCredentials } from "./SecurityCheckCredentials.tsx";
 import { engineTargetText } from "../engine-targets.ts";
-import { initialSupervisionStrategies, supervisionLaunchSettings } from "../engine-supervision.ts";
 import { getLanguage, t } from "../i18n.ts";
-import type { UploadedFile } from "../uploads.ts";
-import { Page } from "../ui/Page.tsx";
-import { EngineTargetFiles } from "./EngineTargetFiles.tsx";
-import { EngineSupervisionFields, type EngineSupervisionDraft } from "./EngineSupervisionFields.tsx";
-import { CommanderFeed } from "./EngineCommander.tsx";
-import { MarkdownText } from "./MessageView.tsx";
-import { TaskExecution } from "./TaskExecution.tsx";
+import { securityCheckRequest } from "../security-check-api.ts";
 import type {
 	SentinelDoctrineView,
 	SentinelEngine,
@@ -67,18 +56,34 @@ import type {
 	SentinelEngineSchedule,
 	SentinelEngineScheduleAction,
 	SentinelEngineScheduleInput,
-	SentinelEngineSupervision,
-	SentinelEngineSupervisionView,
 	SentinelEngineTask,
 	SentinelEngineTaskStatus,
 	SentinelPresetView,
 	SentinelProjectInfo,
 	SentinelRuleMode,
 	SentinelSubagentEvent,
-	SentinelSupervisorStrategyRef,
+	SentinelSwarmBoardSnapshot,
+	SentinelSwarmMember,
 } from "../types.ts";
 import { isRuleMode } from "../types.ts";
-import { EngineSupervisionPanel } from "./EngineSupervisionPanel.tsx";
+import { Page } from "../ui/Page.tsx";
+import type { UploadedFile } from "../uploads.ts";
+import { CommanderFeed } from "./EngineCommander.tsx";
+import { EngineTargetFiles } from "./EngineTargetFiles.tsx";
+import { MarkdownText } from "./MessageView.tsx";
+import {
+	type ReportTemplateChoice,
+	ReportTemplatePicker,
+	reportKindLabel,
+	reportKindOf,
+} from "./ReportTemplateSelect.tsx";
+import { SecurityCheckCredentials } from "./SecurityCheckCredentials.tsx";
+import { EngineTabs, SecurityCheckRules } from "./SecurityChecksPage.tsx";
+import { SwarmArtifactDrawer } from "./SwarmArtifactDrawer.tsx";
+import { SwarmBoardView } from "./SwarmBoardView.tsx";
+import { SwarmCanvas } from "./SwarmCanvas.tsx";
+import { SwarmMembersView } from "./SwarmMembersView.tsx";
+import { TaskExecution } from "./TaskExecution.tsx";
 import "./doctrine-manager.css";
 import "./engine-workspace.css";
 
@@ -260,7 +265,7 @@ function parseScheduleDraft(draft: ScheduleDraft): { schedule?: SentinelEngineSc
 		schedule: {
 			timezone: browserTimezone(),
 			startAt,
-		repeatDaily: draft.repeatDaily,
+			repeatDaily: draft.repeatDaily,
 			pauseAt,
 			resumeAt,
 			deadlineAt,
@@ -268,9 +273,7 @@ function parseScheduleDraft(draft: ScheduleDraft): { schedule?: SentinelEngineSc
 	};
 }
 
-function nextPlanStep(
-	schedule: SentinelEngineSchedule,
-): { action: SentinelEngineScheduleAction; at: number } | null {
+function nextPlanStep(schedule: SentinelEngineSchedule): { action: SentinelEngineScheduleAction; at: number } | null {
 	if (schedule.phase === "finished") return null;
 	const candidates: Array<{ action: SentinelEngineScheduleAction; at: number }> = [];
 	if (schedule.phase === "waiting_start" && !schedule.applied.includes("start")) {
@@ -302,9 +305,7 @@ function formatRemaining(at: number, now: number): string {
 	if (minutes < 60) return t("{minutes} 分钟后", { minutes });
 	const hours = Math.floor(minutes / 60);
 	const rest = minutes % 60;
-	return rest > 0
-		? t("{hours} 小时 {rest} 分钟后", { hours, rest })
-		: t("{hours} 小时后", { hours });
+	return rest > 0 ? t("{hours} 小时 {rest} 分钟后", { hours, rest }) : t("{hours} 小时后", { hours });
 }
 
 /** What the doctrine editor sends; the hints and defaults are optional. */
@@ -332,26 +333,23 @@ export interface EnginePageProps {
 	initialBoardId?: string | null;
 	engines: SentinelEngine[];
 	doctrines: SentinelDoctrineView[];
-	/** Enabled presets the commander may dispatch with, for the whitelist controls. */
 	presets: SentinelPresetView[];
 	onSend: (message: unknown) => void;
 	onError: (message: string) => void;
+	boards: Record<string, SentinelSwarmBoardSnapshot>;
 	commanderEvents: Record<string, SentinelSubagentEvent[]>;
+	memberEvents: Record<string, SentinelSubagentEvent[]>;
 	taskEvents: Record<string, SentinelSubagentEvent[]>;
+	onOpenBoard: (engineId: string) => void;
+	onOpenMemberEvents: (memberId: string) => void;
+	onOpenMemberSession: (memberId: string) => void;
 	onOpenTaskEvents: (taskId: string) => void;
 	onOpenTaskSession: (taskId: string) => void;
 	onOpenCommanderEvents: (engineId: string) => void;
 	hasProject: boolean;
 	project: SentinelProjectInfo | null;
 	onSaveDoctrine(input: DoctrineInput): Promise<string | null>;
-	/** Whether a judge endpoint resolves, so the create form can offer AI 裁判. */
 	judgeAvailable: boolean;
-	/** Engineering supervision, by engine id; the server pushes the whole map. */
-	supervisionViews: Record<string, SentinelEngineSupervisionView>;
-	/** The global default strategies a new supervision starts from. */
-	supervisorDefaultStrategies: SentinelSupervisorStrategyRef[];
-	/** Whether supervision is allowed at all; turned off in Settings → Models. */
-	supervisorAvailable: boolean;
 }
 
 type View = "list" | "board" | "create" | "doctrines" | "rules";
@@ -362,14 +360,19 @@ export function EnginePage(props: EnginePageProps) {
 	const [securityCheck, setSecurityCheck] = useState(false);
 	const [boardId, setBoardId] = useState<string | null>(props.initialBoardId ?? null);
 	const [openTaskId, setOpenTaskId] = useState<string | null>(null);
-	const [workspaceTab, setWorkspaceTab] = useState("commander");
+	const [openMember, setOpenMember] = useState<SentinelSwarmMember | null>(null);
+	const [openAssignmentId, setOpenAssignmentId] = useState<string | null>(null);
+	const [highlightSeq, setHighlightSeq] = useState<number | null>(null);
+	/** Which tab of an opened run is shown: the canvas for a Swarm run, the commander's feed for a legacy one. */
+	const [workspaceTab, setWorkspaceTab] = useState("canvas");
 	const [report, setReport] = useState<{ markdown: string; filename: string } | null>(null);
 	const [editingSchedule, setEditingSchedule] = useState(false);
-	const [supervisionOpen, setSupervisionOpen] = useState(false);
 	const [page, setPage] = useState(1);
 	const [pageSize, setPageSize] = useState(20);
 	const checksList = listTab === "checks";
-	const listedEngines = checksList ? props.engines.filter((engine) => engine.submissionSource === "security-check") : props.engines;
+	const listedEngines = checksList
+		? props.engines.filter((engine) => engine.submissionSource === "security-check")
+		: props.engines;
 	const lastPage = Math.max(1, Math.ceil(listedEngines.length / pageSize));
 	useEffect(() => {
 		setPage(1);
@@ -385,26 +388,51 @@ export function EnginePage(props: EnginePageProps) {
 	}, [board?.status]);
 
 	const openBoard = (id: string) => {
+		const target = props.engines.find((engine) => engine.id === id);
 		setBoardId(id);
-		setWorkspaceTab("commander");
+		setHighlightSeq(null);
+		setOpenAssignmentId(null);
+		setOpenMember(null);
+		setWorkspaceTab(target?.architecture === "legacy" ? "commander" : "canvas");
 		setView("board");
 	};
 
-	// Poll the persisted commander log while a board is open. Live events are
-	// pushed over the socket too, but a missed frame (or a handler still awaiting
-	// a commander turn) must not leave the conversation invisible until refresh.
 	const openEventsRef = useRef(props.onOpenCommanderEvents);
 	openEventsRef.current = props.onOpenCommanderEvents;
+	const openBoardRef = useRef(props.onOpenBoard);
+	openBoardRef.current = props.onOpenBoard;
+	// New posts arrive by push; the poll covers what the push does not carry
+	// (deliveries and locks) and a connection that came back.
 	useEffect(() => {
 		if (view !== "board" || !boardId) return;
-		const load = (): void => openEventsRef.current(boardId);
-		load();
-		const timer = window.setInterval(load, 3000);
+		openBoardRef.current(boardId);
+		const timer = window.setInterval(() => openBoardRef.current(boardId), 3000);
 		return () => window.clearInterval(timer);
 	}, [view, boardId]);
+	// The coordinator's raw events are a whole run's worth of tool calls: they
+	// are polled only while something shows them, which for a Swarm run is the
+	// conversation with the coordinator.
+	const showsCoordinatorEvents =
+		board?.architecture === "legacy" || openMember?.role === "coordinator" || workspaceTab === "coordinator";
+	useEffect(() => {
+		if (view !== "board" || !boardId || !showsCoordinatorEvents) return;
+		openEventsRef.current(boardId);
+		const timer = window.setInterval(() => openEventsRef.current(boardId), 3000);
+		return () => window.clearInterval(timer);
+	}, [view, boardId, showsCoordinatorEvents]);
 
 	const send = props.onSend;
-	if (view === "rules") return <Page title="检查规则" description="管理安全检查使用的规则及同步来源。" extra={<Button onClick={() => setView("list")}>返回检查列表</Button>}><SecurityCheckRules /></Page>;
+	if (view === "rules") {
+		return (
+			<Page
+				title="检查规则"
+				description="管理安全检查使用的规则及同步来源。"
+				extra={<Button onClick={() => setView("list")}>返回检查列表</Button>}
+			>
+				<SecurityCheckRules />
+			</Page>
+		);
+	}
 
 	if (view === "create") {
 		return (
@@ -416,8 +444,6 @@ export function EnginePage(props: EnginePageProps) {
 					hasProject={props.hasProject}
 					project={props.project}
 					judgeAvailable={props.judgeAvailable}
-					supervisorDefaultStrategies={props.supervisorDefaultStrategies}
-					supervisorAvailable={props.supervisorAvailable}
 					securityCheck={securityCheck}
 					onSecurityCreated={openBoard}
 					onCancel={() => setView("list")}
@@ -442,27 +468,48 @@ export function EnginePage(props: EnginePageProps) {
 	}
 
 	if (view === "board" && board) {
-		const scheduled = board.status === "scheduled";
-		const running = board.status === "running";
-		const paused = board.status === "paused";
+		const isLegacy = board.architecture === "legacy";
+		const scheduled = !isLegacy && board.status === "scheduled";
+		const running = !isLegacy && board.status === "running";
+		const paused = !isLegacy && board.status === "paused";
 		const active = running || paused;
-		const elapsedText = board.startedAt !== null
-			? board.endedAt
-				? t(" · 历时 {duration}", { duration: formatDuration(board.endedAt - board.startedAt) })
-				: running
-					? t(" · 已运行 {duration}", { duration: formatDuration(Date.now() - board.startedAt) })
-					: ""
-			: t(" · 尚未启动");
+		const boardSnapshot = props.boards[board.id];
+		const posts = boardSnapshot?.posts ?? [];
+		const coordinator = board.members.find((member) => member.role === "coordinator") ?? null;
+		// A start of 0 is a record from before starts were kept: it never started as far as this says.
+		const startedAt = board.startedAt && board.startedAt > 0 ? board.startedAt : null;
+		const elapsed = engineElapsedMs(board, Date.now());
+		const elapsedText =
+			startedAt === null
+				? t(" · 尚未启动")
+				: elapsed === null
+					? ""
+					: running
+						? t(" · 已运行 {duration}", { duration: formatDuration(elapsed) })
+						: t(" · 历时 {duration}", { duration: formatDuration(elapsed) });
+
+		const jumpToPost = (seq: number) => {
+			setHighlightSeq(seq);
+			setWorkspaceTab("board");
+		};
+		const talkToCoordinator = () => setWorkspaceTab("coordinator");
 
 		return (
 			<Page
 				className="engine-workspace"
 				title={
 					<Space size={8} wrap>
-						<Button size="small" onClick={() => { if (board.submissionSource === "security-check") setListTab("checks"); setView("list"); }}>
+						<Button
+							size="small"
+							onClick={() => {
+								if (board.submissionSource === "security-check") setListTab("checks");
+								setView("list");
+							}}
+						>
 							{t("← 返回")}
 						</Button>
 						{board.name}
+						<Tag color={isLegacy ? "default" : "purple"}>{isLegacy ? "旧版只读" : "Swarm"}</Tag>
 						<Tag color={ENGINE_STATUS_COLORS[board.status]} variant="filled">
 							{ENGINE_STATUS_LABELS[board.status]}
 						</Tag>
@@ -476,26 +523,41 @@ export function EnginePage(props: EnginePageProps) {
 						<Button size="small" onClick={() => send({ type: "engine_report_snapshot", id: board.id })}>
 							{t("进度快照")}
 						</Button>
-						{board.report ? <Space.Compact size="small">
-							<Button onClick={() => setReport({ markdown: board.report ?? "", filename: `${board.name}-总报告-v${board.reportVersions.at(-1)?.version ?? 1}.md` })}>
-								{t("查看总报告")}{board.reportVersions.length > 0 ? ` · v${board.reportVersions.at(-1)?.version}` : ""}
-							</Button>
-							<Dropdown menu={{ items: [...board.reportVersions].reverse().map((item) => ({ key: String(item.version), label: `${getLanguage() === "en" ? "Download" : "下载"} v${item.version} · ${new Date(item.createdAt).toLocaleString("zh-CN", { hour12: false })}` })), onClick: ({ key }) => send({ type: "engine_report_snapshot", id: board.id, version: Number(key) }) }}>
-								<Button icon={<DownOutlined />} aria-label={getLanguage() === "en" ? "Report versions" : "历史报告版本"} />
-							</Dropdown>
-						</Space.Compact> : null}
+						{board.report ? (
+							<Space.Compact size="small">
+								<Button
+									onClick={() =>
+										setReport({
+											markdown: board.report ?? "",
+											filename: `${board.name}-总报告-v${board.reportVersions.at(-1)?.version ?? 1}.md`,
+										})
+									}
+								>
+									{t("查看总报告")}
+									{board.reportVersions.length > 0 ? ` · v${board.reportVersions.at(-1)?.version}` : ""}
+								</Button>
+								<Dropdown
+									menu={{
+										items: [...board.reportVersions].reverse().map((item) => ({
+											key: String(item.version),
+											label: `${getLanguage() === "en" ? "Download" : "下载"} v${item.version} · ${new Date(item.createdAt).toLocaleString("zh-CN", { hour12: false })}`,
+										})),
+										onClick: ({ key }) =>
+											send({ type: "engine_report_snapshot", id: board.id, version: Number(key) }),
+									}}
+								>
+									<Button
+										icon={<DownOutlined />}
+										aria-label={getLanguage() === "en" ? "Report versions" : "历史报告版本"}
+									/>
+								</Dropdown>
+							</Space.Compact>
+						) : null}
 						{scheduled ? (
 							<Button size="small" onClick={() => setEditingSchedule(true)}>
 								{t("修改计划")}
 							</Button>
 						) : null}
-						<Button
-							size="small"
-							type={props.supervisionViews[board.id] ? "primary" : "default"}
-							onClick={() => setSupervisionOpen(true)}
-						>
-							{t("工程监督")}
-						</Button>
 						{scheduled ? (
 							<Popconfirm
 								title={t("取消计划")}
@@ -510,7 +572,7 @@ export function EnginePage(props: EnginePageProps) {
 								</Button>
 							</Popconfirm>
 						) : null}
-						{scheduleActive && !scheduled ? (
+						{!isLegacy && scheduleActive && !scheduled ? (
 							<Popconfirm
 								title={t("停用计划")}
 								description={t("停用后续定时计划？当前运行不会停止。")}
@@ -547,7 +609,11 @@ export function EnginePage(props: EnginePageProps) {
 						{active ? (
 							<Popconfirm
 								title={t("终止工程")}
-								description={scheduleActive ? t("终止会同时停用后续定时计划，确定？") : t("终止后当前任务会停止。确定？")}
+								description={
+									scheduleActive
+										? t("终止会同时停用后续定时计划，确定？")
+										: t("终止后成员执行会立即停止。确定？")
+								}
 								okText={t("终止")}
 								okButtonProps={{ danger: true }}
 								cancelText={t("返回")}
@@ -560,7 +626,7 @@ export function EnginePage(props: EnginePageProps) {
 						) : (
 							<Popconfirm
 								title={t("删除工程")}
-								description={t("删除工程「{name}」？任务记录将一并删除。", { name: board.name })}
+								description={t("删除工程「{name}」？协作记录将一并删除。", { name: board.name })}
 								okText={t("删除")}
 								okButtonProps={{ danger: true }}
 								cancelText={t("返回")}
@@ -579,6 +645,16 @@ export function EnginePage(props: EnginePageProps) {
 				}
 			>
 				<div className="engine-workspace__body">
+					{isLegacy ? (
+						<Alert
+							type="info"
+							showIcon
+							title={t("旧版指挥官工程（只读历史）")}
+							description={t(
+								"此工程由旧版指挥官架构运行，现仅保留查看历史总报告、任务记录及删除操作；新工程已全面切换为 Swarm 协作模式。",
+							)}
+						/>
+					) : null}
 					{board.schedule ? <ScheduleStrip schedule={board.schedule} /> : null}
 					<EngineStats
 						key={board.id}
@@ -587,23 +663,189 @@ export function EnginePage(props: EnginePageProps) {
 						judgeAvailable={props.judgeAvailable}
 						onSend={send}
 					/>
-					<Tabs className="engine-workspace__pages" activeKey={workspaceTab} onChange={setWorkspaceTab}
-						items={[
-							{ key: "commander", label: t("指挥官"), forceRender: true, children: <CommanderFeed
-								key={board.id} engineId={board.id} status={board.status} active={workspaceTab === "commander"}
-								project={props.project?.id === board.projectId ? props.project : null}
-								events={props.commanderEvents[board.id] ?? []} onSend={send} /> },
-							{ key: "tasks", label: `${t("任务")} (${board.tasks.length})`, forceRender: true, children: <TaskBoard
-								engine={board} onOpenTask={(taskId) => { setOpenTaskId(taskId); props.onOpenTaskEvents(taskId); }}
-								onAbortTask={(taskId) => send({ type: "engine_abort_task", taskId })} /> },
-						]} />
+					{isLegacy ? (
+						<Tabs
+							className="engine-workspace__pages"
+							activeKey={workspaceTab}
+							onChange={setWorkspaceTab}
+							items={[
+								{
+									key: "commander",
+									label: t("历史指挥官记录"),
+									forceRender: true,
+									children: (
+										<CommanderFeed
+											key={board.id}
+											engineId={board.id}
+											status={board.status}
+											active={workspaceTab === "commander"}
+											project={props.project?.id === board.projectId ? props.project : null}
+											events={props.commanderEvents[board.id] ?? []}
+											onSend={send}
+											readOnly
+										/>
+									),
+								},
+								{
+									key: "tasks",
+									label: t("历史任务 ({count})", { count: board.tasks.length }),
+									forceRender: true,
+									children: (
+										<TaskBoard
+											engine={board}
+											onOpenTask={(taskId) => {
+												setOpenTaskId(taskId);
+												props.onOpenTaskEvents(taskId);
+											}}
+										/>
+									),
+								},
+							]}
+						/>
+						) : (
+							<Tabs
+								className="engine-workspace__pages"
+								activeKey={workspaceTab}
+								onChange={setWorkspaceTab}
+								items={[
+									{
+										key: "canvas",
+										label: t("协作画板"),
+										forceRender: true,
+										children: (
+											<SwarmCanvas
+												members={board.members}
+												posts={posts}
+												assignments={board.assignments}
+												artifacts={board.artifacts}
+												reviews={board.reviews}
+												onJumpToPost={jumpToPost}
+												onOpenAssignment={(assignmentId, artifactId) => setOpenAssignmentId(assignmentId)}
+												onInspectEvents={(member) => {
+													setOpenMember(member);
+													if (member.role === "coordinator") props.onOpenCommanderEvents(board.id);
+													else props.onOpenMemberEvents(member.id);
+												}}
+												onOpenSession={(member) => props.onOpenMemberSession(member.id)}
+												onTalkToCoordinator={talkToCoordinator}
+											/>
+										),
+									},
+									{
+										key: "board",
+										label: t("消息 ({count})", { count: posts.length || board.postCount }),
+										forceRender: true,
+										children: (
+											<SwarmBoardView
+												active={workspaceTab === "board"}
+												posts={posts}
+												assignments={board.assignments}
+												artifacts={board.artifacts}
+												reviews={board.reviews}
+												highlightSeq={highlightSeq}
+												onOpenAssignment={(assignmentId) => setOpenAssignmentId(assignmentId)}
+											/>
+										),
+									},
+									{
+										key: "members",
+										label: t("成员 ({count})", { count: board.members.length }),
+										forceRender: true,
+										children: (
+											<SwarmMembersView
+												members={board.members}
+												assignments={board.assignments}
+												artifacts={board.artifacts}
+												reviews={board.reviews}
+												posts={posts}
+												onInspectEvents={(member) => {
+													setOpenMember(member);
+													if (member.role === "coordinator") props.onOpenCommanderEvents(board.id);
+													else props.onOpenMemberEvents(member.id);
+												}}
+												onOpenSession={(member) => props.onOpenMemberSession(member.id)}
+												onOpenAssignment={(assignmentId) => setOpenAssignmentId(assignmentId)}
+												onJumpToPost={jumpToPost}
+												onTalkToCoordinator={talkToCoordinator}
+											/>
+										),
+									},
+									{
+										key: "coordinator",
+										// The operator's one channel: what it said to the coordinator and what the
+										// coordinator answered. The dot shows while the coordinator works on it.
+										label: (
+											<span className="engine-workspace__tab-label">
+												{coordinator?.status === "working" ? <Badge status="processing" /> : null}
+												{t("协调者")}
+											</span>
+										),
+										forceRender: true,
+										children: (
+											<CommanderFeed
+												key={board.id}
+												engineId={board.id}
+												status={board.status}
+												active={workspaceTab === "coordinator"}
+												project={props.project?.id === board.projectId ? props.project : null}
+												events={props.commanderEvents[board.id] ?? []}
+												onSend={send}
+											/>
+										),
+									},
+								]}
+							/>
+						)}
 				</div>
+
+				<SwarmArtifactDrawer
+					open={openAssignmentId !== null}
+					assignment={board.assignments.find((item) => item.id === openAssignmentId) ?? null}
+					artifacts={board.artifacts}
+					reviews={board.reviews}
+					onClose={() => setOpenAssignmentId(null)}
+				/>
+
+				<Modal
+					open={openMember !== null}
+					onCancel={() => setOpenMember(null)}
+					width={840}
+					title={openMember ? t("真实执行记录 · @{name}", { name: openMember.name }) : t("执行记录")}
+					footer={
+						<Space>
+							{openMember && openMember.role !== "coordinator" && openMember.sessionId ? (
+								<Button
+									onClick={() => {
+										props.onOpenMemberSession(openMember.id);
+										setOpenMember(null);
+									}}
+								>
+									{t("在对话中查看会话")}
+								</Button>
+							) : null}
+							<Button type="primary" onClick={() => setOpenMember(null)}>
+								{t("关闭")}
+							</Button>
+						</Space>
+					}
+				>
+					{openMember ? (
+						<TaskExecution
+							events={
+								openMember.role === "coordinator"
+									? (props.commanderEvents[board.id] ?? [])
+									: (props.memberEvents[openMember.id] ?? [])
+							}
+							status={openMember.status === "working" ? "running" : "done"}
+						/>
+					) : null}
+				</Modal>
+
 				{openTaskId ? (
 					<TaskModal
 						task={board.tasks.find((task) => task.id === openTaskId) ?? null}
 						events={props.taskEvents[openTaskId] ?? []}
 						onClose={() => setOpenTaskId(null)}
-						onAbort={(taskId) => send({ type: "engine_abort_task", taskId })}
 						onOpenInChat={(taskId) => {
 							props.onOpenTaskSession(taskId);
 							setOpenTaskId(null);
@@ -620,24 +862,25 @@ export function EnginePage(props: EnginePageProps) {
 						}}
 					/>
 				) : null}
-				<Drawer
-					title={t("工程监督")}
-					size={480}
-					open={supervisionOpen}
-					onClose={() => setSupervisionOpen(false)}
-					styles={{ wrapper: { maxWidth: "100vw" } }}
+				<Modal
+					open={report !== null}
+					title={report?.filename}
+					width={880}
+					onCancel={() => setReport(null)}
+					footer={
+						<Space size={8}>
+							<Button onClick={() => void navigator.clipboard.writeText(report?.markdown ?? "")}>
+								{t("复制")}
+							</Button>
+							<Button type="primary" onClick={() => setReport(null)}>
+								{t("关闭")}
+							</Button>
+						</Space>
+					}
 				>
-					<EngineSupervisionPanel
-						engineId={board.id}
-						view={props.supervisionViews[board.id] ?? null}
-						defaultStrategies={props.supervisorDefaultStrategies}
-						tasks={board.tasks}
-						onSend={send}
-					/>
-				</Drawer>
-
-				<Modal open={report !== null} title={report?.filename} width={880} onCancel={() => setReport(null)} footer={<Space size={8}><Button onClick={() => void navigator.clipboard.writeText(report?.markdown ?? "")}>{t("复制")}</Button><Button type="primary" onClick={() => setReport(null)}>{t("关闭")}</Button></Space>}>
-					<div className="engine-report-preview"><MarkdownText text={report?.markdown ?? ""} /></div>
+					<div className="engine-report-preview">
+						<MarkdownText text={report?.markdown ?? ""} />
+					</div>
 				</Modal>
 			</Page>
 		);
@@ -646,17 +889,48 @@ export function EnginePage(props: EnginePageProps) {
 	// list view
 	const columns: ProColumns<SentinelEngine>[] = [
 		{
-			title: "来源", dataIndex: "submissionSource", width: 110,
-			filters: [{ text: "安全检查", value: "security-check" }, { text: "手动创建", value: "manual" }, { text: "情报", value: "intelligence" }],
+			title: "来源",
+			dataIndex: "submissionSource",
+			width: 110,
+			filters: [
+				{ text: "安全检查", value: "security-check" },
+				{ text: "手动创建", value: "manual" },
+				{ text: "情报", value: "intelligence" },
+				{ text: "开源复现", value: "oss-1day-repro" },
+			],
 			onFilter: (value, engine) => (engine.submissionSource ?? "manual") === value,
-			render: (_, engine) => engine.submissionSource === "security-check" ? <Tag>安全检查</Tag> : engine.submissionSource === "intelligence" ? "情报" : "手动创建",
+			render: (_, engine) =>
+				engine.submissionSource === "security-check" ? (
+					<Tag>安全检查</Tag>
+				) : engine.submissionSource === "intelligence" ? (
+					"情报"
+				) : engine.submissionSource === "oss-1day-repro" ? (
+					"开源复现"
+				) : (
+					"手动创建"
+				),
 		},
 		{
 			title: t("工程"),
 			dataIndex: "name",
 			key: "name",
-			width: 280,
-			render: (_, engine) => <Button type="link" size="small" className="engine-list__name" onClick={(event) => { event.stopPropagation(); openBoard(engine.id); }}>{engine.name}</Button>,
+			width: 300,
+			render: (_, engine) => (
+				<Space size={6}>
+					<Button
+						type="link"
+						size="small"
+						className="engine-list__name"
+						onClick={(event) => {
+							event.stopPropagation();
+							openBoard(engine.id);
+						}}
+					>
+						{engine.name}
+					</Button>
+					{engine.architecture === "legacy" ? <Tag>{t("只读历史")}</Tag> : null}
+				</Space>
+			),
 		},
 		{
 			title: t("状态"),
@@ -671,16 +945,27 @@ export function EnginePage(props: EnginePageProps) {
 		{
 			title: t("进度"),
 			key: "progress",
-			width: 220,
+			width: 240,
 			render: (_, engine) => {
-				const running = engine.tasks.filter((task) => task.status === "running").length;
-				const queued = engine.tasks.filter((task) => task.status === "queued").length;
+				if (engine.architecture === "swarm") {
+					const teamCount = engine.members.filter(
+						(m) => m.role !== "coordinator" && m.status !== "removed",
+					).length;
+					const working = engine.members.filter((m) => m.role !== "coordinator" && m.status === "working").length;
+					const approved = engine.assignments.filter((a) => a.status === "approved").length;
+					const totalAssign = engine.assignments.filter((a) => a.status !== "cancelled").length;
+					const parts = [
+						`${teamCount} 成员`,
+						working > 0 ? `${working} 工作中` : "",
+						totalAssign > 0 ? `分工 ${approved}/${totalAssign}` : "",
+						engine.postCount > 0 ? `${engine.postCount} 黑板` : "",
+					].filter(Boolean);
+					return <Text type="secondary">{parts.join(" · ") || "—"}</Text>;
+				}
 				const done = engine.tasks.filter((task) => task.status === "done").length;
 				const failed = engine.tasks.filter((task) => ["failed", "blocked"].includes(task.status)).length;
 				const parts = [
 					t("{count} 完成", { count: done }),
-					running > 0 ? t("{count} 运行", { count: running }) : "",
-					queued > 0 ? t("{count} 排队", { count: queued }) : "",
 					failed > 0 ? t("{count} 失败", { count: failed }) : "",
 				].filter(Boolean);
 				return <Text type="secondary">{parts.join(" · ") || "—"}</Text>;
@@ -690,20 +975,20 @@ export function EnginePage(props: EnginePageProps) {
 			title: t("中枢提交"),
 			key: "vulns",
 			width: 110,
-			render: (_, engine) => (
-				<Text>{t("{count} 条", { count: engine.tasks.reduce((sum, task) => sum + task.vulns, 0) })}</Text>
-			),
+			render: (_, engine) => {
+				const count =
+					engine.architecture === "swarm"
+						? engine.members.reduce((sum, member) => sum + member.vulns, 0)
+						: engine.tasks.reduce((sum, task) => sum + task.vulns, 0);
+				return <Text>{t("{count} 条", { count })}</Text>;
+			},
 		},
 		{
 			title: t("耗时"),
 			key: "elapsed",
 			width: 110,
 			render: (_, engine) => {
-				const startedAt = engine.startedAt ?? engine.createdAt;
-				const elapsed =
-					engine.startedAt === null
-						? null
-						: (engine.endedAt ?? (engine.status === "running" ? Date.now() : startedAt)) - startedAt;
+				const elapsed = engineElapsedMs(engine, Date.now());
 				return <Text type="secondary">{elapsed === null ? "—" : formatDuration(elapsed)}</Text>;
 			},
 		},
@@ -724,19 +1009,35 @@ export function EnginePage(props: EnginePageProps) {
 			tabs={<EngineTabs active={listTab} onChange={setListTab} />}
 			description={
 				props.hasProject
-					? checksList ? `${props.project?.name ?? ""} · ${listedEngines.length} 个检查任务` : t("{project} · {count} 个工程", {
-							project: props.project?.name ?? "",
-							count: listedEngines.length,
-						})
+					? checksList
+						? `${props.project?.name ?? ""} · ${listedEngines.length} 个检查任务`
+						: t("{project} · {count} 个工程", {
+								project: props.project?.name ?? "",
+								count: listedEngines.length,
+							})
 					: t("请先选择项目")
 			}
 			extra={
 				<Space size={8} wrap>
-					{checksList && <Button icon={<SettingOutlined />} onClick={() => setView("rules")}>检查规则</Button>}
-					{!checksList && <Button icon={<ReadOutlined />} onClick={() => setView("doctrines")}>
-						{t("指挥思路")}
-					</Button>}
-					<Button type="primary" icon={<PlusOutlined />} disabled={!props.hasProject} onClick={() => { setSecurityCheck(checksList); setView("create"); }}>
+					{checksList && (
+						<Button icon={<SettingOutlined />} onClick={() => setView("rules")}>
+							检查规则
+						</Button>
+					)}
+					{!checksList && (
+						<Button icon={<ReadOutlined />} onClick={() => setView("doctrines")}>
+							{t("指挥思路")}
+						</Button>
+					)}
+					<Button
+						type="primary"
+						icon={<PlusOutlined />}
+						disabled={!props.hasProject}
+						onClick={() => {
+							setSecurityCheck(checksList);
+							setView("create");
+						}}
+					>
 						{checksList ? "新建检查" : t("新建工程")}
 					</Button>
 				</Space>
@@ -746,7 +1047,13 @@ export function EnginePage(props: EnginePageProps) {
 				key={listTab}
 				rowKey="id"
 				size="small"
-				columns={checksList ? columns.filter((column) => column.dataIndex !== "submissionSource").map((column) => column.key === "name" ? { ...column, title: "检查任务" } : column) : columns}
+				columns={
+					checksList
+						? columns
+								.filter((column) => column.dataIndex !== "submissionSource")
+								.map((column) => (column.key === "name" ? { ...column, title: "检查任务" } : column))
+						: columns
+				}
 				dataSource={listedEngines}
 				search={false}
 				options={false}
@@ -768,7 +1075,9 @@ export function EnginePage(props: EnginePageProps) {
 				})}
 				locale={{
 					emptyText: props.hasProject
-						? checksList ? "还没有检查任务。点击「新建检查」，选择规则并设置检查目标。" : t("还没有工程。点「新建工程」，贴入目标清单并选择指挥思路即可开始。")
+						? checksList
+							? "还没有检查任务。点击「新建检查」，选择规则并设置检查目标。"
+							: t("还没有工程。点「新建工程」，贴入目标清单并选择指挥思路即可开始。")
 						: t("工程属于项目：请先在侧栏顶部选择或创建一个项目。"),
 				}}
 			/>
@@ -789,12 +1098,16 @@ function EngineStats({
 }) {
 	const [settingsOpen, setSettingsOpen] = useState(false);
 	const [presetsOpen, setPresetsOpen] = useState(false);
+	const isLegacy = engine.architecture === "legacy";
 	const count = (status: SentinelEngineTaskStatus) => engine.tasks.filter((task) => task.status === status).length;
-	const vulns = engine.tasks.reduce((sum, task) => sum + task.vulns, 0);
-	// Task sessions capture their gate mode when created, so an active worker locks it.
-	const busy = engine.tasks.some((task) => task.status === "running" || task.status === "queued");
-	// The rule mode the 规则 entry lands on when the current gate is not a rule one:
-	// the last one this drawer set, else 规则·拦截. Engines offer no 询问用户.
+	const vulns = isLegacy
+		? engine.tasks.reduce((sum, task) => sum + task.vulns, 0)
+		: engine.members.reduce((sum, member) => sum + member.vulns, 0);
+	const workingMembers = engine.members.filter((m) => m.role !== "coordinator" && m.status === "working").length;
+	const activeMembers = engine.members.filter((m) => m.role !== "coordinator" && m.status !== "removed").length;
+	const approvedAssignments = engine.assignments.filter((a) => a.status === "approved").length;
+	const totalAssignments = engine.assignments.filter((a) => a.status !== "cancelled").length;
+	const busy = isLegacy || workingMembers > 0;
 	const lastRuleGate = useRef<Exclude<SentinelRuleMode, "rule-ask">>("rule-block");
 	useEffect(() => {
 		if (isRuleMode(engine.gateMode)) lastRuleGate.current = engine.gateMode;
@@ -803,32 +1116,71 @@ function EngineStats({
 		<>
 			<div className="engine-workspace__summary">
 				<div className="engine-workspace__metrics">
-					<Text type="secondary">{t("任务")} <Text strong>{count("done")} / {engine.tasks.length}</Text></Text>
-					<Text type="secondary">{t("运行中")} <Text strong>{count("running")}</Text></Text>
-					<Text type="secondary">{t("排队中")} <Text strong>{count("queued")}</Text></Text>
-					<Text type="secondary">{t("中枢提交")} <Text strong>{vulns}</Text></Text>
-					{(["failed", "blocked", "paused"] as const).filter((status) => count(status) > 0).map((status) => (
-						<Text key={status} type={status === "failed" ? "danger" : "secondary"}>{TASK_STATUS_LABELS[status]} {count(status)}</Text>
-					))}
+					{isLegacy ? (
+						<>
+							<Text type="secondary">
+								{t("任务")}{" "}
+								<Text strong>
+									{count("done")} / {engine.tasks.length}
+								</Text>
+							</Text>
+							<Text type="secondary">
+								{t("中枢提交")} <Text strong>{vulns}</Text>
+							</Text>
+						</>
+					) : (
+						<>
+							<Text type="secondary">
+								{t("成员")} <Text strong>{activeMembers}</Text>
+							</Text>
+							<Text type="secondary">
+								{t("工作中")} <Text strong>{workingMembers}</Text>
+							</Text>
+							<Text type="secondary">
+								{t("分工通过")}{" "}
+								<Text strong>
+									{approvedAssignments} / {totalAssignments}
+								</Text>
+							</Text>
+							<Text type="secondary">
+								{t("黑板消息")} <Text strong>{engine.postCount}</Text>
+							</Text>
+							<Text type="secondary">
+								{t("中枢提交")} <Text strong>{vulns}</Text>
+							</Text>
+						</>
+					)}
 				</div>
-				<Space size={4} wrap className="engine-workspace__controls">
-					{engine.status === "running" || engine.status === "paused" ? (
-						<Popover
-							title={t("追加目标")}
-							trigger="click"
-							placement="bottomRight"
-							styles={{ container: { width: "min(420px, calc(100vw - 32px))" } }}
-							content={<TargetsBox engineId={engine.id} onSend={onSend} />}
+				{engine.pauseNote ? (
+					<Text type="secondary" className="engine-workspace__pause-note">
+						{engine.pauseNote}
+					</Text>
+				) : null}
+				{!isLegacy ? (
+					<Space size={4} wrap className="engine-workspace__controls">
+						{engine.status === "running" || engine.status === "paused" ? (
+							<Popover
+								title={t("追加目标")}
+								trigger="click"
+								placement="bottomRight"
+								styles={{ container: { width: "min(420px, calc(100vw - 32px))" } }}
+								content={<TargetsBox engineId={engine.id} onSend={onSend} />}
 							>
-							<Button size="small" type="text" icon={<PlusOutlined />}>{t("追加目标")}</Button>
-						</Popover>
-					) : null}
-					<EngineReportTemplate engine={engine} onSend={onSend} />
-					<Button size="small" type="text" icon={<SettingOutlined />} onClick={() => setSettingsOpen(true)}>{t("执行配置")}</Button>
-					<Button size="small" type="text" onClick={() => setPresetsOpen(true)}>{t("Agent 白名单")}</Button>
-				</Space>
+								<Button size="small" type="text" icon={<PlusOutlined />}>
+									{t("追加目标")}
+								</Button>
+							</Popover>
+						) : null}
+						<EngineReportTemplate engine={engine} onSend={onSend} />
+						<Button size="small" type="text" icon={<SettingOutlined />} onClick={() => setSettingsOpen(true)}>
+							{t("执行配置")}
+						</Button>
+						<Button size="small" type="text" onClick={() => setPresetsOpen(true)}>
+							{t("Agent 白名单")}
+						</Button>
+					</Space>
+				) : null}
 			</div>
-			{engine.pauseNote ? <Text type="secondary" className="engine-workspace__pause-note">{engine.pauseNote}</Text> : null}
 			<Drawer
 				title={t("执行配置")}
 				size={440}
@@ -843,8 +1195,16 @@ function EngineStats({
 						{ key: "concurrency", label: t("最大并发任务"), children: engine.limits.concurrency },
 						{ key: "rounds", label: t("单任务最大轮数"), children: engine.limits.roundLimit },
 						{ key: "retries", label: t("每目标重试次数"), children: engine.limits.maxRetries },
-						{ key: "tokens", label: t("token 上限"), children: engine.limits.tokenLimit ? formatUsage(engine.limits.tokenLimit) : t("不限制") },
-						{ key: "time", label: t("总时间上限 / 分钟（可选）"), children: engine.limits.timeLimitMin ?? t("不限制") },
+						{
+							key: "tokens",
+							label: t("token 上限"),
+							children: engine.limits.tokenLimit ? formatUsage(engine.limits.tokenLimit) : t("不限制"),
+						},
+						{
+							key: "time",
+							label: t("总时间上限 / 分钟（可选）"),
+							children: engine.limits.timeLimitMin ?? t("不限制"),
+						},
 					]}
 				/>
 				<Form layout="vertical" requiredMark={false}>
@@ -855,7 +1215,10 @@ function EngineStats({
 								value={isRuleMode(engine.gateMode) ? "rule" : engine.gateMode}
 								disabled={busy}
 								onChange={(family) => {
-									const gateMode = family === "rule" ? lastRuleGate.current : (family as Exclude<SentinelEngineGateMode, SentinelRuleMode>);
+									const gateMode =
+										family === "rule"
+											? lastRuleGate.current
+											: (family as Exclude<SentinelEngineGateMode, SentinelRuleMode>);
 									onSend({ type: "engine_set_gate_mode", id: engine.id, gateMode });
 								}}
 								options={[
@@ -871,7 +1234,11 @@ function EngineStats({
 									value={engine.gateMode}
 									disabled={busy}
 									onChange={(gateMode) =>
-										onSend({ type: "engine_set_gate_mode", id: engine.id, gateMode: gateMode as Exclude<SentinelRuleMode, "rule-ask"> })
+										onSend({
+											type: "engine_set_gate_mode",
+											id: engine.id,
+											gateMode: gateMode as Exclude<SentinelRuleMode, "rule-ask">,
+										})
 									}
 									options={[
 										{ value: "rule-block", label: t("规则·拦截") },
@@ -908,7 +1275,13 @@ function EngineStats({
  * paused engine can change it: the commander takes the template from the
  * instructions built when its session starts, which for those two is still ahead.
  */
-export function EngineReportTemplate({ engine, onSend }: { engine: SentinelEngine; onSend: (message: unknown) => void }) {
+export function EngineReportTemplate({
+	engine,
+	onSend,
+}: {
+	engine: SentinelEngine;
+	onSend: (message: unknown) => void;
+}) {
 	const [open, setOpen] = useState(false);
 	const en = getLanguage() === "en";
 	const kind = reportKindOf(engine.reportTemplate);
@@ -940,7 +1313,13 @@ export function EngineReportTemplate({ engine, onSend }: { engine: SentinelEngin
 }
 
 /** Exported for its test: which engines can change the template is the console's one rule about it. */
-export function EngineReportTemplateBody({ engine, onPick }: { engine: SentinelEngine; onPick: (templateId: string) => void }) {
+export function EngineReportTemplateBody({
+	engine,
+	onPick,
+}: {
+	engine: SentinelEngine;
+	onPick: (templateId: string) => void;
+}) {
 	const en = getLanguage() === "en";
 	const changeable = engine.status === "scheduled" || engine.status === "paused";
 	const frozen = engine.reportTemplate;
@@ -948,15 +1327,27 @@ export function EngineReportTemplateBody({ engine, onPick }: { engine: SentinelE
 	// A run from before templates were required has none: it cannot start until one is chosen here.
 	const note = !frozen
 		? changeable
-			? (en ? "No report type and template is chosen. Pick both before the run starts or resumes." : "还没有选择报告类型和模板：启动或继续工程前请先选择。")
-			: (en ? "This run's final report was written without a template." : "这份工程的总报告没有使用模板。")
+			? en
+				? "No report type and template is chosen. Pick both before the run starts or resumes."
+				: "还没有选择报告类型和模板：启动或继续工程前请先选择。"
+			: en
+				? "This run's final report was written without a template."
+				: "这份工程的总报告没有使用模板。"
 		: engine.status === "scheduled"
-			? (en ? "Not started. The commander writes the final report with the template set when it starts." : "尚未启动：指挥官启动时，按这里的模板撰写总报告。")
+			? en
+				? "Not started. The coordinator writes the final report with the template set when it starts."
+				: "尚未启动：协调者启动时，按这里的模板撰写总报告。"
 			: engine.status === "paused"
-				? (en ? "Paused. The commander writes the final report with the template set when the run resumes." : "已暂停：继续工程时，指挥官按这里的模板撰写总报告。")
+				? en
+					? "Paused. The coordinator writes the final report with the template set when the run resumes."
+					: "已暂停：继续工程时，协调者按这里的模板撰写总报告。"
 				: engine.status === "running"
-					? (en ? "Running. The commander already holds this template; pause the engine to change it." : "运行中：指挥官已按此模板撰写，暂停后可更换。")
-					: (en ? "Finished. The final report was written with the template of that time." : "已结束：总报告沿用当时的模板。");
+					? en
+						? "Running. The coordinator already holds this template; pause the engine to change it."
+						: "运行中：协调者已按此模板撰写，暂停后可更换。"
+					: en
+						? "Finished. The final report was written with the template of that time."
+						: "已结束：总报告沿用当时的模板。";
 	return (
 		<Space orientation="vertical" size={8} style={{ width: "100%" }}>
 			{changeable ? (
@@ -969,16 +1360,20 @@ export function EngineReportTemplateBody({ engine, onPick }: { engine: SentinelE
 					}}
 				/>
 			) : null}
-			{frozen ? <Text type="secondary">{en ? "Report type" : "报告类型"} · {kind ? reportKindLabel(kind) : ""}</Text> : null}
+			{frozen ? (
+				<Text type="secondary">
+					{en ? "Report type" : "报告类型"} · {kind ? reportKindLabel(kind) : ""}
+				</Text>
+			) : null}
 			<Text type="secondary">{note}</Text>
 		</Space>
 	);
 }
 
 /**
- * The engine's preset whitelist, and whether a task may go without one. Unlike the
+ * The engine's preset whitelist, and whether a member may run without one. Unlike the
  * gate mode both stay editable while the engine runs, because they only narrow what
- * the commander may pick for the tasks it has not dispatched yet.
+ * the coordinator may give to the members it has not added yet.
  */
 function EnginePresetWhitelist({
 	engine,
@@ -995,19 +1390,19 @@ function EnginePresetWhitelist({
 	const selected = engine.presetIds;
 	const allowed =
 		selected.length === 0 ? enabled.length : selected.filter((id) => enabled.some((p) => p.id === id)).length;
-	// A required preset with nothing to pick from cannot dispatch at all: the
-	// commander would be refused on every attempt.
+	// A required preset with nothing to pick from blocks the team: the
+	// coordinator would be refused on every member it tries to add.
 	const stuck = !engine.presetOptional && allowed === 0;
 	return (
 		<div className="engine-workspace-presets__form">
 			<Text strong>
 				{selected.length === 0
-					? t("未限制：指挥官可使用全部已启用的预设")
+					? t("未限制：协调者可为成员使用全部已启用的预设")
 					: t("已限制为 {count} 个预设", { count: selected.length })}
 			</Text>
 			<Text type="secondary">
-				{t("勾选指挥官可以使用的预设；未勾选任何一项 = 不限制（指挥官可用全部已启用的预设）。")}{" "}
-				{t("运行中也能修改，只影响之后派发的任务；已停用或已删除的预设不会出现在上面，也不会再被派发。")}
+				{t("勾选协调者可以给成员使用的预设；未勾选任何一项 = 不限制（可用全部已启用的预设）。")}{" "}
+				{t("运行中也能修改，只影响之后添加的成员；已停用或已删除的预设不会出现在上面，也不会再被使用。")}
 			</Text>
 			{enabled.length === 0 ? (
 				<Alert
@@ -1025,9 +1420,7 @@ function EnginePresetWhitelist({
 							title={preset.description || undefined}
 							onChange={(event) =>
 								onChange(
-									event.target.checked
-										? [...selected, preset.id]
-										: selected.filter((id) => id !== preset.id),
+									event.target.checked ? [...selected, preset.id] : selected.filter((id) => id !== preset.id),
 								)
 							}
 						>
@@ -1044,7 +1437,7 @@ function EnginePresetWhitelist({
 				className="enginehub-optional"
 				onChange={(event) => onChangeOptional(event.target.checked)}
 			>
-				{t("允许任务不指定预设（没有合适预设时，指挥官可以省略 preset，让任务用默认 Agent 执行）")}
+				{t("允许成员不指定预设（没有合适预设时，协调者添加成员可以省略 preset，成员用默认 Agent 执行）")}
 			</Checkbox>
 			<Alert
 				type={stuck ? "warning" : "info"}
@@ -1052,10 +1445,14 @@ function EnginePresetWhitelist({
 				className="ui-page__alert"
 				title={
 					engine.presetOptional
-						? t("关掉它，指挥官就必须为每个任务指定一个预设；没有合适的时候也不能退回默认 Agent，派发会被拒绝。")
+						? t(
+								"关掉它，协调者就必须为每个成员指定一个预设；没有合适的时候也不能退回默认 Agent，添加成员会被拒绝。",
+							)
 						: stuck
-							? t("已要求每个任务都必须指定预设，但当前没有可用预设：指挥官无法派发任何任务，请勾选上面的预设，或重新允许使用默认 Agent。")
-							: t("已要求每个任务都必须指定预设（当前可选 {count} 个）；省略 preset 的派发会被拒绝，不会产生任务。", {
+							? t(
+									"已要求每个成员都必须指定预设，但当前没有可用预设：协调者无法添加任何成员，请勾选上面的预设，或重新允许使用默认 Agent。",
+								)
+							: t("已要求每个成员都必须指定预设（当前可选 {count} 个）；省略 preset 添加成员会被拒绝。", {
 									count: allowed,
 								})
 				}
@@ -1089,12 +1486,27 @@ function TargetsBox({ engineId, onSend }: { engineId: string; onSend: (message: 
 	);
 }
 
-/** The board of one run's tasks. Exported for its test: which tasks can be aborted is the console's one rule about them. */
-export function TaskBoard(props: {
-	engine: SentinelEngine;
-	onOpenTask(taskId: string): void;
-	onAbortTask(taskId: string): void;
-}) {
+/**
+ * How long a run ran in milliseconds, or null when that is not known: it never
+ * started (a start of 0 is a record from before starts were kept), it is not
+ * running and has not ended (a paused run; the time it ran so far is not
+ * kept), or it is a legacy run the migration stopped from wherever it stood,
+ * often after a long pause. Exported for its test.
+ */
+export function engineElapsedMs(
+	engine: Pick<SentinelEngine, "architecture" | "status" | "startedAt" | "endedAt">,
+	now: number,
+): number | null {
+	const startedAt = engine.startedAt && engine.startedAt > 0 ? engine.startedAt : null;
+	if (startedAt === null) return null;
+	if (engine.status === "paused" || engine.status === "scheduled") return null;
+	if (engine.status === "stopped" && engine.architecture === "legacy") return null;
+	const endedAt = engine.endedAt ?? (engine.status === "running" ? now : null);
+	return endedAt === null ? null : endedAt - startedAt;
+}
+
+/** The read-only task board of a legacy run's history. Exported for its test: the empty state of that history. */
+export function TaskBoard(props: { engine: SentinelEngine; onOpenTask(taskId: string): void }) {
 	const tasks = props.engine.tasks;
 	return (
 		<section className="engine-workspace-tasks" aria-label={t("任务看板")}>
@@ -1104,28 +1516,49 @@ export function TaskBoard(props: {
 			</div>
 			<div className="engine-workspace-tasks__list">
 				{tasks.length === 0 ? (
-					<Empty
-						image={Empty.PRESENTED_IMAGE_SIMPLE}
-						description={props.engine.status === "scheduled" ? t("计划等待开始。到点后先检查运行环境，再启动指挥官并派发任务。") : t("还没有任务。指挥官启动后会在这里派发。")}
-					/>
+					<Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t("这份历史没有留下任务记录。")} />
 				) : null}
 				{tasks.map((task) => (
 					<div key={task.id} className="engine-workspace-task">
-						<button type="button" className="engine-workspace-task__open" onClick={() => props.onOpenTask(task.id)}>
+						<button
+							type="button"
+							className="engine-workspace-task__open"
+							onClick={() => props.onOpenTask(task.id)}
+						>
 							<span className="engine-workspace-task__heading">
-								<span className="engine-workspace-task__title" title={task.title}>{task.title}</span>
-								<Badge status={task.status === "done" ? "success" : task.status === "running" ? "processing" : task.status === "failed" ? "error" : task.status === "blocked" || task.status === "paused" ? "warning" : "default"} text={TASK_STATUS_LABELS[task.status]} />
+								<span className="engine-workspace-task__title" title={task.title}>
+									{task.title}
+								</span>
+								<Badge
+									status={
+										task.status === "done"
+											? "success"
+											: task.status === "running"
+												? "processing"
+												: task.status === "failed"
+													? "error"
+													: task.status === "blocked" || task.status === "paused"
+														? "warning"
+														: "default"
+									}
+									text={TASK_STATUS_LABELS[task.status]}
+								/>
 							</span>
 							<span className="engine-workspace-task__meta">
 								{task.presetName ?? t("默认 Agent")} · {t("第 {count} 次", { count: task.attempt })}
 								{task.vulns > 0 ? ` · ${t("{count} 条", { count: task.vulns })}` : ""}
 							</span>
-							{task.error || task.summary || task.target ? <span className={task.error ? "engine-workspace-task__preview is-error" : "engine-workspace-task__preview"} title={task.error ?? task.summary ?? task.target ?? undefined}>{task.error ?? task.summary ?? task.target}</span> : null}
+							{task.error || task.summary || task.target ? (
+								<span
+									className={
+										task.error ? "engine-workspace-task__preview is-error" : "engine-workspace-task__preview"
+									}
+									title={task.error ?? task.summary ?? task.target ?? undefined}
+								>
+									{task.error ?? task.summary ?? task.target}
+								</span>
+							) : null}
 						</button>
-						{/* A paused task is one a pause interrupted. Aborting it is how the operator drops it for good: a run cannot be closed while one is left. */}
-						{task.status === "running" || task.status === "queued" || task.status === "paused" ? (
-							<Button size="small" type="text" danger className="engine-workspace-task__abort" onClick={() => props.onAbortTask(task.id)}>{t("中止")}</Button>
-						) : null}
 					</div>
 				))}
 			</div>
@@ -1137,7 +1570,6 @@ function TaskModal(props: {
 	task: SentinelEngineTask | null;
 	events: SentinelSubagentEvent[];
 	onClose(): void;
-	onAbort(taskId: string): void;
 	onOpenInChat(taskId: string): void;
 }) {
 	const task = props.task;
@@ -1153,7 +1585,10 @@ function TaskModal(props: {
 			title={
 				<Space size={8} wrap>
 					<Text strong>{task.title}</Text>
-					<Tag color={task.status === "done" ? "green" : task.status === "failed" ? "red" : "processing"} variant="filled">
+					<Tag
+						color={task.status === "done" ? "green" : task.status === "failed" ? "red" : "processing"}
+						variant="filled"
+					>
 						{TASK_STATUS_LABELS[task.status]}
 					</Tag>
 				</Space>
@@ -1163,11 +1598,6 @@ function TaskModal(props: {
 				{task.sessionId ? (
 					<Button size="small" onClick={() => props.onOpenInChat(task.id)}>
 						{t("在对话中打开")}
-					</Button>
-				) : null}
-				{task.status === "running" || task.status === "queued" || task.status === "paused" ? (
-					<Button size="small" danger onClick={() => props.onAbort(task.id)}>
-						{t("中止任务")}
 					</Button>
 				) : null}
 				<Button size="small" type="primary" onClick={props.onClose}>
@@ -1257,7 +1687,11 @@ function ScheduleStrip({ schedule }: { schedule: SentinelEngineSchedule }) {
 							? SCHEDULE_FINISH_LABELS[schedule.finishedReason ?? "manual"]
 							: ""}
 			</Text>
-			{schedule.repeatDaily ? <Text type="secondary" className="enginehub-schedule__repeat">{t("工程完成后，将在次日相同时区时间新建下一轮；未完成或手动干预时不会重叠启动。")}</Text> : null}
+			{schedule.repeatDaily ? (
+				<Text type="secondary" className="enginehub-schedule__repeat">
+					{t("工程完成后，将在次日相同时区时间新建下一轮；未完成或手动干预时不会重叠启动。")}
+				</Text>
+			) : null}
 			<Space size={16} wrap className="enginehub-schedule__steps">
 				{steps.map((step) => {
 					const done = schedule.applied.includes(step.action);
@@ -1318,7 +1752,9 @@ function ScheduleFields({
 			</Checkbox>
 			{draft.repeatDaily ? (
 				<Text type="secondary" className="enginehub-scheduleform__repeat-hint">
-					{t("每轮都会创建独立工程记录；当天这一轮未完成时，不会并发启动下一轮。暂停、终止、启动失败或服务重启会停止后续计划。")}
+					{t(
+						"每轮都会创建独立工程记录；当天这一轮未完成时，不会并发启动下一轮。暂停、终止、启动失败或服务重启会停止后续计划。",
+					)}
 				</Text>
 			) : null}
 			<Checkbox checked={draft.pauseEnabled} onChange={(event) => set("pauseEnabled", event.target.checked)}>
@@ -1362,7 +1798,9 @@ function ScheduleFields({
 				</Form.Item>
 			) : null}
 			<Text type="secondary">
-				{t("到点暂停会立即中断正在运行的 Agent，保留会话，恢复时自动续跑。服务重启会暂停工程并停用计划，需要操作员手动继续。")}
+				{t(
+					"到点暂停会立即中断正在运行的 Agent，保留会话，恢复时自动续跑。服务重启会暂停工程并停用计划，需要操作员手动继续。",
+				)}
 			</Text>
 		</Form>
 	);
@@ -1450,19 +1888,10 @@ function CreateEngineForm(props: {
 	presets: SentinelPresetView[];
 	hasProject: boolean;
 	project: SentinelProjectInfo | null;
-	/** Whether a judge endpoint resolves; `ai` is only offered when it does. */
 	judgeAvailable: boolean;
-	/** The global default strategies a new supervision starts from. */
-	supervisorDefaultStrategies: SentinelSupervisorStrategyRef[];
-	/** Whether supervision is allowed at all; turned off in Settings → Models. */
-	supervisorAvailable: boolean;
 	onCancel(): void;
 	onSubmit(input: {
-		recordWorkLinks: boolean;
-		/** Hand recorded work links back to the commander; only set with recordWorkLinks. */
-		syncWorkLinks: boolean;
 		name: string;
-		/** Names the template the final report follows; its kind is what the report is. */
 		reportTemplateId: string;
 		targets: string;
 		doctrines: string[];
@@ -1470,13 +1899,10 @@ function CreateEngineForm(props: {
 		presetOptional: boolean;
 		limits: SentinelEngineLimits;
 		gateMode: SentinelEngineGateMode;
-		/** What this run's worker sessions may mount. */
 		capabilities: SentinelEngineCapabilities;
 		schedule?: SentinelEngineScheduleInput;
-		/** Supervision chosen while creating the run; null leaves it off. */
-		supervision?: SentinelEngineSupervision | null;
 	}): void;
-	}) {
+}) {
 	type WizardStep = 1 | 2 | 3 | 4;
 	const [step, setStep] = useState<WizardStep>(1);
 	const [name, setName] = useState(props.securityCheck ? "安全检查" : "");
@@ -1489,13 +1915,34 @@ function CreateEngineForm(props: {
 	const [submitting, setSubmitting] = useState(false);
 	const request = useRef({ content: "", id: crypto.randomUUID() });
 	const submissionLife = useRef(new AbortController());
-	useEffect(() => { submissionLife.current = new AbortController(); return () => submissionLife.current.abort(); }, []);
+	useEffect(() => {
+		submissionLife.current = new AbortController();
+		return () => submissionLife.current.abort();
+	}, []);
 	const [targets, setTargets] = useState("");
 	const [files, setFiles] = useState<UploadFile<UploadedFile>[]>([]);
-	const [selectedDoctrineId, setSelectedDoctrineId] = useState<string | null>(props.securityCheck ? "security-check" : props.doctrines.some((doctrine) => doctrine.id === "attack-defense-web") ? "attack-defense-web" : null);
+	const [selectedDoctrineId, setSelectedDoctrineId] = useState<string | null>(
+		props.securityCheck
+			? "security-check"
+			: props.doctrines.some((doctrine) => doctrine.id === "attack-defense-web")
+				? "attack-defense-web"
+				: null,
+	);
 	const selectedDoctrine = props.doctrines.find((doctrine) => doctrine.id === selectedDoctrineId);
-	/** What the run's workers may mount; the picked doctrine decides the starting point. */
-	const [capabilities, setCapabilities] = useState<SentinelEngineCapabilities>(() => doctrineCapabilities(props.doctrines.find((doctrine) => doctrine.id === (props.securityCheck ? "security-check" : props.doctrines.some((item) => item.id === "attack-defense-web") ? "attack-defense-web" : null))));
+	/** What the run's members may mount; the picked doctrine decides the starting point. */
+	const [capabilities, setCapabilities] = useState<SentinelEngineCapabilities>(() =>
+		doctrineCapabilities(
+			props.doctrines.find(
+				(doctrine) =>
+					doctrine.id ===
+					(props.securityCheck
+						? "security-check"
+						: props.doctrines.some((item) => item.id === "attack-defense-web")
+							? "attack-defense-web"
+							: null),
+			),
+		),
+	);
 	/** Preset whitelist; empty means "no restriction" and is the default. */
 	const [selectedPresets, setSelectedPresets] = useState<string[]>([]);
 	const [presetsOpen, setPresetsOpen] = useState(false);
@@ -1504,16 +1951,6 @@ function CreateEngineForm(props: {
 	const [presetOptional, setPresetOptional] = useState(true);
 	/** The kind of report the run writes and the template it follows. Nothing is chosen by default. */
 	const [reportChoice, setReportChoice] = useState<ReportTemplateChoice | undefined>();
-	const [recordWorkLinks, setRecordWorkLinks] = useState(false);
-	/** Hand the recorded links back to the commander; meaningless without recording, so it follows it. */
-	const [syncWorkLinks, setSyncWorkLinks] = useState(false);
-	/** Supervision for the new run; off until the operator turns it on here. */
-	const [supervision, setSupervision] = useState<EngineSupervisionDraft>(() => ({
-		enabled: false,
-		mode: "auto",
-		strategies: initialSupervisionStrategies(props.supervisorDefaultStrategies),
-		note: "",
-	}));
 	const [concurrency, setConcurrency] = useState(3);
 	const [roundLimit, setRoundLimit] = useState(5);
 	const [maxRetries, setMaxRetries] = useState(1);
@@ -1535,26 +1972,33 @@ function CreateEngineForm(props: {
 		`${preset.name}\n${preset.description}`.toLocaleLowerCase().includes(presetQuery.trim().toLocaleLowerCase()),
 	);
 	const uploading = files.some((file) => file.status === "uploading");
-	const failedUploads = files.some((file) => file.status !== "uploading" && (file.status !== "done" || !file.response));
-	const attachments = files.flatMap((file) => file.status === "done" && file.response ? [file.response] : []);
-	const stepMeta = props.securityCheck ? [
-		{ step: 1 as const, title: "选择规则", hint: "检查内容" },
-		{ step: 2 as const, title: "输入目标", hint: "范围与名称" },
-		{ step: 3 as const, title: "关联凭据中心", hint: "可选的凭据目标" },
-		{ step: 4 as const, title: "执行配置", hint: "Agent、时间与上限" },
-	] : [
-		{ step: 1 as const, title: t("指挥思路"), hint: t("思路与 Agent") },
-		{ step: 2 as const, title: t("目标"), hint: t("范围与名称") },
-		{ step: 3 as const, title: getLanguage() === "en" ? "Run settings" : "执行配置", hint: t("时间与上限") },
-	];
+	const failedUploads = files.some(
+		(file) => file.status !== "uploading" && (file.status !== "done" || !file.response),
+	);
+	const attachments = files.flatMap((file) => (file.status === "done" && file.response ? [file.response] : []));
+	const stepMeta = props.securityCheck
+		? [
+				{ step: 1 as const, title: "选择规则", hint: "检查内容" },
+				{ step: 2 as const, title: "输入目标", hint: "范围与名称" },
+				{ step: 3 as const, title: "关联凭据中心", hint: "可选的凭据目标" },
+				{ step: 4 as const, title: "执行配置", hint: "Agent、时间与上限" },
+			]
+		: [
+				{ step: 1 as const, title: t("指挥思路"), hint: t("思路与 Agent") },
+				{ step: 2 as const, title: t("目标"), hint: t("范围与名称") },
+				{ step: 3 as const, title: getLanguage() === "en" ? "Run settings" : "执行配置", hint: t("时间与上限") },
+			];
 	const selectedPresetLabel =
-		selectedPresets.length === 0
-			? t("Agent 不限制")
-			: t("{count} 个 Agent 预设", { count: selectedPresets.length });
+		selectedPresets.length === 0 ? t("Agent 不限制") : t("{count} 个 Agent 预设", { count: selectedPresets.length });
 
 	/** Validation is per step so "下一步" never skips a blocking field. */
 	function validateStep(target: WizardStep): string | null {
-		if (target === 1 && props.securityCheck) return !securityRules.length ? "请至少选择一条检查规则" : !rulesValid ? "请确认已选规则的当前版本后继续" : null;
+		if (target === 1 && props.securityCheck)
+			return !securityRules.length
+				? "请至少选择一条检查规则"
+				: !rulesValid
+					? "请确认已选规则的当前版本后继续"
+					: null;
 		if (target === 1) {
 			if (!selectedDoctrine) return getLanguage() === "en" ? "Choose one command doctrine." : "请选择一个指挥思路";
 			return null;
@@ -1563,15 +2007,21 @@ function CreateEngineForm(props: {
 			if (!name.trim()) return props.securityCheck ? "请填写检查名称" : t("请填写工程名称");
 			if (!props.project) return t("请先选择项目");
 			if (uploading) return getLanguage() === "en" ? "Wait for uploads to finish." : "请等待文件上传完成。";
-			if (failedUploads) return getLanguage() === "en" ? "Remove or upload failed files again." : "请移除上传失败的文件，或重新上传。";
-			if (attachments.some((file) => file.projectId !== props.project?.id)) return getLanguage() === "en" ? "Project changed; upload the files again." : "项目已切换，请重新上传文件。";
-			if (!props.securityCheck && targets.trim() === "" && attachments.length === 0) return getLanguage() === "en" ? "Describe the targets or attach a file." : "请填写目标描述或上传附件。";
+			if (failedUploads)
+				return getLanguage() === "en"
+					? "Remove or upload failed files again."
+					: "请移除上传失败的文件，或重新上传。";
+			if (attachments.some((file) => file.projectId !== props.project?.id))
+				return getLanguage() === "en" ? "Project changed; upload the files again." : "项目已切换，请重新上传文件。";
+			if (!props.securityCheck && targets.trim() === "" && attachments.length === 0)
+				return getLanguage() === "en" ? "Describe the targets or attach a file." : "请填写目标描述或上传附件。";
 			return null;
 		}
 		if (props.securityCheck && target === 3) {
 			if (!credentialsValid) return "请确认已选凭据的当前版本后继续";
 			return targets.trim() || attachments.length || credentialTargets.length || requirements.trim()
-				? null : "请关联凭据目标，或返回上一步输入目标或检查要求。";
+				? null
+				: "请关联凭据目标，或返回上一步输入目标或检查要求。";
 		}
 		if (!props.securityCheck && !selectedDoctrine) return "请选择一个指挥思路";
 		if (!reportChoice) return t("请选择报告类型和模板");
@@ -1617,8 +2067,6 @@ function CreateEngineForm(props: {
 		// Every step was validated above, the settings step included: the report has its template.
 		if (!reportChoice) return;
 		const input = {
-			recordWorkLinks,
-			syncWorkLinks: recordWorkLinks && syncWorkLinks,
 			name: name.trim(),
 			reportTemplateId: reportChoice.templateId,
 			targets: engineTargetText(targets, attachments, props.project?.id ?? ""),
@@ -1633,30 +2081,37 @@ function CreateEngineForm(props: {
 				timeLimitMin: timeLimitMin.trim() ? Number.parseInt(timeLimitMin, 10) : null,
 			},
 			gateMode,
-			// A security check mounts its own credential scope through its submission;
-			// it is not created from these switches.
 			capabilities: props.securityCheck ? { droid: false, ios: false, credentials: false } : capabilities,
 			schedule: parsed.schedule,
-			supervision: supervision.enabled
-				? {
-						enabled: true,
-						...supervisionLaunchSettings(supervision.mode),
-						strategies: supervision.strategies,
-						note: supervision.note.trim(),
-					}
-				: null,
 		};
-		if (!props.securityCheck) { props.onSubmit(input); return; }
-		const body = { projectId: props.project?.id, input, requirements,
+		if (!props.securityCheck) {
+			props.onSubmit(input);
+			return;
+		}
+		const body = {
+			projectId: props.project?.id,
+			input,
+			requirements,
 			rules: securityRules.map(({ id, version }) => ({ id, version })),
-			credentials: credentialTargets.map(({ id, revision }) => ({ id, revision })) };
+			credentials: credentialTargets.map(({ id, revision }) => ({ id, revision })),
+		};
 		const content = JSON.stringify(body);
 		if (request.current.content !== content) request.current = { content, id: crypto.randomUUID() };
 		setSubmitting(true);
-		void securityCheckRequest<{ engineId: string }>("/submit", { ...body, requestId: request.current.id }, submissionLife.current.signal)
-			.then((result) => { if (!submissionLife.current.signal.aborted) props.onSecurityCreated(result.engineId); })
-			.catch((e: unknown) => { if (!submissionLife.current.signal.aborted) setFormError(e instanceof Error ? e.message : "提交失败"); })
-			.finally(() => { if (!submissionLife.current.signal.aborted) setSubmitting(false); });
+		void securityCheckRequest<{ engineId: string }>(
+			"/submit",
+			{ ...body, requestId: request.current.id },
+			submissionLife.current.signal,
+		)
+			.then((result) => {
+				if (!submissionLife.current.signal.aborted) props.onSecurityCreated(result.engineId);
+			})
+			.catch((e: unknown) => {
+				if (!submissionLife.current.signal.aborted) setFormError(e instanceof Error ? e.message : "提交失败");
+			})
+			.finally(() => {
+				if (!submissionLife.current.signal.aborted) setSubmitting(false);
+			});
 	}
 
 	function next(): void {
@@ -1673,19 +2128,34 @@ function CreateEngineForm(props: {
 		submit();
 	}
 
-	const nextLabel = step < settingsStep
-		? props.securityCheck ? `下一步：${stepMeta[step]?.title ?? ""}` : step === 1
-			? (getLanguage() === "en" ? "Next: targets →" : "下一步：目标 →") : t("下一步：执行配置 →")
-		: startMode === "scheduled" ? t("保存计划") : props.securityCheck ? "提交检查" : t("启动工程 →");
+	const nextLabel =
+		step < settingsStep
+			? props.securityCheck
+				? `下一步：${stepMeta[step]?.title ?? ""}`
+				: step === 1
+					? getLanguage() === "en"
+						? "Next: targets →"
+						: "下一步：目标 →"
+					: t("下一步：执行配置 →")
+			: startMode === "scheduled"
+				? t("保存计划")
+				: props.securityCheck
+					? "提交检查"
+					: t("启动工程 →");
 
 	const agentSettings = (
 		<div className="enginewiz-agent-entry">
 			<div className="enginewiz-agent-entry__summary">
 				<Text>{t("Agent 白名单")}</Text>
 				<Text type="secondary">
-					{selectedPresetLabel} · {presetOptional
-						? (getLanguage() === "en" ? "Default agent allowed" : "允许默认 Agent")
-						: (getLanguage() === "en" ? "Preset required" : "必须指定预设")}
+					{selectedPresetLabel} ·{" "}
+					{presetOptional
+						? getLanguage() === "en"
+							? "Default agent allowed"
+							: "允许默认 Agent"
+						: getLanguage() === "en"
+							? "Preset required"
+							: "必须指定预设"}
 				</Text>
 			</div>
 			<Button size="small" type="link" icon={<SettingOutlined />} onClick={() => setPresetsOpen(true)}>
@@ -1702,10 +2172,16 @@ function CreateEngineForm(props: {
 						{props.securityCheck ? "新建检查" : t("新建工程")}
 					</Title>
 					<Text type="secondary">
-						{props.securityCheck ? "选择检查规则，输入目标，按需关联凭据中心，最后配置执行。" : getLanguage() === "en" ? "Choose one command doctrine, add targets, then configure execution." : "先选择一个指挥思路，再添加目标，最后配置执行。"}
+						{props.securityCheck
+							? "选择检查规则，输入目标，按需关联凭据中心，最后配置执行。"
+							: getLanguage() === "en"
+								? "Choose one command doctrine, add targets, then configure execution."
+								: "先选择一个指挥思路，再添加目标，最后配置执行。"}
 					</Text>
 				</div>
-				<Button disabled={submitting} onClick={props.onCancel}>{t("取消")}</Button>
+				<Button disabled={submitting} onClick={props.onCancel}>
+					{t("取消")}
+				</Button>
 			</div>
 
 			<div className="enginewiz-progress">
@@ -1716,7 +2192,9 @@ function CreateEngineForm(props: {
 					items={stepMeta.map((item) => ({ title: item.title }))}
 				/>
 				<Text type="secondary" className="enginewiz-step-hint">
-					{getLanguage() === "en" && !props.securityCheck ? `Step ${step} / ${stepMeta.length} · ${stepMeta[step - 1]?.hint ?? ""}` : `第 ${step} 步 / 共 ${stepMeta.length} 步 · ${stepMeta[step - 1]?.hint ?? ""}`}
+					{getLanguage() === "en" && !props.securityCheck
+						? `Step ${step} / ${stepMeta.length} · ${stepMeta[step - 1]?.hint ?? ""}`
+						: `第 ${step} 步 / 共 ${stepMeta.length} 步 · ${stepMeta[step - 1]?.hint ?? ""}`}
 				</Text>
 			</div>
 
@@ -1724,11 +2202,21 @@ function CreateEngineForm(props: {
 				<Col xs={24} lg={props.securityCheck && (step === 1 || step === 3) ? 24 : 16}>
 					<Card
 						size="small"
-						title={getLanguage() === "en" && !props.securityCheck ? `Step ${step} · ${stepMeta[step - 1]?.title ?? ""}` : `第 ${step} 步 · ${stepMeta[step - 1]?.title ?? ""}`}
+						title={
+							getLanguage() === "en" && !props.securityCheck
+								? `Step ${step} · ${stepMeta[step - 1]?.title ?? ""}`
+								: `第 ${step} 步 · ${stepMeta[step - 1]?.title ?? ""}`
+						}
 					>
 						{formError ? <Alert type="error" showIcon className="ui-page__alert" title={formError} /> : null}
 
-						{props.securityCheck && step === 1 && <SecurityCheckRules selectedRules={securityRules} onChange={setSecurityRules} onValidityChange={setRulesValid} />}
+						{props.securityCheck && step === 1 && (
+							<SecurityCheckRules
+								selectedRules={securityRules}
+								onChange={setSecurityRules}
+								onValidityChange={setRulesValid}
+							/>
+						)}
 						{!props.securityCheck && step === 1 ? (
 							<>
 								{props.doctrines.length === 0 ? (
@@ -1739,36 +2227,41 @@ function CreateEngineForm(props: {
 										title={t("还没有可用的指挥思路，请先到「指挥思路」页面创建。")}
 									/>
 								) : (
-									<Radio.Group value={selectedDoctrineId} onChange={(event) => {
-										const id = event.target.value as string;
-										setSelectedDoctrineId(id);
-										// Each doctrine brings its own starting point; the operator
-										// adjusts the switches after picking it.
-										setCapabilities(doctrineCapabilities(props.doctrines.find((doctrine) => doctrine.id === id)));
-										setFormError(null);
-									}} style={{ width: "100%" }} aria-label={t("指挥思路")}>
-									<Space orientation="vertical" size={8} className="enginewiz-list">
-										{props.doctrines.map((doctrine) => {
-											const checked = selectedDoctrineId === doctrine.id;
-											return (
-												<Radio
-													key={doctrine.id}
-													value={doctrine.id}
-													className={checked ? "enginewiz-card is-on" : "enginewiz-card"}
-												>
-													<Space size={6} wrap>
-														<Text strong>{doctrine.name}</Text>
-														{doctrine.builtin ? (
-															<Tag variant="filled">{t("内置")}</Tag>
-														) : null}
-													</Space>
-													<Text type="secondary" className="enginewiz-card__text">
-														{doctrine.text.split("\n")[0]}
-													</Text>
-												</Radio>
+									<Radio.Group
+										value={selectedDoctrineId}
+										onChange={(event) => {
+											const id = event.target.value as string;
+											setSelectedDoctrineId(id);
+											// Each doctrine brings its own starting point; the operator
+											// adjusts the switches after picking it.
+											setCapabilities(
+												doctrineCapabilities(props.doctrines.find((doctrine) => doctrine.id === id)),
 											);
-										})}
-									</Space>
+											setFormError(null);
+										}}
+										style={{ width: "100%" }}
+										aria-label={t("指挥思路")}
+									>
+										<Space orientation="vertical" size={8} className="enginewiz-list">
+											{props.doctrines.map((doctrine) => {
+												const checked = selectedDoctrineId === doctrine.id;
+												return (
+													<Radio
+														key={doctrine.id}
+														value={doctrine.id}
+														className={checked ? "enginewiz-card is-on" : "enginewiz-card"}
+													>
+														<Space size={6} wrap>
+															<Text strong>{doctrine.name}</Text>
+															{doctrine.builtin ? <Tag variant="filled">{t("内置")}</Tag> : null}
+														</Space>
+														<Text type="secondary" className="enginewiz-card__text">
+															{doctrine.text.split("\n")[0]}
+														</Text>
+													</Radio>
+												);
+											})}
+										</Space>
 									</Radio.Group>
 								)}
 
@@ -1777,29 +2270,35 @@ function CreateEngineForm(props: {
 										<Text strong>{t("工具能力")}</Text>
 										<Text type="secondary">
 											{getLanguage() === "en"
-												? "Every worker session of this run mounts what is switched on here. Picking another doctrine restores that doctrine's own defaults."
-												: "本工程每个执行 Agent 的会话都会挂载这里打开的能力；换一条指挥思路会恢复成它自己的默认选择。"}
+												? "Every member session of this run mounts what is switched on here. Picking another doctrine restores that doctrine's own defaults."
+												: "本工程每个成员的会话都会挂载这里打开的能力；换一条指挥思路会恢复成它自己的默认选择。"}
 										</Text>
 									</div>
 									<Space size={24} wrap className="enginewiz-capabilities__switches">
 										<Space size={8}>
 											<Switch
 												checked={capabilities.droid}
-												onChange={(checked) => setCapabilities((previous) => ({ ...previous, droid: checked }))}
+												onChange={(checked) =>
+													setCapabilities((previous) => ({ ...previous, droid: checked }))
+												}
 											/>
 											<Text>{t("安卓")}</Text>
 										</Space>
 										<Space size={8}>
 											<Switch
 												checked={capabilities.ios}
-												onChange={(checked) => setCapabilities((previous) => ({ ...previous, ios: checked }))}
+												onChange={(checked) =>
+													setCapabilities((previous) => ({ ...previous, ios: checked }))
+												}
 											/>
 											<Text>{t("iOS")}</Text>
 										</Space>
 										<Space size={8}>
 											<Switch
 												checked={capabilities.credentials}
-												onChange={(checked) => setCapabilities((previous) => ({ ...previous, credentials: checked }))}
+												onChange={(checked) =>
+													setCapabilities((previous) => ({ ...previous, credentials: checked }))
+												}
 											/>
 											<Text>{t("凭据中心")}</Text>
 										</Space>
@@ -1812,7 +2311,15 @@ function CreateEngineForm(props: {
 
 						{step === 2 ? (
 							<Form layout="vertical" requiredMark={false}>
-								{props.securityCheck && <Form.Item label="补充检查要求（可选）"><Input.TextArea value={requirements} onChange={(e) => setRequirements(e.target.value)} autoSize={{ minRows: 2, maxRows: 8 }} /></Form.Item>}
+								{props.securityCheck && (
+									<Form.Item label="补充检查要求（可选）">
+										<Input.TextArea
+											value={requirements}
+											onChange={(e) => setRequirements(e.target.value)}
+											autoSize={{ minRows: 2, maxRows: 8 }}
+										/>
+									</Form.Item>
+								)}
 								<Form.Item label={props.securityCheck ? "检查名称" : t("工程名称")} required>
 									<Input
 										value={name}
@@ -1843,12 +2350,20 @@ function CreateEngineForm(props: {
 									<EngineTargetFiles project={props.project} files={files} onChange={setFiles} />
 								</Form.Item>
 								<Text type="secondary">
-									{t("目标越具体，指挥官拆出来的任务越稳。备注只给指挥官看，不会被当作命令。")}
+									{t("目标越具体，协调者拆分出来的分工越稳。备注只给协调者看，不会被当作命令。")}
 								</Text>
 							</Form>
 						) : null}
 
-						{props.securityCheck && step === 3 && props.project && <SecurityCheckCredentials key={props.project.id} projectId={props.project.id} selected={credentialTargets} onChange={setCredentialTargets} onValidityChange={setCredentialsValid} />}
+						{props.securityCheck && step === 3 && props.project && (
+							<SecurityCheckCredentials
+								key={props.project.id}
+								projectId={props.project.id}
+								selected={credentialTargets}
+								onChange={setCredentialTargets}
+								onValidityChange={setCredentialsValid}
+							/>
+						)}
 
 						{step === settingsStep ? (
 							<>
@@ -1859,13 +2374,25 @@ function CreateEngineForm(props: {
 											title={getLanguage() === "en" ? "Final report" : "工程总报告"}
 											note={getLanguage() === "en" ? "Required" : "必填"}
 										>
-											<ReportTemplatePicker value={reportChoice} onChange={(next) => { setReportChoice(next); setFormError(null); }} disabled={submitting} />
+											<ReportTemplatePicker
+												value={reportChoice}
+												onChange={(next) => {
+													setReportChoice(next);
+													setFormError(null);
+												}}
+												disabled={submitting}
+											/>
 											<Text type="secondary" className="enginewiz-hint">
-												{getLanguage() === "en" ? "Pick the kind of report, then a template of that kind. The final report follows it; change it before the engine starts or while it is paused." : "先选报告类型，再选该类型的模板。总报告按它撰写；工程未启动或已暂停时可以更换。"}
+												{getLanguage() === "en"
+													? "Pick the kind of report, then a template of that kind. The final report follows it; change it before the engine starts or while it is paused."
+													: "先选报告类型，再选该类型的模板。总报告按它撰写；工程未启动或已暂停时可以更换。"}
 											</Text>
 										</SettingsGroup>
 									) : null}
-									<SettingsGroup title={t("启动方式")} note={t("时区 {timezone}", { timezone: browserTimezone() })}>
+									<SettingsGroup
+										title={t("启动方式")}
+										note={t("时区 {timezone}", { timezone: browserTimezone() })}
+									>
 										<Segmented
 											block
 											value={startMode}
@@ -1891,53 +2418,106 @@ function CreateEngineForm(props: {
 												/>
 											</div>
 										) : (
-											<Text type="secondary" className="enginewiz-hint">{t("保存后立即检查 Docker 环境并启动指挥官。")}</Text>
+											<Text type="secondary" className="enginewiz-hint">
+												{t("保存后立即检查 Docker 环境并启动协调者。")}
+											</Text>
 										)}
 									</SettingsGroup>
 
-									<SettingsGroup title={t("执行上限")} note={getLanguage() === "en" ? "Where the run stops counting" : "跑到哪里算够"}>
+									<SettingsGroup
+										title={t("执行上限")}
+										note={getLanguage() === "en" ? "Where the run stops counting" : "跑到哪里算够"}
+									>
 										<div className="enginewiz-limits">
 											<div className="enginewiz-limits__row">
 												<LimitField label={t("最大并发任务")}>
-													<InputNumber min={1} style={{ width: "100%" }} value={concurrency} onChange={(value) => setConcurrency(value ?? 1)} />
+													<InputNumber
+														min={1}
+														style={{ width: "100%" }}
+														value={concurrency}
+														onChange={(value) => setConcurrency(value ?? 1)}
+													/>
 												</LimitField>
 												<LimitField label={t("单任务最大轮数")}>
-													<InputNumber min={1} style={{ width: "100%" }} value={roundLimit} onChange={(value) => setRoundLimit(value ?? 1)} />
+													<InputNumber
+														min={1}
+														style={{ width: "100%" }}
+														value={roundLimit}
+														onChange={(value) => setRoundLimit(value ?? 1)}
+													/>
 												</LimitField>
 												<LimitField label={t("每目标重试次数")}>
-													<InputNumber min={0} style={{ width: "100%" }} value={maxRetries} onChange={(value) => setMaxRetries(value ?? 0)} />
+													<InputNumber
+														min={0}
+														style={{ width: "100%" }}
+														value={maxRetries}
+														onChange={(value) => setMaxRetries(value ?? 0)}
+													/>
 												</LimitField>
 											</div>
 											<div className="enginewiz-limits__row">
 												<LimitField label={t("总 token 上限（可选）")}>
-													<InputNumber min={0} style={{ width: "100%" }} value={tokenLimit.trim() === "" ? null : Number(tokenLimit)} onChange={(value) => setTokenLimit(value === null || value === undefined ? "" : String(value))} placeholder={t("不限制")} />
+													<InputNumber
+														min={0}
+														style={{ width: "100%" }}
+														value={tokenLimit.trim() === "" ? null : Number(tokenLimit)}
+														onChange={(value) =>
+															setTokenLimit(value === null || value === undefined ? "" : String(value))
+														}
+														placeholder={t("不限制")}
+													/>
 												</LimitField>
 												<LimitField label={t("总时间上限 / 分钟（可选）")}>
-													<InputNumber min={0} style={{ width: "100%" }} value={timeLimitMin.trim() === "" ? null : Number(timeLimitMin)} onChange={(value) => setTimeLimitMin(value === null || value === undefined ? "" : String(value))} placeholder={t("不限制")} />
+													<InputNumber
+														min={0}
+														style={{ width: "100%" }}
+														value={timeLimitMin.trim() === "" ? null : Number(timeLimitMin)}
+														onChange={(value) =>
+															setTimeLimitMin(value === null || value === undefined ? "" : String(value))
+														}
+														placeholder={t("不限制")}
+													/>
 												</LimitField>
 											</div>
 										</div>
 									</SettingsGroup>
 
-									<SettingsGroup title={t("命令守门")} note={getLanguage() === "en" ? "Whether a worker's command is judged first" : "worker 的命令要不要先过一遍"}>
+									<SettingsGroup
+										title={t("命令守门")}
+										note={
+											getLanguage() === "en"
+											? "Whether a member's command is judged first"
+											: "成员的命令要不要先过一遍"
+										}
+									>
 										<Radio.Group
 											className="enginewiz-options"
 											value={isRuleMode(gateMode) ? "rule" : gateMode}
 											onChange={(event) => {
-												const family = event.target.value as Exclude<SentinelEngineGateMode, SentinelRuleMode> | "rule";
+												const family = event.target.value as
+													| Exclude<SentinelEngineGateMode, SentinelRuleMode>
+													| "rule";
 												setGateMode(family === "rule" ? lastRuleGate.current : family);
 											}}
 										>
-											<Radio value="auto" className={gateMode === "auto" ? "enginewiz-card is-on" : "enginewiz-card"}>
-											<Text strong>{t("自动执行")}</Text>
-											<Text type="secondary" className="enginewiz-card__text">
-												{t("worker 的命令直接执行，不做拦截（最快）。")}
-											</Text>
-										</Radio>
-											<Radio value="rule" className={isRuleMode(gateMode) ? "enginewiz-card is-on" : "enginewiz-card"}>
+											<Radio
+												value="auto"
+												className={gateMode === "auto" ? "enginewiz-card is-on" : "enginewiz-card"}
+											>
+												<Text strong>{t("自动执行")}</Text>
+												<Text type="secondary" className="enginewiz-card__text">
+													{t("成员的命令直接执行，不做拦截（最快）。")}
+												</Text>
+											</Radio>
+											<Radio
+												value="rule"
+												className={isRuleMode(gateMode) ? "enginewiz-card is-on" : "enginewiz-card"}
+											>
 												<Text strong>{t("规则")}</Text>
 												<Text type="secondary" className="enginewiz-card__text">
-													{t("worker 的命令命中危险命令规则时才处理，其余直接执行；守门模型不可用时按拦截处理。")}
+													{t(
+														"成员的命令命中危险命令规则时才处理，其余直接执行；守门模型不可用时按拦截处理。",
+													)}
 												</Text>
 											</Radio>
 											<Radio
@@ -1948,7 +2528,7 @@ function CreateEngineForm(props: {
 												<Text strong>{t("AI 裁判")}</Text>
 												<Text type="secondary" className="enginewiz-card__text">
 													{props.judgeAvailable
-														? t("每条命令先由守门模型判定，拦截时把理由回给 worker。")
+														? t("每条命令先由守门模型判定，拦截时把理由回给成员。")
 														: t("未配置守门模型：请先到 设置 → 模型 配置守门模型。")}
 												</Text>
 											</Radio>
@@ -1969,64 +2549,25 @@ function CreateEngineForm(props: {
 											</div>
 										) : null}
 									</SettingsGroup>
-
-									<SettingsGroup title={t("工程监督")} note={getLanguage() === "en" ? "Who watches the tasks and when it speaks up" : "谁在盯任务、什么时候给建议"} wide>
-										<EngineSupervisionFields
-											value={supervision}
-											available={props.supervisorAvailable}
-											disabled={submitting}
-											onChange={setSupervision}
-										/>
-									</SettingsGroup>
-
-									<div className="enginewiz-group enginewiz-group--wide enginewiz-group--flat">
-										<div className="enginewiz-inline">
-											<Switch
-												checked={recordWorkLinks}
-												disabled={submitting}
-												onChange={(value) => {
-													setRecordWorkLinks(value);
-													// Nothing to hand back once recording is off.
-													if (!value) setSyncWorkLinks(false);
-												}}
-											/>
-											<div className="enginewiz-inline__text">
-												<Text strong>{getLanguage() === "en" ? "Record work links" : "记录工作链路"}</Text>
-												<Text type="secondary" className="enginewiz-hint">
-													{getLanguage() === "en" ? "Trace commander decisions, task execution and subagents. Uses additional work-links model calls; pause recording from Work links." : "记录指挥决策、任务执行和子 Agent 分支。会额外调用工作链路模型，可在工作链路页面暂停。"}
-												</Text>
-											</div>
-										</div>
-										<div className="enginewiz-inline">
-											<Switch
-												checked={recordWorkLinks && syncWorkLinks}
-												disabled={submitting || !recordWorkLinks}
-												onChange={setSyncWorkLinks}
-											/>
-											<div className="enginewiz-inline__text">
-												<Text strong>{getLanguage() === "en" ? "Return them to the commander" : "同步返回给指挥官"}</Text>
-												<Text type="secondary" className="enginewiz-hint">
-													{recordWorkLinks
-														? getLanguage() === "en"
-															? "Each task's links are handed over once analyzed, and the commander's turn waits for whatever is still pending. Waiting is bounded; an unfinished hand-over says so."
-															: "每个任务的工作链路反推完就同步给指挥官；指挥官每轮回复结束前，先等剩余链路反推完再一起返回。等待有上限，超时会返回已有部分并注明未完成。"
-														: getLanguage() === "en"
-															? "Turn on work-link recording first."
-															: "需要先开启「记录工作链路」。"}
-												</Text>
-											</div>
-										</div>
-									</div>
 								</div>
 
 								<Card size="small" className="enginewiz-review" title={t("确认")}>
-									{props.securityCheck && <Typography.Paragraph>项目：{props.project?.name} · 规则 {securityRules.length} 条 · 凭据目标 {credentialTargets.length} 条。工程可按需访问当前项目全部凭据。<br />{[targets, ...credentialTargets.map((r) => `${r.host} (${r.type})`)].filter(Boolean).join("；") || requirements}</Typography.Paragraph>}
+									{props.securityCheck && (
+										<Typography.Paragraph>
+											项目：{props.project?.name} · 规则 {securityRules.length} 条 · 凭据目标{" "}
+											{credentialTargets.length} 条。工程可按需访问当前项目全部凭据。
+											<br />
+											{[targets, ...credentialTargets.map((r) => `${r.host} (${r.type})`)]
+												.filter(Boolean)
+												.join("；") || requirements}
+										</Typography.Paragraph>
+									)}
 									<Space size={24} wrap>
-										<Text type="secondary">{getLanguage() === "en" ? "Work links" : "工作链路"}{" "}<Text strong>{recordWorkLinks ? (getLanguage() === "en" ? "Record" : "开启记录") : (getLanguage() === "en" ? "Off" : "未开启")}</Text></Text>
-										{recordWorkLinks && <Text type="secondary">{getLanguage() === "en" ? "Return to commander" : "同步返回给指挥官"}{" "}<Text strong>{syncWorkLinks ? (getLanguage() === "en" ? "On" : "开启") : (getLanguage() === "en" ? "Off" : "未开启")}</Text></Text>}
-										{!props.securityCheck && <Text type="secondary">
-											{t("指挥")} <Text strong>{selectedDoctrine?.name ?? t("待填写")}</Text>
-										</Text>}
+										{!props.securityCheck && (
+											<Text type="secondary">
+												{t("指挥")} <Text strong>{selectedDoctrine?.name ?? t("待填写")}</Text>
+											</Text>
+										)}
 										<Text type="secondary">
 											{t("Agent")}{" "}
 											<Text strong>
@@ -2045,10 +2586,6 @@ function CreateEngineForm(props: {
 													: t("立即")}
 											</Text>
 										</Text>
-										<Text type="secondary">
-											{t("工程监督")}{" "}
-											<Text strong>{supervision.enabled ? t("已开启") : t("未开启")}</Text>
-										</Text>
 										{!props.securityCheck && (
 											<Text type="secondary">
 												{t("工具能力")}{" "}
@@ -2066,7 +2603,9 @@ function CreateEngineForm(props: {
 									</Space>
 								</Card>
 								<Text type="secondary">
-									{t("启动后指挥官全权调度；人保留暂停、终止、追加目标与 steer。手动暂停、继续或终止会停用后续定时计划。")}
+									{t(
+										"启动后由协调者组建团队并通过共享黑板协作与独立验证；操作员保留暂停、恢复、终止、追加目标和向协调者追加要求。手动操作会停用后续定时计划。",
+									)}
 								</Text>
 							</>
 						) : null}
@@ -2075,45 +2614,71 @@ function CreateEngineForm(props: {
 							<Button disabled={step === 1 || submitting} onClick={() => goToStep((step - 1) as WizardStep)}>
 								{t("上一步")}
 							</Button>
-							<Button type="primary" onClick={next} disabled={uploading || (step === 1 && !rulesValid) || (step === 3 && props.securityCheck && !credentialsValid)} loading={submitting}>
+							<Button
+								type="primary"
+								onClick={next}
+								disabled={
+									uploading ||
+									(step === 1 && !rulesValid) ||
+									(step === 3 && props.securityCheck && !credentialsValid)
+								}
+								loading={submitting}
+							>
 								{nextLabel}
 							</Button>
-							<Text type="secondary">{step} / {stepMeta.length}</Text>
+							<Text type="secondary">
+								{step} / {stepMeta.length}
+							</Text>
 						</div>
 					</Card>
 				</Col>
-				{!(props.securityCheck && (step === 1 || step === 3)) && <Col xs={24} lg={8}>
-					<Card size="small" title={t("草稿")} className="enginewiz-draft">
-						{props.securityCheck ? <Text type="secondary">已选 {securityRules.length} 条规则 · {credentialTargets.length} 个凭据目标</Text> : <Text type="secondary">DRAFT / 0{step}</Text>}
-						<Text strong>{name.trim() || t("未命名工程")}</Text>
-						<Text type="secondary">
-							{!props.securityCheck && `${selectedDoctrine?.name ?? t("待填写")} · `}{selectedPresetLabel}
-						</Text>
-						{files.length > 0 ? <Text type="secondary">{getLanguage() === "en" ? `${attachments.length} attachments uploaded` : `已上传 ${attachments.length} 个附件`}</Text> : null}
-					</Card>
-					<Card size="small" title={t("提示")} className="enginewiz-tips">
-						<Space orientation="vertical" size={10}>
-							<div className="enginewiz-tiprow">
-								<Text strong>{t("不会提前启动")}</Text>
-								<Text type="secondary" className="enginewiz-tip">
-									{t("定时工程只保存计划，到点才检查 Docker 环境。")}
+				{!(props.securityCheck && (step === 1 || step === 3)) && (
+					<Col xs={24} lg={8}>
+						<Card size="small" title={t("草稿")} className="enginewiz-draft">
+							{props.securityCheck ? (
+								<Text type="secondary">
+									已选 {securityRules.length} 条规则 · {credentialTargets.length} 个凭据目标
 								</Text>
-							</div>
-							<div className="enginewiz-tiprow">
-								<Text strong>{t("失败可以继续")}</Text>
-								<Text type="secondary" className="enginewiz-tip">
-									{t("环境或指挥官启动失败会停在暂停态，不会丢配置。")}
+							) : (
+								<Text type="secondary">DRAFT / 0{step}</Text>
+							)}
+							<Text strong>{name.trim() || t("未命名工程")}</Text>
+							<Text type="secondary">
+								{!props.securityCheck && `${selectedDoctrine?.name ?? t("待填写")} · `}
+								{selectedPresetLabel}
+							</Text>
+							{files.length > 0 ? (
+								<Text type="secondary">
+									{getLanguage() === "en"
+										? `${attachments.length} attachments uploaded`
+										: `已上传 ${attachments.length} 个附件`}
 								</Text>
-							</div>
-							<div className="enginewiz-tiprow">
-								<Text strong>{t("手动优先")}</Text>
-								<Text type="secondary" className="enginewiz-tip">
-									{t("手动暂停、继续或终止会停用后续计划，避免互相抢状态。")}
-								</Text>
-							</div>
-						</Space>
-					</Card>
-				</Col>}
+							) : null}
+						</Card>
+						<Card size="small" title={t("提示")} className="enginewiz-tips">
+							<Space orientation="vertical" size={10}>
+								<div className="enginewiz-tiprow">
+									<Text strong>{t("不会提前启动")}</Text>
+									<Text type="secondary" className="enginewiz-tip">
+										{t("定时工程只保存计划，到点才检查 Docker 环境。")}
+									</Text>
+								</div>
+								<div className="enginewiz-tiprow">
+									<Text strong>{t("失败可以继续")}</Text>
+									<Text type="secondary" className="enginewiz-tip">
+										{t("环境或协调者启动失败会停在暂停态，不会丢配置。")}
+									</Text>
+								</div>
+								<div className="enginewiz-tiprow">
+									<Text strong>{t("手动优先")}</Text>
+									<Text type="secondary" className="enginewiz-tip">
+										{t("手动暂停、继续或终止会停用后续计划，避免互相抢状态。")}
+									</Text>
+								</div>
+							</Space>
+						</Card>
+					</Col>
+				)}
 			</Row>
 			<Drawer
 				title={t("Agent 白名单")}
@@ -2128,7 +2693,9 @@ function CreateEngineForm(props: {
 						<Button disabled={selectedPresets.length === 0} onClick={() => setSelectedPresets([])}>
 							{getLanguage() === "en" ? "Clear selection" : "清空选择"}
 						</Button>
-						<Button type="primary" onClick={() => setPresetsOpen(false)}>{t("完成")}</Button>
+						<Button type="primary" onClick={() => setPresetsOpen(false)}>
+							{t("完成")}
+						</Button>
 					</div>
 				}
 			>
@@ -2146,9 +2713,15 @@ function CreateEngineForm(props: {
 						placeholder={getLanguage() === "en" ? "Search agents" : "搜索 Agent"}
 					/>
 					{enabledPresets.length === 0 ? (
-						<Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t("还没有启用的预设 Agent，可到「设置 → 预设 Agent」创建。")} />
+						<Empty
+							image={Empty.PRESENTED_IMAGE_SIMPLE}
+							description={t("还没有启用的预设 Agent，可到「设置 → 预设 Agent」创建。")}
+						/>
 					) : visiblePresets.length === 0 ? (
-						<Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={getLanguage() === "en" ? "No matching agents" : "没有匹配的 Agent"} />
+						<Empty
+							image={Empty.PRESENTED_IMAGE_SIMPLE}
+							description={getLanguage() === "en" ? "No matching agents" : "没有匹配的 Agent"}
+						/>
 					) : (
 						<div className="enginewiz-agent-drawer__list">
 							{visiblePresets.map((preset) => (
@@ -2156,9 +2729,13 @@ function CreateEngineForm(props: {
 									key={preset.id}
 									checked={selectedPresets.includes(preset.id)}
 									className="enginewiz-agent-option"
-									onChange={(event) => setSelectedPresets((previous) =>
-										event.target.checked ? [...previous, preset.id] : previous.filter((id) => id !== preset.id),
-									)}
+									onChange={(event) =>
+										setSelectedPresets((previous) =>
+											event.target.checked
+												? [...previous, preset.id]
+												: previous.filter((id) => id !== preset.id),
+										)
+									}
 								>
 									<Text strong>{preset.name}</Text>
 									<Text type="secondary" className="enginewiz-card__text">
@@ -2174,7 +2751,6 @@ function CreateEngineForm(props: {
 	);
 }
 
-
 function DoctrineManager(props: {
 	doctrines: SentinelDoctrineView[];
 	onClose(): void;
@@ -2185,12 +2761,18 @@ function DoctrineManager(props: {
 	const [text, setText] = useState("");
 	const [nameHint, setNameHint] = useState("");
 	const [targetsHint, setTargetsHint] = useState("");
-	const [defaultCapabilities, setDefaultCapabilities] = useState<SentinelEngineCapabilities>({ droid: false, ios: false, credentials: false });
+	const [defaultCapabilities, setDefaultCapabilities] = useState<SentinelEngineCapabilities>({
+		droid: false,
+		ios: false,
+		credentials: false,
+	});
 	const [creating, setCreating] = useState(false);
 	const [saving, setSaving] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const [query, setQuery] = useState("");
-	const visible = props.doctrines.filter((doctrine) => `${doctrine.name}\n${doctrine.text}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
+	const visible = props.doctrines.filter((doctrine) =>
+		`${doctrine.name}\n${doctrine.text}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()),
+	);
 	const createLabel = getLanguage() === "en" ? "Add command doctrine" : "新增指挥思路";
 	const submit = async () => {
 		if (!name.trim() || !text.trim() || saving) return;
@@ -2224,11 +2806,22 @@ function DoctrineManager(props: {
 		<Page
 			className="doctrine-manager"
 			title={t("指挥思路")}
-			description={getLanguage() === "en" ? "Choose one command doctrine when creating an engagement to guide the commander." : "创建工程时选择一个指挥思路，作为指挥官的任务编排依据。"}
+			description={
+				getLanguage() === "en"
+					? "Choose one command doctrine when creating an engagement; the coordinator builds the team and publishes assignments by it."
+					: "创建工程时选择一个指挥思路，作为协调者组建团队与发布分工的依据。"
+			}
 			extra={
 				<Space size={8} wrap>
 					<Button onClick={props.onClose}>{t("返回")}</Button>
-					<Button type="primary" icon={<PlusOutlined />} onClick={() => { setError(null); setCreating(true); }}>
+					<Button
+						type="primary"
+						icon={<PlusOutlined />}
+						onClick={() => {
+							setError(null);
+							setCreating(true);
+						}}
+					>
 						{createLabel}
 					</Button>
 				</Space>
@@ -2238,10 +2831,24 @@ function DoctrineManager(props: {
 				<section className="doctrine-manager__library">
 					<div className="doctrine-manager__toolbar">
 						<Text type="secondary">{t("{count} 条思路", { count: props.doctrines.length })}</Text>
-						<Input.Search allowClear value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t("搜索")} />
+						<Input.Search
+							allowClear
+							value={query}
+							onChange={(event) => setQuery(event.target.value)}
+							placeholder={t("搜索")}
+						/>
 					</div>
 					{visible.length === 0 ? (
-						<Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={query.trim() ? (getLanguage() === "en" ? "No matching doctrines" : "没有匹配的指挥思路") : t("还没有指挥思路")} />
+						<Empty
+							image={Empty.PRESENTED_IMAGE_SIMPLE}
+							description={
+								query.trim()
+									? getLanguage() === "en"
+										? "No matching doctrines"
+										: "没有匹配的指挥思路"
+									: t("还没有指挥思路")
+							}
+						/>
 					) : (
 						<Collapse
 							className="doctrine-manager__list"
@@ -2293,52 +2900,78 @@ function DoctrineManager(props: {
 				onCancel={() => setCreating(false)}
 				onOk={() => void submit()}
 			>
-					{error ? <Alert type="error" showIcon title={error} className="ui-page__alert" /> : null}
-					<Form layout="vertical" requiredMark={false} disabled={saving} onFinish={() => void submit()}>
-						<Form.Item label={t("思路名称")} required>
-							<Input value={name} onChange={(event) => setName(event.target.value)} placeholder={t("思路名称")} />
-						</Form.Item>
-						<Form.Item label={t("思路内容（纯文本，注入指挥官系统指令）")} required>
-							<Input.TextArea autoSize={{ minRows: 10, maxRows: 18 }} value={text} onChange={(event) => setText(event.target.value)} />
-						</Form.Item>
-						<Form.Item
-							label={getLanguage() === "en" ? "Name hint (optional)" : "工程名称提示（可选）"}
-							extra={getLanguage() === "en" ? "Placeholder of the name field when this doctrine is picked." : "选中这条思路时，「工程名称」输入框里显示的提示字。"}
-						>
-							<Input value={nameHint} onChange={(event) => setNameHint(event.target.value)} />
-						</Form.Item>
-						<Form.Item
-							label={getLanguage() === "en" ? "Target list hint (optional)" : "目标清单提示（可选）"}
-							extra={getLanguage() === "en" ? "Placeholder of the target list; one example target per line." : "选中这条思路时，「目标清单」输入框里显示的示例，每行一个目标。"}
-						>
-							<Input.TextArea autoSize={{ minRows: 3, maxRows: 8 }} value={targetsHint} onChange={(event) => setTargetsHint(event.target.value)} />
-						</Form.Item>
-						<Form.Item
-							label={getLanguage() === "en" ? "Default capabilities (optional)" : "默认工具能力（可选）"}
-							extra={getLanguage() === "en" ? "What a new run starts with when this doctrine is picked; the operator can still change it." : "选中这条思路时，新工程默认打开的能力；操作员仍可改。"}
-						>
-							<Space size={16} wrap>
-								<Checkbox
-									checked={defaultCapabilities.droid}
-									onChange={(event) => setDefaultCapabilities((previous) => ({ ...previous, droid: event.target.checked }))}
-								>
-									{t("安卓")}
-								</Checkbox>
-								<Checkbox
-									checked={defaultCapabilities.ios}
-									onChange={(event) => setDefaultCapabilities((previous) => ({ ...previous, ios: event.target.checked }))}
-								>
-									{t("iOS")}
-								</Checkbox>
-								<Checkbox
-									checked={defaultCapabilities.credentials}
-									onChange={(event) => setDefaultCapabilities((previous) => ({ ...previous, credentials: event.target.checked }))}
-								>
-									{t("凭据中心")}
-								</Checkbox>
-							</Space>
-						</Form.Item>
-					</Form>
+				{error ? <Alert type="error" showIcon title={error} className="ui-page__alert" /> : null}
+				<Form layout="vertical" requiredMark={false} disabled={saving} onFinish={() => void submit()}>
+					<Form.Item label={t("思路名称")} required>
+						<Input value={name} onChange={(event) => setName(event.target.value)} placeholder={t("思路名称")} />
+					</Form.Item>
+					<Form.Item label={t("思路内容（纯文本，注入协调者系统指令）")} required>
+						<Input.TextArea
+							autoSize={{ minRows: 10, maxRows: 18 }}
+							value={text}
+							onChange={(event) => setText(event.target.value)}
+						/>
+					</Form.Item>
+					<Form.Item
+						label={getLanguage() === "en" ? "Name hint (optional)" : "工程名称提示（可选）"}
+						extra={
+							getLanguage() === "en"
+								? "Placeholder of the name field when this doctrine is picked."
+								: "选中这条思路时，「工程名称」输入框里显示的提示字。"
+						}
+					>
+						<Input value={nameHint} onChange={(event) => setNameHint(event.target.value)} />
+					</Form.Item>
+					<Form.Item
+						label={getLanguage() === "en" ? "Target list hint (optional)" : "目标清单提示（可选）"}
+						extra={
+							getLanguage() === "en"
+								? "Placeholder of the target list; one example target per line."
+								: "选中这条思路时，「目标清单」输入框里显示的示例，每行一个目标。"
+						}
+					>
+						<Input.TextArea
+							autoSize={{ minRows: 3, maxRows: 8 }}
+							value={targetsHint}
+							onChange={(event) => setTargetsHint(event.target.value)}
+						/>
+					</Form.Item>
+					<Form.Item
+						label={getLanguage() === "en" ? "Default capabilities (optional)" : "默认工具能力（可选）"}
+						extra={
+							getLanguage() === "en"
+								? "What a new run starts with when this doctrine is picked; the operator can still change it."
+								: "选中这条思路时，新工程默认打开的能力；操作员仍可改。"
+						}
+					>
+						<Space size={16} wrap>
+							<Checkbox
+								checked={defaultCapabilities.droid}
+								onChange={(event) =>
+									setDefaultCapabilities((previous) => ({ ...previous, droid: event.target.checked }))
+								}
+							>
+								{t("安卓")}
+							</Checkbox>
+							<Checkbox
+								checked={defaultCapabilities.ios}
+								onChange={(event) =>
+									setDefaultCapabilities((previous) => ({ ...previous, ios: event.target.checked }))
+								}
+							>
+								{t("iOS")}
+							</Checkbox>
+							<Checkbox
+								checked={defaultCapabilities.credentials}
+								onChange={(event) =>
+									setDefaultCapabilities((previous) => ({ ...previous, credentials: event.target.checked }))
+								}
+							>
+								{t("凭据中心")}
+							</Checkbox>
+						</Space>
+					</Form.Item>
+				</Form>
 			</Modal>
 		</Page>
 	);

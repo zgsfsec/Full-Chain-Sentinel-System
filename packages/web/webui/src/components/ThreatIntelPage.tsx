@@ -1,4 +1,12 @@
-import { useEffect, useRef, useState } from "react";
+import {
+	ApiOutlined,
+	ClusterOutlined,
+	DeleteOutlined,
+	FileSearchOutlined,
+	PlusOutlined,
+	ReadOutlined,
+	ReloadOutlined,
+} from "@ant-design/icons";
 import {
 	Alert,
 	Button,
@@ -19,15 +27,8 @@ import {
 	Tag,
 	Typography,
 } from "antd";
-import {
-	ReloadOutlined,
-	PlusOutlined,
-	ApiOutlined,
-	ClusterOutlined,
-	FileSearchOutlined,
-	DeleteOutlined,
-	ReadOutlined,
-} from "@ant-design/icons";
+import { useEffect, useRef, useState } from "react";
+import { intelligenceAgentPrompt } from "../../../src/intelligence-docs.ts";
 import type {
 	IntelligenceAlert,
 	IntelligenceBatch,
@@ -37,7 +38,7 @@ import type {
 	IntelligencePolicy,
 	IntelligenceSource,
 } from "../../../src/intelligence-types.ts";
-import { intelligenceAgentPrompt } from "../../../src/intelligence-docs.ts";
+import { t } from "../i18n.ts";
 import type { SentinelDoctrineView, SentinelProjectInfo } from "../types.ts";
 import { Page, Section } from "../ui/Page.tsx";
 import "./threat-intel.css";
@@ -285,7 +286,7 @@ function PolicyForm({
 					</Section>
 					<Section
 						title="运行限制"
-						description="每批提交普通工程，由指挥官派发任务，执行 Agent 沿用项目配置。"
+						description={t("每批提交普通工程，由协调者组建团队并发布分工，成员沿用项目配置。")}
 						className="threat-policy__section"
 					>
 						<div className="threat-policy__grid threat-policy__grid--limits">
@@ -362,7 +363,9 @@ function AlertDetail({ projectId, ip }: { projectId: string; ip: string }) {
 					{ title: "级别", dataIndex: "severity" },
 					{ title: "类型", dataIndex: "category" },
 				]}
-				expandable={{ expandedRowRender: (row) => <pre className="threat-code">{JSON.stringify(row, null, 2)}</pre> }}
+				expandable={{
+					expandedRowRender: (row) => <pre className="threat-code">{JSON.stringify(row, null, 2)}</pre>,
+				}}
 			/>
 		</>
 	);
@@ -593,7 +596,9 @@ function ThreatIntelWorkspace({
 											className="threat-search"
 											aria-label="搜索威胁 IP"
 										/>
-										<Typography.Text type="secondary">平台保留告警元数据，分析工程仅接收威胁 IP</Typography.Text>
+										<Typography.Text type="secondary">
+											平台保留告警元数据，分析工程仅接收威胁 IP
+										</Typography.Text>
 									</div>
 									<Table
 										className="threat-table"
@@ -606,7 +611,11 @@ function ThreatIntelWorkspace({
 											emptyText: (
 												<Empty
 													image={Empty.PRESENTED_IMAGE_SIMPLE}
-													description={search ? "未找到匹配的 IP，请更换关键词" : "尚无威胁 IP，接入设备后会在这里汇总"}
+													description={
+														search
+															? "未找到匹配的 IP，请更换关键词"
+															: "尚无威胁 IP，接入设备后会在这里汇总"
+													}
 												>
 													{!search && (
 														<Button type="primary" onClick={() => setActiveTab("sources")}>
@@ -628,7 +637,12 @@ function ThreatIntelWorkspace({
 												title: "IP 地址",
 												width: 350,
 												render: (_, row) => (
-													<Button className="threat-ip" title={row.ip} type="link" onClick={() => setIp(row.ip)}>
+													<Button
+														className="threat-ip"
+														title={row.ip}
+														type="link"
+														onClick={() => setIp(row.ip)}
+													>
 														{row.ip}
 													</Button>
 												),
@@ -636,12 +650,22 @@ function ThreatIntelWorkspace({
 											{ title: "状态", width: 110, render: (_, row) => <StatusTag status={row.status} /> },
 											{ title: "告警总数", width: 100, align: "right", dataIndex: "count" },
 											{ title: "未处理告警", width: 115, align: "right", dataIndex: "pending" },
-											{ title: "数据来源", width: 180, ellipsis: true, render: (_, row) => row.sources.join("、") },
-											{ title: "最近接收", width: 130, render: (_, row) => <ReceivedTime value={row.lastSeen} /> },
+											{
+												title: "数据来源",
+												width: 180,
+												ellipsis: true,
+												render: (_, row) => row.sources.join("、"),
+											},
+											{
+												title: "最近接收",
+												width: 130,
+												render: (_, row) => <ReceivedTime value={row.lastSeen} />,
+											},
 											{
 												title: "冷却截止",
 												width: 130,
-												render: (_, row) => (row.cooldownUntil ? <ReceivedTime value={row.cooldownUntil} /> : "—"),
+												render: (_, row) =>
+													row.cooldownUntil ? <ReceivedTime value={row.cooldownUntil} /> : "—",
 											},
 											{
 												title: "批次",
@@ -668,7 +692,10 @@ function ThreatIntelWorkspace({
 										title="设备数据源"
 										description="WAF、防火墙等设备使用各自的 Token，向本项目推送统一 JSON 告警。"
 										extra={
-											<Button icon={<ReadOutlined aria-hidden="true" />} onClick={() => setActiveTab("docs")}>
+											<Button
+												icon={<ReadOutlined aria-hidden="true" />}
+												onClick={() => setActiveTab("docs")}
+											>
 												获取接入提示词
 											</Button>
 										}
@@ -727,7 +754,9 @@ function ThreatIntelWorkspace({
 														checked={row.enabled}
 														disabled={busy}
 														onChange={(enabled) => {
-															void run(() => api(project.id, `sources/${row.id}`, { enabled, rotate: false }));
+															void run(() =>
+																api(project.id, `sources/${row.id}`, { enabled, rotate: false }),
+															);
 														}}
 													/>
 												),
@@ -739,10 +768,14 @@ function ThreatIntelWorkspace({
 														title="轮换后旧 Token 立即失效"
 														onConfirm={() =>
 															run(async () => {
-																const result = await api<{ token: string }>(project.id, `sources/${row.id}`, {
-																	enabled: row.enabled,
-																	rotate: true,
-																});
+																const result = await api<{ token: string }>(
+																	project.id,
+																	`sources/${row.id}`,
+																	{
+																		enabled: row.enabled,
+																		rotate: true,
+																	},
+																);
 																if (alive.current) setToken(result.token);
 															})
 														}
@@ -840,12 +873,20 @@ function ThreatIntelWorkspace({
 												render: (_, row) => (
 													<Space wrap>
 														{row.status === "running" && (
-															<Button size="small" disabled={busy} onClick={() => action(row.id, "pause")}>
+															<Button
+																size="small"
+																disabled={busy}
+																onClick={() => action(row.id, "pause")}
+															>
 																暂停
 															</Button>
 														)}
 														{row.status === "paused" && (
-															<Button size="small" disabled={busy} onClick={() => action(row.id, "resume")}>
+															<Button
+																size="small"
+																disabled={busy}
+																onClick={() => action(row.id, "resume")}
+															>
 																恢复
 															</Button>
 														)}
@@ -861,7 +902,11 @@ function ThreatIntelWorkspace({
 														)}
 														{["failed", "aborted"].includes(row.status) && (
 															<>
-																<Button size="small" disabled={busy} onClick={() => action(row.id, "retry")}>
+																<Button
+																	size="small"
+																	disabled={busy}
+																	onClick={() => action(row.id, "retry")}
+																>
 																	重试
 																</Button>
 																<Popconfirm
@@ -894,7 +939,9 @@ function ThreatIntelWorkspace({
 												复制完整提示词交给 Agent，按提示提供设备信息与数据源 Token，即可开始接入。
 											</Typography.Text>
 										</div>
-										<Typography.Paragraph copyable={{ text: agentPrompt, tooltips: ["复制完整提示词", "已复制"] }}>
+										<Typography.Paragraph
+											copyable={{ text: agentPrompt, tooltips: ["复制完整提示词", "已复制"] }}
+										>
 											复制完整提示词
 										</Typography.Paragraph>
 									</div>

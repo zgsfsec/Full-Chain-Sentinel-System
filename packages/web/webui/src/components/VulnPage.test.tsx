@@ -63,6 +63,7 @@ function summary(overrides: Partial<SentinelVulnSummary> = {}): SentinelVulnSumm
 const engines: SentinelEngine[] = [
 	{
 		id: "e1",
+		architecture: "legacy",
 		projectId: "p1",
 		projectName: "靶场",
 		name: "内网打点",
@@ -75,13 +76,17 @@ const engines: SentinelEngine[] = [
 		limits: { concurrency: 2, roundLimit: 10, tokenLimit: null, timeLimitMin: null, maxRetries: 1 },
 		gateMode: "auto",
 		capabilities: { droid: false, ios: false, credentials: false },
-		supervision: null, syncWorkLinks: false,
 		createdAt: 0,
 		startedAt: null,
 		endedAt: null,
 		schedule: null,
 		report: null,
 		reportVersions: [],
+		members: [],
+		assignments: [],
+		artifacts: [],
+		reviews: [],
+		postCount: 0,
 		tasks: [
 			{
 				id: "t1",
@@ -110,6 +115,7 @@ const engines: SentinelEngine[] = [
 	},
 	{
 		id: "e2",
+		architecture: "swarm",
 		projectId: "p2",
 		projectName: "别的项目",
 		name: "别的工程",
@@ -122,13 +128,17 @@ const engines: SentinelEngine[] = [
 		limits: { concurrency: 2, roundLimit: 10, tokenLimit: null, timeLimitMin: null, maxRetries: 1 },
 		gateMode: "auto",
 		capabilities: { droid: false, ios: false, credentials: false },
-		supervision: null, syncWorkLinks: false,
 		createdAt: 0,
 		startedAt: null,
 		endedAt: null,
 		schedule: null,
 		report: null,
 		reportVersions: [],
+		members: [],
+		assignments: [],
+		artifacts: [],
+		reviews: [],
+		postCount: 0,
 		tasks: [],
 	},
 ];
@@ -223,6 +233,12 @@ test("the ledger shows the columns and the submitted content", () => {
 	expect(html).toContain("10.0.0.5");
 	expect(html).toContain("工程任务「内网打点」");
 	expect(html).toContain("7.5");
+});
+
+test("the source names a Swarm member, and still names the task of a record from before Swarm", () => {
+	const html = renderPage({ items: [summary(), summary({ id: "v2", label: "E2E-0002", number: 2, source: "工程成员「@recon」" })] });
+	expect(html).toContain("工程任务「内网打点」");
+	expect(html).toContain("工程成员「@recon」");
 });
 
 test("the review chip distinguishes queued, failed, dubious and done", () => {

@@ -38,7 +38,6 @@ import { useEffect, useState } from "react";
 import { t } from "../i18n.ts";
 import { SettingsBar, SettingsNote, SettingsSection } from "../ui/Settings.tsx";
 import type {
-	SentinelCommanderPermissionKey,
 	SentinelMcpServerView,
 	SentinelPermissionKey,
 	SentinelPermissionPreset,
@@ -130,16 +129,6 @@ const SWITCHES: { key: SentinelPermissionKey; label: string; hint: string; subag
 
 const SUBAGENT_SWITCHES = SWITCHES.filter((item) => item.subagent);
 
-/** The engineering-mode commander's switches: its scheduling tools are always mounted. */
-const COMMANDER_SWITCHES: { key: SentinelCommanderPermissionKey; label: string; hint: string }[] = [
-	{
-		key: "bash",
-		label: t("bash（受限）"),
-		hint: t("项目容器内执行命令，仅用于拆解任务前的一次性轻量确认；受每工程 40 条预算、单条 20 秒超时、输出截断与破坏性命令拦截约束"),
-	},
-	{ key: "read", label: "read", hint: t("读取项目工作目录中的文件（只读，不能修改）") },
-];
-
 function SwitchRow({
 	label,
 	hint,
@@ -219,7 +208,6 @@ export function PermissionsPanel({
 			const next: SentinelPermissionsConfig = {
 				main: { ...prev.main },
 				subagent: { ...prev.subagent },
-				commander: { ...prev.commander },
 				subagentMaxTurns: prev.subagentMaxTurns,
 				plugins: prev.plugins,
 			};
@@ -241,7 +229,6 @@ export function PermissionsPanel({
 			const next: SentinelPermissionsConfig = {
 				main: prev.main,
 				subagent: prev.subagent,
-				commander: prev.commander,
 				subagentMaxTurns: prev.subagentMaxTurns,
 				plugins: {
 					main: { ...prev.plugins.main },
@@ -255,21 +242,10 @@ export function PermissionsPanel({
 		});
 	};
 
-	const toggleCommander = (key: SentinelCommanderPermissionKey) => {
-		setDraft((prev) => ({
-			main: prev.main,
-			subagent: prev.subagent,
-			commander: { ...prev.commander, [key]: !prev.commander[key] },
-			subagentMaxTurns: prev.subagentMaxTurns,
-			plugins: prev.plugins,
-		}));
-	};
-
 	const applyPreset = (preset: SentinelPermissionPreset) => {
 		setDraft((prev) => ({
 			main: { ...preset.main },
 			subagent: { ...preset.subagent },
-			commander: { ...preset.commander },
 			subagentMaxTurns: prev.subagentMaxTurns,
 			// A preset describes tools, not plugins: it must not remount anything.
 			plugins: prev.plugins,
@@ -394,18 +370,17 @@ export function PermissionsPanel({
 							type="primary"
 							icon={<SaveOutlined />}
 							disabled={busy || !dirty}
-							onClick={() =>
-								onSave({
-									main: { ...draft.main },
-									subagent: { ...draft.subagent },
-									commander: { ...draft.commander },
-									subagentMaxTurns: draft.subagentMaxTurns,
-									plugins: {
-										main: { ...draft.plugins.main },
-										subagent: { ...draft.plugins.subagent },
-									},
-								})
-							}
+								onClick={() =>
+									onSave({
+										main: { ...draft.main },
+										subagent: { ...draft.subagent },
+										subagentMaxTurns: draft.subagentMaxTurns,
+										plugins: {
+											main: { ...draft.plugins.main },
+											subagent: { ...draft.plugins.subagent },
+										},
+									})
+								}
 						>
 							{t("保存并重建会话")}
 						</Button>
@@ -571,34 +546,9 @@ export function PermissionsPanel({
 						]}
 					/>
 				)}
-			</SettingsSection>
+				</SettingsSection>
 
-			<SettingsSection title={t("指挥官（工程模式）")} className="permhub-card">
-				<SettingsNote>
-					{t(
-						"指挥官的调度工具（dispatch_task 等）始终挂载；这里控制的是它拆解任务用的受限执行面。修改在指挥官会话下次创建时生效（新建或恢复工程），运行中的工程不受影响。",
-					)}
-				</SettingsNote>
-				<div className="permhub-list">
-					{COMMANDER_SWITCHES.map((item) => (
-						<SwitchRow
-							key={item.key}
-							label={item.label}
-							hint={item.hint}
-							checked={draft.commander[item.key]}
-							disabled={busy}
-							onChange={() => toggleCommander(item.key)}
-						/>
-					))}
-				</div>
-				{draft.commander.bash ? null : (
-					<SettingsNote>
-						{t("bash 已关闭：指挥官将完全基于目标清单与任务结果摘要编排，不能再自行确认目标类型。")}
-					</SettingsNote>
-				)}
-			</SettingsSection>
-
-			{draft.main.bash || draft.main.edit || draft.main.write ? null : (
+				{draft.main.bash || draft.main.edit || draft.main.write ? null : (
 				<Alert
 					type="warning"
 					showIcon

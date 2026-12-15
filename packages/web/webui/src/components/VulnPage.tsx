@@ -53,6 +53,7 @@ import {
 } from "antd";
 import type { DescriptionsProps } from "antd";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { sourceLabelName } from "../../../src/agent-source.ts";
 import { getLanguage, t } from "../i18n.ts";
 import type {
 	SentinelEngine,
@@ -208,8 +209,8 @@ function vulnSource(source: string): string {
 	if (source === "主代理") return t("主代理");
 	if (source === "子代理") return t("子代理来源");
 	if (source.startsWith("子代理 ")) return `${t("子代理来源")} ${source.slice(4)}`;
-	const task = /^工程任务「(.+)」$/.exec(source);
-	if (task) return t("工程任务「{name}」", { name: task[1] ?? "" });
+	const agent = sourceLabelName(source);
+	if (agent) return t(agent.kind === "member" ? "工程成员「{name}」" : "工程任务「{name}」", { name: agent.name });
 	return source;
 }
 
@@ -543,14 +544,16 @@ export function VulnPage({
 			clear: () => onFiltersChange({ ...filters, engineId: undefined, taskId: undefined }),
 		});
 	}
-	if (filters.taskId) {
-		chips.push({
-			key: "task",
-			label: t("任务"),
-			value: activeEngine?.tasks.find((task) => task.id === filters.taskId)?.title ?? filters.taskId,
-			clear: () => onFiltersChange({ ...filters, taskId: undefined }),
-		});
-	}
+		if (filters.taskId) {
+			const member = activeEngine?.members.find((item) => item.id === filters.taskId);
+			const task = activeEngine?.tasks.find((item) => item.id === filters.taskId);
+			chips.push({
+				key: "task",
+				label: activeEngine?.architecture === "swarm" ? "成员" : t("任务"),
+				value: member ? `@${member.name}` : (task?.title ?? filters.taskId),
+				clear: () => onFiltersChange({ ...filters, taskId: undefined }),
+			});
+		}
 	for (const severity of filters.severity ?? []) {
 		chips.push({
 			key: `severity:${severity}`,
@@ -823,16 +826,20 @@ export function VulnPage({
 			</label>
 			<label className="vulnhub-filters__field">
 				<span>{t("任务（先选工程）")}</span>
-				<Select
-					size="small"
-					value={filters.taskId ?? ""}
-					disabled={!filters.engineId}
-					onChange={(value) => onFiltersChange({ ...filters, taskId: value || undefined })}
-					options={[
-						{ value: "", label: filters.engineId ? t("不限任务") : t("先选工程") },
-						...(activeEngine?.tasks ?? []).map((task) => ({ value: task.id, label: task.title })),
-					]}
-				/>
+					<Select
+						size="small"
+						value={filters.taskId ?? ""}
+						disabled={!filters.engineId}
+						onChange={(value) => onFiltersChange({ ...filters, taskId: value || undefined })}
+						options={[
+							{ value: "", label: filters.engineId ? t("不限任务") : t("先选工程") },
+							...(activeEngine?.architecture === "swarm"
+								? activeEngine.members
+										.filter((member) => member.role !== "coordinator")
+										.map((member) => ({ value: member.id, label: `@${member.name}` }))
+								: (activeEngine?.tasks ?? []).map((task) => ({ value: task.id, label: task.title }))),
+						]}
+					/>
 			</label>
 			<label className="vulnhub-filters__field">
 				<span>{t("等级")}</span>

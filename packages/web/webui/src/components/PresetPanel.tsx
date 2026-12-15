@@ -8,13 +8,13 @@
  */
 
 import { DeleteOutlined, DownloadOutlined, EditOutlined, PlusOutlined, UploadOutlined } from "@ant-design/icons";
-import { ProTable } from "@ant-design/pro-components";
 import type { ProColumns } from "@ant-design/pro-components";
+import { ProTable } from "@ant-design/pro-components";
 import { Alert, Button, Form, Input, Modal, Popconfirm, Space, Switch, Tag, Typography } from "antd";
 import { useRef, useState } from "react";
 import { t } from "../i18n.ts";
-import { SettingsEmpty, SettingsNote } from "../ui/Settings.tsx";
 import type { SentinelClientMessage, SentinelPresetView } from "../types.ts";
+import { SettingsEmpty, SettingsNote } from "../ui/Settings.tsx";
 
 const { Text } = Typography;
 
@@ -173,7 +173,7 @@ export function PresetPanel({
 					<Switch
 						size="small"
 						checked={preset.enabled}
-						title={t("停用后新建会话与工程派发都不再选它；已在运行的会话不受影响")}
+						title={t("停用后新建会话与工程新增成员都不再选它；已在运行的会话不受影响")}
 						onChange={(checked) => onSetEnabled(preset.id, checked)}
 					/>
 					<Tag color={preset.enabled ? "green" : "default"} variant="filled">
@@ -193,7 +193,7 @@ export function PresetPanel({
 					</Button>
 					<Popconfirm
 						title={t("删除预设")}
-						description={t("删除后不可恢复；已用该预设创建的会话与工程任务会回退到默认 Agent")}
+						description={t("删除后不可恢复；已用该预设创建的会话与工程成员会回退到默认 Agent")}
 						okText={t("删除")}
 						okButtonProps={{ danger: true }}
 						cancelText={t("取消")}
@@ -218,7 +218,7 @@ export function PresetPanel({
 					"预设 Agent 是「一段追加到会话系统提示的文本」，只影响身份与背景知识：它不改变可用的工具、技能或模型，也不能扩大权限——能不能做什么只由「权限」页决定。",
 				)}
 				description={t(
-					"这个库初始为空，所有预设都由你手动创建；新建会话时可选一个，已有会话在输入框上方的「预设 Agent」里随时可换，工程模式下由指挥官按任务自行挑选。",
+					"这个库初始为空，所有预设都由你手动创建；新建会话时可选一个，已有会话在输入框上方的「预设 Agent」里随时可换，工程模式下协调者按需为成员挑选。",
 				)}
 			/>
 
@@ -335,7 +335,9 @@ export function PresetPanel({
 							</Form.Item>
 							<Form.Item
 								label={t("输入框提示")}
-								tooltip={t("该预设生效时，输入框里的灰色提示文案；留空则用控制台默认的那句（可拖入文件 / 粘贴截图）")}
+								tooltip={t(
+									"该预设生效时，输入框里的灰色提示文案；留空则用控制台默认的那句（可拖入文件 / 粘贴截图）",
+								)}
 							>
 								<Input
 									value={draft.placeholder}

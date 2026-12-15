@@ -1,9 +1,7 @@
 import { BuildOutlined, ContainerOutlined, MessageOutlined } from "@ant-design/icons";
-import { Badge, Button, Card, Progress, Skeleton, Table, Tag, Typography } from "antd";
 import type { TableColumnsType } from "antd";
+import { Badge, Button, Card, Progress, Skeleton, Table, Tag, Typography } from "antd";
 import { getLanguage, t } from "../i18n.ts";
-import { MetricStrip, type MetricItem } from "../ui/MetricStrip.tsx";
-import { Page } from "../ui/Page.tsx";
 import type {
 	SentinelEngine,
 	SentinelGateDecision,
@@ -13,11 +11,9 @@ import type {
 	SentinelVulnSummary,
 	SessionInfoView,
 } from "../types.ts";
-import {
-	SENTINEL_GATE_DECISION_LABELS,
-	SENTINEL_VULN_SEVERITIES,
-	SENTINEL_VULN_SEVERITY_LABELS,
-} from "../types.ts";
+import { SENTINEL_GATE_DECISION_LABELS, SENTINEL_VULN_SEVERITIES, SENTINEL_VULN_SEVERITY_LABELS } from "../types.ts";
+import { type MetricItem, MetricStrip } from "../ui/MetricStrip.tsx";
+import { Page } from "../ui/Page.tsx";
 import { approvalLabel, DECISION_COLORS } from "./GateAuditPage.tsx";
 import { ReviewChip, SEVERITY_COLORS } from "./VulnPage.tsx";
 import "./dashboard.css";
@@ -189,7 +185,10 @@ export function DashboardPage({
 	const recent = [...sessions].sort((a, b) => Date.parse(b.modified) - Date.parse(a.modified)).slice(0, 6);
 	const projectRunning = project?.state === "running";
 	const summary = !project
-		? tx("选择或创建项目，开始管理测试任务与证据。", "Select or create a project to manage testing tasks and evidence.")
+		? tx(
+				"选择或创建项目，开始管理测试任务与证据。",
+				"Select or create a project to manage testing tasks and evidence.",
+			)
 		: !projectRunning
 			? tx(
 					"项目容器尚未运行，前往项目页启动后继续测试。",
@@ -216,11 +215,13 @@ export function DashboardPage({
 	const activeRows = [
 		...runningTasks.map(({ task, engine }) => {
 			const session = task.sessionId ? sessionById.get(task.sessionId) : undefined;
-			const kind = tx("工程任务", "Engine task");
+			const kind = tx("工程成员", "Engine member");
 			return {
 				key: `task:${task.id}`,
 				name: task.title,
-				meta: task.startedAt ? `${kind} · ${formatWhen(task.startedAt)} ${tx("开始", "started")}` : `${kind} · ${engine.name}`,
+				meta: task.startedAt
+					? `${kind} · ${formatWhen(task.startedAt)} ${tx("开始", "started")}`
+					: `${kind} · ${engine.name}`,
 				path: session?.path ?? null,
 			};
 		}),
@@ -367,7 +368,10 @@ export function DashboardPage({
 							) : (
 								<Text type="secondary">
 									{runningCount > 0
-										? tx("工程任务正在运行，可前往工程查看详情。", "Engine tasks are running. Open engines for details.")
+										? tx(
+												"工程成员正在运行，可前往工程查看详情。",
+												"Engine members are running. Open engines for details.",
+											)
 										: tx("当前没有运行中的任务。", "No tasks are running.")}
 								</Text>
 							)}
@@ -456,7 +460,9 @@ export function DashboardPage({
 											{SENTINEL_VULN_SEVERITY_LABELS[severity]}
 										</Tag>
 										<Progress
-											percent={vulnStats.total ? (vulnStats.bySeverity[severity] / vulnStats.total) * 100 : 0}
+											percent={
+												vulnStats.total ? (vulnStats.bySeverity[severity] / vulnStats.total) * 100 : 0
+											}
 											showInfo={false}
 											size="small"
 										/>

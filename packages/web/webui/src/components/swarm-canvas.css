@@ -1,0 +1,775 @@
+/* ============================================================
+   Collaboration canvas (协作画板).
+
+   A lane per member runs left to right: the member card, its posts, the
+   assignments it owns, each assignment's artifacts by version, and the review
+   of each version. Colour means the same thing everywhere: a role colour is
+   who wrote it, green/amber/red is how a review or a status stands.
+   ============================================================ */
+
+.swarm-canvas {
+	--sw-role-coordinator: #722ed1;
+	--sw-role-executor: #1677ff;
+	--sw-role-verifier: #0e9f9f;
+	--sw-role-operator: #d48806;
+	--sw-role-system: #8c8c8c;
+	position: relative;
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	min-width: 0;
+	min-height: 0;
+	overflow: hidden;
+	border: 1px solid var(--ant-color-border-secondary);
+	border-radius: 10px;
+	background: var(--ant-color-bg-layout);
+}
+
+:root[data-theme="dark"] .swarm-canvas {
+	--sw-role-coordinator: #b37feb;
+	--sw-role-executor: #85a5ff;
+	--sw-role-verifier: #5cdbd3;
+	--sw-role-operator: #ffc53d;
+}
+
+.swarm-canvas--empty {
+	align-items: center;
+	justify-content: center;
+}
+
+/* ---------- The surface ---------- */
+
+.swarm-canvas__viewport {
+	position: relative;
+	flex: 1;
+	min-height: 0;
+	overflow: hidden;
+	touch-action: none;
+	cursor: grab;
+	background-image: radial-gradient(circle, var(--ant-color-fill-secondary) 1px, transparent 1.3px);
+}
+
+.swarm-canvas.is-dragging .swarm-canvas__viewport,
+.swarm-canvas.is-dragging .swarm-cc {
+	cursor: grabbing;
+}
+
+.swarm-canvas__world {
+	position: absolute;
+	top: 0;
+	left: 0;
+	transform-origin: 0 0;
+}
+
+.swarm-canvas__edges {
+	position: absolute;
+	top: 0;
+	left: 0;
+	overflow: visible;
+	pointer-events: none;
+}
+
+.swarm-canvas__lane {
+	fill: var(--ant-color-fill-quaternary);
+	stroke: var(--ant-color-border-secondary);
+	stroke-dasharray: 2 6;
+}
+
+.swarm-canvas__lane-label {
+	position: absolute;
+	margin-top: 3px;
+	font-size: 12px;
+	font-weight: 600;
+	line-height: 1.2;
+	color: var(--role, var(--ant-color-text-secondary));
+	pointer-events: none;
+}
+
+/* ---------- Lines ---------- */
+
+.swarm-edge {
+	fill: none;
+	stroke: var(--ant-color-text-tertiary);
+	stroke-width: 1.6;
+	opacity: 0.85;
+	pointer-events: none;
+	transition:
+		opacity 0.15s,
+		stroke-width 0.15s;
+}
+
+.swarm-edge--mention {
+	stroke-dasharray: 4 5;
+	stroke-width: 1.4;
+	opacity: 0.6;
+}
+
+.swarm-edge--rework {
+	stroke-dasharray: 7 4;
+}
+
+.swarm-edge.role-coordinator {
+	stroke: var(--sw-role-coordinator);
+}
+
+.swarm-edge.role-executor {
+	stroke: var(--sw-role-executor);
+}
+
+.swarm-edge.role-verifier {
+	stroke: var(--sw-role-verifier);
+}
+
+.swarm-edge.role-operator {
+	stroke: var(--sw-role-operator);
+}
+
+.swarm-edge.role-system {
+	stroke: var(--sw-role-system);
+}
+
+.swarm-edge.tone-success {
+	stroke: var(--ant-color-success);
+}
+
+.swarm-edge.tone-warning {
+	stroke: var(--ant-color-warning);
+}
+
+.swarm-edge.tone-error {
+	stroke: var(--ant-color-error);
+}
+
+/* The visible line is thin; this transparent twin is what the pointer hits. */
+.swarm-edge-hit {
+	fill: none;
+	stroke: transparent;
+	stroke-width: 14;
+	pointer-events: stroke;
+	cursor: pointer;
+}
+
+/* ---------- Cards ---------- */
+
+.role-coordinator {
+	--role: var(--sw-role-coordinator);
+}
+
+.role-executor {
+	--role: var(--sw-role-executor);
+}
+
+.role-verifier {
+	--role: var(--sw-role-verifier);
+}
+
+.role-operator {
+	--role: var(--sw-role-operator);
+}
+
+.role-system {
+	--role: var(--sw-role-system);
+}
+
+.swarm-cc {
+	position: absolute;
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	box-sizing: border-box;
+	padding: 10px 12px 10px 11px;
+	font-size: 12.5px;
+	line-height: 1.5;
+	color: var(--ant-color-text);
+	background: var(--ant-color-bg-elevated);
+	border: 1px solid var(--ant-color-border-secondary);
+	border-left: 3px solid var(--role, var(--ant-color-border));
+	border-radius: 10px;
+	box-shadow: 0 1px 2px rgb(16 24 40 / 5%);
+	cursor: pointer;
+	user-select: none;
+	transition:
+		left 0.18s ease-out,
+		top 0.18s ease-out,
+		opacity 0.15s,
+		box-shadow 0.15s,
+		border-color 0.15s;
+}
+
+.swarm-canvas.is-dragging .swarm-cc {
+	transition: opacity 0.15s;
+}
+
+.swarm-cc:hover {
+	z-index: 2;
+	border-color: var(--ant-color-primary);
+	box-shadow: 0 4px 14px rgb(16 24 40 / 10%);
+}
+
+.swarm-cc--member {
+	border-left-width: 4px;
+}
+
+.swarm-cc.is-removed {
+	opacity: 0.55;
+	filter: grayscale(0.7);
+}
+
+.swarm-cc__head {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	min-width: 0;
+}
+
+.swarm-cc__avatar {
+	display: grid;
+	flex: none;
+	width: 24px;
+	height: 24px;
+	font-size: 12px;
+	font-weight: 700;
+	color: #fff;
+	background: var(--role, var(--sw-role-system));
+	border-radius: 50%;
+	place-items: center;
+}
+
+.swarm-cc__name {
+	overflow: hidden;
+	font-weight: 600;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.swarm-cc__dot {
+	flex: none;
+	width: 8px;
+	height: 8px;
+	margin-left: auto;
+	background: var(--ant-color-text-quaternary);
+	border-radius: 50%;
+}
+
+.swarm-cc__dot.is-working {
+	background: var(--ant-color-primary);
+	box-shadow: 0 0 0 3px var(--ant-color-primary-bg);
+}
+
+.swarm-cc__tags,
+.swarm-cc__state,
+.swarm-cc__foot {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px 10px;
+	font-size: 11.5px;
+	color: var(--ant-color-text-tertiary);
+}
+
+.swarm-cc__state:empty {
+	display: none;
+}
+
+.swarm-cc__detail {
+	overflow: hidden;
+	font-size: 12px;
+	color: var(--ant-color-text-secondary);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.swarm-cc__seq {
+	font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+	font-size: 11.5px;
+	color: var(--ant-color-text-tertiary);
+}
+
+.swarm-cc__author {
+	overflow: hidden;
+	font-weight: 600;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.swarm-cc__time {
+	margin-left: auto;
+	font-size: 11px;
+	color: var(--ant-color-text-quaternary);
+}
+
+.swarm-cc__badge {
+	font-weight: 600;
+}
+
+/* A preview of the words: clamped, and the whole text is one click away. */
+.swarm-cc__body {
+	display: -webkit-box;
+	overflow: hidden;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 4;
+}
+
+.swarm-cc--artifact .swarm-cc__body,
+.swarm-cc--review .swarm-cc__body {
+	-webkit-line-clamp: 3;
+}
+
+.swarm-cc__title {
+	display: -webkit-box;
+	overflow: hidden;
+	font-size: 13px;
+	font-weight: 600;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 2;
+}
+
+.swarm-cc--assignment {
+	--role: var(--ant-color-primary);
+}
+
+.tone-success {
+	--role: var(--ant-color-success);
+}
+
+.tone-warning {
+	--role: var(--ant-color-warning);
+}
+
+.tone-error {
+	--role: var(--ant-color-error);
+}
+
+/* ---------- Compact form (zoomed out to see the whole board) ----------
+   Each card keeps its heading and one line, so the board fits at a size
+   where that line can still be read. The text stays with the card: only
+   what is shown changes. */
+.swarm-canvas.is-compact .swarm-cc {
+	gap: 3px;
+	padding: 5px 8px 5px 7px;
+}
+
+.swarm-canvas.is-compact .swarm-cc__body {
+	-webkit-line-clamp: 1;
+}
+
+.swarm-canvas.is-compact .swarm-cc__title {
+	font-size: 12.5px;
+	-webkit-line-clamp: 1;
+}
+
+.swarm-canvas.is-compact .swarm-cc__tags,
+.swarm-canvas.is-compact .swarm-cc__detail,
+.swarm-canvas.is-compact .swarm-cc__foot {
+	display: none;
+}
+
+.swarm-canvas.is-compact .swarm-cc__avatar {
+	width: 20px;
+	height: 20px;
+	font-size: 11px;
+}
+
+.swarm-canvas.is-compact .swarm-edge-hit {
+	stroke-width: 10;
+}
+
+/* ---------- Floating controls ---------- */
+
+.swarm-canvas__float {
+	position: absolute;
+	z-index: 5;
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	padding: 4px 6px;
+	background: var(--ant-color-bg-elevated);
+	border: 1px solid var(--ant-color-border-secondary);
+	border-radius: 8px;
+	box-shadow: var(--ant-box-shadow-secondary);
+}
+
+.swarm-canvas__zoom {
+	top: 12px;
+	left: 12px;
+}
+
+.swarm-canvas__percent {
+	min-width: 46px;
+	font-variant-numeric: tabular-nums;
+	color: var(--ant-color-text-secondary);
+	background: transparent;
+	border: 0;
+	cursor: pointer;
+}
+
+.swarm-canvas__stats {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	margin: 0 4px;
+	font-size: 12px;
+	color: var(--ant-color-text-secondary);
+	white-space: nowrap;
+}
+
+.swarm-canvas__tools {
+	top: 12px;
+	right: 12px;
+}
+
+.swarm-canvas__matches {
+	font-size: 12px;
+	color: var(--ant-color-primary);
+	white-space: nowrap;
+	background: transparent;
+	border: 0;
+	cursor: pointer;
+}
+
+.swarm-canvas__team {
+	top: 54px;
+	right: 12px;
+	flex-direction: column;
+	align-items: stretch;
+	gap: 2px;
+	width: 320px;
+	max-height: calc(100% - 170px);
+	padding: 8px;
+	overflow: auto;
+}
+
+.swarm-canvas__team-head {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: 8px;
+	padding: 2px 6px 6px;
+	font-size: 12px;
+}
+
+.swarm-canvas__member {
+	display: flex;
+	align-items: flex-start;
+	gap: 8px;
+	width: 100%;
+	padding: 7px 8px;
+	font: inherit;
+	color: inherit;
+	text-align: left;
+	background: transparent;
+	border: 0;
+	border-radius: 8px;
+	cursor: pointer;
+}
+
+.swarm-canvas__member:hover,
+.swarm-canvas__member.is-on {
+	background: var(--ant-color-fill-tertiary);
+}
+
+.swarm-canvas__member.is-removed {
+	opacity: 0.55;
+}
+
+.swarm-canvas__member-text {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	gap: 1px;
+	min-width: 0;
+}
+
+.swarm-canvas__member-name {
+	display: flex;
+	align-items: baseline;
+	gap: 6px;
+	font-weight: 600;
+}
+
+.swarm-canvas__member-role {
+	font-size: 11px;
+	font-weight: 400;
+	color: var(--ant-color-text-tertiary);
+}
+
+.swarm-canvas__member-state {
+	overflow: hidden;
+	font-size: 12px;
+	color: var(--ant-color-text-secondary);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.swarm-canvas__replay {
+	bottom: 12px;
+	left: 50%;
+	width: min(600px, calc(100% - 260px));
+	transform: translateX(-50%);
+}
+
+.swarm-canvas__slider {
+	flex: 1;
+	margin: 0 6px;
+}
+
+.swarm-canvas__cursor {
+	min-width: 84px;
+	font-size: 12px;
+	color: var(--ant-color-text-secondary);
+	text-align: center;
+}
+
+.swarm-canvas__minimap {
+	position: absolute;
+	right: 12px;
+	bottom: 12px;
+	z-index: 5;
+	background: var(--ant-color-bg-elevated);
+	border: 1px solid var(--ant-color-border-secondary);
+	border-radius: 8px;
+	box-shadow: var(--ant-box-shadow-secondary);
+	cursor: pointer;
+	overflow: hidden;
+}
+
+.swarm-canvas__minimap-bg {
+	fill: var(--ant-color-bg-layout);
+}
+
+.swarm-canvas__minimap-card {
+	fill: var(--ant-color-fill-secondary);
+}
+
+.swarm-canvas__minimap-card.is-member {
+	fill: var(--ant-color-text-quaternary);
+}
+
+.swarm-canvas__minimap-card.is-assignment {
+	fill: var(--ant-color-primary-border);
+}
+
+.swarm-canvas__minimap-card.is-artifact,
+.swarm-canvas__minimap-card.is-review {
+	fill: var(--ant-color-success-border);
+}
+
+/* The window onto the board is a tint, so the cards under it stay visible. */
+.swarm-canvas__minimap-view {
+	fill: var(--ant-color-primary);
+	fill-opacity: 0.08;
+	stroke: var(--ant-color-primary);
+	stroke-width: 1;
+	pointer-events: none;
+}
+
+@media (max-width: 1500px) {
+	.swarm-canvas__stats {
+		display: none;
+	}
+}
+
+@media (max-width: 1280px) {
+	.swarm-canvas__team {
+		width: 280px;
+	}
+}
+
+@media (max-width: 1000px) {
+	.swarm-canvas .swarm-canvas__tools .ant-segmented,
+	.swarm-canvas .swarm-canvas__tools .ant-select {
+		display: none;
+	}
+
+	.swarm-canvas__team {
+		width: 260px;
+	}
+
+	.swarm-canvas__replay {
+		width: calc(100% - 260px);
+	}
+}
+
+@media (max-width: 760px) {
+	.swarm-canvas__minimap {
+		display: none;
+	}
+
+	.swarm-canvas__replay {
+		width: calc(100% - 24px);
+	}
+
+	.swarm-canvas__team {
+		top: 54px;
+		right: 8px;
+		left: 8px;
+		width: auto;
+		max-height: 40%;
+	}
+}
+
+/* ---------- Inspector (the drawer a clicked card opens) ---------- */
+
+.swarm-inspector {
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+	font-size: 13px;
+}
+
+.swarm-inspector__tags,
+.swarm-inspector__chips {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 6px;
+}
+
+.swarm-inspector__chips .is-clickable {
+	cursor: pointer;
+}
+
+.swarm-inspector__note {
+	margin: 0;
+	padding: 8px 10px;
+	background: var(--ant-color-warning-bg);
+	border-radius: 8px;
+}
+
+.swarm-inspector__facts {
+	display: grid;
+	grid-template-columns: 88px minmax(0, 1fr);
+	gap: 6px 12px;
+	margin: 0;
+}
+
+.swarm-inspector__facts dt {
+	color: var(--ant-color-text-tertiary);
+}
+
+.swarm-inspector__facts dd {
+	margin: 0;
+	overflow-wrap: anywhere;
+}
+
+.swarm-inspector__section {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+
+.swarm-inspector__list {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	margin: 0;
+	padding-left: 20px;
+}
+
+.swarm-inspector__evidence {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	margin: 0;
+	padding: 0;
+	font-size: 12px;
+	list-style: none;
+}
+
+.swarm-inspector__evidence code {
+	overflow-wrap: anywhere;
+}
+
+.swarm-inspector__actions {
+	display: flex;
+	gap: 8px;
+	padding-top: 10px;
+	border-top: 1px solid var(--ant-color-border-secondary);
+}
+
+/* A post's body, formatted. */
+.swarm-md {
+	line-height: 1.7;
+	overflow-wrap: anywhere;
+}
+
+.swarm-md > :first-child {
+	margin-top: 0;
+}
+
+.swarm-md > :last-child {
+	margin-bottom: 0;
+}
+
+.swarm-md p {
+	margin: 6px 0;
+}
+
+.swarm-md ul,
+.swarm-md ol {
+	margin: 6px 0;
+	padding-left: 20px;
+}
+
+.swarm-md li {
+	margin: 3px 0;
+}
+
+.swarm-md h1,
+.swarm-md h2,
+.swarm-md h3,
+.swarm-md h4 {
+	margin: 10px 0 4px;
+	font-size: 1.05em;
+	font-weight: 600;
+	line-height: 1.35;
+}
+
+.swarm-md code {
+	padding: 1px 5px;
+	font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+	font-size: 12px;
+	background: var(--ant-color-fill-secondary);
+	border-radius: 4px;
+}
+
+.swarm-md pre {
+	padding: 8px 12px;
+	overflow-x: auto;
+	background: var(--ant-color-fill-tertiary);
+	border-radius: 8px;
+}
+
+.swarm-md pre code {
+	padding: 0;
+	background: transparent;
+}
+
+.swarm-md table {
+	width: 100%;
+	font-size: 12.5px;
+	border-collapse: collapse;
+}
+
+.swarm-md th,
+.swarm-md td {
+	padding: 5px 8px;
+	text-align: left;
+	border: 1px solid var(--ant-color-border-secondary);
+}
+
+.swarm-md th {
+	background: var(--ant-color-fill-quaternary);
+}
+
+.swarm-md blockquote {
+	margin: 6px 0;
+	padding: 2px 12px;
+	color: var(--ant-color-text-secondary);
+	border-left: 3px solid var(--ant-color-border);
+}
+
+.swarm-md a {
+	color: var(--ant-color-primary);
+}

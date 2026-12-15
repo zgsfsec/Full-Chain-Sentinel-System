@@ -52,7 +52,7 @@ import { WorkLinkFullPage } from "../components/WorkLinkFullPage.tsx";
 import { REPORT_PAGE_HASH } from "../report-link.ts";
 import { WORK_LINK_PAGE_HASH } from "../work-link-page.ts";
 import { PageBoundary } from "../components/PageBoundary.tsx";
-import type { WorkProcessKind, WorkProcessRef } from "../../../src/work-process-types.ts";
+import type { WorkProcessRef } from "../../../src/work-process-types.ts";
 import {
 	NAV_GROUPS,
 	PAGE_TITLES,
@@ -152,7 +152,6 @@ export function ConsoleShell({
 	const [drawerOpen, setDrawerOpen] = useState(false);
 	const [globalNavigation, setGlobalNavigation] = useState(false);
 	const [workTarget, setWorkTarget] = useState<WorkProcessRef | null>(null);
-	const [workKind, setWorkKind] = useState<WorkProcessKind>("session");
 	const [addressHash, setAddressHash] = useState(() => typeof window === "undefined" ? "" : window.location.hash);
 	const update = useVersionCheck();
 	const hasConversations = page === "chat" && sessionPanel !== undefined;
@@ -429,17 +428,12 @@ export function ConsoleShell({
 				) : null}
 			</div>
 			<div className="console-header__right">
-				{page === "chat" && activeProject && sessionPanel?.activeSessionId ? (
-					<Button icon={<ApartmentOutlined />} onClick={() => {
-						setWorkTarget({ projectId: activeProject.id, kind: "session", id: sessionPanel.activeSessionId ?? "" });
-						onNavigate("work-process");
-					}}>{getLanguage() === "en" ? "Work links" : "工作链路"}</Button>
-				) : page === "engine" && activeProject ? (
-					<Dropdown trigger={["click"]} menu={{ items: [{ key: "all", label: getLanguage() === "en" ? "All engineering runs" : "全部工程" }, ...(sessionPanel?.engines ?? []).filter((engine) => engine.projectId === activeProject.id).map((engine) => ({ key: engine.id, label: engine.name }))],
-						onClick: ({ key }) => { setWorkKind("engine"); setWorkTarget(key === "all" ? null : { projectId: activeProject.id, kind: "engine", id: key }); onNavigate("work-process"); } }}>
-						<Button icon={<ApartmentOutlined />}>{getLanguage() === "en" ? "Work links" : "工作链路"}</Button>
-					</Dropdown>
-				) : null}
+					{page === "chat" && activeProject && sessionPanel?.activeSessionId ? (
+						<Button icon={<ApartmentOutlined />} onClick={() => {
+							setWorkTarget({ projectId: activeProject.id, kind: "session", id: sessionPanel.activeSessionId ?? "" });
+							onNavigate("work-process");
+						}}>{getLanguage() === "en" ? "Work links" : "工作链路"}</Button>
+					) : null}
 				<ThemeToggle />
 				<ConnectionStatus connected={connected} />
 				<Tooltip title={t("刷新当前页")}>
@@ -519,12 +513,12 @@ export function ConsoleShell({
 
 			<Layout className="console-main">
 				{header}
-				<Content id="console-main-content" className="console-content" tabIndex={-1} inert={compact && drawerOpen}>
-					<div className="console-page">{page === "work-process" ? <PageBoundary onHome={() => onNavigate("dashboard")}><WorkProcessPage
-						key={`${activeProject?.id ?? ""}:${workTarget?.kind ?? workKind}:${workTarget?.id ?? ""}`}
-						projects={projects} activeProjectId={activeProject?.id ?? null} initialTarget={workTarget} initialKind={workKind}
-					/></PageBoundary> : children}</div>
-				</Content>
+					<Content id="console-main-content" className="console-content" tabIndex={-1} inert={compact && drawerOpen}>
+						<div className="console-page">{page === "work-process" ? <PageBoundary onHome={() => onNavigate("dashboard")}><WorkProcessPage
+							key={`${activeProject?.id ?? ""}:session:${workTarget?.id ?? ""}`}
+							projects={projects} activeProjectId={activeProject?.id ?? null} initialTarget={workTarget}
+						/></PageBoundary> : children}</div>
+					</Content>
 			</Layout>
 		</Layout>
 	);

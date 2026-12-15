@@ -28,6 +28,7 @@ export function CommanderFeed({
 	events,
 	onSend,
 	active = true,
+	readOnly = false,
 }: {
 	engineId: string;
 	status: SentinelEngine["status"];
@@ -35,6 +36,7 @@ export function CommanderFeed({
 	events: SentinelSubagentEvent[];
 	onSend: (message: unknown) => void;
 	active?: boolean;
+	readOnly?: boolean;
 }) {
 	const feed = useRef<HTMLDivElement>(null);
 	const follow = useRef(true);
@@ -42,10 +44,23 @@ export function CommanderFeed({
 	useEffect(() => {
 		if (active && feed.current && follow.current) feed.current.scrollTop = feed.current.scrollHeight;
 	}, [entries, active]);
+	// antd shows a tab's pane in a later commit than the one that marks the tab
+	// active, so the effect above can run while the stream is still `display:
+	// none` and has no height to scroll. The stream is laid out afterwards: that
+	// is when it moves to its end.
+	useEffect(() => {
+		const element = feed.current;
+		if (!element) return;
+		const observer = new ResizeObserver(() => {
+			if (active && follow.current && element.clientHeight > 0) element.scrollTop = element.scrollHeight;
+		});
+		observer.observe(element);
+		return () => observer.disconnect();
+	}, [active]);
 	return (
-		<section className="engine-commander" aria-label={t("指挥官")}>
+		<section className="engine-commander" aria-label={t("协调者")}>
 			<div className="engine-workspace__panel-head">
-				<Text strong>{t("指挥官")}</Text>
+				<Text strong>{readOnly ? t("历史指挥官记录") : t("协调者")}</Text>
 				<Badge
 					status={status === "running" ? "processing" : status === "completed" ? "success" : "default"}
 					text={STATUS_LABELS[status]}
@@ -62,14 +77,19 @@ export function CommanderFeed({
 				}}
 			>
 				{entries.length === 0 ? (
-					<Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t("指挥官还没有动作。")} />
+					<Empty
+						image={Empty.PRESENTED_IMAGE_SIMPLE}
+						description={readOnly ? t("旧版指挥官没有留下执行记录。") : t("协调者还没有动作。")}
+					/>
 				) : null}
 				{entries.map((entry) => {
 					if (entry.kind === "tool") {
 						const { start, end } = entry;
 						const name = start.toolName ?? end?.toolName ?? t("工具调用");
 						const pending = !end;
-						const duration = end ? (end.durationMs ?? (start === end ? undefined : end.at - start.at)) : undefined;
+						const duration = end
+							? (end.durationMs ?? (start === end ? undefined : end.at - start.at))
+							: undefined;
 						const summary = toolSummary(
 							name,
 							start.args,
@@ -86,8 +106,18 @@ export function CommanderFeed({
 									<span className="engine-commander__preview" title={summary}>
 										{summary || "—"}
 									</span>
-									<span className={end?.isError ? "engine-commander__result is-error" : "engine-commander__result"}>
-										{pending ? (status === "running" ? t("执行中") : t("未完成")) : end.isError ? t("失败") : t("成功")}
+									<span
+										className={
+											end?.isError ? "engine-commander__result is-error" : "engine-commander__result"
+										}
+									>
+										{pending
+											? status === "running"
+												? t("执行中")
+												: t("未完成")
+											: end.isError
+												? t("失败")
+												: t("成功")}
 									</span>
 									{duration !== undefined ? (
 										<span className="engine-commander__duration">{formatMs(duration)}</span>
@@ -97,7 +127,9 @@ export function CommanderFeed({
 									{start.args !== undefined ? (
 										<div>
 											<Text type="secondary">{t("参数")}</Text>
-											<pre>{typeof start.args === "string" ? start.args : JSON.stringify(start.args, null, 2)}</pre>
+											<pre>
+												{typeof start.args === "string" ? start.args : JSON.stringify(start.args, null, 2)}
+											</pre>
 										</div>
 									) : null}
 									{end ? (
@@ -133,14 +165,20 @@ export function CommanderFeed({
 							<div
 								key={event.seq}
 								className={
-									event.from === "operator" ? "engine-commander__message is-operator" : "engine-commander__message"
+									event.from === "operator"
+										? "engine-commander__message is-operator"
+										: "engine-commander__message"
 								}
 							>
 								<div className="engine-commander__meta">
-									<span>{event.from === "operator" ? t("你") : t("指挥官")}</span>
+									<span>{event.from === "operator" ? t("你") : readOnly ? t("指挥官") : t("协调者")}</span>
 									<time>{clock(event.at)}</time>
 								</div>
-								{event.from === "operator" ? <div className="engine-commander__operator-text">{event.text}</div> : <MarkdownText text={event.text ?? ""} />}
+								{event.from === "operator" ? (
+									<div className="engine-commander__operator-text">{event.text}</div>
+								) : (
+									<MarkdownText text={event.text ?? ""} />
+								)}
 							</div>
 						);
 					}
@@ -154,10 +192,17 @@ export function CommanderFeed({
 					);
 				})}
 			</div>
-			<CommanderComposer key={`${engineId}:${project?.id ?? "no-project"}`} status={status} project={project} onSubmit={(text) => {
-				onSend({ type: "engine_steer_commander", id: engineId, text });
-				follow.current = true;
-			}} />
+			{!readOnly && (
+				<CommanderComposer
+					key={`${engineId}:${project?.id ?? "no-project"}`}
+					status={status}
+					project={project}
+					onSubmit={(text) => {
+						onSend({ type: "engine_steer_coordinator", id: engineId, text });
+						follow.current = true;
+					}}
+				/>
+			)}
 		</section>
 	);
 }

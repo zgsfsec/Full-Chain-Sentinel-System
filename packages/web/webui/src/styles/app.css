@@ -4404,13 +4404,18 @@ body {
 	margin: 16px 0 12px;
 }
 
+/* Sticky inside the scrolling wizard page: on a short window the way forward stays in reach. */
 .enginewiz-foot {
+	position: sticky;
+	bottom: -1px;
+	z-index: 2;
 	display: flex;
 	align-items: center;
 	gap: 8px;
 	margin-top: 16px;
-	padding-top: 12px;
+	padding: 12px 0 2px;
 	border-top: 1px solid var(--console-border);
+	background: var(--ant-color-bg-container);
 }
 
 .enginewiz-foot > .ant-typography:last-child {

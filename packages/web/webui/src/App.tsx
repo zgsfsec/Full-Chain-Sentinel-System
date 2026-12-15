@@ -108,7 +108,7 @@ import type {
 	SentinelCommandRules,
 	SentinelDoctrineView,
 	SentinelEngine,
-	SentinelEngineSupervisionView,
+	SentinelSwarmBoardSnapshot,
 	SentinelEnvReport,
 	SentinelFileEntry,
 	SentinelFilePreview,
@@ -628,6 +628,8 @@ export function App() {
 	/** The last 导入 reply, kept until the next one replaces it. */
 	const [presetImport, setPresetImport] = useState<PresetImportNotice | null>(null);
 	const [commanderEvents, setCommanderEvents] = useState<Record<string, SentinelSubagentEvent[]>>({});
+	const [engineMemberEvents, setEngineMemberEvents] = useState<Record<string, SentinelSubagentEvent[]>>({});
+	const [engineBoards, setEngineBoards] = useState<Record<string, SentinelSwarmBoardSnapshot>>({});
 	const [engineTaskEvents, setEngineTaskEvents] = useState<Record<string, SentinelSubagentEvent[]>>({});
 	/** Model screen: the library, the role assignments, and each role's effective endpoint. */
 	const [modelLibrary, setModelLibrary] = useState<SentinelModelLibraryView | null>(null);
@@ -704,16 +706,12 @@ export function App() {
 		longToolCallMs: 120000,
 		timeoutMs: 180000,
 		redactSecrets: true,
-		engineTaskEpisodesPerHour: 60,
-		engineAnalysesPerHour: 6,
 		defaultStrategy: "steady",
 		defaultStrategies: [{ strategy: "steady", customStrategyId: null }],
 		customStrategies: [],
 		defaultCustomStrategyId: null,
 	});
 	const [supervisorWindowOpen, setSupervisorWindowOpen] = useState(false);
-	/** Engineering supervision, by engine id; the server pushes the whole map on connect. */
-	const [engineSupervisions, setEngineSupervisions] = useState<Record<string, SentinelEngineSupervisionView>>({});
 	/** Episodes since this console opened the conversation; the view carries the state, not the history. */
 	const [supervisorEpisodes, setSupervisorEpisodes] = useState<SentinelSupervisorEpisode[]>([]);
 	const [supervisorLogs, setSupervisorLogs] = useState<SentinelSupervisorLog[]>([]);
@@ -1176,17 +1174,6 @@ export function App() {
 						resolve({ result: message.result, ...(message.raw ? { raw: message.raw } : {}) });
 					}
 					break;
-				case "engine_supervision":
-					setEngineSupervisions((prev) => {
-						const next = { ...prev };
-						if (message.view) next[message.engineId] = message.view;
-						else delete next[message.engineId];
-						return next;
-					});
-					break;
-				case "engine_supervision_list":
-					setEngineSupervisions(Object.fromEntries(message.views.map((view) => [view.engineId, view])));
-					break;
 				case "environment": {
 					setEnvReport(message.report);
 					setImageBuilding(message.building);
@@ -1285,11 +1272,41 @@ export function App() {
 						[message.engineId]: [...(prev[message.engineId] ?? []).slice(-499), message.event],
 					}));
 					break;
-				case "engine_task_event":
-					setEngineTaskEvents((prev) => ({
+				case "engine_board":
+					setEngineBoards((prev) => ({ ...prev, [message.board.engineId]: message.board }));
+					break;
+				case "engine_post":
+					setEngineBoards((prev) => {
+						const current = prev[message.engineId];
+						if (!current) {
+							return {
+								...prev,
+								[message.engineId]: {
+									engineId: message.engineId,
+									posts: [message.post],
+									deliveries: [],
+									locks: [],
+								},
+							};
+						}
+						if (current.posts.some((post) => post.id === message.post.id)) return prev;
+						return {
+							...prev,
+							[message.engineId]: {
+								...current,
+								posts: [...current.posts, message.post].sort((left, right) => left.seq - right.seq),
+							},
+						};
+					});
+					break;
+				case "engine_member_event":
+					setEngineMemberEvents((prev) => ({
 						...prev,
-						[message.taskId]: [...(prev[message.taskId] ?? []).slice(-999), message.event],
+						[message.memberId]: [...(prev[message.memberId] ?? []).slice(-999), message.event],
 					}));
+					break;
+				case "engine_member_events":
+					setEngineMemberEvents((prev) => ({ ...prev, [message.memberId]: message.events }));
 					break;
 				case "engine_task_events":
 					setEngineTaskEvents((prev) => ({ ...prev, [message.taskId]: message.events }));
@@ -4040,7 +4057,15 @@ export function App() {
 							onSend={(message) => send(message as SentinelClientMessage)}
 							onError={pushError}
 							commanderEvents={commanderEvents}
+							boards={engineBoards}
+							memberEvents={engineMemberEvents}
 							taskEvents={engineTaskEvents}
+							onOpenBoard={(engineId) => send({ type: "engine_board", id: engineId })}
+							onOpenMemberEvents={(memberId) => send({ type: "engine_member_events", memberId })}
+							onOpenMemberSession={(memberId) => {
+								send({ type: "engine_open_member_session", memberId });
+								openPage("chat");
+							}}
 							onOpenTaskEvents={(taskId) => send({ type: "engine_task_events", taskId })}
 							onOpenTaskSession={(taskId) => {
 								send({ type: "engine_open_task_session", taskId });
@@ -4049,18 +4074,6 @@ export function App() {
 							onOpenCommanderEvents={(engineId) => send({ type: "engine_commander_events", id: engineId })}
 							hasProject={snapshot?.project !== null && snapshot?.project !== undefined}
 							judgeAvailable={modelLibrary?.resolved.judge != null}
-						supervisionViews={engineSupervisions}
-						supervisorAvailable={supervisorConfig.enabled}
-						supervisorDefaultStrategies={
-							supervisorConfig.defaultStrategies?.length
-								? supervisorConfig.defaultStrategies
-								: [
-										{
-											strategy: supervisorConfig.defaultStrategy,
-											customStrategyId: supervisorConfig.defaultCustomStrategyId,
-										},
-									]
-						}
 						/>
 	) : page === "supervisor" ? (
 					<SupervisorAuditPage
@@ -4760,11 +4773,17 @@ export function App() {
 					provenance={{
 						// Names are resolved live; the record keeps the ids as the source of
 						// truth, and the session snapshot covers a session that is gone.
-						engine: engines.find((engine) => engine.id === vulnDetail?.engineId)?.name,
-						task: engines
-							.flatMap((engine) => engine.tasks)
-							.find((task) => task.id === vulnDetail?.taskId)?.title,
-						session: sessions.find((session) => session.id === vulnDetail?.sessionId)?.name,
+							engine: engines.find((engine) => engine.id === vulnDetail?.engineId)?.name,
+							task: (() => {
+								const member = engines
+									.flatMap((engine) => engine.members)
+									.find((item) => item.id === vulnDetail?.taskId);
+								if (member) return `@${member.name}`;
+								return engines
+									.flatMap((engine) => engine.tasks)
+									.find((task) => task.id === vulnDetail?.taskId)?.title;
+							})(),
+							session: sessions.find((session) => session.id === vulnDetail?.sessionId)?.name,
 					}}
 					onClose={closeVulnDetail}
 					onUpdate={(id, patch: SentinelVulnUpdate) => send({ type: "update_vuln", id, patch })}

@@ -31,7 +31,7 @@ export const ROLE_LABELS: Record<SentinelModelRoleName, string> = {
 	judge: t("守门模型"),
 	reviewer: t("漏洞评审"),
 	supervisor: t("监督模型"),
-	commander: t("指挥端点"),
+	commander: t("协调者端点"),
 	monitor: t("监测模型"),
 	workprocess: "工作链路模型",
 	guard: t("容器守护模型"),
@@ -42,9 +42,9 @@ export const ROLE_HINTS: Record<SentinelModelRoleName, string> = {
 	judge: t("必须使用按量付费 API；AI 审批逐条判定 bash 命令；改完立即生效"),
 	reviewer: t("建议使用按量付费 API；提交漏洞后自动校准等级与 CVSS；改完立即生效"),
 	supervisor: t("建议使用按量付费 API；观察模式每 20 次调用或异常时总结；介入模式只给建议，不阻断工具调用"),
-	commander: t("建议使用按量付费 API；工程模式的指挥官；跟随主模型时共用主模型端点"),
+	commander: t("建议使用按量付费 API；工程模式的协调者；跟随主模型时共用主模型端点"),
 	monitor: t("必须使用按量付费 API；开源情报判断每个新提交是否为安全修复；改完下一次检查生效"),
-	workprocess: "必须使用按量付费 API；根据对话和工程记录分析目标、步骤与转向原因；每个对象单独手动开启",
+	workprocess: "必须使用按量付费 API；根据普通对话记录分析目标、步骤与转向原因；每个对话单独手动开启",
 	guard: t("必须使用按量付费 API；容器安全监控里判断规则解释不了的进程是不是反制植入；只在开启了监控的项目上调用"),
 };
 

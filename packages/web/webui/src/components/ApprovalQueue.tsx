@@ -15,6 +15,7 @@
 
 import { Button, Card, Checkbox, Input, Modal, Space, Tag, Tooltip, Typography } from "antd";
 import { useState } from "react";
+import { sourceLabelName } from "../../../src/agent-source.ts";
 import { t } from "../i18n.ts";
 import { SENTINEL_RULE_LEVEL_COLORS, type SentinelApprovalRequest } from "../types.ts";
 
@@ -28,8 +29,8 @@ function commandPrefix(command: string): string {
 
 function approvalSource(source: string): string {
 	if (source === "子代理") return t("子代理来源");
-	const task = /^工程任务「(.+)」$/.exec(source);
-	if (task) return t("工程任务「{name}」", { name: task[1] ?? "" });
+	const agent = sourceLabelName(source);
+	if (agent) return t(agent.kind === "member" ? "工程成员「{name}」" : "工程任务「{name}」", { name: agent.name });
 	return source;
 }
 

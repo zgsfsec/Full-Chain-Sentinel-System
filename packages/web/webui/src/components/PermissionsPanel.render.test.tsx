@@ -63,7 +63,6 @@ function config(mcp: boolean): SentinelPermissionsConfig {
 	return {
 		main: { ...set },
 		subagent: { ...set },
-		commander: { bash: true, read: true },
 		subagentMaxTurns: 40,
 		plugins: { main: {}, subagent: {} },
 	};

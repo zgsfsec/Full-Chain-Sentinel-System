@@ -21,7 +21,7 @@
 	min-height: 0;
 	display: flex;
 	flex-direction: column;
-	gap: 12px;
+	gap: 8px;
 }
 
 .engine-workspace__summary,
@@ -46,14 +46,24 @@
 }
 
 .engine-workspace__pause-note {
+	flex: 1 1 160px;
+	min-width: 0;
 	font-size: 12px;
+	text-align: right;
 	overflow-wrap: anywhere;
 }
 
-.engine-workspace__pages,
-.engine-workspace__pages > .ant-tabs-body-holder,
-.engine-workspace__pages .ant-tabs-body,
-.engine-workspace__pages .ant-tabs-content-active {
+/* The tab strip passes its height down through antd's holders to the pane.
+   `.ant-tabs` is prefixed so these win over antd's own `flex: auto`. */
+.engine-workspace__body > .engine-workspace__pages {
+	flex: 1;
+	min-width: 0;
+	min-height: 0;
+}
+
+.ant-tabs.engine-workspace__pages > .ant-tabs-body-holder,
+.ant-tabs.engine-workspace__pages > .ant-tabs-body-holder > .ant-tabs-body,
+.ant-tabs.engine-workspace__pages .ant-tabs-content-active {
 	display: flex;
 	flex-direction: column;
 	flex: 1;
@@ -66,8 +76,19 @@
 	margin-bottom: 10px;
 }
 
-.engine-workspace__pages .ant-tabs-content-active > section {
+/* A tab label with a state dot in front of it (the coordinator's tab while it works). */
+.engine-workspace__tab-label {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+}
+
+/* A pane hands its height down, so the canvas, the feed and the member table fill the tab. */
+.engine-workspace__pages .ant-tabs-content-active > * {
+	display: flex;
+	flex-direction: column;
 	flex: 1;
+	min-height: 0;
 }
 
 .engine-workspace-tasks,
@@ -343,6 +364,7 @@
 	flex: none;
 	min-width: 0;
 	margin: 0 14px 14px;
+	padding: 4px 6px 2px;
 	border: 1px solid var(--ant-color-border-secondary);
 	border-radius: 8px;
 	background: var(--ant-color-bg-container);
@@ -352,10 +374,24 @@
 	border-color: var(--ant-color-border);
 }
 
+/* One bar: the attachment button, the text (it grows upwards), the send button. */
+.engine-commander__bar {
+	display: flex;
+	align-items: flex-end;
+	gap: 4px;
+	min-width: 0;
+}
+
+.engine-commander__attach,
+.engine-commander__bar > .ant-btn {
+	flex: none;
+	margin-bottom: 3px;
+}
+
 .engine-commander__composer textarea.ant-input,
 .engine-commander__composer textarea.ant-input:hover,
 .engine-commander__composer textarea.ant-input:focus {
-	padding: 10px 12px;
+	padding: 5px 6px;
 	border: 0;
 	border-radius: 0;
 	outline: none;
@@ -364,25 +400,9 @@
 	font: inherit;
 }
 
-.engine-commander__composer-actions {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	gap: 8px;
-	padding: 0 8px 8px;
-	flex-wrap: wrap;
-}
-
-.engine-commander__composer-actions > :first-child {
-	min-width: 0;
-	max-width: 100%;
-}
-
-.engine-commander__composer-actions > .ant-btn {
-	margin-left: auto;
-}
-
-.engine-commander__composer-actions > .ant-typography {
+.engine-commander__hint {
+	display: block;
+	padding: 0 8px;
 	font-size: 11px;
 }
 
@@ -457,7 +477,7 @@
 }
 
 @container engine-workspace (max-width: 400px) {
-	.engine-commander__composer-actions > .ant-typography {
+	.engine-commander__hint {
 		display: none;
 	}
 	.engine-workspace-task__heading {
@@ -474,3 +494,299 @@
 		margin-left: 12px;
 	}
 }
+
+/* ---------- The board as a feed (消息): it fills the tab and scrolls on its own ---------- */
+
+.swarm-board {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	gap: 10px;
+	min-height: 0;
+}
+
+.swarm-board__toolbar {
+	display: flex;
+	flex: none;
+	align-items: center;
+	justify-content: space-between;
+	flex-wrap: wrap;
+	gap: 8px;
+}
+
+.swarm-board__list {
+	position: relative;
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	gap: 10px;
+	min-height: 0;
+	padding-right: 4px;
+	overflow: auto;
+	scrollbar-gutter: stable;
+}
+
+.swarm-board__empty {
+	display: flex;
+	flex: 1;
+	align-items: center;
+	justify-content: center;
+	min-height: 0;
+}
+
+.swarm-board__unread-divider {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	margin: 6px 0;
+	color: var(--ant-color-primary);
+	font-size: 12px;
+}
+
+.swarm-board__unread-divider::before,
+.swarm-board__unread-divider::after {
+	content: "";
+	flex: 1;
+	height: 1px;
+	background: var(--ant-color-primary-border);
+}
+
+.swarm-post {
+	display: flex;
+	flex: none;
+	flex-direction: column;
+	gap: 8px;
+	padding: 10px 14px 10px 12px;
+	background: var(--ant-color-bg-container);
+	border: 1px solid var(--ant-color-border-secondary);
+	border-left: 3px solid var(--role, var(--ant-color-border-secondary));
+	border-radius: 8px;
+	transition:
+		border-color 0.3s,
+		box-shadow 0.3s;
+}
+
+.swarm-post--highlighted {
+	border-color: var(--ant-color-primary);
+	box-shadow: 0 0 0 3px var(--ant-color-primary-bg);
+}
+
+.swarm-post__header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	flex-wrap: wrap;
+}
+
+.swarm-post__who {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	flex-wrap: wrap;
+	min-width: 0;
+}
+
+.swarm-post__avatar {
+	display: grid;
+	flex: none;
+	width: 26px;
+	height: 26px;
+	font-size: 12px;
+	font-weight: 700;
+	color: #fff;
+	background: var(--role, var(--ant-color-text-quaternary));
+	border-radius: 50%;
+	place-items: center;
+}
+
+.swarm-post__role {
+	font-size: 12px;
+	color: var(--ant-color-text-secondary);
+}
+
+.swarm-post__seq {
+	font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+	font-size: 12px;
+	color: var(--ant-color-text-tertiary);
+}
+
+.swarm-post__time {
+	font-size: 12px;
+}
+
+.swarm-post__body {
+	font-size: 13px;
+	line-height: 1.7;
+	overflow-wrap: anywhere;
+}
+
+.swarm-post__meta,
+.swarm-post__linked {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	flex-wrap: wrap;
+	padding-top: 6px;
+	border-top: 1px dashed var(--ant-color-border-secondary);
+}
+
+.swarm-post__evidence {
+	font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+	font-size: 12px;
+}
+
+.swarm-link-btn {
+	padding: 0;
+	font-size: 12px;
+	color: var(--ant-color-primary);
+	text-align: left;
+	background: none;
+	border: none;
+	cursor: pointer;
+}
+
+.swarm-link-btn:hover {
+	text-decoration: underline;
+}
+
+/* ---------- The member table (成员) ---------- */
+
+.swarm-members {
+	flex: 1;
+	min-height: 0;
+	overflow: auto;
+	border: 1px solid var(--ant-color-border-secondary);
+	border-radius: 8px;
+	background: var(--ant-color-bg-container);
+}
+
+.swarm-members--empty {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+}
+
+.swarm-members__who {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+}
+
+.swarm-members__avatar {
+	display: grid;
+	flex: none;
+	width: 28px;
+	height: 28px;
+	font-size: 12px;
+	font-weight: 700;
+	color: #fff;
+	background: var(--role, var(--ant-color-text-quaternary));
+	border-radius: 50%;
+	place-items: center;
+}
+
+.swarm-members__names {
+	display: flex;
+	flex-direction: column;
+	gap: 1px;
+	min-width: 0;
+}
+
+.swarm-members__sub {
+	display: block;
+	overflow: hidden;
+	font-size: 12px;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.swarm-members__state,
+.swarm-members__stats {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+}
+
+.swarm-members__tags {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px;
+}
+
+.swarm-members__tags .is-clickable {
+	cursor: pointer;
+}
+
+.swarm-members__last {
+	display: flex;
+	align-items: baseline;
+	gap: 6px;
+	max-width: 100%;
+	padding: 0;
+	font: inherit;
+	color: inherit;
+	text-align: left;
+	background: none;
+	border: none;
+	cursor: pointer;
+}
+
+.swarm-members__last:hover .swarm-members__headline {
+	color: var(--ant-color-primary);
+	text-decoration: underline;
+}
+
+.swarm-members__kind {
+	flex: none;
+	font-size: 12px;
+	color: var(--role, var(--ant-color-text-secondary));
+}
+
+.swarm-members__headline {
+	overflow: hidden;
+	font-size: 12.5px;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.swarm-members__stamp {
+	flex: none;
+	font-size: 12px;
+	color: var(--ant-color-text-tertiary);
+}
+
+.swarm-drawer__box {
+	margin-top: 6px;
+	padding: 10px 12px;
+	border-radius: 6px;
+	background: var(--ant-color-fill-quaternary);
+	white-space: pre-wrap;
+	word-break: break-word;
+	font-size: 13px;
+	line-height: 1.6;
+}
+
+.swarm-artifact-card {
+	padding: 12px;
+	border: 1px solid var(--ant-color-border-secondary);
+	border-radius: 8px;
+	background: var(--ant-color-bg-container);
+}
+
+.swarm-artifact-card__reviews {
+	margin-top: 10px;
+	padding-top: 8px;
+	border-top: 1px dashed var(--ant-color-border-secondary);
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+
+.swarm-review-item {
+	padding: 8px 10px;
+	border-radius: 6px;
+	background: var(--ant-color-fill-quaternary);
+	font-size: 12.5px;
+}
+
