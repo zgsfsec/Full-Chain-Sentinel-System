@@ -2157,7 +2157,7 @@ export function CreateEngineForm(props: {
 	const [presetOptional, setPresetOptional] = useState(true);
 	/** The kind of report the run writes and the template it follows. Nothing is chosen by default. */
 	const [reportChoice, setReportChoice] = useState<ReportTemplateChoice | undefined>();
-	const [concurrency, setConcurrency] = useState(3);
+	const [concurrency, setConcurrency] = useState(10);
 	const [roundLimit, setRoundLimit] = useState(5);
 	const [maxRetries, setMaxRetries] = useState(1);
 	const [tokenLimit, setTokenLimit] = useState("");
