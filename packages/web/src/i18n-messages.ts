@@ -2589,8 +2589,8 @@ export const EN_MESSAGES: Record<string, string> = {
 	"验收目标（可选）": "Acceptance goal (optional)",
 	"提交时会拼接在任务说明后面，作为协调者提炼 Goal 与验收标准的依据。":
 		"At submission it is appended to the task brief as the basis for the coordinator's goal and acceptance criteria.",
-	"例如：每项发现都给出文件位置与修改建议，并附原始验证输出":
-		"e.g. every finding lists file locations and suggested changes, with raw verification output",
+	"例如：给一个客观目标，成功 RCE 为止、挖出 XXX 漏洞为止，请勿给主观目标":
+		"e.g. give an objective goal until RCE is successful or xx vulnerabilities are uncovered, do not give subjective goals",
 	名称与任务: "Name and task",
 	"Agent、时间与上限": "Agents, schedule and limits",
 	"如：资料整理小组": "e.g. Documentation team",

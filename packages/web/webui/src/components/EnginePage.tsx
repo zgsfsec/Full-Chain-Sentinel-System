@@ -2582,7 +2582,7 @@ export function CreateEngineForm(props: {
 											setFormError(null);
 										}}
 										autoSize={{ minRows: 3, maxRows: 10 }}
-										placeholder={t("例如：每项发现都给出文件位置与修改建议，并附原始验证输出")}
+										placeholder={t("例如：给一个客观目标，成功 RCE 为止、挖出 XXX 漏洞为止，请勿给主观目标")}
 									/>
 								</Form.Item>
 								<Form.Item
