@@ -57,6 +57,25 @@ export async function handleContainerSecurityApi(
 		if (typeof id !== "string") throw new ContainerSecurityError("项目 ID 无效。");
 		// Container security watches the executor environment; a project id maps to its owner.
 		const ownerId = agentDir ? (resolveOwnerTarget(agentDir, id)?.id ?? id) : id;
+		// Manager results name the owner id; the page asked about this project, so the
+		// top-level projectId and every alert's projectId answer with the request id.
+		const normalizeProjectId = (value: unknown): unknown => {
+			if (!value || typeof value !== "object" || Array.isArray(value)) return value;
+			const record = value as Record<string, unknown>;
+			const hasProjectId = "projectId" in record;
+			const alerts = Array.isArray(record.alerts) ? record.alerts : undefined;
+			if (!hasProjectId && !alerts) return value;
+			const next: Record<string, unknown> = { ...record };
+			if (hasProjectId) next.projectId = id;
+			if (alerts) {
+				next.alerts = alerts.map((alert) => {
+					if (!alert || typeof alert !== "object" || Array.isArray(alert)) return alert;
+					const entry = alert as Record<string, unknown>;
+					return "projectId" in entry ? { ...entry, projectId: id } : entry;
+				});
+			}
+			return next;
+		};
 
 		if (request.method === "GET") {
 			let value: unknown;
@@ -66,7 +85,7 @@ export async function handleContainerSecurityApi(
 			else if (path === "/inspections") value = await manager.listInspections(ownerId);
 			else throw new ContainerSecurityError("接口不存在或请求方法错误。", 404);
 			assertAccess();
-			json(value);
+			json(normalizeProjectId(value));
 			return;
 		}
 
@@ -103,7 +122,7 @@ export async function handleContainerSecurityApi(
 			throw new ContainerSecurityError("接口不存在或请求方法错误。", 404);
 		}
 		assertAccess();
-		json(value);
+		json(normalizeProjectId(value));
 	} catch (error) {
 		const status = error instanceof ContainerSecurityError ? error.status : 400;
 		json({ error: error instanceof Error ? error.message : "容器安全监控操作失败。" }, status);

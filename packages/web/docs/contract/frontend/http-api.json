@@ -2178,7 +2178,7 @@
 					"容器安全"
 				],
 				"summary": "读取当前项目的容器安全监控配置及运行状态",
-				"description": "按项目手动开启，默认关闭。开启后控制台为该项目启动一个旁路采集容器（共享宿主机 PID 命名空间、无网络、仅 `SYS_PTRACE`、`DAC_READ_SEARCH` 与 `CAP_KILL`，不受 Docker 默认 AppArmor 配置约束），周期采样工作容器的进程与关键文件，并与控制台自己执行过的命令对账。读取时顺带处理尚未对账的新样本。`state` 为 `disabled`（未开启）、`stopped`（工作容器未运行）、`starting`（采集器已启动、尚无样本）、`running`、`error`（启动失败、采集容器未运行、采集器报错，或读不到进程的环境变量，此时 `sensor.unreadable` 大于 0）；`detail` 说明原因。告警按项目保存，最多 500 条。`ai` 是 AI 判定的状态：`configured`（模型库的「容器守护」角色后有没有模型）、`model`（该模型的名称）、`enabled`（本项目是否启用）、`pending`（等待判定的告警数）、`lastError`（上次失败的原因）、`pausedUntil`（失败后暂停到何时）。判定模型就是「容器守护」角色指向的模型，所有项目共用，在「设置 → 模型」里分配，不在这里配置；`inspection` 是最近一次结束的 AI 巡检的结果，没巡检过为 `null`，`inspectionRunning` 为 `true` 表示巡检正在进行。",
+				"description": "监控按执行器环境手动开启（共享执行器的项目共用同一份配置、进程清单、告警与巡检日志；没有执行器的旧项目按自身项目 ID），默认关闭；响应里的 `projectId` 和告警条目的 `projectId` 始终是请求的项目 ID。开启后控制台为该项目所在环境启动一个旁路采集容器（共享宿主机 PID 命名空间、无网络、仅 `SYS_PTRACE`、`DAC_READ_SEARCH` 与 `CAP_KILL`，不受 Docker 默认 AppArmor 配置约束），周期采样工作容器的进程与关键文件，并与控制台自己执行过的命令对账。读取时顺带处理尚未对账的新样本。`state` 为 `disabled`（未开启）、`stopped`（工作容器未运行）、`starting`（采集器已启动、尚无样本）、`running`、`error`（启动失败、采集容器未运行、采集器报错，或读不到进程的环境变量，此时 `sensor.unreadable` 大于 0）；`detail` 说明原因。告警按环境保存，最多 500 条。`ai` 是 AI 判定的状态：`configured`（模型库的「容器守护」角色后有没有模型）、`model`（该模型的名称）、`enabled`（该环境是否启用）、`pending`（等待判定的告警数）、`lastError`（上次失败的原因）、`pausedUntil`（失败后暂停到何时）。判定模型就是「容器守护」角色指向的模型，所有项目共用，在「设置 → 模型」里分配，不在这里配置；`inspection` 是最近一次结束的 AI 巡检的结果，没巡检过为 `null`，`inspectionRunning` 为 `true` 表示巡检正在进行。",
 				"parameters": [
 					{
 						"$ref": "#/components/parameters/projectId"
@@ -2304,7 +2304,7 @@
 					"容器安全"
 				],
 				"summary": "保存容器安全监控配置",
-				"description": "只需带上要改的字段，其余沿用当前配置。`intervalSeconds` 为进程采样间隔（5–86400 秒），`slowIntervalSeconds` 为文件检查间隔（30–604800 秒），`disabledRules` 为本项目关闭的规则，`allowlist` 为操作员确认过的可执行文件、地址和域名，`scopeAddresses` 为目标范围之外的额外允许地址（IP、CIDR 或主机名）。工程的 targets 自动计入目标范围。开启时立即启动采集容器；关闭时停止并删除它，已保存的告警保留。保存后返回与 GET 相同的状态。AI 判定按项目设置：`aiEnabled`（默认开）、`aiAutoKill`（置信度足够时自动结束进程，默认开）、`aiAlertThreshold`（AI 置信度达到多少升为高危并推送，0.05–1，默认 0.4）、`aiKillThreshold`（达到多少自动结束进程，0.05–1，默认 0.8，不能低于告警阈值）、`aiInspectionSeconds`（巡检间隔，0 为关闭，否则 60–86400 秒，默认 900）。",
+				"description": "只需带上要改的字段，其余沿用当前配置。`intervalSeconds` 为进程采样间隔（5–86400 秒），`slowIntervalSeconds` 为文件检查间隔（30–604800 秒），`disabledRules` 为该环境关闭的规则，`allowlist` 为操作员确认过的可执行文件、地址和域名，`scopeAddresses` 为目标范围之外的额外允许地址（IP、CIDR 或主机名）。工程的 targets 自动计入目标范围。开启时立即启动采集容器；关闭时停止并删除它，已保存的告警保留。保存后返回与 GET 相同的状态。AI 判定按执行器环境设置：`aiEnabled`（默认开）、`aiAutoKill`（置信度足够时自动结束进程，默认开）、`aiAlertThreshold`（AI 置信度达到多少升为高危并推送，0.05–1，默认 0.4）、`aiKillThreshold`（达到多少自动结束进程，0.05–1，默认 0.8，不能低于告警阈值）、`aiInspectionSeconds`（巡检间隔，0 为关闭，否则 60–86400 秒，默认 900）。",
 				"requestBody": {
 					"required": true,
 					"content": {
@@ -2913,7 +2913,7 @@
 					"容器安全"
 				],
 				"summary": "当前项目的巡检日志，新的在前",
-				"description": "每结束一次巡检记一条，按项目最多保留 500 条，关闭监控后保留。每条带开始时间 `at`、`trigger`（`scheduled` 到了巡检间隔，`manual` 操作员点的「立即巡检」）、`state`（`clean`、`suspect`、`error`）、粗筛打分的进程数 `screened`、详细判定的进程数 `judged`、用时 `durationMs`、做这次巡检的容器守护模型 `model`，失败时带 `error`。`findings` 是详细判定过的进程，最严重的在前：`pid` 和 `command` 是当时的进程和命令行，`verdict` 与告警上的 `ai` 相同（含没有自动结束的原因 `held`），`alertId` 是这个结论所在的告警（结论为正常、或已确认的告警早就说了同样的话时为 `null`），`action` 是控制台在那条告警上结束进程的结果。日志在巡检结束时写入，先于状态里的 `inspection` 更新。",
+				"description": "每结束一次巡检记一条，按执行器环境最多保留 500 条，关闭监控后保留；响应里的 `projectId` 始终是请求的项目 ID。每条带开始时间 `at`、`trigger`（`scheduled` 到了巡检间隔，`manual` 操作员点的「立即巡检」）、`state`（`clean`、`suspect`、`error`）、粗筛打分的进程数 `screened`、详细判定的进程数 `judged`、用时 `durationMs`、做这次巡检的容器守护模型 `model`，失败时带 `error`。`findings` 是详细判定过的进程，最严重的在前：`pid` 和 `command` 是当时的进程和命令行，`verdict` 与告警上的 `ai` 相同（含没有自动结束的原因 `held`），`alertId` 是这个结论所在的告警（结论为正常、或已确认的告警早就说了同样的话时为 `null`），`action` 是控制台在那条告警上结束进程的结果。日志在巡检结束时写入，先于状态里的 `inspection` 更新。",
 				"parameters": [
 					{
 						"$ref": "#/components/parameters/projectId"
@@ -4186,7 +4186,7 @@
 					"网络工具"
 				],
 				"summary": "读取当前项目容器的 hosts 记录和容器里的 /etc/hosts",
-				"description": "记录按项目保存在控制台这一侧；`content` 是容器里 `/etc/hosts` 的全文，容器没运行时是 `null`。",
+				"description": "记录按执行器环境保存在控制台这一侧（共享执行器的项目共用同一份记录与容器 `/etc/hosts` 中的那一段），响应里的 `projectId` 是请求的项目 ID；`content` 是容器里 `/etc/hosts` 的全文，容器没运行时是 `null`。",
 				"parameters": [
 					{
 						"$ref": "#/components/parameters/projectId"
@@ -4264,7 +4264,7 @@
 					"网络工具"
 				],
 				"summary": "保存当前项目的 hosts 记录并写进容器",
-				"description": "记录按项目保存；容器在运行就立刻写进它的 `/etc/hosts`，没运行就等它下次启动时由控制台写入。\n只替换控制台自己标记的那一段（`# >>> sentinel-network-tools >>>` 与 `# <<< sentinel-network-tools <<<` 之间），\n容器里原有的其它行保持不变。地址必须是 IP，主机名不能含空格，同一个主机名只能出现一次，最多 200 条。\n",
+				"description": "记录按执行器环境保存（共享执行器的项目共用同一份记录与容器 `/etc/hosts` 中的那一段）；容器在运行就立刻写进它的 `/etc/hosts`，没运行就等它下次启动时由控制台写入。\n只替换控制台自己标记的那一段（`# >>> sentinel-network-tools >>>` 与 `# <<< sentinel-network-tools <<<` 之间），\n容器里原有的其它行保持不变。地址必须是 IP，主机名不能含空格，同一个主机名只能出现一次，最多 200 条。\n",
 				"requestBody": {
 					"required": true,
 					"content": {
@@ -14801,7 +14801,7 @@
 				]
 			},
 			"ContainerHostEntry": {
-				"description": "One `地址 主机名` line the console keeps for a project.",
+				"description": "One `地址 主机名` line the console keeps for one executor environment.",
 				"type": "object",
 				"properties": {
 					"host": {

@@ -3629,6 +3629,35 @@ export async function startSentinelServer(
 						sendError(socket, t("内部错误：agentDir 未初始化"));
 						return;
 					}
+					const project = listProjects(agentDir).projects.find((entry) => entry.id === message.projectId);
+					if (!project) {
+						sendError(socket, t("项目不存在"));
+						return;
+					}
+					if (!findExecutor(agentDir, message.executorId)) {
+						sendError(socket, t("执行器不存在"));
+						return;
+					}
+					// Binding a project to the executor it already uses changes nothing;
+					// detaching the active project here would interrupt the operator for no reason.
+					if (project.executorId === message.executorId) {
+						await broadcastExecutors();
+						await broadcastProjects();
+						return;
+					}
+					// Switching away from an auto executor may remove its container, so
+					// work in flight has to finish first, the same rule as stopping it.
+					const busy = projectActivity(project.id);
+					if (busy.engines > 0 || busy.sessions > 0) {
+						sendError(
+							socket,
+							t(
+								"该项目还有正在运行的内容（{engines} 个工程、{sessions} 个会话）：请先暂停工程或等它结束，再切换执行器",
+								{ engines: busy.engines, sessions: busy.sessions },
+							),
+						);
+						return;
+					}
 					const moved = await setProjectExecutor(agentDir, message.projectId, message.executorId);
 					if (moved.error) {
 						sendError(socket, moved.error);

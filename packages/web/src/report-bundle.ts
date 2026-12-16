@@ -1,5 +1,5 @@
 /** Assemble downloads from immutable snapshots, with best-effort collection for older reports. */
-import { listProjects } from "./projects.ts";
+import { listProjects, projectContainerRoot } from "./projects.ts";
 import { collectReportAttachments } from "./report-attachments.ts";
 import { portableReportMarkdown, reportZip } from "./report-content.ts";
 import type { ReportDetail } from "./report-types.ts";
@@ -21,6 +21,7 @@ export async function buildReportBundle(store: ReportStore, report: ReportDetail
 			markdown: report.markdown,
 			workDir: project?.workDir,
 			container: project?.container,
+			...(project ? { containerRoot: projectContainerRoot(project) } : {}),
 			reservedBytes:
 				Buffer.byteLength(report.markdown) + report.images.reduce((total, image) => total + image.size, 0),
 		});

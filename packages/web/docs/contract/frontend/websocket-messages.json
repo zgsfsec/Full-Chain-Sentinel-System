@@ -2163,7 +2163,7 @@
 			},
 			"set_project_executor": {
 				"domain": "executors",
-				"description": "把一个项目切换到另一个执行器。不移动项目工作目录和会话；切换后当前项目会退出，需要重新进入。",
+				"description": "把一个项目切换到另一个执行器。不移动项目工作目录和会话；切换后当前项目会退出，需要重新进入。项目已经绑定到目标执行器时不做改动，也不会让当前项目退出。项目还有运行中的工程或会话时拒绝切换。",
 				"fields": "`projectId`：string；`executorId`：string",
 				"replies": [
 					"error"
@@ -2173,7 +2173,7 @@
 					"projects",
 					"snapshot"
 				],
-				"failures": "`内部错误：agentDir 未初始化`",
+				"failures": "`内部错误：agentDir 未初始化`、`项目不存在`、`执行器不存在`、`该项目还有正在运行的内容（{engines} 个工程、{sessions} 个会话）：请先暂停工程或等它结束，再切换执行器`",
 				"schema": {
 					"$ref": "#/$defs/Ws.client.set_project_executor"
 				},

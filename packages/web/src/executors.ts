@@ -15,7 +15,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { applyProjectContainerHosts } from "./container-hosts.ts";
+import { applyProjectContainerHosts, deleteProjectHostEntries } from "./container-hosts.ts";
 import { readContainerNetwork } from "./container-network.ts";
 import {
 	containerSecurityDir,
@@ -216,6 +216,9 @@ async function bringExecutorContainerUp(
 	// Every executor mounts the shared work root at /work; each project owns a
 	// short-hash directory below it, so linking another project needs no new mount.
 	const mountRoot = projectsRoot();
+	// Create the root before Docker sees the bind mount; otherwise the daemon may
+	// create it as root and the console can no longer create project directories.
+	mkdirSync(mountRoot, { recursive: true });
 	if (executor.gateway && prepared.sidecar) {
 		const config = readNetworkSecurity(agentDir, executor.id);
 		const health = config.mode === "allowlist" ? null : await checkSidecar(executor.container, prepared.sidecar, "");
@@ -317,6 +320,7 @@ export async function addExecutor(
 		}
 	}
 	const prepared = await prepareSidecar(agentDir, executor);
+	mkdirSync(projectsRoot(), { recursive: true });
 	const created = prepared.ok
 		? await createContainer(
 				executor.container,
@@ -335,6 +339,11 @@ export async function addExecutor(
 		rmSync(projectGatewayDir(agentDir, id), { recursive: true, force: true });
 		rmSync(projectResolvConfPath(agentDir, id), { force: true });
 		rmSync(projectProxyConfigPath(agentDir, id), { force: true });
+		rmSync(projectWireGuardConfigPath(agentDir, id), { force: true });
+		rmSync(projectOpenVpnConfigPath(agentDir, id), { force: true });
+		rmSync(projectOpenVpnAuthPath(agentDir, id), { force: true });
+		rmSync(projectOpenVpnHookPath(agentDir, id), { force: true });
+		rmSync(projectOpenVpnPushedDnsPath(agentDir, id), { force: true });
 		return { error: t("容器创建失败：{error}", { error: created.error ?? "" }) };
 	}
 	const latest = readExecutorRecords(agentDir);
@@ -369,6 +378,7 @@ export async function recreateExecutor(
 		record.gateway = true;
 		const prepared = await prepareSidecar(agentDir, executor);
 		if (!prepared.ok) return { error: prepared.error };
+		mkdirSync(projectsRoot(), { recursive: true });
 		const created = await createContainer(
 			executor.container,
 			projectsRoot(),
@@ -535,6 +545,7 @@ export async function removeExecutor(
 		rmSync(join(agentDir, "network-security", `${id}.changes.json`), { force: true });
 		rmSync(trafficDirectory(agentDir, id), { recursive: true, force: true });
 		rmSync(containerSecurityDir(agentDir, id), { recursive: true, force: true });
+		deleteProjectHostEntries(agentDir, id);
 		file.executors.splice(index, 1);
 		writeExecutorRecords(agentDir, file);
 		return { removed: executor };

@@ -16,7 +16,7 @@ import { randomUUID } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { getSessionDirPath } from "@earendil-works/pi-coding-agent";
-import { applyProjectContainerHosts } from "./container-hosts.ts";
+import { applyProjectContainerHosts, deleteProjectHostEntries } from "./container-hosts.ts";
 import { readContainerNetwork } from "./container-network.ts";
 import {
 	containerSecurityDir,
@@ -514,10 +514,11 @@ async function prepareSidecar(
 	}
 	if (!proxyEnabled(settings)) return { ok: true };
 	const sidecar = projectSidecarName(project);
+	const ownerId = projectOwnerId(project);
 	if (settings.mode === "wireguard") {
-		const written = writeProjectWireGuardConfig(agentDir, project.id, settings.wireguard);
+		const written = writeProjectWireGuardConfig(agentDir, ownerId, settings.wireguard);
 		if (!written.ok) return { ok: false, error: t("代理配置无法生成：{error}", { error: written.error }) };
-		const resolver = writeProjectResolvConf(agentDir, project.id, written.dns);
+		const resolver = writeProjectResolvConf(agentDir, ownerId, written.dns);
 		if (!resolver.ok) return { ok: false, error: t("隧道 DNS 无法写入：{error}", { error: resolver.error }) };
 		const up = await ensureWireGuardRunning(sidecar, written.path, SENTINEL_IMAGE, settings.wireguard.killSwitch);
 		if (!up.ok) {
@@ -526,17 +527,17 @@ async function prepareSidecar(
 		return { ok: true, sidecar, configPath: written.path, resolvConfPath: resolver.path };
 	}
 	if (settings.mode === "openvpn") {
-		const written = writeProjectOpenVpnFiles(agentDir, project.id, settings.openvpn);
+		const written = writeProjectOpenVpnFiles(agentDir, ownerId, settings.openvpn);
 		if (!written.ok) return { ok: false, error: t("代理配置无法生成：{error}", { error: written.error }) };
 		const up = await ensureOpenVpnRunning(sidecar, written.files, SENTINEL_IMAGE);
 		if (!up.ok) return { ok: false, error: t("代理容器启动失败：{error}", { error: up.error ?? "" }) };
 		const dns = written.dns.length > 0 ? written.dns : await readPushedDnsWhenReady(written.files.pushedDnsPath);
 		if (dns.length === 0) return { ok: true, sidecar, configPath: written.files.configPath };
-		const resolver = writeProjectResolvConf(agentDir, project.id, dns.join(", "));
+		const resolver = writeProjectResolvConf(agentDir, ownerId, dns.join(", "));
 		if (!resolver.ok) return { ok: false, error: t("隧道 DNS 无法写入：{error}", { error: resolver.error }) };
 		return { ok: true, sidecar, configPath: written.files.configPath, resolvConfPath: resolver.path };
 	}
-	const written = await writeProjectProxyConfig(agentDir, project.id, settings);
+	const written = await writeProjectProxyConfig(agentDir, ownerId, settings);
 	if (!written.ok) return { ok: false, error: t("代理配置无法生成：{error}", { error: written.error }) };
 	const up = await ensureSingboxRunning(sidecar, written.path, settings.image);
 	if (!up.ok) {
@@ -558,7 +559,7 @@ async function bringProjectContainerUp(
 	if (!prepared.ok) return { ok: false, created: false, error: prepared.error };
 	const network = readContainerNetwork(agentDir);
 	if (project.gateway && prepared.sidecar) {
-		const config = readNetworkSecurity(agentDir, project.id);
+		const config = readNetworkSecurity(agentDir, projectOwnerId(project));
 		const health = config.mode === "allowlist" ? null : await checkSidecar(project.container, prepared.sidecar, "");
 		if (health?.exists && (!health.joined || health.netnsStale)) {
 			const stopped = await stopContainer(project.container);
@@ -610,13 +611,14 @@ async function bringProjectUpLegacy(
 			const resumed = await runDocker(["unpause", project.container], { timeoutMs: 15000 });
 			if (resumed.code !== 0) throw new Error("容器恢复失败，请检查 Docker 状态");
 		}
-		await installProjectMitmCa(agentDir, project);
-		const hosts = await applyProjectContainerHosts(agentDir, project);
-		if (!hosts.ok) console.error("[container-hosts]", project.container, hosts.error);
-		if (readNetworkSecurity(agentDir, project.id).mode === "allowlist")
-			await ensureTrafficRuntime(agentDir, project, projectSidecarName(project));
-		await installTrafficCa(agentDir, project);
-		await ensureContainerSecurityRuntime(agentDir, project).catch((error: unknown) =>
+		const owner = projectOwner(agentDir, project);
+		await installProjectMitmCa(agentDir, owner);
+		const hosts = await applyProjectContainerHosts(agentDir, owner);
+		if (!hosts.ok) console.error("[container-hosts]", owner.container, hosts.error);
+		if (readNetworkSecurity(agentDir, owner.id).mode === "allowlist")
+			await ensureTrafficRuntime(agentDir, owner, projectSidecarName(project));
+		await installTrafficCa(agentDir, owner);
+		await ensureContainerSecurityRuntime(agentDir, owner).catch((error: unknown) =>
 			console.error("[container-security]", error),
 		);
 		return ready;
@@ -714,25 +716,27 @@ async function recreateProjectLegacy(
 	record.gateway = true;
 	const prepared = await prepareSidecar(agentDir, project);
 	if (!prepared.ok) return { error: prepared.error };
+	const ownerId = projectOwnerId(project);
 	const created = await createContainer(
 		project.container,
 		project.workDir,
 		readContainerNetwork(agentDir),
 		prepared.sidecar,
 		prepared.resolvConfPath,
-		readNetworkSecurity(agentDir, project.id).mode === "allowlist"
+		readNetworkSecurity(agentDir, ownerId).mode === "allowlist"
 			? "allowlist"
-			: readNetworkSecurity(agentDir, project.id).enabled,
+			: readNetworkSecurity(agentDir, ownerId).enabled,
 	);
 	if (!created.ok) return { error: t("容器重建失败：{error}", { error: created.error ?? "" }) };
 	try {
-		await installProjectMitmCa(agentDir, project);
-		const hosts = await applyProjectContainerHosts(agentDir, project);
-		if (!hosts.ok) console.error("[container-hosts]", project.container, hosts.error);
-		if (readNetworkSecurity(agentDir, project.id).mode === "allowlist")
-			await ensureTrafficRuntime(agentDir, project, projectSidecarName(project));
-		await installTrafficCa(agentDir, project);
-		await ensureContainerSecurityRuntime(agentDir, project).catch((error: unknown) =>
+		const owner = projectOwner(agentDir, project);
+		await installProjectMitmCa(agentDir, owner);
+		const hosts = await applyProjectContainerHosts(agentDir, owner);
+		if (!hosts.ok) console.error("[container-hosts]", owner.container, hosts.error);
+		if (readNetworkSecurity(agentDir, ownerId).mode === "allowlist")
+			await ensureTrafficRuntime(agentDir, owner, projectSidecarName(project));
+		await installTrafficCa(agentDir, owner);
+		await ensureContainerSecurityRuntime(agentDir, owner).catch((error: unknown) =>
 			console.error("[container-security]", error),
 		);
 	} catch (error) {
@@ -826,6 +830,7 @@ async function removeProjectLegacyUnlocked(
 	rmSync(join(agentDir, "network-security", `${id}.changes.json`), { force: true });
 	rmSync(trafficDirectory(agentDir, id), { recursive: true, force: true });
 	rmSync(containerSecurityDir(agentDir, id), { recursive: true, force: true });
+	deleteProjectHostEntries(agentDir, id);
 	return { removed: project };
 }
 
@@ -1136,23 +1141,24 @@ export async function migrateProjectsToExecutors(agentDir: string): Promise<{ mi
 			existingExecutors.add(project.id);
 			executorsChanged = true;
 		}
-		const dirName = workDirNameFor(project.id, takenNames);
+		const ownTaken = new Set(takenNames);
+		if (project.workDirName) ownTaken.delete(project.workDirName);
+		const dirName = workDirNameFor(project.id, ownTaken);
 		takenNames.add(dirName);
 		const oldWorkDir = project.workDir;
 		const newWorkDir = join(projectsRoot(), dirName);
-		if (oldWorkDir && resolve(oldWorkDir) !== resolve(newWorkDir)) {
+		// `/work` is the container mount point, not a host directory to move.
+		const movable = Boolean(oldWorkDir) && oldWorkDir !== "/work" && resolve(oldWorkDir) !== resolve(newWorkDir);
+		if (movable) {
 			moveDirectory(oldWorkDir, newWorkDir);
-			if (oldWorkDir !== "/work") {
-				const oldSession = getSessionDirPath(oldWorkDir, agentDir);
-				const newSession = getSessionDirPath(newWorkDir, agentDir);
-				if (existsSync(oldSession) && oldSession !== newSession) {
-					moveDirectory(oldSession, newSession);
-					rewriteSessionCwd(newSession, oldWorkDir, newWorkDir);
-				}
+			const oldSession = getSessionDirPath(oldWorkDir, agentDir);
+			const newSession = getSessionDirPath(newWorkDir, agentDir);
+			if (existsSync(oldSession) && oldSession !== newSession) {
+				moveDirectory(oldSession, newSession);
+				rewriteSessionCwd(newSession, oldWorkDir, newWorkDir);
 			}
-		} else if (oldWorkDir) {
-			mkdirSync(oldWorkDir, { recursive: true });
 		}
+		mkdirSync(newWorkDir, { recursive: true });
 		if (project.container) oldContainers.push(project.container);
 		project.executorId = project.id;
 		project.workDir = newWorkDir;
@@ -1171,8 +1177,11 @@ export async function migrateProjectsToExecutors(agentDir: string): Promise<{ mi
 	// Old project containers mounted the project directory directly at /work;
 	// removing them makes the next start recreate them with the shared work root.
 	for (const container of oldContainers) {
-		const removed = await removeContainer(container).catch(() => ({ ok: false }));
-		if (!removed.ok) continue;
+		const removed = await removeContainer(container).catch((error: unknown) => ({
+			ok: false,
+			error: error instanceof Error ? error.message : String(error),
+		}));
+		if (!removed.ok) console.error("[sentinel-migration]", container, removed.error);
 	}
 	return { migrated };
 }

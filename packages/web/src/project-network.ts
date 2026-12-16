@@ -4,6 +4,7 @@ import { readNetworkSecurity } from "./network-security.ts";
 import {
 	ensureProjectReady,
 	listProjects,
+	projectOwnerId,
 	projectProxySettings,
 	projectSidecarName,
 	type SentinelProject,
@@ -42,8 +43,9 @@ export function createProjectNetwork(
 		signal.throwIfAborted();
 		const project = listProjects(agentDir).projects.find((entry) => entry.id === projectId);
 		if (!project) throw new Error("所选项目不存在，请重新选择项目");
+		const ownerId = projectOwnerId(project);
 		const settings = projectProxySettings(agentDir, project);
-		const security = readNetworkSecurity(agentDir, projectId);
+		const security = readNetworkSecurity(agentDir, ownerId);
 		if (!proxyEnabled(settings) && security.mode !== "allowlist") return null;
 		if (project.manualStop) throw new Error("项目容器已手动停止；请求使用项目代理，请先启动项目容器");
 		const networkKey = JSON.stringify([project, settings, security]);
@@ -56,10 +58,10 @@ export function createProjectNetwork(
 				const configPath = project.gateway
 					? ""
 					: settings?.mode === "wireguard"
-						? projectWireGuardConfigPath(agentDir, projectId)
+						? projectWireGuardConfigPath(agentDir, ownerId)
 						: settings?.mode === "openvpn"
-							? projectOpenVpnConfigPath(agentDir, projectId)
-							: projectProxyConfigPath(agentDir, projectId);
+							? projectOpenVpnConfigPath(agentDir, ownerId)
+							: projectProxyConfigPath(agentDir, ownerId);
 				const health = await (operations.checkSidecar ?? checkSidecar)(
 					project.container,
 					projectSidecarName(project),

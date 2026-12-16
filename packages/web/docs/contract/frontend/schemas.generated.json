@@ -1675,7 +1675,7 @@
 		},
 		"ContainerHostEntry": {
 			"type": "object",
-			"description": "One `地址 主机名` line the console keeps for a project.",
+			"description": "One `地址 主机名` line the console keeps for one executor environment.",
 			"properties": {
 				"host": {
 					"type": "string"
@@ -29086,7 +29086,7 @@
 		}
 	},
 	"typesSource": {
-		"hash": "792c4f9e4c7e2818514ff74fa342fab57a75df1bb76deb470dfce0874466f2bc",
+		"hash": "ea95131634f899649287cb772e21cae5a41f93e664d92f66592aae3a24d66de7",
 		"files": [
 			"packages/agent/src/agent-loop.ts",
 			"packages/agent/src/agent.ts",

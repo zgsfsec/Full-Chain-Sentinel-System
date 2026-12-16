@@ -17,7 +17,7 @@ import { runDocker } from "./docker.ts";
 import { t } from "./i18n.ts";
 import { planNetworkTool, runNetworkTool } from "./network-tools.ts";
 import type { ContainerHostsView, NetworkToolRunInput } from "./network-tools-types.ts";
-import { listProjects } from "./projects.ts";
+import { listProjects, resolveOwnerTarget } from "./projects.ts";
 
 /** A body is a list of hosts lines or one tool request; anything larger is a mistake. */
 const MAX_BODY_BYTES = 64 * 1024;
@@ -104,6 +104,9 @@ export async function handleNetworkToolsApi(
 			status = 404;
 			throw new Error("项目不存在");
 		}
+		// Hosts entries belong to the container environment: projects sharing one
+		// executor share /etc/hosts, while the response still names the request project.
+		const ownerId = resolveOwnerTarget(agentDir, id)?.id ?? id;
 		const running = await containerRunning(project.container);
 
 		if (isRun) {
@@ -130,7 +133,7 @@ export async function handleNetworkToolsApi(
 			if ("error" in parsed) throw fail(parsed.error, 400);
 			// Saved first: a container that is down now gets the entries the next time
 			// it starts, which is what the operator expects from a saved setting.
-			saveProjectHostEntries(agentDir, id, parsed.entries);
+			saveProjectHostEntries(agentDir, ownerId, parsed.entries);
 			if (running) {
 				const applied = await applyContainerHosts(project.container, parsed.entries);
 				if (!applied.ok) {
@@ -143,7 +146,7 @@ export async function handleNetworkToolsApi(
 			projectId: id,
 			container: project.container,
 			running,
-			entries: readProjectHostEntries(agentDir, id),
+			entries: readProjectHostEntries(agentDir, ownerId),
 			content: null,
 		};
 		if (running) {

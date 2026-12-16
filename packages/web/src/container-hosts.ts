@@ -1,9 +1,10 @@
 /**
- * 容器 hosts：控制台为每个项目维护的一段 `/etc/hosts` 记录。
+ * 容器 hosts：控制台为每个执行器环境维护的一段 `/etc/hosts` 记录。
  *
  * Docker 每次启动容器都会重写 `/etc/hosts`，容器里手工加的行下一次启动就没了，
- * 所以这里把操作员要的记录按项目存在宿主机上，容器起来之后再写回去。写的时候
- * 只动控制台自己那一段（两条标记行之间），文件里其它内容原样保留。
+ * 所以这里把操作员要的记录按环境（执行器 ID，旧项目是其项目 ID）存在宿主机上，
+ * 容器起来之后再写回去。写的时候只动控制台自己那一段（两条标记行之间），文件里
+ * 其它内容原样保留。
  *
  * 写文件用「先写临时文件、再 `cat` 回原路径」而不是 `sed -i`：容器里的
  * `/etc/hosts` 是绑定挂载的单个文件，`sed -i` 要靠改名替换，在挂载点上会失败。
@@ -73,6 +74,16 @@ export function saveProjectHostEntries(agentDir: string, projectId: string, entr
 	const file = readFile(agentDir);
 	if (entries.length === 0) delete file.projects[projectId];
 	else file.projects[projectId] = entries;
+	const path = hostsPath(agentDir);
+	mkdirSync(dirname(path), { recursive: true });
+	writeFileSync(path, `${JSON.stringify(file, null, "\t")}\n`, { mode: 0o600 });
+}
+
+/** Forget one environment's entries when its executor or legacy project is removed. */
+export function deleteProjectHostEntries(agentDir: string, projectId: string): void {
+	const file = readFile(agentDir);
+	if (!(projectId in file.projects)) return;
+	delete file.projects[projectId];
 	const path = hostsPath(agentDir);
 	mkdirSync(dirname(path), { recursive: true });
 	writeFileSync(path, `${JSON.stringify(file, null, "\t")}\n`, { mode: 0o600 });

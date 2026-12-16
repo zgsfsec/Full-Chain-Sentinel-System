@@ -41,7 +41,7 @@ export interface NetworkToolRunResult {
 	error: string | null;
 }
 
-/** One `地址 主机名` line the console keeps for a project. */
+/** One `地址 主机名` line the console keeps for one executor environment. */
 export interface ContainerHostEntry {
 	ip: string;
 	host: string;
