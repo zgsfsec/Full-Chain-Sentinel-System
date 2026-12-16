@@ -192,6 +192,7 @@ interface ManagerInternals {
 	store: EngineStore;
 	live: Map<string, EngineLiveInternals>;
 	coordinatorPort(entry: EngineLiveInternals): SwarmCoordinatorPort;
+	checkQuietTeam(entry: EngineLiveInternals, lifecycle: number): void;
 	runScheduler(): Promise<void>;
 }
 
@@ -876,7 +877,8 @@ describe("team goal", () => {
 		expect(run.coordinator.prompts.at(-1)).toContain("先看【结论摘要】");
 		expect(h.board(run).goal).toMatchObject({ roundsUsed: 1, noProgressStreak: 0 });
 
-		// A tool call during the round is progress and resets the fuse.
+		// A real board change during the round resets the fuse; updating only the
+		// Goal progress text does not count as progress.
 		const goalId = h.board(run).goal?.id ?? "";
 		const progress = await call(toolNamed(h.tools(run), "swarm_goal_progress"), {
 			goal_id: goalId,
@@ -884,6 +886,12 @@ describe("team goal", () => {
 			todo: ["补充缺失的鉴权说明"],
 		});
 		expect(progress.isError).toBe(false);
+		const added = await call(toolNamed(h.tools(run), "swarm_object"), {
+			action: "add",
+			kind: "document",
+			label: "接口文档",
+		});
+		expect(added.isError).toBe(false);
 		await h.endTurn(run);
 		expect(run.coordinator.prompts.at(-1)).toContain("【Goal 自动续跑】第 2/2 轮");
 		expect(h.board(run).goal).toMatchObject({
@@ -901,7 +909,6 @@ describe("team goal", () => {
 		expect(paused.goal).toMatchObject({
 			status: "active",
 			roundsUsed: 2,
-			noProgressStreak: 1,
 			pauseReason: "limit",
 		});
 		expect(run.entry.coordinator).toBeUndefined();
@@ -922,7 +929,7 @@ describe("team goal", () => {
 		expect(resumed.goal?.pauseReason).toBeUndefined();
 	});
 
-	test("three quiet rounds with no tool calls pause the team on the no-progress fuse", async () => {
+	test("a quiet check with no state change does not wake the coordinator and the fuse pauses the run", async () => {
 		const h = await setup({
 			input: {
 				kind: "team",
@@ -935,15 +942,31 @@ describe("team goal", () => {
 		await setGoal(h, run);
 		await h.endTurn(run); // opening nudge ends -> round 1
 		expect(h.board(run).goal?.roundsUsed).toBe(1);
-		await h.endTurn(run); // round 1 closes empty -> round 2
+		const prompts = run.coordinator.prompts.length;
+		await h.endTurn(run); // round 1 closes with no state change -> counted, no wake
+		expect(h.board(run).goal).toMatchObject({ roundsUsed: 1, noProgressStreak: 1 });
+		expect(run.coordinator.held()).toBe(0);
+		expect(run.coordinator.prompts).toHaveLength(prompts);
+
+		// New state after a quiet strike starts the next round; an empty one adds a strike.
+		await call(toolNamed(h.tools(run), "swarm_object"), { action: "add", label: "第一份材料" });
+		h.internals.checkQuietTeam(run.entry, run.entry.lifecycle);
+		await drain();
+		expect(run.coordinator.prompts.at(-1)).toContain("【Goal 自动续跑】第 2/10 轮");
 		expect(h.board(run).goal).toMatchObject({ roundsUsed: 2, noProgressStreak: 1 });
-		await h.endTurn(run); // round 2 closes empty -> round 3
-		expect(h.board(run).goal).toMatchObject({ roundsUsed: 3, noProgressStreak: 2 });
-		await h.endTurn(run); // round 3 closes empty -> fuse
+		await h.endTurn(run);
+		expect(h.board(run).goal).toMatchObject({ roundsUsed: 2, noProgressStreak: 2 });
+		expect(run.coordinator.held()).toBe(0);
+
+		await call(toolNamed(h.tools(run), "swarm_object"), { action: "add", label: "第二份材料" });
+		h.internals.checkQuietTeam(run.entry, run.entry.lifecycle);
+		await drain();
+		expect(run.coordinator.prompts.at(-1)).toContain("【Goal 自动续跑】第 3/10 轮");
+		await h.endTurn(run);
 		const engine = h.board(run);
 		expect([engine.status, engine.pauseNote]).toEqual([
 			"paused",
-			"Goal 未达成且连续 3 轮没有任何工具调用，蜂群已暂停等待操作员",
+			"Goal 未达成且连续 3 轮没有任何新进展，蜂群已暂停等待操作员",
 		]);
 		expect(engine.goal).toMatchObject({
 			status: "active",

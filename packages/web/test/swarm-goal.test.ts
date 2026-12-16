@@ -106,21 +106,21 @@ describe("team goal state machine", () => {
 
 		let streak = goal();
 		for (let index = 0; index < TEAM_GOAL_NO_PROGRESS_LIMIT - 1; index += 1) {
-			streak = recordTeamGoalRound(streak, 0, 130 + index);
+			streak = recordTeamGoalRound(streak, false, 130 + index);
 			expect(advanceTeamGoal(streak, 10)).toEqual({ action: "continue" });
 		}
-		streak = recordTeamGoalRound(streak, 0, 140);
+		streak = recordTeamGoalRound(streak, false, 140);
 		expect(streak.noProgressStreak).toBe(TEAM_GOAL_NO_PROGRESS_LIMIT);
 		expect(advanceTeamGoal(streak, 10)).toEqual({ action: "pause", reason: "no-progress" });
-		// A round with any tool call resets the fuse.
-		expect(recordTeamGoalRound(streak, 1, 150).noProgressStreak).toBe(0);
+		// A round that changes board state resets the fuse.
+		expect(recordTeamGoalRound(streak, true, 150).noProgressStreak).toBe(0);
 
 		// The round budget is reported before the fuse when both are exhausted.
 		const both = { ...streak, roundsUsed: 3 };
 		expect(advanceTeamGoal(both, 3)).toEqual({ action: "pause", reason: "limit" });
 		const paused = { ...goal(), status: "completed" as const };
 		expect(advanceTeamGoal(paused, 10)).toEqual({ action: "stop" });
-		expect(recordTeamGoalRound(paused, 0, 160)).toEqual(paused);
+		expect(recordTeamGoalRound(paused, false, 160)).toEqual(paused);
 	});
 
 	test("an automatic pause keeps its reason and an operator resume decides the new budget", () => {
@@ -219,7 +219,7 @@ describe("team goal state machine", () => {
 		expect(prompt).toContain("swarm_goal_complete");
 		expect(prompt).toContain("swarm_goal_blocked");
 		expect(prompt).toContain("提交最终结论");
-		expect(prompt).toContain(`连续 ${TEAM_GOAL_NO_PROGRESS_LIMIT} 轮没有任何工具调用`);
+		expect(prompt).toContain(`连续 ${TEAM_GOAL_NO_PROGRESS_LIMIT} 轮没有任何新进展`);
 		expect(prompt).toContain("当前已用 1 轮");
 		expect(prompt.indexOf("目标：整理接口文档")).toBeLessThan(prompt.indexOf("当前团队情况："));
 	});

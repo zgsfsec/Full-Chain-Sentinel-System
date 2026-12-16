@@ -161,20 +161,6 @@ const TEAM_GOAL_TOOL_NAMES = new Set([
 	"swarm_goal_complete",
 	"swarm_goal_blocked",
 ]);
-/** Swarm tools already counted by the coordinator port; other tools count from session events. */
-const SWARM_COORDINATOR_TOOL_NAMES = new Set([
-	"swarm_read_board",
-	"swarm_post",
-	"swarm_add_member",
-	"swarm_remove_member",
-	"swarm_assign",
-	"swarm_update_assignment",
-	"swarm_object",
-	"swarm_read_input",
-	"swarm_pause",
-	"swarm_finish",
-	...TEAM_GOAL_TOOL_NAMES,
-]);
 
 const NO_MODELING_RECORDS: ModelingReadPort = {
 	list: () => [],
@@ -244,8 +230,10 @@ interface EngineLive {
 	memberSeq: Map<string, number>;
 	pendingCoordinatorPrompts: PendingCoordinatorPrompt[];
 	coordinatorPromptInFlight: boolean;
-	/** Mutating counter: coordinator tool calls, used to close an automatic Goal round. */
-	coordinatorToolCalls: number;
+	/** Board state fingerprint captured before the current/last automatic Goal round. */
+	goalFingerprint: string | null;
+	/** Whether the last automatic Goal round changed board state (consumed by the next quiet check). */
+	goalRoundProgressed: boolean;
 	nudges: number;
 	reportSettled: boolean;
 	/** Per-member last `@all` timestamp to prevent broadcast ping-pong loops. */
@@ -881,6 +869,8 @@ export class EngineManager {
 			entry.engine = this.store.getEngine(id) ?? entry.engine;
 		}
 		entry.nudges = 0;
+		entry.goalFingerprint = null;
+		entry.goalRoundProgressed = false;
 
 		for (const member of this.store.listMembers(id)) {
 			if (member.role === "coordinator" || member.status === "removed") continue;
@@ -2441,9 +2431,6 @@ export class EngineManager {
 				}
 				return { ok: true, archived: reportTemplate !== null };
 			},
-			toolCalled: () => {
-				entry.coordinatorToolCalls += 1;
-			},
 			currentGoal: () => storedGoal(),
 			setGoal: async (input) => {
 				const before = this.store.getEngine(entry.engine.id);
@@ -2475,6 +2462,8 @@ export class EngineManager {
 				});
 				this.store.setEngineGoal(entry.engine.id, goal);
 				entry.engine = this.store.getEngine(entry.engine.id) ?? entry.engine;
+				entry.goalFingerprint = null;
+				entry.goalRoundProgressed = false;
 				entry.nudges = 0;
 				this.hooks.onChange(entry.engine);
 				return { goal };
@@ -2759,7 +2748,6 @@ export class EngineManager {
 				if (entry.engine.status !== "running" && entry.engine.status !== "completed") break;
 				if (!entry.coordinator) await this.ensureCoordinator(entry, "resume");
 				if (!entry.coordinator || this.disposed || entry.deleting || entry.lifecycle !== lifecycle) break;
-				const toolCallsBefore = entry.coordinatorToolCalls;
 				await entry.coordinator.prompt(next, {});
 				const failed = lastAssistantError(entry.coordinator.messages);
 				if (failed !== undefined) {
@@ -2780,14 +2768,18 @@ export class EngineManager {
 						entry.lifecycle === lifecycle &&
 						!entry.deleting
 					) {
-						const updated = recordTeamGoalRound(
-							latest.goal,
-							entry.coordinatorToolCalls - toolCallsBefore,
-							Date.now(),
-						);
-						this.store.setEngineGoal(latest.id, updated);
-						entry.engine = this.store.getEngine(latest.id) ?? entry.engine;
-						this.hooks.onChange(entry.engine);
+						const after = this.goalStateFingerprint(latest);
+						const changed = entry.goalFingerprint === null ? true : after !== entry.goalFingerprint;
+						entry.goalFingerprint = after;
+						entry.goalRoundProgressed = changed;
+						// A round that changed nothing is counted by the quiet check that
+						// follows, which also decides whether to wake the coordinator again.
+						if (changed) {
+							const updated = recordTeamGoalRound(latest.goal, true, Date.now());
+							this.store.setEngineGoal(latest.id, updated);
+							entry.engine = this.store.getEngine(latest.id) ?? entry.engine;
+							this.hooks.onChange(entry.engine);
+						}
 					}
 				}
 			}
@@ -2829,6 +2821,30 @@ export class EngineManager {
 			entry.coordinator = undefined;
 		}
 		return !failure;
+	}
+
+	/**
+	 * A deterministic digest of board state that counts as progress for an automatic
+	 * Goal round. Goal progress text, member working/waiting status and coordinator
+	 * reads are deliberately excluded: only new members, objects, assignments,
+	 * artifacts, reviews, posts or locks count.
+	 */
+	private goalStateFingerprint(engine: SentinelEngine): string {
+		const locks = this.store.listResourceLocks(engine.id);
+		return JSON.stringify({
+			members: engine.members.map(
+				(member) => `${member.id}:${member.role}:${member.status === "removed" ? "removed" : "active"}`,
+			),
+			objects: engine.objects.map((object) => `${object.id}:${object.updatedAt}`),
+			assignments: engine.assignments.map(
+				(item) =>
+					`${item.id}:${item.status}:${item.updatedAt}:${item.latestArtifactId ?? ""}:${item.latestReviewId ?? ""}`,
+			),
+			artifacts: engine.artifacts.map((item) => `${item.id}:v${item.version}:${item.status}`),
+			reviews: engine.reviews.map((item) => `${item.id}:${item.verdict}`),
+			postCount: engine.postCount,
+			locks: locks.map((lock) => `${lock.resourceKey}:${lock.ownerMemberId}`),
+		});
 	}
 
 	/**
@@ -2922,15 +2938,37 @@ export class EngineManager {
 								used: goal.roundsUsed,
 								limit: roundLimit,
 							})
-						: t("Goal 未达成且连续 {count} 轮没有任何工具调用，蜂群已暂停等待操作员", {
+						: t("Goal 未达成且连续 {count} 轮没有任何新进展，蜂群已暂停等待操作员", {
 								count: TEAM_GOAL_NO_PROGRESS_LIMIT,
 							});
 				void this.pauseEngineInternal(entry, note, "manual");
 				return;
 			}
 			if (advance.action !== "continue") return;
+			const fingerprint = this.goalStateFingerprint(engine);
+			const hasNewState = entry.goalFingerprint === null || entry.goalFingerprint !== fingerprint;
+			if (!hasNewState && !entry.goalRoundProgressed) {
+				// A quiet team with no state change since the last check: do not spend a
+				// coordinator turn on nothing. Count the empty check and pause at the fuse.
+				const stalled = recordTeamGoalRound(goal, false, Date.now());
+				const fuseHit = stalled.noProgressStreak >= TEAM_GOAL_NO_PROGRESS_LIMIT;
+				this.store.setEngineGoal(
+					engine.id,
+					fuseHit ? markTeamGoalAutoPaused(stalled, "no-progress", Date.now()) : stalled,
+				);
+				entry.engine = this.store.getEngine(engine.id) ?? entry.engine;
+				this.hooks.onChange(entry.engine);
+				if (!fuseHit) return;
+				const note = t("Goal 未达成且连续 {count} 轮没有任何新进展，蜂群已暂停等待操作员", {
+					count: TEAM_GOAL_NO_PROGRESS_LIMIT,
+				});
+				void this.pauseEngineInternal(entry, note, "manual");
+				return;
+			}
 			const started = startTeamGoalRound(goal, Date.now());
 			this.store.setEngineGoal(engine.id, started);
+			entry.goalFingerprint = fingerprint;
+			entry.goalRoundProgressed = false;
 			entry.engine = this.store.getEngine(engine.id) ?? entry.engine;
 			this.hooks.onChange(entry.engine);
 			entry.nudges = 0;
@@ -2966,7 +3004,6 @@ export class EngineManager {
 					this.pushCoordinatorEvent(entry, { kind: "thinking", text: block.thinking });
 			}
 		} else if (event.type === "tool_execution_start") {
-			if (!SWARM_COORDINATOR_TOOL_NAMES.has(event.toolName)) entry.coordinatorToolCalls += 1;
 			this.pushCoordinatorEvent(entry, {
 				kind: "tool_start",
 				toolName: event.toolName,
@@ -3132,7 +3169,8 @@ export class EngineManager {
 			memberSeq: new Map(),
 			pendingCoordinatorPrompts: [],
 			coordinatorPromptInFlight: false,
-			coordinatorToolCalls: 0,
+			goalFingerprint: null,
+			goalRoundProgressed: false,
 			lifecycle: 0,
 			deleting: false,
 			nudges: 0,
@@ -3427,7 +3465,7 @@ function buildTeamCoordinatorBrief(
 		"- 全部验收标准都有原始证据后，调用 swarm_goal_complete 按原顺序逐条给出 criterion、met、evidence 及总结证据；任何一条未满足或证据不足都不算达成。",
 		"- 确实因外部条件无法推进时，调用 swarm_goal_blocked 写明原因与已尝试的证据，随后用 swarm_finish 在结论中写明阻塞。",
 		"- 收尾门槛：未设定 Goal 或 Goal 仍为进行中时，swarm_finish 会被拒绝；只有 Goal 已达成或已上报阻塞后才能收尾。",
-		`- 自动续跑：团队静默且 Goal 未达成时系统自动发起续跑轮次，上限为 ${normalizeTeamGoalRoundLimit(engine.limits.roundLimit)} 轮（复用单工程轮数配置）；达到上限或连续 ${TEAM_GOAL_NO_PROGRESS_LIMIT} 轮没有任何工具调用会暂停并等待操作员。`,
+		`- 自动续跑：团队静默且 Goal 未达成时系统自动发起续跑轮次，上限为 ${normalizeTeamGoalRoundLimit(engine.limits.roundLimit)} 轮（复用单工程轮数配置）；达到上限或连续 ${TEAM_GOAL_NO_PROGRESS_LIMIT} 轮没有任何新进展（没有新消息、成果、复核或分工变化）会暂停并等待操作员。`,
 		"",
 		"Swarm 协作规则：",
 		"- 使用 swarm_add_member 添加具名执行者（role='executor'）和独立验证者（role='verifier'）。每个成员拥有持久独立会话，完成一阶段后自动进入等待态（零 token），被黑板 @提及时带原会话唤醒。",
