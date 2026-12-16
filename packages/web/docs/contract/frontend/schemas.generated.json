@@ -28722,7 +28722,7 @@
 		}
 	},
 	"typesSource": {
-		"hash": "ecab18ae04e00db82ca11200ced17e7e9aeb1dff9d26cd80fafb636b1d56a0e1",
+		"hash": "1cf9142577f822330d796227518d092c0a66582d577cc015ac857287295fa0c1",
 		"files": [
 			"packages/agent/src/agent-loop.ts",
 			"packages/agent/src/agent.ts",

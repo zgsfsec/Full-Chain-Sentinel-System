@@ -60,6 +60,7 @@ import type {
 	SentinelEngineGateMode,
 	SentinelEngineScheduleFinishReason,
 	SentinelEngineScheduleInput,
+	SentinelGoalUsage,
 	SentinelNotifyStatus,
 	SentinelPreset,
 	SentinelProjectInfo,
@@ -154,6 +155,8 @@ const POLL_WINDOW_MS = 60_000;
 const POLL_MAX_CALLS = 6;
 /** Aborted turns in a row before a member is held instead of woken again. */
 const MAX_ABORTED_TURNS = 3;
+/** Longest single post-timeout conclude turn (minutes); never exceeds the run's turn limit. */
+const TIMEOUT_CONCLUDE_LIMIT_MIN = 3;
 /** Coordinator tools available only to a team coordinator; members never receive them. */
 const TEAM_GOAL_TOOL_NAMES = new Set([
 	"swarm_goal_set",
@@ -1474,22 +1477,81 @@ export class EngineManager {
 			}
 
 			if (outcome.kind === "time_limit_exhausted") {
+				// One bounded conclude turn on the same session: stop exploring and hand in
+				// what was found, so a long turn that hits the time limit leaves a record.
+				const conclude = await this.runTimeoutConclude(
+					entry,
+					lifecycle,
+					currentMember,
+					runtimeState.budgetBaseline,
+				);
+				if (this.disposed || entry.deleting) return;
+				const afterMember = this.store.getMember(memberId);
+				if (!afterMember || afterMember.status === "removed") {
+					this.store.skipPendingDeliveriesForMember(memberId);
+					return;
+				}
+				const latestEngine: SentinelEngine = this.store.getEngine(entry.engine.id) ?? entry.engine;
+				if (entry.lifecycle !== lifecycle || latestEngine.status !== "running") {
+					if (latestEngine.status === "paused") {
+						this.store.requeueDeliveries(claimedIds);
+						this.store.updateMember(memberId, {
+							status: "waiting",
+							stateReason: "paused",
+							stateDetail: latestEngine.pauseNote ?? "工程已暂停",
+							...(conclude ? { usage: conclude.usage } : {}),
+							...(conclude?.sessionId ? { sessionId: conclude.sessionId } : {}),
+						});
+					} else {
+						this.store.skipPendingDeliveriesForMember(memberId);
+						this.store.updateMember(memberId, {
+							status: "waiting",
+							stateReason: "stopped",
+							stateDetail: t("工程已终止"),
+							...(conclude ? { usage: conclude.usage } : {}),
+							...(conclude?.sessionId ? { sessionId: conclude.sessionId } : {}),
+						});
+					}
+					entry.engine = this.store.getEngine(latestEngine.id) ?? latestEngine;
+					this.hooks.onChange(entry.engine);
+					return;
+				}
 				// Only this turn was cut: the member stays wakeable for new notifications.
 				this.store.ackDeliveries(claimedIds);
+				const finalUsage = conclude?.usage ?? outcome.usage;
+				const finalSessionId = conclude?.sessionId ?? outcome.sessionId;
+				if (conclude?.kind === "token_budget_exhausted") {
+					this.store.updateMember(memberId, {
+						status: "waiting",
+						stateReason: "budget_exhausted",
+						stateDetail: conclude.detail ?? "达到资源预算上限",
+						usage: finalUsage,
+						...(finalSessionId ? { sessionId: finalSessionId } : {}),
+					});
+					this.publishPost(entry, {
+						authorMemberId: null,
+						authorName: "system",
+						authorRole: "system",
+						kind: "system",
+						body: `成员 @${currentMember.name} 已用尽本工程的 token 预算并停止执行：${conclude.detail ?? "达到上限"}。该成员不再被唤醒，如需继续请换成员或调整分工。`,
+						extraRecipientIds: coordinatorIdList(entry.engine),
+					});
+					return;
+				}
 				this.store.setMemberRuntimeState(memberId, { errorStreak: 0 });
 				this.store.updateMember(memberId, {
 					status: "waiting",
 					stateReason: "idle",
 					stateDetail: null,
-					usage: outcome.usage,
-					...(outcome.sessionId ? { sessionId: outcome.sessionId } : {}),
+					usage: finalUsage,
+					...(finalSessionId ? { sessionId: finalSessionId } : {}),
 				});
 				this.publishPost(entry, {
 					authorMemberId: null,
 					authorName: "system",
 					authorRole: "system",
 					kind: "system",
-					body: `成员 @${currentMember.name} 本轮超出单轮时间上限，已被中止并回到等待：${outcome.detail ?? "达到上限"}。需要继续时请重新 @ 提及该成员或调整分工。`,
+					body: `成员 @${currentMember.name} 本轮超出单轮时间上限，已被中止并要求收尾提交，随后回到等待：${outcome.detail ?? "达到上限"}。需要继续时请重新 @ 提及该成员或调整分工。`,
 					extraRecipientIds: coordinatorIdList(entry.engine),
 				});
 				return;
@@ -1530,6 +1592,89 @@ export class EngineManager {
 			entry.engine = this.store.getEngine(entry.engine.id) ?? entry.engine;
 			this.hooks.onChange(entry.engine);
 			return;
+		}
+	}
+
+	private buildTimeoutConcludePrompt(engine: SentinelEngine, member: SentinelSwarmMember): string {
+		const role = member.role === "verifier" ? "验证者" : "执行者";
+		const related = this.store
+			.listAssignments(engine.id)
+			.filter(
+				(item) =>
+					item.status !== "cancelled" && (item.ownerMemberId === member.id || item.verifierMemberId === member.id),
+			)
+			.slice(0, 8);
+		const lines = [
+			`工程「${engine.name}」· 你是 @${member.name}（${role}）。你本轮已超出单轮时间上限，现在只做收尾，不再继续探索。`,
+			"收尾要求：",
+			"- 立即停止新的探索、命令和等待；只总结本轮已经得到的结果。",
+			"- 执行者：如果有进行中或尚未结案的分工，调用 swarm_submit_artifact 提交当前候选成果（assignment_id 用下面列出的分工 id）；conclusion 写清已确认发现、未完成点与证据位置，没找到、条件不足或失败也如实写明，evidence_refs 指向已有证据。",
+			"- 验证者：如果有等待复核的成果，信息足够就调用 swarm_submit_review 给出结论；否则在黑板说明还缺什么。",
+			"- 没有可提交的分工或无法调用上述工具时，调用 swarm_post 发一条收尾消息，写清关键发现、未完成点与证据位置。",
+			"- 不要调用其他工具，不要继续执行任务；提交后立即结束回复。",
+		];
+		if (related.length > 0) {
+			lines.push("", "与你相关的未结案分工：");
+			for (const item of related) {
+				const roleNote = item.ownerMemberId === member.id ? "负责人" : "验证者";
+				const artifact = item.latestArtifactId ? `，最新成果：${item.latestArtifactId}` : "";
+				lines.push(`- ${item.id}「${item.title}」状态：${item.status}（你是${roleNote}${artifact}）`);
+			}
+		}
+		return lines.join("\n");
+	}
+
+	/**
+	 * Run the single bounded conclude turn after a member's per-turn time limit.
+	 * Returns null when the engine is no longer in a state that allows it.
+	 */
+	private async runTimeoutConclude(
+		entry: EngineLive,
+		lifecycle: number,
+		member: SentinelSwarmMember,
+		baselineUsage: SentinelGoalUsage | null | undefined,
+	): Promise<SwarmTurnOutcome | null> {
+		if (this.disposed || entry.deleting || entry.lifecycle !== lifecycle) return null;
+		if (entry.engine.status !== "running" || this.live.get(entry.engine.id) !== entry) return null;
+		const latestMember = this.store.getMember(member.id);
+		if (!latestMember || latestMember.status === "removed") return null;
+		const engine = this.store.getEngine(entry.engine.id) ?? entry.engine;
+		const baseLimit = engine.limits.timeLimitMin;
+		const concludeLimit =
+			baseLimit === null || !Number.isFinite(baseLimit)
+				? TIMEOUT_CONCLUDE_LIMIT_MIN
+				: Math.min(TIMEOUT_CONCLUDE_LIMIT_MIN, Math.max(0.1, baseLimit));
+		const runner = new SwarmMemberTurnRunner(
+			latestMember,
+			this.buildMemberAcquire(entry, latestMember),
+			{
+				onSessionReady: (sessionId) => {
+					this.store.updateMember(member.id, { sessionId });
+					entry.engine = this.store.getEngine(entry.engine.id) ?? entry.engine;
+					this.hooks.onChange(entry.engine);
+				},
+				onEvent: (event) => this.pushMemberEvent(entry, member.id, event),
+				onProgress: (usage) => {
+					this.store.updateMember(member.id, { usage });
+					entry.engine = this.store.getEngine(entry.engine.id) ?? entry.engine;
+					this.hooks.onChange(entry.engine);
+				},
+			},
+			{ tokenLimit: engine.limits.tokenLimit, timeLimitMin: concludeLimit },
+			baselineUsage,
+		);
+		entry.runners.set(member.id, runner);
+		try {
+			return await runner.runTurn(this.buildTimeoutConcludePrompt(engine, latestMember));
+		} catch (error) {
+			return {
+				kind: "model_error",
+				detail: errorText(error),
+				usage: runner.currentUsage(),
+				sessionId: runner.sessionId,
+			};
+		} finally {
+			if (entry.runners.get(member.id) === runner) entry.runners.delete(member.id);
 		}
 	}
 

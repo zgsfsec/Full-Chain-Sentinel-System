@@ -1971,22 +1971,76 @@ describe("stopping things", () => {
 		expect((await call(toolNamed(tools, "swarm_finish"), { report: "# 报告" })).isError).toBe(false);
 
 		const cut = await h.startRun({ name: "超时" });
-		const timeLimit = vi.spyOn(SwarmMemberTurnRunner.prototype, "runTurn").mockResolvedValueOnce({
-			kind: "time_limit_exhausted",
-			detail: "超出单轮时间上限（1 分钟）",
-			usage: { input: 5, output: 1, total: 6, cost: 0 },
-			sessionId: null,
+		const runPrompts: string[] = [];
+		const timeLimit = vi.spyOn(SwarmMemberTurnRunner.prototype, "runTurn").mockImplementation(async function (
+			this: SwarmMemberTurnRunner,
+			promptText: string,
+		) {
+			runPrompts.push(promptText);
+			if (runPrompts.length === 1) {
+				return {
+					kind: "time_limit_exhausted",
+					detail: "超出单轮时间上限（1 分钟）",
+					usage: { input: 5, output: 1, total: 6, cost: 0 },
+					sessionId: null,
+				};
+			}
+			return {
+				kind: "completed",
+				usage: { input: 9, output: 2, total: 11, cost: 0 },
+				sessionId: null,
+			};
 		});
 		await addMember(h, cut, "recon");
 		timeLimit.mockRestore();
+		expect(runPrompts).toHaveLength(2);
+		expect(runPrompts[1]).toContain("只做收尾，不再继续探索");
+		expect(runPrompts[1]).toContain("swarm_submit_artifact");
 		expect(memberState(h, cut, "recon")).toEqual(["waiting", "idle", "-"]);
-		expect(h.member(cut, "recon").usage).toEqual({ input: 5, output: 1, total: 6, cost: 0 });
+		expect(h.member(cut, "recon").usage).toEqual({ input: 9, output: 2, total: 11, cost: 0 });
 		expect(h.deliveries(cut, "recon").map((item) => item.status)).toEqual(["acked"]);
 		expect(await h.told(cut, "本轮超出单轮时间上限")).toContain(
-			"成员 @recon 本轮超出单轮时间上限，已被中止并回到等待：超出单轮时间上限（1 分钟）。",
+			"成员 @recon 本轮超出单轮时间上限，已被中止并要求收尾提交，随后回到等待：超出单轮时间上限（1 分钟）。",
 		);
+		// The conclude turn is attempted at most once.
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(runPrompts).toHaveLength(2);
 		await h.post(cut, "@recon 重新开始。");
 		expect(h.session(cut, "recon").prompts).toHaveLength(1);
+	});
+
+	test("a timeout reported after the run was paused does not start a conclude turn", async () => {
+		const h = await setup();
+		const run = h.first;
+		const prompts: string[] = [];
+		let reportTimeout: (() => void) | undefined;
+		const spy = vi.spyOn(SwarmMemberTurnRunner.prototype, "runTurn").mockImplementation(function (
+			this: SwarmMemberTurnRunner,
+			promptText: string,
+		) {
+			prompts.push(promptText);
+			return new Promise((resolve) => {
+				reportTimeout = () =>
+					resolve({
+						kind: "time_limit_exhausted",
+						detail: "超出单轮时间上限（1 分钟）",
+						usage: { input: 1, output: 1, total: 2, cost: 0 },
+						sessionId: null,
+					});
+			});
+		});
+		await addMember(h, run, "recon");
+		expect(prompts).toHaveLength(1);
+		const pausing = h.manager.pauseEngine(run.engineId);
+		await drain();
+		reportTimeout?.();
+		await pausing;
+		await drain();
+		spy.mockRestore();
+		expect(prompts).toHaveLength(1);
+		expect(h.posts(run).some((post) => post.body.includes("本轮超出单轮时间上限"))).toBe(false);
+		expect(h.board(run).status).toBe("paused");
+		expect(memberState(h, run, "recon")).toEqual(["waiting", "paused", "操作员暂停"]);
 	});
 
 	test("members of all runs share eight slots, and a run with a member still waiting for one cannot be finished", async () => {
