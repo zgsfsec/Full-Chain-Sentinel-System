@@ -7054,6 +7054,567 @@
 			]
 		},
 		{
+			"name": "工程",
+			"item": [
+				{
+					"name": "一键优化蜂群任务说明  POST /api/engines/optimize-brief",
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Accept",
+								"value": "application/json"
+							},
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"brief\": \"对 example.com 进行深度渗透测试\"\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"url": {
+							"raw": "{{baseUrl}}/api/engines/optimize-brief",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"engines",
+								"optimize-brief"
+							]
+						},
+						"description": "用「协调者」角色指向的模型（默认跟随主模型）把粗略的任务说明改写为目标导向、可拆解分工的任务说明：保留原始目标与范围，按通用最佳实践补全目标、范围与边界、产出物和验收标准，推断内容以「（假设：…）」标注，缺失对象以「（待确认：…）」指出。只返回优化稿供预览，不创建或修改任何工程；由操作员确认后才在页面上替换输入。请求体上限 16 KiB，任务说明最多 4000 字符。\n鉴权：需要入口 Cookie（先打开过入口地址）、登录后的会话 Cookie、账号已接受授权承诺。"
+					},
+					"response": [
+						{
+							"name": "200 优化后的任务说明；只供预览，不修改任何状态。",
+							"originalRequest": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"brief\": \"对 example.com 进行深度渗透测试\"\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/engines/optimize-brief",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"engines",
+										"optimize-brief"
+									]
+								}
+							},
+							"status": "OK",
+							"code": 200,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"brief\": \"目标：对 example.com 进行深度渗透测试，产出可复现的漏洞验证证据与明确结论。\"\n}"
+						},
+						{
+							"name": "400 任务说明为空、不是字符串或超过 4000 字符，或 JSON 格式错误。",
+							"originalRequest": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"brief\": \"对 example.com 进行深度渗透测试\"\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/engines/optimize-brief",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"engines",
+										"optimize-brief"
+									]
+								}
+							},
+							"status": "Bad Request",
+							"code": 400,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"任务说明为空、不是字符串或超过 4000 字符，或 JSON 格式错误。\"\n}"
+						},
+						{
+							"name": "401 没有会话 Cookie，或会话已失效。",
+							"originalRequest": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"brief\": \"对 example.com 进行深度渗透测试\"\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/engines/optimize-brief",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"engines",
+										"optimize-brief"
+									]
+								}
+							},
+							"status": "Unauthorized",
+							"code": 401,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"未登录\"\n}"
+						},
+						{
+							"name": "403 还没接受授权承诺。",
+							"originalRequest": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"brief\": \"对 example.com 进行深度渗透测试\"\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/engines/optimize-brief",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"engines",
+										"optimize-brief"
+									]
+								}
+							},
+							"status": "Forbidden",
+							"code": 403,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"consent_required\"\n}"
+						},
+						{
+							"name": "405 只接受 POST。",
+							"originalRequest": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"brief\": \"对 example.com 进行深度渗透测试\"\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/engines/optimize-brief",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"engines",
+										"optimize-brief"
+									]
+								}
+							},
+							"status": "Method Not Allowed",
+							"code": 405,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"只接受 POST。\"\n}"
+						},
+						{
+							"name": "409 「协调者」角色后没有可用模型。",
+							"originalRequest": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"brief\": \"对 example.com 进行深度渗透测试\"\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/engines/optimize-brief",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"engines",
+										"optimize-brief"
+									]
+								}
+							},
+							"status": "Conflict",
+							"code": 409,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"「协调者」角色后没有可用模型。\"\n}"
+						},
+						{
+							"name": "413 请求体超过这条路由的上限。",
+							"originalRequest": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"brief\": \"对 example.com 进行深度渗透测试\"\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/engines/optimize-brief",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"engines",
+										"optimize-brief"
+									]
+								}
+							},
+							"status": "Payload Too Large",
+							"code": 413,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"请求内容过大。\"\n}"
+						},
+						{
+							"name": "415 请求头 Content-Type 不是 application/json。",
+							"originalRequest": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"brief\": \"对 example.com 进行深度渗透测试\"\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/engines/optimize-brief",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"engines",
+										"optimize-brief"
+									]
+								}
+							},
+							"status": "Unsupported Media Type",
+							"code": 415,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"请发送 JSON 请求。\"\n}"
+						},
+						{
+							"name": "502 模型调用失败，或模型没有返回内容。",
+							"originalRequest": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"brief\": \"对 example.com 进行深度渗透测试\"\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/engines/optimize-brief",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"engines",
+										"optimize-brief"
+									]
+								}
+							},
+							"status": "Bad Gateway",
+							"code": 502,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"模型调用失败，或模型没有返回内容。\"\n}"
+						},
+						{
+							"name": "503 后端没有配置目录，对应的功能不可用。",
+							"originalRequest": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"brief\": \"对 example.com 进行深度渗透测试\"\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/engines/optimize-brief",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"engines",
+										"optimize-brief"
+									]
+								}
+							},
+							"status": "Service Unavailable",
+							"code": 503,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"服务不可用。\"\n}"
+						},
+						{
+							"name": "504 模型调用超时。",
+							"originalRequest": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Accept",
+										"value": "application/json"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n  \"brief\": \"对 example.com 进行深度渗透测试\"\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/engines/optimize-brief",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"engines",
+										"optimize-brief"
+									]
+								}
+							},
+							"status": "Error",
+							"code": 504,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"cookie": [],
+							"body": "{\n  \"error\": \"模型调用超时。\"\n}"
+						}
+					]
+				}
+			]
+		},
+		{
 			"name": "报告中心",
 			"item": [
 				{

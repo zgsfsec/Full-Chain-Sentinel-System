@@ -45,6 +45,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CredentialView } from "../../../src/credential-types.ts";
 import type { SecurityCheckRuleSummary } from "../../../src/security-check-types.ts";
 import { engineTargetText } from "../engine-targets.ts";
+import { optimizeTaskBrief } from "../engine-brief-api.ts";
 import { getLanguage, t } from "../i18n.ts";
 import { securityCheckRequest } from "../security-check-api.ts";
 import type {
@@ -1935,7 +1936,7 @@ function ScheduleModal({
 	);
 }
 
-function CreateEngineForm(props: {
+export function CreateEngineForm(props: {
 	securityCheck: boolean;
 	/** Two-step generic swarm team wizard (新建蜂群): task brief + optional report, then run settings. */
 	team?: boolean;
@@ -1953,6 +1954,10 @@ function CreateEngineForm(props: {
 	const [step, setStep] = useState<WizardStep>(1);
 	const [name, setName] = useState(props.securityCheck ? "安全检查" : "");
 	const [brief, setBrief] = useState("");
+	const [optimizing, setOptimizing] = useState(false);
+	const [optimizedBrief, setOptimizedBrief] = useState<string | null>(null);
+	const [optimizeSource, setOptimizeSource] = useState("");
+	const optimizeAbort = useRef<AbortController | null>(null);
 	const [reportEnabled, setReportEnabled] = useState(false);
 	const [securityRules, setSecurityRules] = useState<SecurityCheckRuleSummary[]>([]);
 	const [rulesValid, setRulesValid] = useState(true);
@@ -1967,6 +1972,7 @@ function CreateEngineForm(props: {
 		submissionLife.current = new AbortController();
 		return () => submissionLife.current.abort();
 	}, []);
+	useEffect(() => () => optimizeAbort.current?.abort(), []);
 	const [targets, setTargets] = useState("");
 	const [files, setFiles] = useState<UploadFile<UploadedFile>[]>([]);
 	const [selectedDoctrineId, setSelectedDoctrineId] = useState<string | null>(() =>
@@ -2105,6 +2111,32 @@ function CreateEngineForm(props: {
 		return null;
 	}
 
+	function optimizeBrief(): void {
+		const original = brief.trim();
+		if (!original || optimizing || submitting) return;
+		optimizeAbort.current?.abort();
+		const controller = new AbortController();
+		optimizeAbort.current = controller;
+		setOptimizeSource(original);
+		setOptimizing(true);
+		setFormError(null);
+		void optimizeTaskBrief(original, controller.signal)
+			.then((result) => {
+				if (!controller.signal.aborted) setOptimizedBrief(result);
+			})
+			.catch((reason: unknown) => {
+				if (!controller.signal.aborted) {
+					setFormError(reason instanceof Error ? reason.message : t("优化失败"));
+				}
+			})
+			.finally(() => {
+				if (optimizeAbort.current === controller) {
+					optimizeAbort.current = null;
+					if (!controller.signal.aborted) setOptimizing(false);
+				}
+			});
+	}
+
 	function goToStep(target: WizardStep): void {
 		if (target > step) {
 			for (let current = step; current < target; current += 1) {
@@ -2209,6 +2241,11 @@ function CreateEngineForm(props: {
 			return;
 		}
 		if (step < settingsStep) {
+			if (optimizing) {
+				optimizeAbort.current?.abort();
+				optimizeAbort.current = null;
+				setOptimizing(false);
+			}
 			setStep((step + 1) as WizardStep);
 			setFormError(null);
 			return;
@@ -2367,6 +2404,16 @@ function CreateEngineForm(props: {
 											"例如：整理仓库中的接口文档，找出缺失的鉴权说明并给出修改清单",
 										)}
 									/>
+									<div className="enginewiz-brief-actions">
+										<Button
+											size="small"
+											loading={optimizing}
+											disabled={!brief.trim() || optimizing || submitting}
+											onClick={optimizeBrief}
+										>
+											{optimizing ? t("优化中…") : t("一键优化")}
+										</Button>
+									</div>
 								</Form.Item>
 								<Form.Item
 									label={t("完成后生成报告（可选）")}
@@ -2929,6 +2976,44 @@ function CreateEngineForm(props: {
 					)}
 				</div>
 			</Drawer>
+			<Modal
+				open={optimizedBrief !== null}
+				title={t("优化结果预览")}
+				width={720}
+				okText={t("采用并替换")}
+				cancelText={t("取消")}
+				onOk={() => {
+					if (optimizedBrief === null) return;
+					setBrief(optimizedBrief);
+					setOptimizedBrief(null);
+					setFormError(null);
+				}}
+				onCancel={() => setOptimizedBrief(null)}
+			>
+				<Text type="secondary">
+					{t(
+						"系统按通用最佳实践补全了目标、产出物和验收标准；「（假设：…）」需要你确认。采用后会替换当前输入。",
+					)}
+				</Text>
+				<div className="enginewiz-brief-preview">
+					<Text strong>{t("原始任务说明")}</Text>
+					<Input.TextArea
+						value={optimizeSource}
+						readOnly
+						autoSize={{ minRows: 3, maxRows: 8 }}
+						aria-label={t("原始任务说明")}
+					/>
+				</div>
+				<div className="enginewiz-brief-preview">
+					<Text strong>{t("优化后的任务说明")}</Text>
+					<Input.TextArea
+						value={optimizedBrief ?? ""}
+						readOnly
+						autoSize={{ minRows: 10, maxRows: 18 }}
+						aria-label={t("优化后的任务说明")}
+					/>
+				</div>
+			</Modal>
 		</div>
 	);
 }

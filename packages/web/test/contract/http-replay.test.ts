@@ -704,6 +704,7 @@ const STEPS: Step[] = [
 /** Operations that are not sent, and why. Each would do something no test may do to a backend. */
 const NOT_SENT: Record<string, string> = {
 	"POST /api/models/remote": "向模型服务商发真实请求",
+	"POST /api/engines/optimize-brief": "调用协调者模型向模型服务商发真实请求",
 	"POST /api/projects/egress-ip": "让项目容器访问外网",
 	"POST /api/projects/network-security": "暂停容器并安装真实防火墙规则，使用独立隔离测试验证",
 	"POST /api/container-security/scan": "需要真实的采集容器，使用独立隔离测试验证",

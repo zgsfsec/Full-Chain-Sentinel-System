@@ -51,6 +51,7 @@ import { deleteDoctrine, listDoctrines, saveDoctrine } from "./doctrines.ts";
 import { DroidGateway } from "./droid-gateway.ts";
 import { testModelConfig } from "./endpoint-probe.ts";
 import { EngineManager, engineHasWorkInFlight } from "./engine.ts";
+import { handleEngineBriefApi } from "./engine-brief-api.ts";
 import { checkEnvironment } from "./env-check.ts";
 import { guessMimeType } from "./files.ts";
 import { FolderArchiveManager, folderArchiveContentDisposition } from "./folder-archive.ts";
@@ -1983,6 +1984,15 @@ export async function startSentinelServer(
 			}
 			if (path === "/api/projects/rename") {
 				void handleProjectRename(request, response);
+				return;
+			}
+			if (path === "/api/engines/optimize-brief") {
+				void handleEngineBriefApi(request, response, {
+					agentDir,
+					authorized: () =>
+						(!authEnabled || hasValidSession(currentAuth(), request)) &&
+						!consentFor(currentAuth()?.username ?? null).required,
+				});
 				return;
 			}
 			if (path === "/api/models/remote") {

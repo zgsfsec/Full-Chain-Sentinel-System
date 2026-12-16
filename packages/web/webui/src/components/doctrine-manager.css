@@ -170,3 +170,16 @@
 .enginewiz-capabilities__head > .ant-typography-secondary {
 	font-size: 12px;
 }
+
+.enginewiz-brief-actions {
+	display: flex;
+	justify-content: flex-end;
+	margin-top: 6px;
+}
+
+.enginewiz-brief-preview {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	margin-top: 12px;
+}

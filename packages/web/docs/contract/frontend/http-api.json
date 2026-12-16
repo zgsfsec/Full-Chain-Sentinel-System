@@ -47,6 +47,9 @@
 			"name": "模型"
 		},
 		{
+			"name": "工程"
+		},
+		{
 			"name": "报告中心"
 		},
 		{
@@ -4456,6 +4459,140 @@
 					},
 					"503": {
 						"$ref": "#/components/responses/ServiceUnavailable"
+					}
+				}
+			}
+		},
+		"/api/engines/optimize-brief": {
+			"post": {
+				"tags": [
+					"工程"
+				],
+				"summary": "一键优化蜂群任务说明",
+				"description": "用「协调者」角色指向的模型（默认跟随主模型）把粗略的任务说明改写为目标导向、可拆解分工的任务说明：保留原始目标与范围，按通用最佳实践补全目标、范围与边界、产出物和验收标准，推断内容以「（假设：…）」标注，缺失对象以「（待确认：…）」指出。只返回优化稿供预览，不创建或修改任何工程；由操作员确认后才在页面上替换输入。请求体上限 16 KiB，任务说明最多 4000 字符。",
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"type": "object",
+								"properties": {
+									"brief": {
+										"description": "待优化的任务说明。",
+										"type": "string"
+									}
+								},
+								"required": [
+									"brief"
+								]
+							},
+							"example": {
+								"brief": "对 example.com 进行深度渗透测试"
+							}
+						}
+					}
+				},
+				"responses": {
+					"200": {
+						"description": "优化后的任务说明；只供预览，不修改任何状态。",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"brief": {
+											"type": "string"
+										}
+									},
+									"required": [
+										"brief"
+									]
+								},
+								"example": {
+									"brief": "目标：对 example.com 进行深度渗透测试，产出可复现的漏洞验证证据与明确结论。"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "任务说明为空、不是字符串或超过 4000 字符，或 JSON 格式错误。",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/Error"
+								},
+								"example": {
+									"error": "任务说明为空、不是字符串或超过 4000 字符，或 JSON 格式错误。"
+								}
+							}
+						}
+					},
+					"401": {
+						"$ref": "#/components/responses/Unauthorized"
+					},
+					"403": {
+						"$ref": "#/components/responses/ConsentRequired"
+					},
+					"405": {
+						"description": "只接受 POST。",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/Error"
+								},
+								"example": {
+									"error": "只接受 POST。"
+								}
+							}
+						}
+					},
+					"409": {
+						"description": "「协调者」角色后没有可用模型。",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/Error"
+								},
+								"example": {
+									"error": "「协调者」角色后没有可用模型。"
+								}
+							}
+						}
+					},
+					"413": {
+						"$ref": "#/components/responses/PayloadTooLarge"
+					},
+					"415": {
+						"$ref": "#/components/responses/UnsupportedMediaType"
+					},
+					"502": {
+						"description": "模型调用失败，或模型没有返回内容。",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/Error"
+								},
+								"example": {
+									"error": "模型调用失败，或模型没有返回内容。"
+								}
+							}
+						}
+					},
+					"503": {
+						"$ref": "#/components/responses/ServiceUnavailable"
+					},
+					"504": {
+						"description": "模型调用超时。",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/Error"
+								},
+								"example": {
+									"error": "模型调用超时。"
+								}
+							}
+						}
 					}
 				}
 			}

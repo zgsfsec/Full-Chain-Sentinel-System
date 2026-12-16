@@ -11,6 +11,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test } from "vitest";
 import type { SentinelEngine, SentinelEngineTask, SentinelEngineTaskStatus } from "../types.ts";
 import {
+	CreateEngineForm,
 	EnginePage,
 	EngineReportTemplate,
 	EngineReportTemplateBody,
@@ -208,6 +209,26 @@ test("the list has a kind column and offers new swarm beside new engagement", ()
 	expect(html).toContain("资料蜂群");
 	expect(html).toContain("蜂群");
 	expect(html).toContain("工程");
+});
+
+test("the team wizard puts one-click brief optimization beside the task brief", () => {
+	const html = renderToStaticMarkup(
+		createElement(CreateEngineForm, {
+			securityCheck: false,
+			team: true,
+			doctrines: [],
+			presets: [],
+			hasProject: true,
+			project: null,
+			judgeAvailable: false,
+			onCancel: () => {},
+			onSubmit: () => {},
+			onSecurityCreated: () => {},
+		}),
+	);
+	expect(html).toContain("任务说明");
+	expect(html).toContain("一键优化");
+	expect(html).toContain("enginewiz-brief-actions");
 });
 
 test("elapsed time is shown only where it is known", () => {
