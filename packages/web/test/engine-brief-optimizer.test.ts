@@ -88,17 +88,28 @@ afterEach(async () => {
 describe("task brief optimizer", () => {
 	test("asks the commander model for a goal-oriented brief and strips a code fence", async () => {
 		expect(BRIEF_OPTIMIZER_PROMPT).toContain("总目标（Goal）");
-		expect(BRIEF_OPTIMIZER_PROMPT).toContain("近乎不可能完成");
+		expect(BRIEF_OPTIMIZER_PROMPT).toContain("穷尽式");
 		expect(BRIEF_OPTIMIZER_PROMPT).toContain("穷尽所有可能");
-		expect(BRIEF_OPTIMIZER_PROMPT).toContain("200 个高危及以上漏洞");
+		// How hard the team tries is theirs to control and written without hedging;
+		// how much the target yields is not, so a count is kept when the operator
+		// set one and never made up.
+		expect(BRIEF_OPTIMIZER_PROMPT).toContain("操作员没给，写「全部」，不得替操作员编一个数字");
+		expect(BRIEF_OPTIMIZER_PROMPT).toContain("200 个经独立验证的高危及以上漏洞");
 		expect(BRIEF_OPTIMIZER_PROMPT).toContain("不得把总目标降级");
 		expect(BRIEF_OPTIMIZER_PROMPT).toContain("（假设：…）");
 		expect(BRIEF_OPTIMIZER_PROMPT).toContain("验收标准");
 		expect(BRIEF_OPTIMIZER_PROMPT).toContain("不加列表、括号附注、假设或解释");
 		expect(BRIEF_OPTIMIZER_PROMPT).toContain("总目标中禁止出现任何弱化、对冲、协商措辞");
-		expect(BRIEF_OPTIMIZER_PROMPT).toContain("未达成前不得停止");
+		// Not stopping is tied to a completion the coordinator can reach and check,
+		// and what cannot be continued is reported the way the coordinator's own
+		// rules require: listed as unfinished, never passed off as done.
+		expect(BRIEF_OPTIMIZER_PROMPT).toContain("可逐项核对的完成条件");
+		expect(BRIEF_OPTIMIZER_PROMPT).toContain("完成前不得停止");
 		expect(BRIEF_OPTIMIZER_PROMPT).toContain("未达成即未完成，不得提前收尾");
-		expect(BRIEF_OPTIMIZER_PROMPT).toContain("第一条必须原样复述总目标中的精确数字指标与全覆盖要求");
+		expect(BRIEF_OPTIMIZER_PROMPT).toContain("列出不等于完成");
+		expect(BRIEF_OPTIMIZER_PROMPT).toContain("第一条必须原样复述总目标的完成条件");
+		expect(BRIEF_OPTIMIZER_PROMPT).not.toContain("近乎不可能完成");
+		expect(BRIEF_OPTIMIZER_PROMPT).not.toContain("未达成前不得停止");
 		expect(buildBriefOptimizerInput("对 example.com 进行深度渗透测试")).toContain("对 example.com 进行深度渗透测试");
 		setLibraryRole(dir, "commander", configure(dir));
 		respond = () =>
