@@ -55,6 +55,7 @@ function engine(memberSessionId: string | null): SentinelEngine {
 		architecture: "swarm",
 		kind: "engagement",
 		brief: null,
+		goal: null,
 		projectId: "p1",
 		projectName: "项目",
 		name: "权限工程",

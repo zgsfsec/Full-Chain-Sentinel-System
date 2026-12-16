@@ -53,6 +53,68 @@
 	overflow-wrap: anywhere;
 }
 
+.engine-team-goal {
+	flex: none;
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	padding: 6px 10px;
+	border: 1px solid var(--ant-color-border-secondary);
+	border-radius: 8px;
+	background: var(--ant-color-fill-quaternary);
+}
+
+.engine-team-goal.is-active {
+	border-color: var(--ant-color-primary-border);
+}
+
+.engine-team-goal.is-completed {
+	border-color: var(--ant-color-success-border);
+}
+
+.engine-team-goal.is-blocked {
+	border-color: var(--ant-color-warning-border);
+}
+
+.engine-team-goal__row {
+	width: 100%;
+}
+
+.engine-team-goal__objective {
+	overflow-wrap: anywhere;
+}
+
+.engine-team-goal__note {
+	font-size: 12px;
+	overflow-wrap: anywhere;
+}
+
+.engine-team-goal__detail {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	max-width: 420px;
+	max-height: 50vh;
+	overflow: auto;
+}
+
+.engine-team-goal__section {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+}
+
+.engine-team-goal__list {
+	margin: 0;
+	padding-left: 18px;
+	overflow-wrap: anywhere;
+}
+
+.engine-team-goal__item {
+	font-size: 12px;
+	overflow-wrap: anywhere;
+}
+
 /* The tab strip passes its height down through antd's holders to the pane.
    `.ant-tabs` is prefixed so these win over antd's own `flex: auto`. */
 .engine-workspace__body > .engine-workspace__pages {

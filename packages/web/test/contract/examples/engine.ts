@@ -165,6 +165,7 @@ const sampleEngine = {
 	architecture: "swarm" as const,
 	kind: "engagement" as const,
 	brief: null,
+	goal: null,
 	submissionSource: "text",
 	projectId: "project-1",
 	projectName: "示例文本",

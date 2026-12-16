@@ -27,6 +27,7 @@ import type {
 	SentinelSwarmPost,
 } from "../src/protocol.ts";
 import { openSqliteDatabase } from "../src/sqlite.ts";
+import { createTeamGoal } from "../src/swarm-goal.ts";
 
 const LIMITS: SentinelEngineLimits = {
 	concurrency: 2,
@@ -113,6 +114,25 @@ describe("runs and their coordinator", () => {
 		expect(engine.postCount).toBe(0);
 		// A Swarm run has no legacy tasks to show.
 		expect(engine.tasks).toEqual([]);
+		expect(engine.goal).toBeNull();
+	});
+
+	test("a team goal round-trips through the engines table", () => {
+		const path = join(tempDir(), "engines.db");
+		const store = new EngineStore(path);
+		const engine = run(store);
+		const goal = createTeamGoal({
+			id: "goal-1",
+			objective: "整理接口文档",
+			criteria: ["列出缺失的鉴权说明", "给出证据位置"],
+			at: 10,
+		});
+		store.setEngineGoal(engine.id, goal);
+		expect(store.getEngine(engine.id)?.goal).toEqual(goal);
+		store.close();
+
+		const reopened = storeAt(path);
+		expect(reopened.getEngine(engine.id)?.goal).toEqual(goal);
 	});
 
 	test("a member does not store a model of its own", () => {

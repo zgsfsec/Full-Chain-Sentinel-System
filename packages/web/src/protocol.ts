@@ -166,6 +166,66 @@ export interface SentinelGoalView extends SentinelGoal {
 	running: boolean;
 }
 
+/** Lifecycle of a Swarm team coordinator's persistent Goal. Only the coordinator reads or changes it. */
+export type SentinelTeamGoalStatus = "active" | "completed" | "blocked";
+
+/** Why an active team Goal stopped advancing automatically. */
+export type SentinelTeamGoalPauseReason = "limit" | "no-progress";
+
+/** What the coordinator last recorded through `swarm_goal_progress`. */
+export interface SentinelTeamGoalProgress {
+	done: string[];
+	todo: string[];
+	blockers: string[];
+}
+
+/** One acceptance criterion with the verdict given when the coordinator completes the Goal. */
+export interface SentinelTeamGoalCriterionResult {
+	criterion: string;
+	met: boolean;
+	evidence: string;
+}
+
+/** The evidence a completed team Goal carries. */
+export interface SentinelTeamGoalCompletion {
+	summary: string;
+	evidence: string[];
+	criteria: SentinelTeamGoalCriterionResult[];
+	at: number;
+}
+
+/** The blocker report that lets a team Goal finish without being met. */
+export interface SentinelTeamGoalBlocked {
+	reason: string;
+	evidence: string[];
+	at: number;
+}
+
+/**
+ * A Swarm team coordinator's persistent Goal: one objective extracted from the
+ * operator's task brief, worked across automatic continuation rounds until the
+ * coordinator proves every acceptance criterion met or reports a blocker.
+ */
+export interface SentinelTeamGoal {
+	id: string;
+	/** Goal objective extracted from the team's task brief. */
+	objective: string;
+	/** Acceptance criteria; completion must give a verdict and evidence for each one, in order. */
+	criteria: string[];
+	status: SentinelTeamGoalStatus;
+	/** Automatic continuation rounds used since the Goal started or the operator last resumed. */
+	roundsUsed: number;
+	/** Consecutive automatic rounds that made no tool call. */
+	noProgressStreak: number;
+	pauseReason?: SentinelTeamGoalPauseReason;
+	progress: SentinelTeamGoalProgress;
+	completion?: SentinelTeamGoalCompletion;
+	blocked?: SentinelTeamGoalBlocked;
+	createdAt: number;
+	updatedAt: number;
+	endedAt?: number;
+}
+
 /** USD prices per million tokens, matching pi's model schema. */
 export interface SentinelModelCostRates {
 	input: number;
@@ -2148,6 +2208,11 @@ export interface SentinelEngine {
 	kind: SentinelEngineKind;
 	/** Task description of a "team" run; null for an engagement. */
 	brief: string | null;
+	/**
+	 * Coordinator-only persistent Goal of a "team" run; null before the coordinator
+	 * extracts it, and always null for an engagement or legacy run.
+	 */
+	goal: SentinelTeamGoal | null;
 	submissionSource?: string;
 	projectId: string;
 	projectName: string;

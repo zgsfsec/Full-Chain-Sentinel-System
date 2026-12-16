@@ -487,6 +487,48 @@ async function addWaiting(
 	await h.settle(run, name);
 }
 
+async function setGoal(
+	h: Harness,
+	run: Run,
+	options: { objective?: string; criteria?: string[] } = {},
+): Promise<ToolCall> {
+	const result = await call(toolNamed(h.tools(run), "swarm_goal_set"), {
+		objective: options.objective ?? "完成蜂群任务说明中的全部要求",
+		criteria: options.criteria ?? ["整理仓库接口文档并列出缺失的鉴权说明"],
+	});
+	await drain();
+	return result;
+}
+
+async function completeGoal(h: Harness, run: Run, criteria?: string[]): Promise<ToolCall> {
+	const goal = h.board(run).goal;
+	if (!goal) throw new Error("Missing goal");
+	const result = await call(toolNamed(h.tools(run), "swarm_goal_complete"), {
+		goal_id: goal.id,
+		summary: "全部验收标准已满足",
+		evidence: [`/work/evidence/${goal.id}.md`],
+		criteria: (criteria ?? goal.criteria).map((criterion) => ({
+			criterion,
+			met: true,
+			evidence: `/work/evidence/${criterion}`,
+		})),
+	});
+	await drain();
+	return result;
+}
+
+async function blockGoal(h: Harness, run: Run): Promise<ToolCall> {
+	const goal = h.board(run).goal;
+	if (!goal) throw new Error("Missing goal");
+	const result = await call(toolNamed(h.tools(run), "swarm_goal_blocked"), {
+		goal_id: goal.id,
+		reason: "缺少仓库访问权限",
+		evidence: ["403 Forbidden"],
+	});
+	await drain();
+	return result;
+}
+
 const EVIDENCE = [{ kind: "file", ref: "/work/evidence/login.txt", label: "请求样本" }];
 
 function assignmentOwnedBy(h: Harness, run: Run, owner: string) {
@@ -611,6 +653,8 @@ describe("starting a run", () => {
 		const run = h.first;
 		expect(h.board(run).kind).toBe("team");
 		expect(run.coordinator.prompts[0]).toContain("蜂群「内网打点」已启动");
+		expect(run.coordinator.prompts[0]).toContain("swarm_goal_set");
+		expect(run.coordinator.prompts[1]).toContain("尚未设定 Goal");
 		expect(run.coordinator.prompts[1]).toContain("提交最终结论");
 		const snapshot = h.manager.reportSnapshot(run.engineId);
 		expect(snapshot.markdown).toContain("# 蜂群进度快照：内网打点");
@@ -618,9 +662,30 @@ describe("starting a run", () => {
 		expect(snapshot.markdown).toContain("整理仓库接口文档，列出缺失的鉴权说明");
 		expect(snapshot.markdown).not.toContain("目标数");
 
-		const saved = await call(toolNamed(h.tools(run), "swarm_finish"), {
-			report: "# 最终结论\n\n接口文档缺少鉴权说明。",
+		const finish = toolNamed(h.tools(run), "swarm_finish");
+		const report = "# 最终结论\n\n接口文档缺少鉴权说明。";
+		expect(await call(finish, { report })).toEqual({
+			text: "不能结束工程：蜂群还没有 Goal：请先调用 swarm_goal_set 从任务说明提炼目标与逐条验收标准，达成或上报阻塞后才能用 swarm_finish 收尾。",
+			isError: true,
 		});
+		expect(h.board(run).goal).toBeNull();
+
+		expect((await setGoal(h, run)).isError).toBe(false);
+		const active = h.board(run).goal;
+		expect(active).toMatchObject({ status: "active", roundsUsed: 0, noProgressStreak: 0 });
+		expect(active?.objective).toBe("完成蜂群任务说明中的全部要求");
+		expect(active?.criteria).toEqual(["整理仓库接口文档并列出缺失的鉴权说明"]);
+		expect(await call(finish, { report })).toEqual({
+			text: "不能结束工程：Goal 尚未达成（自动续跑已用 0/3 轮）：请继续推进；满足全部验收标准后用 swarm_goal_complete 逐条提交证据，确实无法推进时用 swarm_goal_blocked 上报阻塞。",
+			isError: true,
+		});
+
+		expect((await completeGoal(h, run)).isError).toBe(false);
+		expect(h.board(run).goal).toMatchObject({
+			status: "completed",
+			completion: { summary: "全部验收标准已满足", criteria: [expect.objectContaining({ met: true })] },
+		});
+		const saved = await call(finish, { report });
 		expect(saved).toEqual({ text: "已结束，最终结论已保存。", isError: false });
 		const done = h.board(run);
 		expect([done.status, done.report, done.reportTemplate]).toEqual([
@@ -717,6 +782,200 @@ describe("starting a run", () => {
 		expect(engineHasWorkInFlight(h.board(h.first))).toBe(true);
 		await h.manager.pauseEngine(h.first.engineId);
 		expect(engineHasWorkInFlight(h.board(h.first))).toBe(false);
+	});
+});
+
+describe("team goal", () => {
+	test("only a team coordinator can set a Goal, and it cannot be replaced", async () => {
+		const h = await setup();
+		const run = h.first;
+		expect(h.board(run).goal).toBeNull();
+		expect(await call(toolNamed(h.tools(run), "swarm_goal_set"), { objective: "o", criteria: ["c"] })).toEqual({
+			text: "设定 Goal 失败：只有蜂群协调者可以设定 Goal",
+			isError: true,
+		});
+		expect(h.board(run).goal).toBeNull();
+
+		const team = await setup({
+			input: { kind: "team", brief: "整理接口文档", reportTemplateId: undefined },
+		});
+		const teamRun = team.first;
+		expect((await setGoal(team, teamRun)).isError).toBe(false);
+		expect(await setGoal(team, teamRun)).toEqual({
+			text: "设定 Goal 失败：本蜂群已有 Goal（进行中），不能重复设定或覆盖；请围绕现有 Goal 推进。",
+			isError: true,
+		});
+		expect(team.board(teamRun).goal?.status).toBe("active");
+	});
+
+	test("a blocked Goal lets the team finish and records the blocker", async () => {
+		const h = await setup({
+			input: { kind: "team", brief: "整理接口文档", reportTemplateId: undefined },
+		});
+		const run = h.first;
+		await setGoal(h, run);
+		const finish = toolNamed(h.tools(run), "swarm_finish");
+		expect((await call(finish, { report: "# 最终结论" })).isError).toBe(true);
+
+		const blocked = await blockGoal(h, run);
+		expect(blocked.isError).toBe(false);
+		expect(blocked.text).toContain("Goal 已标记阻塞");
+		expect(h.board(run).goal).toMatchObject({
+			status: "blocked",
+			blocked: { reason: "缺少仓库访问权限", evidence: ["403 Forbidden"] },
+			progress: { blockers: ["缺少仓库访问权限"] },
+		});
+		expect(await call(finish, { report: "# 最终结论\n\n阻塞：缺少仓库访问权限" })).toEqual({
+			text: "已结束，最终结论已保存。",
+			isError: false,
+		});
+		expect(h.board(run).status).toBe("completed");
+	});
+
+	test("members never see the Goal and never receive Goal tools", async () => {
+		const h = await setup({
+			input: { kind: "team", brief: "整理接口文档", reportTemplateId: undefined },
+		});
+		const run = h.first;
+		await setGoal(h, run, { objective: "整理接口文档", criteria: ["列出缺失的鉴权说明"] });
+		await addWaiting(h, run, "recon");
+		const memberTools = h.asks.at(-1)?.memberTools.map((tool) => tool.name) ?? [];
+		expect(memberTools).not.toContain("swarm_goal_set");
+		expect(memberTools).not.toContain("swarm_goal_progress");
+		expect(memberTools).not.toContain("swarm_goal_complete");
+		expect(memberTools).not.toContain("swarm_goal_blocked");
+
+		const memberRead = await h.use(run, "recon", "swarm_read_board", {});
+		expect(memberRead.isError).toBe(false);
+		expect(memberRead.text).not.toContain("【Goal");
+		expect(memberRead.text).not.toContain("列出缺失的鉴权说明");
+
+		const coordinatorRead = await call(toolNamed(h.tools(run), "swarm_read_board"), {});
+		expect(coordinatorRead.text).toContain("【Goal · 进行中】");
+		expect(coordinatorRead.text).toContain("目标：整理接口文档");
+	});
+
+	test("quiet rounds auto-continue until the budget runs out, then an operator resume resets it", async () => {
+		const h = await setup({
+			input: {
+				kind: "team",
+				brief: "整理接口文档",
+				reportTemplateId: undefined,
+				limits: { ...LIMITS, roundLimit: 2 },
+			},
+		});
+		const run = h.first;
+		await setGoal(h, run);
+		expect(h.board(run).goal?.roundsUsed).toBe(0);
+
+		// End the opening no-Goal nudge: the first automatic continuation starts.
+		await h.endTurn(run);
+		expect(run.coordinator.prompts.at(-1)).toContain("【Goal 自动续跑】第 1/2 轮");
+		expect(h.board(run).goal).toMatchObject({ roundsUsed: 1, noProgressStreak: 0 });
+
+		// A tool call during the round is progress and resets the fuse.
+		const goalId = h.board(run).goal?.id ?? "";
+		const progress = await call(toolNamed(h.tools(run), "swarm_goal_progress"), {
+			goal_id: goalId,
+			done: ["整理完接口目录"],
+			todo: ["补充缺失的鉴权说明"],
+		});
+		expect(progress.isError).toBe(false);
+		await h.endTurn(run);
+		expect(run.coordinator.prompts.at(-1)).toContain("【Goal 自动续跑】第 2/2 轮");
+		expect(h.board(run).goal).toMatchObject({
+			roundsUsed: 2,
+			noProgressStreak: 0,
+			progress: { done: ["整理完接口目录"], todo: ["补充缺失的鉴权说明"] },
+		});
+
+		await h.endTurn(run);
+		const paused = h.board(run);
+		expect([paused.status, paused.pauseNote]).toEqual([
+			"paused",
+			"Goal 未达成且自动续跑已达上限（2/2 轮），蜂群已暂停等待操作员",
+		]);
+		expect(paused.goal).toMatchObject({
+			status: "active",
+			roundsUsed: 2,
+			noProgressStreak: 1,
+			pauseReason: "limit",
+		});
+		expect(run.entry.coordinator).toBeUndefined();
+
+		h.attach(run);
+		const resuming = h.manager.resumeEngine(run.engineId);
+		await vi.waitFor(() => expect(run.coordinator.prompts).toHaveLength(1));
+		expect(run.coordinator.prompts[0]).toContain("蜂群已恢复运行");
+		expect(run.coordinator.prompts[0]).toContain("自动续跑 0/2 轮");
+		expect(run.coordinator.prompts[0]).toContain("Goal 仍处于进行中");
+		run.coordinator.finish();
+		await resuming;
+		await drain();
+		const resumed = h.board(run);
+		expect(resumed.status).toBe("running");
+		expect(resumed.goal).toMatchObject({ status: "active", roundsUsed: 1, noProgressStreak: 0 });
+		expect(resumed.goal?.pauseReason).toBeUndefined();
+	});
+
+	test("three quiet rounds with no tool calls pause the team on the no-progress fuse", async () => {
+		const h = await setup({
+			input: {
+				kind: "team",
+				brief: "整理接口文档",
+				reportTemplateId: undefined,
+				limits: { ...LIMITS, roundLimit: 10 },
+			},
+		});
+		const run = h.first;
+		await setGoal(h, run);
+		await h.endTurn(run); // opening nudge ends -> round 1
+		expect(h.board(run).goal?.roundsUsed).toBe(1);
+		await h.endTurn(run); // round 1 closes empty -> round 2
+		expect(h.board(run).goal).toMatchObject({ roundsUsed: 2, noProgressStreak: 1 });
+		await h.endTurn(run); // round 2 closes empty -> round 3
+		expect(h.board(run).goal).toMatchObject({ roundsUsed: 3, noProgressStreak: 2 });
+		await h.endTurn(run); // round 3 closes empty -> fuse
+		const engine = h.board(run);
+		expect([engine.status, engine.pauseNote]).toEqual([
+			"paused",
+			"Goal 未达成且连续 3 轮没有任何工具调用，蜂群已暂停等待操作员",
+		]);
+		expect(engine.goal).toMatchObject({
+			status: "active",
+			roundsUsed: 3,
+			noProgressStreak: 3,
+			pauseReason: "no-progress",
+		});
+		expect(run.coordinator.held()).toBe(0);
+	});
+
+	test("a manual pause keeps the rounds already used when the operator resumes", async () => {
+		const h = await setup({
+			input: {
+				kind: "team",
+				brief: "整理接口文档",
+				reportTemplateId: undefined,
+				limits: { ...LIMITS, roundLimit: 4 },
+			},
+		});
+		const run = h.first;
+		await setGoal(h, run);
+		await h.endTurn(run);
+		expect(h.board(run).goal?.roundsUsed).toBe(1);
+		await h.manager.pauseEngine(run.engineId);
+		expect(h.board(run).status).toBe("paused");
+		expect(h.board(run).goal).toMatchObject({ status: "active", roundsUsed: 1 });
+		expect(h.board(run).goal?.pauseReason).toBeUndefined();
+
+		h.attach(run);
+		const resuming = h.manager.resumeEngine(run.engineId);
+		await vi.waitFor(() => expect(run.coordinator.prompts).toHaveLength(1));
+		expect(run.coordinator.prompts[0]).toContain("自动续跑 1/4 轮");
+		run.coordinator.finish();
+		await resuming;
+		await drain();
+		expect(h.board(run).goal).toMatchObject({ roundsUsed: 2, noProgressStreak: 0 });
 	});
 });
 
@@ -1278,6 +1537,8 @@ describe("the finish gate", () => {
 			brief: "整理接口文档",
 			reportTemplateId: "builtin-pentest",
 		});
+		expect((await setGoal(h, run)).isError).toBe(false);
+		expect((await completeGoal(h, run)).isError).toBe(false);
 		const archived = await call(toolNamed(h.tools(run), "swarm_finish"), { report: "# 总报告\n\n结论。" });
 		expect(archived).toEqual({ text: "工程已结束，总报告已归档。", isError: false });
 		expect(h.hooks.archiveReport).toHaveBeenCalledTimes(1);

@@ -8,8 +8,8 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test } from "vitest";
 import { ARTIFACT_V1, ARTIFACT_V2, ASSIGNMENT, BOARD, COORDINATOR, OBJECT, REVIEW_V1, REVIEW_V2, TEAM } from "../swarm-fixtures.ts";
-import type { SentinelEngine, SentinelSubagentEvent } from "../types.ts";
-import { EnginePage } from "./EnginePage.tsx";
+import type { SentinelEngine, SentinelSubagentEvent, SentinelTeamGoal } from "../types.ts";
+import { EnginePage, TeamGoalDetail } from "./EnginePage.tsx";
 
 const noop = (): void => {};
 
@@ -19,6 +19,7 @@ function engine(over: Partial<SentinelEngine> = {}): SentinelEngine {
 		architecture: "swarm",
 		kind: "engagement",
 		brief: null,
+		goal: null,
 		projectId: "p1",
 		projectName: "靶场",
 		name: "内网打点",
@@ -146,6 +147,75 @@ test("a team shows its final conclusion and has no add-targets control", () => {
 	expect(html).not.toContain("查看总报告");
 	expect(html).not.toContain("追加目标");
 	expect(html).toContain("蜂群");
+});
+
+test("a team Goal shows its status, objective, budget, criteria and progress in the workspace", () => {
+	const goal: SentinelTeamGoal = {
+		id: "goal-1",
+		objective: "整理仓库接口文档并补齐鉴权说明",
+		criteria: ["列出缺失的鉴权说明", "给出每一条的证据位置"],
+		status: "active",
+		roundsUsed: 1,
+		noProgressStreak: 0,
+		progress: { done: ["整理完接口目录"], todo: ["补充鉴权说明"], blockers: [] },
+		createdAt: 1,
+		updatedAt: 2,
+	};
+	const html = workspace(engine({ kind: "team", brief: "整理接口文档", goal }));
+	expect(html).toContain("Goal · 进行中");
+	expect(html).toContain("整理仓库接口文档并补齐鉴权说明");
+	expect(html).toContain("自动续跑");
+	expect(html).toMatch(/1\s*\/\s*10/);
+	expect(html).toContain("验收标准");
+	expect(html).toContain("已完成 1 · 待办 1");
+	expect(html).toContain("查看 Goal 详情");
+
+	// An engagement or a team before the Goal exists shows no Goal strip.
+	const engagement = workspace(engine());
+	expect(engagement).not.toContain("查看 Goal 详情");
+	expect(engagement).not.toContain("Goal · ");
+	const teamWithoutGoal = workspace(engine({ kind: "team", brief: "整理接口文档", goal: null }));
+	expect(teamWithoutGoal).not.toContain("查看 Goal 详情");
+});
+
+test("the Goal detail renders criteria, progress, completion evidence and blockers", () => {
+	const completed: SentinelTeamGoal = {
+		id: "goal-1",
+		objective: "整理接口文档",
+		criteria: ["列出缺失的鉴权说明"],
+		status: "completed",
+		roundsUsed: 2,
+		noProgressStreak: 0,
+		progress: { done: ["已整理"], todo: [], blockers: [] },
+		completion: {
+			summary: "全部整理完成",
+			evidence: ["/work/evidence/docs.md"],
+			criteria: [{ criterion: "列出缺失的鉴权说明", met: true, evidence: "/work/evidence/docs.md#auth" }],
+			at: 10,
+		},
+		createdAt: 1,
+		updatedAt: 10,
+	};
+	const completedHtml = renderToStaticMarkup(<TeamGoalDetail goal={completed} roundLimit={5} />);
+	expect(completedHtml).toContain("整理接口文档");
+	expect(completedHtml).toContain("自动续跑 2/5 轮");
+	expect(completedHtml).toContain("列出缺失的鉴权说明");
+	expect(completedHtml).toContain("完成结论");
+	expect(completedHtml).toContain("全部整理完成");
+	expect(completedHtml).toContain("满足：列出缺失的鉴权说明 —— /work/evidence/docs.md#auth");
+	expect(completedHtml).toContain("/work/evidence/docs.md");
+
+	const blocked: SentinelTeamGoal = {
+		...completed,
+		status: "blocked",
+		pauseReason: "limit",
+		completion: undefined,
+		blocked: { reason: "缺少仓库访问权限", evidence: ["403 Forbidden"], at: 20 },
+	};
+	const blockedHtml = renderToStaticMarkup(<TeamGoalDetail goal={blocked} roundLimit={5} />);
+	expect(blockedHtml).toContain("上次暂停：轮数上限");
+	expect(blockedHtml).toContain("阻塞原因：缺少仓库访问权限");
+	expect(blockedHtml).toContain("403 Forbidden");
 });
 
 test("a stopped team offers continue while a stopped engagement stays final", () => {

@@ -21,7 +21,9 @@ import type {
 	SentinelSwarmObject,
 	SentinelSwarmPost,
 	SentinelSwarmReview,
+	SentinelTeamGoal,
 } from "../src/protocol.ts";
+import { createTeamGoal } from "../src/swarm-goal.ts";
 import {
 	createSwarmCoordinatorTools,
 	createSwarmExecutorTools,
@@ -263,6 +265,12 @@ function coordinatorPort(): SwarmCoordinatorPort {
 		readSubmissionInput: () => "",
 		pause: () => ({ ok: true }),
 		finish: async () => ({ ok: true }),
+		toolCalled: () => {},
+		currentGoal: () => undefined,
+		setGoal: async () => ({}),
+		goalProgress: async () => ({}),
+		completeGoal: async () => ({}),
+		blockGoal: async () => ({}),
 	};
 }
 
@@ -292,6 +300,10 @@ describe("role separation", () => {
 			"swarm_add_member",
 			"swarm_assign",
 			"swarm_finish",
+			"swarm_goal_blocked",
+			"swarm_goal_complete",
+			"swarm_goal_progress",
+			"swarm_goal_set",
 			"swarm_object",
 			"swarm_pause",
 			"swarm_post",
@@ -1159,5 +1171,160 @@ describe("objects and derived assignments", () => {
 		});
 		expect(seen).toEqual([{ assignmentId: "a1", summary: "s", conclusion: "c", evidenceRefs: [], kind: "profile" }]);
 		expect(result.isError).toBe(false);
+	});
+});
+
+describe("team goal tools", () => {
+	const baseGoal = () =>
+		createTeamGoal({
+			id: "goal-1",
+			objective: "整理接口文档",
+			criteria: ["列出缺失的鉴权说明", "给出证据位置"],
+			at: 1,
+		});
+
+	test("swarm_goal_set normalizes criteria and refuses an empty list before calling the port", async () => {
+		let seen: unknown;
+		const tools = createSwarmCoordinatorTools({
+			...coordinatorPort(),
+			setGoal: async (input) => {
+				seen = input;
+				return {
+					goal: createTeamGoal({ id: "goal-1", objective: input.objective, criteria: input.criteria, at: 2 }),
+				};
+			},
+		});
+		const tool = byName(tools, "swarm_goal_set");
+		const failed = await call(tool, { objective: " 整理接口文档 ", criteria: ["  ", "  ", ""] });
+		expect(failed.isError).toBe(true);
+		expect(failed.text).toContain("验收标准不能为空");
+		expect(seen).toBeUndefined();
+
+		const result = await call(tool, {
+			objective: " 整理接口文档 ",
+			criteria: [" 1. 列出缺失的鉴权说明 ", " 2、列出缺失的鉴权说明 ", "给出证据位置"],
+		});
+		expect(seen).toEqual({ objective: "整理接口文档", criteria: ["1. 列出缺失的鉴权说明", "给出证据位置"] });
+		expect(result.isError).toBe(false);
+		expect(result.text).toContain("Goal 已设定（goal-1）");
+		expect(result.text).toContain("swarm_finish 会被拒绝");
+	});
+
+	test("goal progress and completion require an active goal and verify every criterion in order", async () => {
+		let goal: SentinelTeamGoal | undefined;
+		let progressSeen: unknown;
+		let completionSeen: unknown;
+		const port = {
+			...coordinatorPort(),
+			currentGoal: () => goal,
+			goalProgress: async (input: { done: string[]; todo: string[]; blockers: string[] }) => {
+				progressSeen = input;
+				goal = { ...goal!, progress: input };
+				return { goal };
+			},
+			completeGoal: async (completion: Parameters<SwarmCoordinatorPort["completeGoal"]>[0]) => {
+				completionSeen = completion;
+				goal = { ...goal!, status: "completed", completion };
+				return { goal };
+			},
+		};
+		const tools = createSwarmCoordinatorTools(port);
+		expect((await call(byName(tools, "swarm_goal_progress"), { done: [], todo: [] })).text).toContain("还没有 Goal");
+		expect(
+			(await call(byName(tools, "swarm_goal_complete"), { summary: "s", evidence: ["e"], criteria: [] })).text,
+		).toContain("还没有 Goal");
+		expect((await call(byName(tools, "swarm_goal_blocked"), { reason: "r", evidence: ["e"] })).text).toContain(
+			"还没有 Goal",
+		);
+
+		goal = baseGoal();
+		expect(
+			(await call(byName(tools, "swarm_goal_progress"), { goal_id: "other", done: [], todo: [] })).text,
+		).toContain("Goal ID 不匹配");
+		const progress = await call(byName(tools, "swarm_goal_progress"), {
+			goal_id: "goal-1",
+			done: [" 已读接口文档 ", " "],
+			todo: ["补充鉴权说明"],
+			blockers: [" 仓库权限不足 "],
+		});
+		expect(progressSeen).toEqual({ done: ["已读接口文档"], todo: ["补充鉴权说明"], blockers: ["仓库权限不足"] });
+		expect(progress.text).toContain("Goal 进度已更新：已完成 1 项，待办 1 项，阻塞 1 项");
+
+		const complete = byName(tools, "swarm_goal_complete");
+		const params = {
+			goal_id: "goal-1",
+			summary: " 全部整理完成 ",
+			evidence: [" /work/evidence/docs.md ", " "],
+			criteria: [
+				{ criterion: "1. 列出缺失的鉴权说明", met: true, evidence: " /work/evidence/docs.md#auth " },
+				{ criterion: "给出证据位置", met: true, evidence: " /work/evidence/docs.md#locations " },
+			],
+		};
+		expect((await call(complete, { ...params, criteria: params.criteria.slice(0, 1) })).text).toContain(
+			"验收标准必须逐条对照",
+		);
+		expect(
+			(
+				await call(complete, {
+					...params,
+					criteria: [params.criteria[0], { ...params.criteria[1], criterion: "别的标准" }],
+				})
+			).text,
+		).toContain("第 2 条验收标准应原样填写");
+		expect(
+			(await call(complete, { ...params, criteria: [params.criteria[0], { ...params.criteria[1], met: false }] }))
+				.text,
+		).toContain("未满足");
+		expect(
+			(
+				await call(complete, {
+					...params,
+					criteria: [params.criteria[0], { ...params.criteria[1], evidence: "  " }],
+				})
+			).text,
+		).toContain("缺少判定依据");
+		expect(completionSeen).toBeUndefined();
+
+		const done = await call(complete, params);
+		expect(done.isError).toBe(false);
+		expect(done.text).toContain("Goal 已达成");
+		expect(completionSeen).toEqual({
+			summary: "全部整理完成",
+			evidence: ["/work/evidence/docs.md"],
+			criteria: [
+				{ criterion: "列出缺失的鉴权说明", met: true, evidence: "/work/evidence/docs.md#auth" },
+				{ criterion: "给出证据位置", met: true, evidence: "/work/evidence/docs.md#locations" },
+			],
+			at: expect.any(Number),
+		});
+		expect((await call(byName(tools, "swarm_goal_progress"), { done: ["x"], todo: [] })).text).toContain("已完成");
+	});
+
+	test("swarm_goal_blocked requires reason and evidence and marks the Goal blocked", async () => {
+		let goal: SentinelTeamGoal | undefined = baseGoal();
+		let seen: unknown;
+		const tools = createSwarmCoordinatorTools({
+			...coordinatorPort(),
+			currentGoal: () => goal,
+			blockGoal: async (input) => {
+				seen = input;
+				goal = { ...goal!, status: "blocked", blocked: { ...input, at: 5 } };
+				return { goal };
+			},
+		});
+		const tool = byName(tools, "swarm_goal_blocked");
+		expect((await call(tool, { reason: " ", evidence: ["e"] })).text).toContain("阻塞原因不能为空");
+		expect((await call(tool, { reason: "r", evidence: ["  "] })).text).toContain("阻塞必须给出证据");
+		expect(seen).toBeUndefined();
+
+		const result = await call(tool, {
+			goal_id: "goal-1",
+			reason: " 仓库权限不足 ",
+			evidence: [" 403 Forbidden ", " "],
+		});
+		expect(seen).toEqual({ reason: "仓库权限不足", evidence: ["403 Forbidden"] });
+		expect(result.isError).toBe(false);
+		expect(result.text).toContain("Goal 已标记阻塞");
+		expect(result.text).toContain("swarm_finish");
 	});
 });

@@ -3759,6 +3759,51 @@ export interface SentinelEngineCapabilities {
 	credentials: boolean;
 }
 
+export type SentinelTeamGoalStatus = "active" | "completed" | "blocked";
+
+export type SentinelTeamGoalPauseReason = "limit" | "no-progress";
+
+export interface SentinelTeamGoalProgress {
+	done: string[];
+	todo: string[];
+	blockers: string[];
+}
+
+export interface SentinelTeamGoalCriterionResult {
+	criterion: string;
+	met: boolean;
+	evidence: string;
+}
+
+export interface SentinelTeamGoalCompletion {
+	summary: string;
+	evidence: string[];
+	criteria: SentinelTeamGoalCriterionResult[];
+	at: number;
+}
+
+export interface SentinelTeamGoalBlocked {
+	reason: string;
+	evidence: string[];
+	at: number;
+}
+
+export interface SentinelTeamGoal {
+	id: string;
+	objective: string;
+	criteria: string[];
+	status: SentinelTeamGoalStatus;
+	roundsUsed: number;
+	noProgressStreak: number;
+	pauseReason?: SentinelTeamGoalPauseReason;
+	progress: SentinelTeamGoalProgress;
+	completion?: SentinelTeamGoalCompletion;
+	blocked?: SentinelTeamGoalBlocked;
+	createdAt: number;
+	updatedAt: number;
+	endedAt?: number;
+}
+
 export interface SentinelEngine {
 	/** Frozen report template; null on a team without one (conclusion only) or a pre-template engagement. */
 	reportTemplate?: AnyReportTemplateSnapshot | null;
@@ -3768,6 +3813,8 @@ export interface SentinelEngine {
 	kind: SentinelEngineKind;
 	/** Task description of a "team" run; null for an engagement. */
 	brief: string | null;
+	/** Coordinator-only persistent Goal of a "team" run; null before extraction or for an engagement/legacy run. */
+	goal: SentinelTeamGoal | null;
 	submissionSource?: string;
 	projectId: string;
 	projectName: string;

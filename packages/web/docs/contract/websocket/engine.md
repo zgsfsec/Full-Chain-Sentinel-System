@@ -8,6 +8,8 @@
 
 工程分两类，由 `kind` 区分：`engagement` 是渗透测试工程（界面显示「工程」），绑定目标清单、指挥思路和必选的报告模板；`team` 是通用多 Agent 团队（界面显示「蜂群」），由任务说明 `brief` 驱动，没有目标清单和指挥思路，报告模板可选。蜂群没有模板时，结束时只保存最终结论（通过 `engine.report` 与各版本报告读取），不归档到报告中心。
 
+蜂群（`team`）的协调者有一个只属于协调者的持久 Goal，保存在 `engine.goal`，成员看不到 Goal，仍只接收自包含的分工。协调者启动后先用 `swarm_goal_set` 从任务说明提炼唯一目标与逐条验收标准（不能重复设定或覆盖），推进中用 `swarm_goal_progress` 记录已完成、待办与阻塞。全部验收标准有原始证据后用 `swarm_goal_complete` 按原顺序逐条给出判定与证据，Goal 变为 `completed`；确实无法推进时用 `swarm_goal_blocked` 上报原因与证据，Goal 变为 `blocked`。协调者收尾门槛：蜂群未设定 Goal 或 Goal 仍为 `active` 时，`swarm_finish` 会被拒绝；Goal 已达成或已上报阻塞后才能收尾。团队静默且 Goal 仍为 `active` 时，系统会自动发起续跑轮次（`roundsUsed` 加 1），上限复用工程的 `limits.roundLimit`；达到上限或连续 3 轮没有任何工具调用时，工程暂停等待操作员，`goal.pauseReason` 记录 `limit`（轮数上限）或 `no-progress`（空转熔断）。操作员继续时清除 `pauseReason` 与连续空转计数；上次是自动暂停时重置自动续跑轮次，手动暂停保留已用轮数。工程（`engagement`）和旧版工程没有 Goal，`goal` 恒为 `null`。
+
 旧版指挥官架构的工程（`architecture` 为 `legacy`）只作只读历史保留：可以看总报告、旧任务记录和事件，可以删除；除删除外的每个修改消息都被拒绝，文案是 `旧版指挥官工程为只读历史记录，不能修改或继续运行，请新建 Swarm 工程`。下文各消息的失败文案里不再重复这一条。
 
 | 项目 | 说明 |
@@ -225,6 +227,7 @@
 - 协调者重新启动，拿到当前团队成员、分工和复核进度的清单，并处理它暂停期间积压的黑板通知。
 - 被暂停打断的成员每人收到一条系统消息，要求从中断处继续自己的分工。中断来自服务重启时，消息里还会列出中断前没有确认完成的写操作（`bash`、`write`、`edit` 等），要求先核对证据再决定是否重试。
 - 因模型错误或额度耗尽而停在等待态的成员解除错误状态，积压的通知可以再试一次。
+- 蜂群有进行中的 Goal 时，恢复会清除 `pauseReason` 与连续空转计数 `noProgressStreak`；上次是自动暂停（`pauseReason` 为 `limit` 或 `no-progress`）时重置自动续跑轮次 `roundsUsed`，手动暂停保留已用轮数。
 - 协调者启动失败时（例如没有配置协调者模型），工程回到 `paused`，`pauseNote` 是「继续失败：原因」；原因同时作为 `error` 回给请求方。
 - 工程（不是蜂群）还没有模板（早于模板必填的工程，`reportTemplate` 为 `null`）时什么都不做，直接回 `工程还没有报告模板：请先选择报告类型和模板`：先用 `engine_set_report_template` 选一个。蜂群没有模板也能继续。
 - 生效中的定时计划同时停用，结束原因是 `manual`。
@@ -538,6 +541,8 @@
 
 `kind` 说明工程的类型：`engagement` 是渗透测试工程（工程），`team` 是通用多 Agent 团队（蜂群）。`brief` 是蜂群的必填任务说明；工程为 `null`。工程的 `targets` 是目标清单、`doctrines` 是指挥思路 id；蜂群两者都是空数组，任务说明在 `brief`。
 
+`goal` 是蜂群协调者的 Goal：尚未提炼、工程（`engagement`）或旧版工程为 `null`。已有 Goal 时包含 `id`、目标 `objective`、验收标准 `criteria`、状态 `status`（`active` 进行中、`completed` 已完成、`blocked` 已阻塞）、已用自动续跑轮次 `roundsUsed`、连续没有工具调用的续跑轮次 `noProgressStreak`、可选的自动暂停原因 `pauseReason`（`limit` 轮数上限、`no-progress` 空转熔断）、进度 `progress`（`done`、`todo`、`blockers`）、可选的完成记录 `completion`（`summary`、`evidence`、`criteria` 数组，每项含 `criterion`、`met`、`evidence`）、可选的阻塞记录 `blocked`（`reason`、`evidence`）、`createdAt`、`updatedAt` 和可选 `endedAt`。Goal 设定、更新、达成、阻塞或自动续跑轮次变化时都会广播 `engine_update`。
+
 `objects` 是工作对象，代表这项工程要处理的东西：`id`、所属工程 `engineId`、开放词表类型 `kind`（默认 `general`，常见值有 `host`、`service`、`repository`、`document`、`account`、`cloud`、`process`、`dataset`，也可自定义）、可读名称 `label`、可选标识 `ref`、备注 `note`、可选的资产库条目引用 `assetId`（只是松散引用，不会自动关联资产库）、来源 `source`（`target` 来自工程目标、`assignment` 来自分工目标、`tool` 由协调者工具 `swarm_object` 创建、`manual` 其他手动创建）以及 `createdAt`、`updatedAt`。对象的去重键由规范化后的 `ref`（为空时用 `label`）得到：去除首尾空白、合并连续空白、转小写、去掉结尾的 `/`。对象不设状态，也不会被自动删除。旧版工程的 `objects` 是空数组。
 
 `members` 是团队成员，第一项是协调者。每个成员有角色 `role`（`coordinator`、`executor`、`verifier`）、名字 `name` 和用于提及的小写句柄 `handle`、可选的分组 `groupName`、可选的预设（成员按角色使用「设置 → 模型 → 工程角色分配」里的执行者或验证者模型，成员记录不单独保存模型；协调者使用该页的协调者模型）、对外状态 `status`（`working` 工作中、`waiting` 等待、`removed` 已移除），以及停在当前状态的细化原因 `stateReason`（`idle` 空闲、`working` 执行中、`queued_slot` 等并发槽位、`paused` 已暂停、`model_error` 模型错误、`quota_error` 额度耗尽、`budget_exhausted` 预算用尽、`removed` 已移除、`stopped` 已停止）和补充说明 `stateDetail`。`usage` 是累计用量，`vulns` 是提交到漏洞中枢的条数，`sessionId` 是成员会话的 ID。
@@ -573,6 +578,7 @@
 		"architecture": "swarm",
 		"kind": "engagement",
 		"brief": null,
+		"goal": null,
 		"submissionSource": "text",
 		"projectId": "project-1",
 		"projectName": "示例文本",
@@ -1037,6 +1043,7 @@
 			"architecture": "swarm",
 			"kind": "engagement",
 			"brief": null,
+			"goal": null,
 			"submissionSource": "text",
 			"projectId": "project-1",
 			"projectName": "示例文本",

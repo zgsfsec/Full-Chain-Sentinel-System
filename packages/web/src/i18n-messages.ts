@@ -4889,6 +4889,19 @@ export const EN_MESSAGES: Record<string, string> = {
 	派生来源: "Derived from",
 	派生: "Derived",
 	"派生：从这份成果或复核派生了新分工": "Derived: a new assignment was derived from this artifact or review",
+	"Goal 未达成且自动续跑已达上限（{used}/{limit} 轮），蜂群已暂停等待操作员":
+		"Goal not reached and the automatic continuation limit was reached ({used}/{limit} rounds); the swarm is paused for the operator",
+	"Goal 未达成且连续 {count} 轮没有任何工具调用，蜂群已暂停等待操作员":
+		"Goal not reached and {count} consecutive rounds made no tool call; the swarm is paused for the operator",
+	"自动续跑 {used}/{limit} 轮": "Auto continuation {used}/{limit} rounds",
+	"连续空转 {count} 轮": "No-progress streak {count} rounds",
+	"上次暂停：{reason}": "Last pause: {reason}",
+	"Goal 详情": "Goal details",
+	"查看 Goal 详情": "View Goal details",
+	完成证据: "Completion evidence",
+	"完成结论：{summary}": "Completion conclusion: {summary}",
+	"阻塞原因：{reason}": "Blocker: {reason}",
+	阻塞证据: "Blocker evidence",
 };
 
 export function translate(language: UiLanguage, source: string, vars?: Record<string, string | number>): string {

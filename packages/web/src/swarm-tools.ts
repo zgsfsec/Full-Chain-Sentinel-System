@@ -26,6 +26,9 @@ import type {
 	SentinelSwarmResourceLock,
 	SentinelSwarmReview,
 	SentinelSwarmReviewVerdict,
+	SentinelTeamGoal,
+	SentinelTeamGoalCompletion,
+	SentinelTeamGoalCriterionResult,
 } from "./protocol.ts";
 import {
 	artifactKindLabel,
@@ -36,6 +39,13 @@ import {
 	formatSwarmRoster,
 	objectKindLabel,
 } from "./swarm-board.ts";
+import {
+	formatTeamGoal,
+	normalizeTeamGoalCriteria,
+	sameTeamGoalCriterion,
+	TEAM_GOAL_MAX_CRITERIA,
+	teamGoalStatusLabel,
+} from "./swarm-goal.ts";
 
 type MaybePromise<T> = T | Promise<T>;
 
@@ -65,9 +75,14 @@ export interface SwarmBoardReadResult {
 	reviews: SentinelSwarmReview[];
 	locks: SentinelSwarmResourceLock[];
 	posts: SentinelSwarmPost[];
+	/** Present only for a team coordinator's read; members never see the Goal. */
+	goal?: SentinelTeamGoal | null;
+	goalRoundLimit?: number;
 }
 
 export interface SwarmCommonPort {
+	/** Count any coordinator tool call, including direct calls from tests, for the no-progress fuse. */
+	toolCalled?(): void;
 	post(input: {
 		body: string;
 		mentions?: string[];
@@ -141,6 +156,16 @@ export interface SwarmCoordinatorPort extends SwarmCommonPort {
 		reproduction?: CodeReproductionResult,
 		fields?: Record<string, string>,
 	): MaybePromise<{ ok: boolean; error?: string; archived?: boolean }>;
+	/** The engine's coordinator-only Goal. */
+	currentGoal(): SentinelTeamGoal | undefined;
+	setGoal(input: { objective: string; criteria: string[] }): MaybePromise<{ goal?: SentinelTeamGoal; error?: string }>;
+	goalProgress(input: {
+		done: string[];
+		todo: string[];
+		blockers: string[];
+	}): MaybePromise<{ goal?: SentinelTeamGoal; error?: string }>;
+	completeGoal(completion: SentinelTeamGoalCompletion): MaybePromise<{ goal?: SentinelTeamGoal; error?: string }>;
+	blockGoal(input: { reason: string; evidence: string[] }): MaybePromise<{ goal?: SentinelTeamGoal; error?: string }>;
 }
 
 export interface SwarmDerivePort extends SwarmCommonPort {
@@ -246,6 +271,7 @@ function formatBoardRead(
 		posts = posts.filter((post) => post.kind === options.kind);
 	}
 
+	if (result.goal) sections.push(formatTeamGoal(result.goal, result.goalRoundLimit ?? 1));
 	sections.push(`【团队成员】\n${formatSwarmRoster(result.members)}`);
 	sections.push(`【对象清单】\n${formatSwarmObjects(result.objects)}`);
 	sections.push(
@@ -295,6 +321,7 @@ function createSharedBoardTools(port: SwarmCommonPort): ToolDefinition[] {
 			),
 		}),
 		async execute(_id, params): Promise<AgentToolResult> {
+			port.toolCalled?.();
 			const data = port.readBoard({
 				afterSeq: params.after_seq,
 				limit: params.limit ?? 30,
@@ -336,6 +363,7 @@ function createSharedBoardTools(port: SwarmCommonPort): ToolDefinition[] {
 			evidence_refs: Type.Optional(Type.Array(EvidenceRefSchema)),
 		}),
 		async execute(_id, params): Promise<AgentToolResult> {
+			port.toolCalled?.();
 			const res = await port.post({
 				body: params.body.trim(),
 				mentions: params.mentions,
@@ -362,6 +390,27 @@ function createSharedBoardTools(port: SwarmCommonPort): ToolDefinition[] {
 
 export function createSwarmCoordinatorTools(port: SwarmCoordinatorPort): ToolDefinition[] {
 	const shared = createSharedBoardTools(port);
+	const goalFailure = (text: string): AgentToolResult => ({
+		content: [{ type: "text", text }],
+		details: undefined,
+		isError: true,
+	});
+	const requireActiveGoal = (goalId: string | undefined): { goal: SentinelTeamGoal } | { error: string } => {
+		const goal = port.currentGoal();
+		if (!goal) {
+			return { error: "当前蜂群还没有 Goal：请先调用 swarm_goal_set 从任务说明提炼目标与逐条验收标准。" };
+		}
+		if (goalId && goalId !== goal.id) {
+			return { error: `Goal ID 不匹配：当前 Goal ID 是 ${goal.id}，收到 ${goalId}。请使用当前 Goal 的 ID。` };
+		}
+		if (goal.status !== "active") {
+			return { error: `Goal 当前状态为「${teamGoalStatusLabel(goal.status)}」，不能再调用该工具。` };
+		}
+		return { goal };
+	};
+	const goalIdSchema = Type.Optional(
+		Type.String({ description: "Goal ID from the Goal block; a mismatched ID is refused." }),
+	);
 
 	const addMember = defineTool({
 		name: "swarm_add_member",
@@ -407,6 +456,7 @@ export function createSwarmCoordinatorTools(port: SwarmCoordinatorPort): ToolDef
 			}),
 		}),
 		async execute(_id, params): Promise<AgentToolResult> {
+			port.toolCalled?.();
 			const res = await port.addMember({
 				name: params.name,
 				role: params.role,
@@ -444,6 +494,7 @@ export function createSwarmCoordinatorTools(port: SwarmCoordinatorPort): ToolDef
 			reason: Type.String({ minLength: 1, maxLength: 500, description: "Why the member is being removed." }),
 		}),
 		async execute(_id, params): Promise<AgentToolResult> {
+			port.toolCalled?.();
 			const res = await port.removeMember(params.member, params.reason.trim());
 			if (!res.ok) {
 				return {
@@ -520,6 +571,7 @@ export function createSwarmCoordinatorTools(port: SwarmCoordinatorPort): ToolDef
 			),
 		}),
 		async execute(_id, params): Promise<AgentToolResult> {
+			port.toolCalled?.();
 			const res = await port.assign({
 				title: params.title.trim(),
 				objective: params.objective.trim(),
@@ -571,6 +623,7 @@ export function createSwarmCoordinatorTools(port: SwarmCoordinatorPort): ToolDef
 			),
 		}),
 		async execute(_id, params): Promise<AgentToolResult> {
+			port.toolCalled?.();
 			const res = await port.updateAssignment({
 				assignmentId: params.assignment_id.trim(),
 				owner: params.owner?.trim() || undefined,
@@ -621,6 +674,7 @@ export function createSwarmCoordinatorTools(port: SwarmCoordinatorPort): ToolDef
 			),
 		}),
 		async execute(_id, params): Promise<AgentToolResult> {
+			port.toolCalled?.();
 			if (params.action === "add") {
 				const label = params.label?.trim() ?? "";
 				if (!label) {
@@ -708,6 +762,7 @@ export function createSwarmCoordinatorTools(port: SwarmCoordinatorPort): ToolDef
 			rule_id: Type.Optional(Type.String({ description: "Read one specific security-check rule by id." })),
 		}),
 		async execute(_id, params): Promise<AgentToolResult> {
+			port.toolCalled?.();
 			return {
 				content: [
 					{
@@ -734,6 +789,7 @@ export function createSwarmCoordinatorTools(port: SwarmCoordinatorPort): ToolDef
 			reason: Type.String({ minLength: 1, maxLength: 500 }),
 		}),
 		async execute(_id, params): Promise<AgentToolResult> {
+			port.toolCalled?.();
 			const res = await port.pause(params.reason.trim());
 			if (!res.ok) {
 				return {
@@ -758,7 +814,7 @@ export function createSwarmCoordinatorTools(port: SwarmCoordinatorPort): ToolDef
 		name: "swarm_finish",
 		label: "Finish engineering run",
 		description:
-			"Complete the run by submitting its final conclusion or report. When a report template is set, a new version of the final markdown report is archived in the project report center; without one (a team run), the final conclusion is saved with the run and not archived. Refused while any member is working or any required assignment/independent review is unsettled. Honest negative conclusions (no findings / insufficient conditions / failed) are valid.",
+			"Complete the run by submitting its final conclusion or report. When a report template is set, a new version of the final markdown report is archived in the project report center; without one (a team run), the final conclusion is saved with the run and not archived. Refused while any member is working or any required assignment/independent review is unsettled. For a team run, also refused while the coordinator-only Goal is missing or still active: call swarm_goal_complete with per-criterion evidence, or swarm_goal_blocked, before finishing. Honest negative conclusions (no findings / insufficient conditions / failed) are valid.",
 		parameters: Type.Object({
 			report: Type.String({
 				minLength: 1,
@@ -782,6 +838,7 @@ export function createSwarmCoordinatorTools(port: SwarmCoordinatorPort): ToolDef
 			fields: Type.Optional(Type.Record(Type.String(), Type.String())),
 		}),
 		async execute(_id, params): Promise<AgentToolResult> {
+			port.toolCalled?.();
 			const res = await port.finish(params.report.trim(), params.reproduction, params.fields);
 			if (!res.ok) {
 				return {
@@ -802,7 +859,245 @@ export function createSwarmCoordinatorTools(port: SwarmCoordinatorPort): ToolDef
 		},
 	});
 
-	return [...shared, addMember, removeMember, assign, updateAssignment, objectTool, readInput, pause, finish];
+	const goalSet = defineTool({
+		name: "swarm_goal_set",
+		label: "Set team goal",
+		description:
+			"Extract and record the coordinator-only persistent Goal of this team from the operator's task brief. Provide one clear objective and at least one concrete acceptance criterion that can be judged from evidence. This is the only call that creates the Goal; once set it cannot be replaced. Members never see the Goal and still work from self-contained assignments.",
+		promptSnippet: "Create the team Goal from the task brief (objective + verifiable acceptance criteria)",
+		promptGuidelines: [
+			"Call swarm_goal_set first after reading the task brief, before building the team",
+			"Keep the objective and criteria faithful to the operator's brief; do not invent extra requirements or numeric counts",
+			"Write concrete criteria that can each be checked against raw evidence",
+		],
+		parameters: Type.Object({
+			objective: Type.String({
+				minLength: 1,
+				maxLength: 4000,
+				description: "Goal objective extracted from the operator's task brief.",
+			}),
+			criteria: Type.Array(Type.String(), {
+				minItems: 1,
+				maxItems: TEAM_GOAL_MAX_CRITERIA,
+				description:
+					"Verifiable acceptance criteria; every one must later be answered with a verdict and evidence.",
+			}),
+		}),
+		async execute(_id, params): Promise<AgentToolResult> {
+			port.toolCalled?.();
+			const objective = params.objective.trim();
+			if (!objective) {
+				return goalFailure("Goal 目标不能为空：请从任务说明中提炼一个明确的总目标。");
+			}
+			const criteria = normalizeTeamGoalCriteria(params.criteria ?? []);
+			if (criteria.length === 0) {
+				return goalFailure("验收标准不能为空：请至少写一条能凭原始证据判断是否满足的标准。");
+			}
+			const res = await port.setGoal({ objective, criteria });
+			if (res.error || !res.goal) return goalFailure(`设定 Goal 失败：${res.error ?? "未知错误"}`);
+			return {
+				content: [
+					{
+						type: "text",
+						text: `Goal 已设定（${res.goal.id}）：${res.goal.objective}\n验收标准 ${res.goal.criteria.length} 条。Goal 未达成或未上报阻塞前，swarm_finish 会被拒绝。`,
+					},
+				],
+				details: undefined,
+			};
+		},
+	});
+
+	const goalProgress = defineTool({
+		name: "swarm_goal_progress",
+		label: "Update team goal progress",
+		description:
+			"Record what this round finished, what remains, and any blockers for the team Goal. The next automatic continuation is built from this list, so keep items concrete: a file, a proof, a check that still has to run.",
+		promptSnippet: "Record the team Goal progress (done / todo / blockers)",
+		promptGuidelines: [
+			"Call swarm_goal_progress before ending each automatic continuation round",
+			"Keep progress items concrete and claim only what the board evidence supports",
+		],
+		parameters: Type.Object({
+			goal_id: goalIdSchema,
+			done: Type.Array(Type.String(), { description: "What this round completed, item by item." }),
+			todo: Type.Array(Type.String(), { description: "What remains before the Goal can be completed." }),
+			blockers: Type.Optional(Type.Array(Type.String(), { description: "Current blockers." })),
+		}),
+		async execute(_id, params): Promise<AgentToolResult> {
+			port.toolCalled?.();
+			const active = requireActiveGoal(params.goal_id);
+			if ("error" in active) return goalFailure(active.error);
+			const update = {
+				done: params.done.map((item) => item.trim()).filter(Boolean),
+				todo: params.todo.map((item) => item.trim()).filter(Boolean),
+				blockers: (params.blockers ?? []).map((item) => item.trim()).filter(Boolean),
+			};
+			const res = await port.goalProgress(update);
+			if (res.error || !res.goal) return goalFailure(`更新 Goal 进度失败：${res.error ?? "未知错误"}`);
+			const updated = res.goal;
+			return {
+				content: [
+					{
+						type: "text",
+						text: `Goal 进度已更新：已完成 ${updated.progress.done.length} 项，待办 ${updated.progress.todo.length} 项${
+							updated.progress.blockers.length > 0 ? `，阻塞 ${updated.progress.blockers.length} 项` : ""
+						}。自动续跑已用 ${updated.roundsUsed} 轮。`,
+					},
+				],
+				details: undefined,
+			};
+		},
+	});
+
+	const goalComplete = defineTool({
+		name: "swarm_goal_complete",
+		label: "Complete team goal",
+		description:
+			"Declare the team Goal achieved. Requires a conclusion, concrete evidence, and one verdict with evidence for every acceptance criterion in the original order. Any missing criterion, unmet criterion, or empty evidence is refused. Completing the Goal opens the final gate; swarm_finish still checks members, assignments and independent reviews.",
+		promptSnippet: "Declare the team Goal achieved with evidence and a verdict per acceptance criterion",
+		promptGuidelines: [
+			"Call swarm_goal_complete only when every acceptance criterion has raw evidence",
+			"Copy each criterion in original order, set met=true only when proven, and give its own evidence",
+			"After the Goal is completed, call swarm_finish to submit the final conclusion or report",
+		],
+		parameters: Type.Object({
+			goal_id: goalIdSchema,
+			summary: Type.String({ minLength: 1, maxLength: 4000, description: "Conclusion of how the Goal was met." }),
+			evidence: Type.Array(Type.String(), {
+				minItems: 1,
+				description: "Key evidence: command and output, board artifact/review ids, file paths.",
+			}),
+			criteria: Type.Array(
+				Type.Object({
+					criterion: Type.String({ description: "Acceptance criterion text; include the original wording." }),
+					met: Type.Boolean({ description: "Whether this criterion is satisfied; every one must be true." }),
+					evidence: Type.String({ description: "How this criterion was proven." }),
+				}),
+				{ minItems: 1, description: "One entry per Goal acceptance criterion, in the original order." },
+			),
+		}),
+		async execute(_id, params): Promise<AgentToolResult> {
+			port.toolCalled?.();
+			const active = requireActiveGoal(params.goal_id);
+			if ("error" in active) return goalFailure(active.error);
+			const goal = active.goal;
+			const summary = params.summary.trim();
+			if (!summary) return goalFailure("完成结论不能为空。");
+			const evidence = params.evidence.map((item) => item.trim()).filter(Boolean);
+			if (evidence.length === 0)
+				return goalFailure("完成证据不能为空：请给出命令与输出摘要、黑板成果/复核编号或文件路径。");
+
+			const criteria: SentinelTeamGoalCriterionResult[] = [];
+			if (goal.criteria.length > 0) {
+				const given = params.criteria ?? [];
+				if (given.length !== goal.criteria.length) {
+					return goalFailure(
+						`验收标准必须逐条对照：Goal 有 ${goal.criteria.length} 条，收到 ${given.length} 条。请按顺序逐条填写：\n${goal.criteria
+							.map((item, index) => `  ${index + 1}. ${item}`)
+							.join("\n")}`,
+					);
+				}
+				for (const [index, expected] of goal.criteria.entries()) {
+					const actual = given[index];
+					if (!actual || !sameTeamGoalCriterion(actual.criterion ?? "", expected)) {
+						return goalFailure(
+							`第 ${index + 1} 条验收标准应原样填写：${expected}（收到 ${actual?.criterion ?? "（空）"}）。`,
+						);
+					}
+					if (!actual.met) {
+						return goalFailure(
+							`验收标准第 ${index + 1} 条「${expected}」未满足，不能声明 Goal 达成。请继续推进；确实无法推进时用 swarm_goal_blocked 说明阻塞。`,
+						);
+					}
+					const criterionEvidence = actual.evidence?.trim() ?? "";
+					if (!criterionEvidence) {
+						return goalFailure(`验收标准第 ${index + 1} 条「${expected}」缺少判定依据。`);
+					}
+					criteria.push({ criterion: expected, met: true, evidence: criterionEvidence });
+				}
+			}
+
+			const completion: SentinelTeamGoalCompletion = {
+				summary,
+				evidence,
+				criteria,
+				at: Date.now(),
+			};
+			const res = await port.completeGoal(completion);
+			if (res.error || !res.goal) return goalFailure(`声明 Goal 达成失败：${res.error ?? "未知错误"}`);
+			return {
+				content: [
+					{
+						type: "text",
+						text: `Goal 已达成：${summary}\n证据 ${evidence.length} 条${
+							criteria.length > 0 ? `，验收标准 ${criteria.length} 条全部满足` : ""
+						}。现在可调用 swarm_finish 提交最终结论或总报告；swarm_finish 仍会检查成员、分工与独立复核。`,
+					},
+				],
+				details: undefined,
+			};
+		},
+	});
+
+	const goalBlocked = defineTool({
+		name: "swarm_goal_blocked",
+		label: "Report team goal blocked",
+		description:
+			"Report that the team Goal cannot be advanced because of an external condition. Requires a concrete reason and evidence. Marking the Goal blocked stops automatic continuation and lets swarm_finish run, so the final conclusion or report can state the blocker honestly.",
+		promptSnippet: "Report the team Goal blocked by an external condition",
+		promptGuidelines: [
+			"Call swarm_goal_blocked only after trying available alternatives, and list what was tried",
+			"After marking the Goal blocked, call swarm_finish and explain the blocker in the final conclusion or report",
+		],
+		parameters: Type.Object({
+			goal_id: goalIdSchema,
+			reason: Type.String({
+				minLength: 1,
+				maxLength: 2000,
+				description: "Blocking condition: what is missing and what was tried.",
+			}),
+			evidence: Type.Array(Type.String(), {
+				minItems: 1,
+				description: "Evidence of the blocker: error text, command output, missing permission/credential.",
+			}),
+		}),
+		async execute(_id, params): Promise<AgentToolResult> {
+			port.toolCalled?.();
+			const active = requireActiveGoal(params.goal_id);
+			if ("error" in active) return goalFailure(active.error);
+			const reason = params.reason.trim();
+			if (!reason) return goalFailure("阻塞原因不能为空。");
+			const evidence = params.evidence.map((item) => item.trim()).filter(Boolean);
+			if (evidence.length === 0) return goalFailure("阻塞必须给出证据：报错原文、命令与输出或缺失条件。");
+			const res = await port.blockGoal({ reason, evidence });
+			if (res.error || !res.goal) return goalFailure(`上报 Goal 阻塞失败：${res.error ?? "未知错误"}`);
+			return {
+				content: [
+					{
+						type: "text",
+						text: `Goal 已标记阻塞：${reason}\n自动续跑已停止；请调用 swarm_finish 在最终结论或报告中如实写明阻塞原因与证据并收尾。`,
+					},
+				],
+				details: undefined,
+			};
+		},
+	});
+
+	return [
+		...shared,
+		addMember,
+		removeMember,
+		assign,
+		updateAssignment,
+		objectTool,
+		readInput,
+		pause,
+		finish,
+		goalSet,
+		goalProgress,
+		goalComplete,
+		goalBlocked,
+	];
 }
 
 function createSwarmDeriveTool(port: SwarmDerivePort): ToolDefinition {

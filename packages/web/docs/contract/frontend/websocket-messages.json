@@ -10170,6 +10170,7 @@
 						"architecture": "swarm",
 						"kind": "engagement",
 						"brief": null,
+						"goal": null,
 						"submissionSource": "text",
 						"projectId": "project-1",
 						"projectName": "示例文本",
@@ -10612,6 +10613,7 @@
 							"architecture": "swarm",
 							"kind": "engagement",
 							"brief": null,
+							"goal": null,
 							"submissionSource": "text",
 							"projectId": "project-1",
 							"projectName": "示例文本",
@@ -29886,6 +29888,17 @@
 					"$ref": "#/$defs/SentinelEngineGateMode",
 					"description": "How this engine's member commands are gated; see SentinelEngineGateMode."
 				},
+				"goal": {
+					"description": "Coordinator-only persistent Goal of a \"team\" run; null before the coordinator extracts it, and always null for an engagement or legacy run.",
+					"anyOf": [
+						{
+							"$ref": "#/$defs/SentinelTeamGoal"
+						},
+						{
+							"type": "null"
+						}
+					]
+				},
 				"id": {
 					"type": "string"
 				},
@@ -30046,6 +30059,7 @@
 				"architecture",
 				"kind",
 				"brief",
+				"goal",
 				"projectId",
 				"projectName",
 				"name",
@@ -30351,6 +30365,182 @@
 				"droid",
 				"ios",
 				"credentials"
+			]
+		},
+		"SentinelTeamGoal": {
+			"type": "object",
+			"description": "A Swarm team coordinator's persistent Goal: one objective extracted from the operator's task brief, worked across automatic continuation rounds until the coordinator proves every acceptance criterion met or reports a blocker.",
+			"properties": {
+				"blocked": {
+					"$ref": "#/$defs/SentinelTeamGoalBlocked"
+				},
+				"completion": {
+					"$ref": "#/$defs/SentinelTeamGoalCompletion"
+				},
+				"createdAt": {
+					"type": "number"
+				},
+				"criteria": {
+					"type": "array",
+					"description": "Acceptance criteria; completion must give a verdict and evidence for each one, in order.",
+					"items": {
+						"type": "string"
+					}
+				},
+				"endedAt": {
+					"type": "number"
+				},
+				"id": {
+					"type": "string"
+				},
+				"noProgressStreak": {
+					"type": "number",
+					"description": "Consecutive automatic rounds that made no tool call."
+				},
+				"objective": {
+					"type": "string",
+					"description": "Goal objective extracted from the team's task brief."
+				},
+				"pauseReason": {
+					"enum": [
+						"limit",
+						"no-progress"
+					]
+				},
+				"progress": {
+					"$ref": "#/$defs/SentinelTeamGoalProgress"
+				},
+				"roundsUsed": {
+					"type": "number",
+					"description": "Automatic continuation rounds used since the Goal started or the operator last resumed."
+				},
+				"status": {
+					"$ref": "#/$defs/SentinelTeamGoalStatus"
+				},
+				"updatedAt": {
+					"type": "number"
+				}
+			},
+			"required": [
+				"id",
+				"objective",
+				"criteria",
+				"status",
+				"roundsUsed",
+				"noProgressStreak",
+				"progress",
+				"createdAt",
+				"updatedAt"
+			]
+		},
+		"SentinelTeamGoalBlocked": {
+			"type": "object",
+			"description": "The blocker report that lets a team Goal finish without being met.",
+			"properties": {
+				"at": {
+					"type": "number"
+				},
+				"evidence": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"reason": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"reason",
+				"evidence",
+				"at"
+			]
+		},
+		"SentinelTeamGoalCompletion": {
+			"type": "object",
+			"description": "The evidence a completed team Goal carries.",
+			"properties": {
+				"at": {
+					"type": "number"
+				},
+				"criteria": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/SentinelTeamGoalCriterionResult"
+					}
+				},
+				"evidence": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"summary": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"summary",
+				"evidence",
+				"criteria",
+				"at"
+			]
+		},
+		"SentinelTeamGoalCriterionResult": {
+			"type": "object",
+			"description": "One acceptance criterion with the verdict given when the coordinator completes the Goal.",
+			"properties": {
+				"criterion": {
+					"type": "string"
+				},
+				"evidence": {
+					"type": "string"
+				},
+				"met": {
+					"type": "boolean"
+				}
+			},
+			"required": [
+				"criterion",
+				"met",
+				"evidence"
+			]
+		},
+		"SentinelTeamGoalProgress": {
+			"type": "object",
+			"description": "What the coordinator last recorded through `swarm_goal_progress`.",
+			"properties": {
+				"blockers": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"done": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"todo": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				}
+			},
+			"required": [
+				"done",
+				"todo",
+				"blockers"
+			]
+		},
+		"SentinelTeamGoalStatus": {
+			"description": "Lifecycle of a Swarm team coordinator's persistent Goal. Only the coordinator reads or changes it.",
+			"enum": [
+				"completed",
+				"blocked",
+				"active"
 			]
 		},
 		"SentinelEngineKind": {

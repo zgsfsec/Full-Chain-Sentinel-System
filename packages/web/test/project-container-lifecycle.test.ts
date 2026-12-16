@@ -173,6 +173,7 @@ test("only engines with work in flight block a container stop", () => {
 		architecture: "swarm",
 		kind: "engagement",
 		brief: null,
+		goal: null,
 		projectId: "p1",
 		projectName: "靶场",
 		name: "内网打点",

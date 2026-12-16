@@ -56,6 +56,7 @@ function fixtureEngine(
 		architecture: "legacy",
 		kind: "engagement",
 		brief: null,
+		goal: null,
 		projectId: "p1",
 		projectName: "靶场",
 		name: "内网打点",

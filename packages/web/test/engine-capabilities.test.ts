@@ -111,6 +111,7 @@ test("a database written before capabilities existed reads as all off", () => {
 	cleanups.push(() => migrated.close());
 	// No device toolset and no credential tools is how every earlier run behaved.
 	expect(migrated.getEngine("engine-legacy")?.capabilities).toEqual(ALL_OFF);
+	expect(migrated.getEngine("engine-legacy")?.goal).toBeNull();
 });
 
 test("only a real boolean true turns a switch on", () => {

@@ -49,6 +49,7 @@ import type {
 	SentinelSwarmResourceLock,
 	SentinelSwarmReview,
 	SentinelSwarmReviewVerdict,
+	SentinelTeamGoal,
 } from "./protocol.ts";
 import type { AnyReportTemplateSnapshot } from "./report-types.ts";
 import { openSqliteDatabase, type SqliteDatabase } from "./sqlite.ts";
@@ -60,6 +61,7 @@ import {
 	normalizeSwarmObjectKey,
 	resolveSwarmMentions,
 } from "./swarm-board.ts";
+import { normalizeTeamGoal } from "./swarm-goal.ts";
 
 const MAX_EVENT_BYTES = 64 * 1024;
 
@@ -69,6 +71,7 @@ CREATE TABLE IF NOT EXISTS engines (
   architecture TEXT NOT NULL DEFAULT 'legacy',
   kind TEXT NOT NULL DEFAULT 'engagement',
   brief TEXT,
+  goal TEXT,
   project_id TEXT NOT NULL,
   project_name TEXT NOT NULL,
   name TEXT NOT NULL,
@@ -287,6 +290,7 @@ interface EngineRow {
 	architecture?: string | null;
 	kind?: string | null;
 	brief: string | null;
+	goal?: string | null;
 	submission_source?: string | null;
 	project_id: string;
 	project_name: string;
@@ -507,6 +511,7 @@ export class EngineStore {
 		// Rows written before teams existed are engagements.
 		addEngineColumn("kind", "kind TEXT NOT NULL DEFAULT 'engagement'");
 		addEngineColumn("brief", "brief TEXT");
+		addEngineColumn("goal", "goal TEXT");
 		addEngineColumn("gate_mode", "gate_mode TEXT NOT NULL DEFAULT 'auto'");
 		addEngineColumn("preset_ids", "preset_ids TEXT NOT NULL DEFAULT '[]'");
 		addEngineColumn("preset_optional", "preset_optional INTEGER NOT NULL DEFAULT 1");
@@ -854,6 +859,10 @@ export class EngineStore {
 
 	setEngineStartedAt(id: string, startedAt: number | null): void {
 		this.db.prepare("UPDATE engines SET started_at = ? WHERE id = ?").run(startedAt, id);
+	}
+
+	setEngineGoal(id: string, goal: SentinelTeamGoal | null): void {
+		this.db.prepare("UPDATE engines SET goal = ? WHERE id = ?").run(goal ? JSON.stringify(goal) : null, id);
 	}
 
 	setEngineSchedule(id: string, schedule: SentinelEngineSchedule | null): void {
@@ -1998,6 +2007,7 @@ function engineFromRow(
 		architecture,
 		kind: row.kind === "team" ? "team" : "engagement",
 		brief: row.brief ?? null,
+		goal: row.goal ? normalizeTeamGoal(parseJson(row.goal, null)) : null,
 		submissionSource: row.submission_source ?? undefined,
 		projectId: row.project_id,
 		projectName: row.project_name,
