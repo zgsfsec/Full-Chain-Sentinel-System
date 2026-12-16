@@ -2084,6 +2084,13 @@ function ScheduleModal({
 	);
 }
 
+/** Appends the operator's acceptance goal to the task brief; an empty goal leaves the brief unchanged. */
+export function composeTeamBrief(brief: string, acceptanceGoal: string): string {
+	const task = brief.trim();
+	const goal = acceptanceGoal.trim();
+	return goal ? `${task}\n\n验收目标：\n${goal}` : task;
+}
+
 export function CreateEngineForm(props: {
 	securityCheck: boolean;
 	/** Two-step generic swarm team wizard (新建蜂群): task brief + optional report, then run settings. */
@@ -2102,6 +2109,7 @@ export function CreateEngineForm(props: {
 	const [step, setStep] = useState<WizardStep>(1);
 	const [name, setName] = useState(props.securityCheck ? "安全检查" : "");
 	const [brief, setBrief] = useState("");
+	const [acceptanceGoal, setAcceptanceGoal] = useState("");
 	const [optimizing, setOptimizing] = useState(false);
 	const [optimizedBrief, setOptimizedBrief] = useState<string | null>(null);
 	const [optimizeSource, setOptimizeSource] = useState("");
@@ -2331,7 +2339,7 @@ export function CreateEngineForm(props: {
 			? {
 					kind: "team",
 					name: name.trim(),
-					brief: brief.trim(),
+					brief: composeTeamBrief(brief, acceptanceGoal),
 					...(reportEnabled && reportChoice ? { reportTemplateId: reportChoice.templateId } : {}),
 					presetIds: selectedPresets,
 					presetOptional,
@@ -2562,6 +2570,20 @@ export function CreateEngineForm(props: {
 											{optimizing ? t("优化中…") : t("一键优化")}
 										</Button>
 									</div>
+								</Form.Item>
+								<Form.Item
+									label={t("验收目标（可选）")}
+									extra={t("提交时会拼接在任务说明后面，作为协调者提炼 Goal 与验收标准的依据。")}
+								>
+									<Input.TextArea
+										value={acceptanceGoal}
+										onChange={(event) => {
+											setAcceptanceGoal(event.target.value);
+											setFormError(null);
+										}}
+										autoSize={{ minRows: 3, maxRows: 10 }}
+										placeholder={t("例如：每项发现都给出文件位置与修改建议，并附原始验证输出")}
+									/>
 								</Form.Item>
 								<Form.Item
 									label={t("完成后生成报告（可选）")}

@@ -2586,6 +2586,11 @@ export const EN_MESSAGES: Record<string, string> = {
 		"Fill in the task brief, then configure execution. The coordinator builds a named team that collaborates on the shared board with independent review.",
 	蜂群名称: "Swarm name",
 	任务说明: "Task brief",
+	"验收目标（可选）": "Acceptance goal (optional)",
+	"提交时会拼接在任务说明后面，作为协调者提炼 Goal 与验收标准的依据。":
+		"At submission it is appended to the task brief as the basis for the coordinator's goal and acceptance criteria.",
+	"例如：每项发现都给出文件位置与修改建议，并附原始验证输出":
+		"e.g. every finding lists file locations and suggested changes, with raw verification output",
 	名称与任务: "Name and task",
 	"Agent、时间与上限": "Agents, schedule and limits",
 	"如：资料整理小组": "e.g. Documentation team",

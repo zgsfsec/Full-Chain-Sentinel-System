@@ -11,6 +11,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test } from "vitest";
 import type { SentinelEngine, SentinelEngineTask, SentinelEngineTaskStatus } from "../types.ts";
 import {
+	composeTeamBrief,
 	CreateEngineForm,
 	EnginePage,
 	EngineReportTemplate,
@@ -228,8 +229,17 @@ test("the team wizard puts one-click brief optimization beside the task brief", 
 		}),
 	);
 	expect(html).toContain("任务说明");
+	expect(html).toContain("验收目标");
 	expect(html).toContain("一键优化");
 	expect(html).toContain("enginewiz-brief-actions");
+});
+
+test("the acceptance goal is appended to the task brief on submission", () => {
+	expect(composeTeamBrief("整理仓库的接口文档", "")).toBe("整理仓库的接口文档");
+	expect(composeTeamBrief("  整理仓库的接口文档  ", "  ")).toBe("整理仓库的接口文档");
+	expect(composeTeamBrief(" 整理仓库的接口文档 ", " 每项发现都给出文件位置 ")).toBe(
+		"整理仓库的接口文档\n\n验收目标：\n每项发现都给出文件位置",
+	);
 });
 
 test("elapsed time is shown only where it is known", () => {
