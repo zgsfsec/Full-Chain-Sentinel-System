@@ -1326,7 +1326,7 @@
 		"只有「已启用 +（stdio 已确认）」的服务器会连接": "Only servers that are enabled (and confirmed for stdio) are connected",
 		"只有判定为安全更新的提交才能复现": "Only a commit judged as a security fix can be reproduced",
 		"只有尚未启动的计划工程才能修改计划；运行中的工程请先停用计划": "Only a scheduled engagement that has not started can change its schedule; disable the schedule first for a running engagement",
-		"只有已暂停的工程才能继续": "Only a paused engagement can be resumed",
+		"只有已暂停的工程或已终止的蜂群才能继续": "Only a paused engagement or a stopped team can be resumed",
 		"只有运行中或已完成的工程可以向协调者追加要求": "Only a running or completed engagement can take requests for the coordinator",
 		"只有运行中的工程才能暂停": "Only a running engagement can be paused",
 		"只有隧道档案，用不到 sing-box 镜像": "Only tunnel profiles exist, so the sing-box image is not needed",

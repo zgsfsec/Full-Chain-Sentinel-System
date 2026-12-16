@@ -532,7 +532,10 @@ export class EngineManager {
 		const entry = this.live.get(id);
 		if (!entry) throw new Error(t("工程不存在"));
 		this.requireSwarm(entry);
-		if (entry.engine.status !== "paused") throw new Error(t("只有已暂停的工程才能继续"));
+		const resumableStoppedTeam = entry.engine.status === "stopped" && entry.engine.kind === "team";
+		if (entry.engine.status !== "paused" && !resumableStoppedTeam) {
+			throw new Error(t("只有已暂停的工程或已终止的蜂群才能继续"));
+		}
 		if (entry.engine.kind !== "team" && !entry.engine.reportTemplate) {
 			throw new Error(t("工程还没有报告模板：请先选择报告类型和模板"));
 		}
@@ -835,7 +838,11 @@ export class EngineManager {
 				this.store.updateMember(member.id, { stateReason: "idle", stateDetail: null });
 				this.store.setMemberRuntimeState(member.id, { errorStreak: 0 });
 			}
-			if (member.stateReason === "paused" || member.stateReason === "queued_slot") {
+			if (
+				member.stateReason === "paused" ||
+				member.stateReason === "queued_slot" ||
+				member.stateReason === "stopped"
+			) {
 				this.store.updateMember(member.id, { stateReason: "idle", stateDetail: null });
 			}
 			if (shouldWakeInterrupted) {

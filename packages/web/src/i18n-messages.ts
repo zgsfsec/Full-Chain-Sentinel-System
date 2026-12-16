@@ -1524,7 +1524,7 @@ export const EN_MESSAGES: Record<string, string> = {
 		"Only servers that are enabled (and confirmed for stdio) are connected",
 	"只有尚未启动的计划工程才能修改计划；运行中的工程请先停用计划":
 		"Only a scheduled engagement that has not started can change its schedule; disable the schedule first for a running engagement",
-	只有已暂停的工程才能继续: "Only a paused engagement can be resumed",
+	只有已暂停的工程或已终止的蜂群才能继续: "Only a paused engagement or a stopped team can be resumed",
 	只有运行中的工程才能暂停: "Only a running engagement can be paused",
 	运行中或已结束的工程不能更换报告模板: "A running or finished engagement cannot change its report template",
 	工程缺少报告模板: "The engagement has no report template",

@@ -504,6 +504,9 @@ export function EnginePage(props: EnginePageProps) {
 		const running = !isLegacy && board.status === "running";
 		const paused = !isLegacy && board.status === "paused";
 		const active = running || paused;
+		// A stopped team keeps its members, board and sessions, so the operator can
+		// pick the work back up; a stopped engagement stays final.
+		const resumable = !isLegacy && (paused || (board.status === "stopped" && board.kind === "team"));
 		const boardSnapshot = props.boards[board.id];
 		const posts = boardSnapshot?.posts ?? [];
 		const coordinator = board.members.find((member) => member.role === "coordinator") ?? null;
@@ -621,7 +624,7 @@ export function EnginePage(props: EnginePageProps) {
 								{t("暂停")}
 							</Button>
 						) : null}
-						{paused ? (
+						{resumable ? (
 							<Button
 								size="small"
 								type="primary"

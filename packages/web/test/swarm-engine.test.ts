@@ -1426,7 +1426,7 @@ describe("pause and resume", () => {
 		expect(h.asks.at(-1)).toMatchObject({ memberSessionId: `session-${h.member(run, "recon").id}`, reopen: true });
 		expect(h.internals.store.getMemberRuntimeState(h.member(run, "recon").id).resumeKind).toBeNull();
 		expect(await h.told(run, "操作员追加了 2 个目标")).toContain("操作员追加了 2 个目标");
-		await expect(h.manager.resumeEngine(run.engineId)).rejects.toThrow("只有已暂停的工程才能继续");
+		await expect(h.manager.resumeEngine(run.engineId)).rejects.toThrow("只有已暂停的工程或已终止的蜂群才能继续");
 	});
 
 	test("a run interrupted by a restart comes back paused, and the interrupted member is told which writes were left unconfirmed", async () => {
@@ -1514,12 +1514,44 @@ describe("stopping things", () => {
 
 		const stopped = "工程未在运行中，不能执行该操作";
 		expect((await call(toolNamed(h.tools(run), "swarm_post"), { body: "x" })).text).toBe(`黑板发帖失败：${stopped}`);
-		await expect(h.manager.resumeEngine(run.engineId)).rejects.toThrow("只有已暂停的工程才能继续");
+		await expect(h.manager.resumeEngine(run.engineId)).rejects.toThrow("只有已暂停的工程或已终止的蜂群才能继续");
 		await expect(h.manager.pauseEngine(run.engineId)).rejects.toThrow("只有运行中的工程才能暂停");
 		await expect(h.manager.steerCoordinator(run.engineId, "继续")).rejects.toThrow(
 			"只有运行中或已完成的工程可以向协调者追加要求",
 		);
 		await expect(h.manager.steerCoordinator("no-such-run", "继续")).rejects.toThrow("工程不存在");
+	});
+
+	test("a stopped team can be resumed from its saved board and keeps its members", async () => {
+		const h = await setup({
+			input: { kind: "team", brief: "收集并整理接口信息", reportTemplateId: undefined },
+		});
+		const run = h.first;
+		await addWaiting(h, run, "recon");
+		await assign(h, run, "recon");
+		expect(h.session(run, "recon").prompts).toHaveLength(2);
+
+		await h.manager.abortEngine(run.engineId);
+		expect([h.board(run).status, h.board(run).pauseNote]).toEqual(["stopped", "操作员终止"]);
+		expect(memberState(h, run, "recon")).toEqual(["waiting", "stopped", "工程已终止"]);
+
+		h.attach(run);
+		const resuming = h.manager.resumeEngine(run.engineId);
+		await vi.waitFor(() => expect(run.coordinator.prompts).toHaveLength(1));
+		expect(run.coordinator.prompts[0]).toContain("蜂群已恢复运行");
+		expect(run.coordinator.prompts[0]).toContain("@recon");
+		run.coordinator.finish();
+		await resuming;
+		await drain();
+
+		const resumed = h.board(run);
+		expect([resumed.status, resumed.pauseNote, resumed.endedAt]).toEqual(["running", null, null]);
+		expect(memberState(h, run, "recon")).toEqual(["waiting", "idle", "-"]);
+
+		await h.post(run, "@recon 继续。");
+		await drain();
+		expect(h.session(run, "recon").prompts).toHaveLength(3);
+		expect(h.session(run, "recon").prompts[2]).toContain("继续。");
 	});
 
 	test("removing a member mid-turn ends its turn, frees its resources and blocks later wakes", async () => {

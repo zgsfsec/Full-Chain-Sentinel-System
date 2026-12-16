@@ -148,6 +148,15 @@ test("a team shows its final conclusion and has no add-targets control", () => {
 	expect(html).toContain("蜂群");
 });
 
+test("a stopped team offers continue while a stopped engagement stays final", () => {
+	const stoppedTeam = workspace(
+		engine({ kind: "team", brief: "整理接口文档", status: "stopped", startedAt: 1, endedAt: 2, reportTemplate: null }),
+	);
+	expect(stoppedTeam).toMatch(/继\s*续/);
+	const stoppedEngagement = workspace(engine({ status: "stopped", startedAt: 1, endedAt: 2 }));
+	expect(stoppedEngagement).not.toMatch(/继\s*续/);
+});
+
 test("a legacy run is read-only history, with nothing to write in", () => {
 	const html = workspace(engine({ architecture: "legacy", members: [], assignments: [], artifacts: [], reviews: [] }));
 	expect(tabs(html).map((tab) => tab.text)).toEqual(["历史指挥官记录", "历史任务 (0)"]);
