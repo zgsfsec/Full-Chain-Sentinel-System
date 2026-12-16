@@ -17808,6 +17808,10 @@
 			"Omit__SentinelEngineCreateInput__targets_doctrines": {
 				"type": "object",
 				"properties": {
+					"brief": {
+						"description": "Task description for a \"team\" run: required and non-empty when `kind` is \"team\", ignored for an engagement.",
+						"type": "string"
+					},
 					"capabilities": {
 						"allOf": [
 							{
@@ -17823,6 +17827,13 @@
 							"rule-block",
 							"rule-ai",
 							"ai"
+						]
+					},
+					"kind": {
+						"description": "Run kind; omitted means \"engagement\". A \"team\" run is a generic swarm team (蜂群).",
+						"enum": [
+							"engagement",
+							"team"
 						]
 					},
 					"limits": {
@@ -17843,7 +17854,7 @@
 						"type": "boolean"
 					},
 					"reportTemplateId": {
-						"description": "Names the template the final report is written against, of either kind; its kind is what the report is. Required: no template is taken by default.",
+						"description": "Names the template the final report is written against, of either kind; its kind is what the report is. Required for an engagement (no template is taken by default); optional for a team — omitted means the team only saves a final conclusion and archives no report.",
 						"type": "string"
 					},
 					"schedule": {
@@ -17857,8 +17868,7 @@
 				},
 				"required": [
 					"name",
-					"limits",
-					"reportTemplateId"
+					"limits"
 				]
 			},
 			"SentinelEngineScheduleInput": {

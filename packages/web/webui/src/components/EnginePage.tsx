@@ -51,6 +51,7 @@ import type {
 	SentinelDoctrineView,
 	SentinelEngine,
 	SentinelEngineCapabilities,
+	SentinelEngineCreateInput,
 	SentinelEngineGateMode,
 	SentinelEngineLimits,
 	SentinelEngineSchedule,
@@ -354,7 +355,7 @@ export interface EnginePageProps {
 	judgeAvailable: boolean;
 }
 
-type View = "list" | "board" | "create" | "doctrines" | "rules";
+type View = "list" | "board" | "create" | "create-team" | "doctrines" | "rules";
 
 export function EnginePage(props: EnginePageProps) {
 	const [view, setView] = useState<View>(props.initialBoardId ? "board" : "list");
@@ -461,7 +462,7 @@ export function EnginePage(props: EnginePageProps) {
 		);
 	}
 
-	if (view === "create") {
+	if (view === "create" || view === "create-team") {
 		return (
 			<div className="ui-page enginewiz-page">
 				<CreateEngineForm
@@ -471,7 +472,8 @@ export function EnginePage(props: EnginePageProps) {
 					hasProject={props.hasProject}
 					project={props.project}
 					judgeAvailable={props.judgeAvailable}
-					securityCheck={securityCheck}
+					securityCheck={view === "create" && securityCheck}
+					team={view === "create-team"}
 					onSecurityCreated={openBoard}
 					onCancel={() => setView("list")}
 					onSubmit={(input) => {
@@ -496,6 +498,7 @@ export function EnginePage(props: EnginePageProps) {
 
 	if (view === "board" && board) {
 		const isLegacy = board.architecture === "legacy";
+		const conclusionOnly = board.kind === "team" && !board.reportTemplate;
 		const scheduled = !isLegacy && board.status === "scheduled";
 		const running = !isLegacy && board.status === "running";
 		const paused = !isLegacy && board.status === "paused";
@@ -530,7 +533,9 @@ export function EnginePage(props: EnginePageProps) {
 							{t("← 返回")}
 						</Button>
 						{board.name}
-						<Tag color={isLegacy ? "default" : "purple"}>{isLegacy ? "旧版只读" : "Swarm"}</Tag>
+						<Tag color={isLegacy ? "default" : board.kind === "team" ? "cyan" : "purple"}>
+							{isLegacy ? "旧版只读" : board.kind === "team" ? t("蜂群") : "Swarm"}
+						</Tag>
 						<Tag color={ENGINE_STATUS_COLORS[board.status]} variant="filled">
 							{ENGINE_STATUS_LABELS[board.status]}
 						</Tag>
@@ -550,11 +555,11 @@ export function EnginePage(props: EnginePageProps) {
 									onClick={() =>
 										setReport({
 											markdown: board.report ?? "",
-											filename: `${board.name}-总报告-v${board.reportVersions.at(-1)?.version ?? 1}.md`,
+											filename: `${board.name}-${conclusionOnly ? "最终结论" : "总报告"}-v${board.reportVersions.at(-1)?.version ?? 1}.md`,
 										})
 									}
 								>
-									{t("查看总报告")}
+									{conclusionOnly ? t("查看最终结论") : t("查看总报告")}
 									{board.reportVersions.length > 0 ? ` · v${board.reportVersions.at(-1)?.version}` : ""}
 								</Button>
 								<Dropdown
@@ -903,6 +908,19 @@ export function EnginePage(props: EnginePageProps) {
 	// list view
 	const columns: ProColumns<SentinelEngine>[] = [
 		{
+			title: t("类型"),
+			key: "kind",
+			width: 84,
+			render: (_, engine) =>
+				engine.kind === "team" ? (
+					<Tag color="cyan" variant="filled">
+						{t("蜂群")}
+					</Tag>
+				) : (
+					<Tag>{t("工程")}</Tag>
+				),
+		},
+		{
 			title: "来源",
 			dataIndex: "submissionSource",
 			width: 110,
@@ -1054,6 +1072,18 @@ export function EnginePage(props: EnginePageProps) {
 					>
 						{checksList ? "新建检查" : t("新建工程")}
 					</Button>
+					{!checksList && (
+						<Button
+							icon={<PlusOutlined />}
+							disabled={!props.hasProject}
+							onClick={() => {
+								setSecurityCheck(false);
+								setView("create-team");
+							}}
+						>
+							{t("新建蜂群")}
+						</Button>
+					)}
 				</Space>
 			}
 		>
@@ -1082,7 +1112,7 @@ export function EnginePage(props: EnginePageProps) {
 						setPageSize(size);
 					},
 				}}
-				scroll={{ x: 1010 }}
+				scroll={{ x: 1100 }}
 				onRow={(engine) => ({
 					onClick: () => openBoard(engine.id),
 					style: { cursor: "pointer" },
@@ -1091,7 +1121,7 @@ export function EnginePage(props: EnginePageProps) {
 					emptyText: props.hasProject
 						? checksList
 							? "还没有检查任务。点击「新建检查」，选择规则并设置检查目标。"
-							: t("还没有工程。点「新建工程」，贴入目标清单并选择指挥思路即可开始。")
+							: t("还没有工程。点「新建工程」或「新建蜂群」即可开始。")
 						: t("工程属于项目：请先在侧栏顶部选择或创建一个项目。"),
 				}}
 			/>
@@ -1172,7 +1202,7 @@ function EngineStats({
 				) : null}
 				{!isLegacy ? (
 					<Space size={4} wrap className="engine-workspace__controls">
-						{engine.status === "running" || engine.status === "paused" ? (
+						{engine.kind !== "team" && (engine.status === "running" || engine.status === "paused") ? (
 							<Popover
 								title={t("追加目标")}
 								trigger="click"
@@ -1335,18 +1365,28 @@ export function EngineReportTemplateBody({
 	onPick: (templateId: string) => void;
 }) {
 	const en = getLanguage() === "en";
+	const team = engine.kind === "team";
 	const changeable = engine.status === "scheduled" || engine.status === "paused";
 	const frozen = engine.reportTemplate;
 	const kind = reportKindOf(frozen);
-	// A run from before templates were required has none: it cannot start until one is chosen here.
+	// A team may run without a template: it then saves only its final conclusion. An
+	// engagement from before templates were required cannot start until one is chosen.
 	const note = !frozen
 		? changeable
-			? en
-				? "No report type and template is chosen. Pick both before the run starts or resumes."
-				: "还没有选择报告类型和模板：启动或继续工程前请先选择。"
-			: en
-				? "This run's final report was written without a template."
-				: "这份工程的总报告没有使用模板。"
+			? team
+				? en
+					? "No report template is chosen. A team saves only its final conclusion; pick a template here to generate and archive a report instead."
+					: "未选择报告模板：蜂群结束时只保存最终结论；在这里选一个模板后会按模板生成并归档总报告。"
+				: en
+					? "No report type and template is chosen. Pick both before the run starts or resumes."
+					: "还没有选择报告类型和模板：启动或继续工程前请先选择。"
+			: team
+				? en
+					? "This team finished without a report template; only its final conclusion was saved."
+					: "这个蜂群没有选报告模板，结束时只保存了最终结论。"
+				: en
+					? "This run's final report was written without a template."
+					: "这份工程的总报告没有使用模板。"
 		: engine.status === "scheduled"
 			? en
 				? "Not started. The coordinator writes the final report with the template set when it starts."
@@ -1897,6 +1937,8 @@ function ScheduleModal({
 
 function CreateEngineForm(props: {
 	securityCheck: boolean;
+	/** Two-step generic swarm team wizard (新建蜂群): task brief + optional report, then run settings. */
+	team?: boolean;
 	onSecurityCreated(id: string): void;
 	doctrines: SentinelDoctrineView[];
 	presets: SentinelPresetView[];
@@ -1904,26 +1946,18 @@ function CreateEngineForm(props: {
 	project: SentinelProjectInfo | null;
 	judgeAvailable: boolean;
 	onCancel(): void;
-	onSubmit(input: {
-		name: string;
-		reportTemplateId: string;
-		targets: string;
-		doctrines: string[];
-		presetIds: string[];
-		presetOptional: boolean;
-		limits: SentinelEngineLimits;
-		gateMode: SentinelEngineGateMode;
-		capabilities: SentinelEngineCapabilities;
-		schedule?: SentinelEngineScheduleInput;
-	}): void;
+	onSubmit(input: SentinelEngineCreateInput): void;
 }) {
 	type WizardStep = 1 | 2 | 3 | 4;
+	const team = props.team === true;
 	const [step, setStep] = useState<WizardStep>(1);
 	const [name, setName] = useState(props.securityCheck ? "安全检查" : "");
+	const [brief, setBrief] = useState("");
+	const [reportEnabled, setReportEnabled] = useState(false);
 	const [securityRules, setSecurityRules] = useState<SecurityCheckRuleSummary[]>([]);
 	const [rulesValid, setRulesValid] = useState(true);
 	const [credentialsValid, setCredentialsValid] = useState(true);
-	const settingsStep = props.securityCheck ? 4 : 3;
+	const settingsStep = props.securityCheck ? 4 : team ? 2 : 3;
 	const [credentialTargets, setCredentialTargets] = useState<CredentialView[]>([]);
 	const [requirements, setRequirements] = useState("");
 	const [submitting, setSubmitting] = useState(false);
@@ -1935,27 +1969,31 @@ function CreateEngineForm(props: {
 	}, []);
 	const [targets, setTargets] = useState("");
 	const [files, setFiles] = useState<UploadFile<UploadedFile>[]>([]);
-	const [selectedDoctrineId, setSelectedDoctrineId] = useState<string | null>(
-		props.securityCheck
-			? "security-check"
-			: props.doctrines.some((doctrine) => doctrine.id === "attack-defense-web")
-				? "attack-defense-web"
-				: null,
+	const [selectedDoctrineId, setSelectedDoctrineId] = useState<string | null>(() =>
+		team
+			? null
+			: props.securityCheck
+				? "security-check"
+				: props.doctrines.some((doctrine) => doctrine.id === "attack-defense-web")
+					? "attack-defense-web"
+					: null,
 	);
 	const selectedDoctrine = props.doctrines.find((doctrine) => doctrine.id === selectedDoctrineId);
-	/** What the run's members may mount; the picked doctrine decides the starting point. */
+	/** What the run's members may mount; the picked doctrine decides the starting point. A team starts with none. */
 	const [capabilities, setCapabilities] = useState<SentinelEngineCapabilities>(() =>
-		doctrineCapabilities(
-			props.doctrines.find(
-				(doctrine) =>
-					doctrine.id ===
-					(props.securityCheck
-						? "security-check"
-						: props.doctrines.some((item) => item.id === "attack-defense-web")
-							? "attack-defense-web"
-							: null),
-			),
-		),
+		team
+			? { droid: false, ios: false, credentials: false }
+			: doctrineCapabilities(
+					props.doctrines.find(
+						(doctrine) =>
+							doctrine.id ===
+							(props.securityCheck
+								? "security-check"
+								: props.doctrines.some((item) => item.id === "attack-defense-web")
+									? "attack-defense-web"
+									: null),
+					),
+				),
 	);
 	/** Preset whitelist; empty means "no restriction" and is the default. */
 	const [selectedPresets, setSelectedPresets] = useState<string[]>([]);
@@ -1997,11 +2035,24 @@ function CreateEngineForm(props: {
 				{ step: 3 as const, title: "关联凭据中心", hint: "可选的凭据目标" },
 				{ step: 4 as const, title: "执行配置", hint: "Agent、时间与上限" },
 			]
-		: [
-				{ step: 1 as const, title: t("指挥思路"), hint: t("思路与 Agent") },
-				{ step: 2 as const, title: t("目标"), hint: t("范围与名称") },
-				{ step: 3 as const, title: getLanguage() === "en" ? "Run settings" : "执行配置", hint: t("时间与上限") },
-			];
+		: team
+			? [
+					{ step: 1 as const, title: t("任务说明"), hint: t("名称与任务") },
+					{
+						step: 2 as const,
+						title: getLanguage() === "en" ? "Run settings" : "执行配置",
+						hint: t("Agent、时间与上限"),
+					},
+				]
+			: [
+					{ step: 1 as const, title: t("指挥思路"), hint: t("思路与 Agent") },
+					{ step: 2 as const, title: t("目标"), hint: t("范围与名称") },
+					{
+						step: 3 as const,
+						title: getLanguage() === "en" ? "Run settings" : "执行配置",
+						hint: t("时间与上限"),
+					},
+				];
 	const selectedPresetLabel =
 		selectedPresets.length === 0 ? t("Agent 不限制") : t("{count} 个 Agent 预设", { count: selectedPresets.length });
 
@@ -2013,11 +2064,18 @@ function CreateEngineForm(props: {
 				: !rulesValid
 					? "请确认已选规则的当前版本后继续"
 					: null;
-		if (target === 1) {
+		if (target === 1 && team) {
+			if (!name.trim()) return t("请填写蜂群名称");
+			if (!props.project) return t("请先选择项目");
+			if (!brief.trim()) return t("请填写任务说明");
+			if (reportEnabled && !reportChoice) return t("请选择报告类型和模板");
+			return null;
+		}
+		if (target === 1 && !team) {
 			if (!selectedDoctrine) return getLanguage() === "en" ? "Choose one command doctrine." : "请选择一个指挥思路";
 			return null;
 		}
-		if (target === 2) {
+		if (target === 2 && !team) {
 			if (!name.trim()) return props.securityCheck ? "请填写检查名称" : t("请填写工程名称");
 			if (!props.project) return t("请先选择项目");
 			if (uploading) return getLanguage() === "en" ? "Wait for uploads to finish." : "请等待文件上传完成。";
@@ -2037,8 +2095,9 @@ function CreateEngineForm(props: {
 				? null
 				: "请关联凭据目标，或返回上一步输入目标或检查要求。";
 		}
-		if (!props.securityCheck && !selectedDoctrine) return "请选择一个指挥思路";
-		if (!reportChoice) return t("请选择报告类型和模板");
+		if (!props.securityCheck && !team && !selectedDoctrine) return "请选择一个指挥思路";
+		if (!props.securityCheck && !team && !reportChoice) return t("请选择报告类型和模板");
+		if (team && reportEnabled && !reportChoice) return t("请选择报告类型和模板");
 		if (startMode === "scheduled") {
 			const parsed = parseScheduleDraft(scheduleDraft);
 			return parsed.schedule ? null : (parsed.error ?? t("定时计划无效"));
@@ -2077,27 +2136,42 @@ function CreateEngineForm(props: {
 			return;
 		}
 		setFormError(null);
-		if (!props.securityCheck && !selectedDoctrine) return;
+		if (!props.securityCheck && !team && !selectedDoctrine) return;
 		// Every step was validated above, the settings step included: the report has its template.
-		if (!reportChoice) return;
-		const input = {
-			name: name.trim(),
-			reportTemplateId: reportChoice.templateId,
-			targets: engineTargetText(targets, attachments, props.project?.id ?? ""),
-			doctrines: props.securityCheck ? ["security-check"] : selectedDoctrine ? [selectedDoctrine.id] : [],
-			presetIds: selectedPresets,
-			presetOptional,
-			limits: {
-				concurrency,
-				roundLimit,
-				maxRetries,
-				tokenLimit: tokenLimit.trim() ? Number.parseInt(tokenLimit, 10) : null,
-				timeLimitMin: timeLimitMin.trim() ? Number.parseInt(timeLimitMin, 10) : null,
-			},
-			gateMode,
-			capabilities: props.securityCheck ? { droid: false, ios: false, credentials: false } : capabilities,
-			schedule: parsed.schedule,
+		if (!props.securityCheck && !team && !reportChoice) return;
+		if (team && reportEnabled && !reportChoice) return;
+		const limits = {
+			concurrency,
+			roundLimit,
+			maxRetries,
+			tokenLimit: tokenLimit.trim() ? Number.parseInt(tokenLimit, 10) : null,
+			timeLimitMin: timeLimitMin.trim() ? Number.parseInt(timeLimitMin, 10) : null,
 		};
+		const input: SentinelEngineCreateInput = team
+			? {
+					kind: "team",
+					name: name.trim(),
+					brief: brief.trim(),
+					...(reportEnabled && reportChoice ? { reportTemplateId: reportChoice.templateId } : {}),
+					presetIds: selectedPresets,
+					presetOptional,
+					limits,
+					gateMode,
+					capabilities,
+					schedule: parsed.schedule,
+				}
+			: {
+					name: name.trim(),
+					reportTemplateId: reportChoice?.templateId ?? "",
+					targets: engineTargetText(targets, attachments, props.project?.id ?? ""),
+					doctrines: props.securityCheck ? ["security-check"] : selectedDoctrine ? [selectedDoctrine.id] : [],
+					presetIds: selectedPresets,
+					presetOptional,
+					limits,
+					gateMode,
+					capabilities: props.securityCheck ? { droid: false, ios: false, credentials: false } : capabilities,
+					schedule: parsed.schedule,
+				};
 		if (!props.securityCheck) {
 			props.onSubmit(input);
 			return;
@@ -2146,16 +2220,22 @@ function CreateEngineForm(props: {
 		step < settingsStep
 			? props.securityCheck
 				? `下一步：${stepMeta[step]?.title ?? ""}`
-				: step === 1
+				: team
 					? getLanguage() === "en"
-						? "Next: targets →"
-						: "下一步：目标 →"
-					: t("下一步：执行配置 →")
+						? "Next: run settings →"
+						: "下一步：执行配置 →"
+					: step === 1
+						? getLanguage() === "en"
+							? "Next: targets →"
+							: "下一步：目标 →"
+						: t("下一步：执行配置 →")
 			: startMode === "scheduled"
 				? t("保存计划")
 				: props.securityCheck
 					? "提交检查"
-					: t("启动工程 →");
+					: team
+						? t("启动蜂群 →")
+						: t("启动工程 →");
 
 	const agentSettings = (
 		<div className="enginewiz-agent-entry">
@@ -2178,19 +2258,47 @@ function CreateEngineForm(props: {
 		</div>
 	);
 
+	const capabilityControls = (
+		<Space size={24} wrap className="enginewiz-capabilities__switches">
+			<Space size={8}>
+				<Switch
+					checked={capabilities.droid}
+					onChange={(checked) => setCapabilities((previous) => ({ ...previous, droid: checked }))}
+				/>
+				<Text>{t("安卓")}</Text>
+			</Space>
+			<Space size={8}>
+				<Switch
+					checked={capabilities.ios}
+					onChange={(checked) => setCapabilities((previous) => ({ ...previous, ios: checked }))}
+				/>
+				<Text>{t("iOS")}</Text>
+			</Space>
+			<Space size={8}>
+				<Switch
+					checked={capabilities.credentials}
+					onChange={(checked) => setCapabilities((previous) => ({ ...previous, credentials: checked }))}
+				/>
+				<Text>{t("凭据中心")}</Text>
+			</Space>
+		</Space>
+	);
+
 	return (
 		<div className="enginewiz">
 			<div className="enginewiz-head">
 				<div>
 					<Title level={4} className="enginewiz-title">
-						{props.securityCheck ? "新建检查" : t("新建工程")}
+						{props.securityCheck ? "新建检查" : team ? t("新建蜂群") : t("新建工程")}
 					</Title>
 					<Text type="secondary">
 						{props.securityCheck
 							? "选择检查规则，输入目标，按需关联凭据中心，最后配置执行。"
-							: getLanguage() === "en"
-								? "Choose one command doctrine, add targets, then configure execution."
-								: "先选择一个指挥思路，再添加目标，最后配置执行。"}
+							: team
+								? t("填写任务说明，再配置执行。协调者会组建具名团队，通过共享黑板协作与独立验证完成任务。")
+								: getLanguage() === "en"
+									? "Choose one command doctrine, add targets, then configure execution."
+									: "先选择一个指挥思路，再添加目标，最后配置执行。"}
 					</Text>
 				</div>
 				<Button disabled={submitting} onClick={props.onCancel}>
@@ -2231,7 +2339,63 @@ function CreateEngineForm(props: {
 								onValidityChange={setRulesValid}
 							/>
 						)}
-						{!props.securityCheck && step === 1 ? (
+						{team && step === 1 ? (
+							<Form layout="vertical" requiredMark={false}>
+								<Form.Item label={t("蜂群名称")} required>
+									<Input
+										value={name}
+										onChange={(event) => {
+											setName(event.target.value);
+											setFormError(null);
+										}}
+										placeholder={t("如：资料整理小组")}
+									/>
+								</Form.Item>
+								<Form.Item
+									label={t("任务说明")}
+									required
+									extra={t("写清目标、范围、产出和验收要求；协调者会据此拆分分工，成员看不到你的对话。")}
+								>
+									<Input.TextArea
+										value={brief}
+										onChange={(event) => {
+											setBrief(event.target.value);
+											setFormError(null);
+										}}
+										autoSize={{ minRows: 8, maxRows: 18 }}
+										placeholder={t(
+											"例如：整理仓库中的接口文档，找出缺失的鉴权说明并给出修改清单",
+										)}
+									/>
+								</Form.Item>
+								<Form.Item
+									label={t("完成后生成报告（可选）")}
+									extra={t(
+										"默认不生成报告：结束时只保存最终结论；开启后按所选模板撰写总报告并归档到报告中心。",
+									)}
+								>
+									<Switch
+										checked={reportEnabled}
+										onChange={(checked) => {
+											setReportEnabled(checked);
+											setFormError(null);
+										}}
+									/>
+								</Form.Item>
+								{reportEnabled ? (
+									<ReportTemplatePicker
+										value={reportChoice}
+										onChange={(next) => {
+											setReportChoice(next);
+											setFormError(null);
+										}}
+										disabled={submitting}
+									/>
+								) : null}
+							</Form>
+						) : null}
+
+						{!props.securityCheck && !team && step === 1 ? (
 							<>
 								{props.doctrines.length === 0 ? (
 									<Alert
@@ -2288,42 +2452,14 @@ function CreateEngineForm(props: {
 												: "本工程每个成员的会话都会挂载这里打开的能力；换一条指挥思路会恢复成它自己的默认选择。"}
 										</Text>
 									</div>
-									<Space size={24} wrap className="enginewiz-capabilities__switches">
-										<Space size={8}>
-											<Switch
-												checked={capabilities.droid}
-												onChange={(checked) =>
-													setCapabilities((previous) => ({ ...previous, droid: checked }))
-												}
-											/>
-											<Text>{t("安卓")}</Text>
-										</Space>
-										<Space size={8}>
-											<Switch
-												checked={capabilities.ios}
-												onChange={(checked) =>
-													setCapabilities((previous) => ({ ...previous, ios: checked }))
-												}
-											/>
-											<Text>{t("iOS")}</Text>
-										</Space>
-										<Space size={8}>
-											<Switch
-												checked={capabilities.credentials}
-												onChange={(checked) =>
-													setCapabilities((previous) => ({ ...previous, credentials: checked }))
-												}
-											/>
-											<Text>{t("凭据中心")}</Text>
-										</Space>
-									</Space>
+									{capabilityControls}
 								</div>
 
 								{agentSettings}
 							</>
 						) : null}
 
-						{step === 2 ? (
+						{step === 2 && !team ? (
 							<Form layout="vertical" requiredMark={false}>
 								{props.securityCheck && (
 									<Form.Item label="补充检查要求（可选）">
@@ -2381,9 +2517,23 @@ function CreateEngineForm(props: {
 
 						{step === settingsStep ? (
 							<>
+								{team ? (
+									<>
+										<div className="enginewiz-capabilities">
+											<div className="enginewiz-capabilities__head">
+												<Text strong>{t("工具能力")}</Text>
+												<Text type="secondary">
+													{t("蜂群每个成员的会话都会挂载这里打开的能力，默认全部关闭。")}
+												</Text>
+											</div>
+											{capabilityControls}
+										</div>
+										{agentSettings}
+									</>
+								) : null}
 								{props.securityCheck && agentSettings}
 								<div className="enginewiz-grid">
-									{props.project ? (
+									{props.project && !team ? (
 										<SettingsGroup
 											title={getLanguage() === "en" ? "Final report" : "工程总报告"}
 											note={getLanguage() === "en" ? "Required" : "必填"}
@@ -2577,11 +2727,24 @@ function CreateEngineForm(props: {
 										</Typography.Paragraph>
 									)}
 									<Space size={24} wrap>
-										{!props.securityCheck && (
+										{team ? (
+											<Text type="secondary">
+												{t("类型")} <Text strong>{t("蜂群")}</Text>
+											</Text>
+										) : null}
+										{!props.securityCheck && !team && (
 											<Text type="secondary">
 												{t("指挥")} <Text strong>{selectedDoctrine?.name ?? t("待填写")}</Text>
 											</Text>
 										)}
+										{team ? (
+											<Text type="secondary">
+												{t("报告")}{" "}
+												<Text strong>
+													{reportEnabled && reportChoice ? t("按模板生成") : t("不生成")}
+												</Text>
+											</Text>
+										) : null}
 										<Text type="secondary">
 											{t("Agent")}{" "}
 											<Text strong>
@@ -2617,9 +2780,13 @@ function CreateEngineForm(props: {
 									</Space>
 								</Card>
 								<Text type="secondary">
-									{t(
-										"启动后由协调者组建团队并通过共享黑板协作与独立验证；操作员保留暂停、恢复、终止、追加目标和向协调者追加要求。手动操作会停用后续定时计划。",
-									)}
+									{team
+										? t(
+												"启动后由协调者组建团队并通过共享黑板协作与独立验证；操作员保留暂停、恢复、终止和向协调者追加要求。手动操作会停用后续定时计划。",
+											)
+										: t(
+												"启动后由协调者组建团队并通过共享黑板协作与独立验证；操作员保留暂停、恢复、终止、追加目标和向协调者追加要求。手动操作会停用后续定时计划。",
+											)}
 								</Text>
 							</>
 						) : null}
@@ -2656,10 +2823,11 @@ function CreateEngineForm(props: {
 							) : (
 								<Text type="secondary">DRAFT / 0{step}</Text>
 							)}
-							<Text strong>{name.trim() || t("未命名工程")}</Text>
+							<Text strong>{name.trim() || (team ? t("未命名蜂群") : t("未命名工程"))}</Text>
 							<Text type="secondary">
-								{!props.securityCheck && `${selectedDoctrine?.name ?? t("待填写")} · `}
-								{selectedPresetLabel}
+								{team
+									? `${reportEnabled ? t("生成报告") : t("不生成报告")} · ${selectedPresetLabel}`
+									: `${!props.securityCheck ? `${selectedDoctrine?.name ?? t("待填写")} · ` : ""}${selectedPresetLabel}`}
 							</Text>
 							{files.length > 0 ? (
 								<Text type="secondary">

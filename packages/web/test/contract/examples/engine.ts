@@ -163,6 +163,8 @@ const sampleEngine = {
 	},
 	id: "id-1",
 	architecture: "swarm" as const,
+	kind: "engagement" as const,
+	brief: null,
 	submissionSource: "text",
 	projectId: "project-1",
 	projectName: "示例文本",
@@ -265,10 +267,9 @@ export const client = {
 	engine_create: {
 		type: "engine_create",
 		input: {
+			kind: "team",
+			brief: "示例文本",
 			name: "示例文本",
-			reportTemplateId: "id-1",
-			targets: "text",
-			doctrines: ["text"],
 			presetIds: ["preset-1"],
 			presetOptional: false,
 			limits: {

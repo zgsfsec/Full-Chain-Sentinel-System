@@ -17,6 +17,8 @@ function engine(over: Partial<SentinelEngine> = {}): SentinelEngine {
 	return {
 		id: "e1",
 		architecture: "swarm",
+		kind: "engagement",
+		brief: null,
 		projectId: "p1",
 		projectName: "靶场",
 		name: "内网打点",
@@ -129,6 +131,21 @@ test("a paused run keeps the conversation readable and the box closed", () => {
 	const html = workspace(engine({ status: "paused" }), CONVERSATION, "coordinator");
 	expect(html).toContain("工程未运行，暂时不能对话");
 	expect(html).toMatch(/<textarea[^>]*disabled=""[^>]*>/);
+});
+
+test("a team shows its final conclusion and has no add-targets control", () => {
+	const html = workspace(
+		engine({
+			kind: "team",
+			brief: "整理接口文档",
+			report: "# 最终结论\n\n接口文档缺少鉴权说明。",
+			reportVersions: [{ version: 1, createdAt: 1 }],
+		}),
+	);
+	expect(html).toContain("查看最终结论");
+	expect(html).not.toContain("查看总报告");
+	expect(html).not.toContain("追加目标");
+	expect(html).toContain("蜂群");
 });
 
 test("a legacy run is read-only history, with nothing to write in", () => {

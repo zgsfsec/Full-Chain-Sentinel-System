@@ -934,6 +934,8 @@ describe("board objects and derived assignments", () => {
 		// Strip what an earlier build did not have.
 		const raw = openSqliteDatabase(path);
 		raw.exec(`DROP TABLE swarm_objects;
+			ALTER TABLE engines DROP COLUMN kind;
+			ALTER TABLE engines DROP COLUMN brief;
 			ALTER TABLE swarm_assignments DROP COLUMN object_id;
 			ALTER TABLE swarm_assignments DROP COLUMN kind;
 			ALTER TABLE swarm_assignments DROP COLUMN source_artifact_id;
@@ -942,6 +944,7 @@ describe("board objects and derived assignments", () => {
 		raw.close();
 
 		const migrated = storeAt(path);
+		expect(migrated.getEngine(engine.id)).toMatchObject({ kind: "engagement", brief: null });
 		const objects = migrated.listObjects(engine.id);
 		expect(objects.map((item) => [item.label, item.source])).toEqual([
 			["10.0.0.5", "target"],

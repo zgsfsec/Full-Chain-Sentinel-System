@@ -64,6 +64,8 @@ const engines: SentinelEngine[] = [
 	{
 		id: "e1",
 		architecture: "legacy",
+		kind: "engagement",
+		brief: null,
 		projectId: "p1",
 		projectName: "靶场",
 		name: "内网打点",
@@ -117,6 +119,8 @@ const engines: SentinelEngine[] = [
 	{
 		id: "e2",
 		architecture: "swarm",
+		kind: "engagement",
+		brief: null,
 		projectId: "p2",
 		projectName: "别的项目",
 		name: "别的工程",

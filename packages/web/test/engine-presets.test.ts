@@ -167,6 +167,8 @@ describe("buildCoordinatorBrief", () => {
 		return {
 			id: "engine-1",
 			architecture: "swarm",
+			kind: "engagement",
+			brief: null,
 			projectId: "p1",
 			projectName: "P1",
 			name: "工程",
@@ -200,6 +202,30 @@ describe("buildCoordinatorBrief", () => {
 		presets: Parameters<typeof buildCoordinatorBrief>[2] = [],
 		records: Parameters<typeof buildCoordinatorBrief>[4] = [],
 	) => buildCoordinatorBrief(engineFixture(presetOptional), [standard], presets, "initial", records);
+
+	test("a team gets a generic brief driven by its task description, without engagement doctrines", () => {
+		const team = engineFixture(true);
+		team.kind = "team";
+		team.brief = "整理仓库接口文档，列出缺失的鉴权说明";
+		team.targets = [];
+		team.doctrines = [];
+		const text = buildCoordinatorBrief(team, [standard], [], "initial", []);
+		expect(text).toContain("你是多 Agent 蜂群团队的协调者");
+		expect(text).toContain("整理仓库接口文档，列出缺失的鉴权说明");
+		expect(text).toContain("调用 swarm_finish 提交最终结论");
+		expect(text).not.toContain("目标清单");
+		expect(text).not.toContain("只做授权范围内的测试");
+		expect(text).not.toContain("总报告按以下模板撰写");
+
+		const templated = {
+			...team,
+			reportTemplate: { id: "builtin-pentest", name: "渗透测试报告", revision: "r1", markdown: "## 结论" },
+		};
+		const withTemplate = buildCoordinatorBrief(templated, [standard], [], "initial", []);
+		expect(withTemplate).toContain("调用 swarm_finish 提交 markdown 总报告");
+		expect(withTemplate).toContain("总报告按以下模板撰写");
+		expect(withTemplate).toContain("## 结论");
+	});
 
 	test("introduces board objects and member derivation", () => {
 		const withObject = engineFixture(true);

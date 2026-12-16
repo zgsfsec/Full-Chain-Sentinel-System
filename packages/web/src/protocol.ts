@@ -1724,6 +1724,13 @@ export type SentinelEngineStatus = "scheduled" | "running" | "paused" | "complet
 /** Execution architecture of a stored engineering run. Legacy runs are read-only history. */
 export type SentinelEngineArchitecture = "swarm" | "legacy";
 
+/**
+ * What an execution is: a penetration-testing engagement (工程) bound to targets,
+ * doctrines and a report, or a generic multi-agent team (蜂群) driven by a task
+ * brief with an optional report.
+ */
+export type SentinelEngineKind = "engagement" | "team";
+
 /** Role of a named member inside a Swarm engineering team. */
 export type SentinelSwarmMemberRole = "coordinator" | "executor" | "verifier";
 
@@ -2128,20 +2135,28 @@ export interface SentinelEngine {
 	/**
 	 * The template the final report is written against, of either kind: it says
 	 * whether the report is a Markdown document or a web page. Frozen when the
-	 * engine was created or its template last changed; null only on a run that
-	 * predates required templates, which cannot start until one is chosen.
+	 * engine was created or its template last changed. Null on a "team" run with
+	 * no template chosen (it then saves only a final conclusion and archives no
+	 * report), and on an engagement that predates required templates, which cannot
+	 * start until one is chosen.
 	 */
 	reportTemplate?: AnyReportTemplateSnapshot | null;
 	id: string;
 	/** Execution architecture: "swarm" for new runs, "legacy" for read-only historical runs. */
 	architecture: SentinelEngineArchitecture;
+	/** Run kind: "engagement" is a penetration-testing run; "team" is a generic swarm team (蜂群). */
+	kind: SentinelEngineKind;
+	/** Task description of a "team" run; null for an engagement. */
+	brief: string | null;
 	submissionSource?: string;
 	projectId: string;
 	projectName: string;
 	name: string;
 	status: SentinelEngineStatus;
 	pauseNote: string | null;
+	/** Engagement target list; empty for a "team" run. */
 	targets: SentinelEngineTarget[];
+	/** Command doctrine ids; empty for a "team" run. */
 	doctrines: string[];
 	/**
 	 * Preset agents the coordinator may assign to members. Empty means no restriction:
@@ -4059,15 +4074,25 @@ export interface SentinelSessionPresetView {
 
 /** Operator input when creating an engineering run. */
 export interface SentinelEngineCreateInput {
+	/** Run kind; omitted means "engagement". A "team" run is a generic swarm team (蜂群). */
+	kind?: SentinelEngineKind;
+	/**
+	 * Task description for a "team" run: required and non-empty when `kind` is
+	 * "team", ignored for an engagement.
+	 */
+	brief?: string;
 	/**
 	 * Names the template the final report is written against, of either kind; its
-	 * kind is what the report is. Required: no template is taken by default.
+	 * kind is what the report is. Required for an engagement (no template is taken
+	 * by default); optional for a team — omitted means the team only saves a final
+	 * conclusion and archives no report.
 	 */
-	reportTemplateId: string;
+	reportTemplateId?: string;
 	name: string;
-	/** One target per line, `target [note]`; blank lines dropped. */
-	targets: string;
-	doctrines: string[];
+	/** One target per line, `target [note]`; blank lines dropped. Required for an engagement, ignored for a team. */
+	targets?: string;
+	/** Required for an engagement (at least one); ignored for a team. */
+	doctrines?: string[];
 	/** Preset agents the coordinator may assign; empty or omitted means no restriction. */
 	presetIds?: string[];
 	/** Whether a member may run without a preset; omitted means it may. */

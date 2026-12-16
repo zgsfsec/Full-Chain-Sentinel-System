@@ -6018,6 +6018,10 @@
 		"Omit__SentinelEngineCreateInput__targets_doctrines": {
 			"type": "object",
 			"properties": {
+				"brief": {
+					"type": "string",
+					"description": "Task description for a \"team\" run: required and non-empty when `kind` is \"team\", ignored for an engagement."
+				},
 				"capabilities": {
 					"$ref": "#/$defs/Partial__SentinelEngineCapabilities",
 					"description": "What the run's member sessions may mount; every omitted switch is off."
@@ -6029,6 +6033,13 @@
 						"rule-block",
 						"rule-ai",
 						"ai"
+					]
+				},
+				"kind": {
+					"description": "Run kind; omitted means \"engagement\". A \"team\" run is a generic swarm team (蜂群).",
+					"enum": [
+						"engagement",
+						"team"
 					]
 				},
 				"limits": {
@@ -6050,7 +6061,7 @@
 				},
 				"reportTemplateId": {
 					"type": "string",
-					"description": "Names the template the final report is written against, of either kind; its kind is what the report is. Required: no template is taken by default."
+					"description": "Names the template the final report is written against, of either kind; its kind is what the report is. Required for an engagement (no template is taken by default); optional for a team — omitted means the team only saves a final conclusion and archives no report."
 				},
 				"schedule": {
 					"$ref": "#/$defs/SentinelEngineScheduleInput",
@@ -6059,8 +6070,7 @@
 			},
 			"required": [
 				"name",
-				"limits",
-				"reportTemplateId"
+				"limits"
 			]
 		},
 		"Omit__SentinelEngineLimits__maxRetries": {
@@ -10744,6 +10754,13 @@
 						"$ref": "#/$defs/SentinelSwarmAssignment"
 					}
 				},
+				"brief": {
+					"type": [
+						"string",
+						"null"
+					],
+					"description": "Task description of a \"team\" run; null for an engagement."
+				},
 				"capabilities": {
 					"$ref": "#/$defs/SentinelEngineCapabilities",
 					"description": "What this run's member sessions may mount."
@@ -10753,6 +10770,7 @@
 				},
 				"doctrines": {
 					"type": "array",
+					"description": "Command doctrine ids; empty for a \"team\" run.",
 					"items": {
 						"type": "string"
 					}
@@ -10769,6 +10787,10 @@
 				},
 				"id": {
 					"type": "string"
+				},
+				"kind": {
+					"$ref": "#/$defs/SentinelEngineKind",
+					"description": "Run kind: \"engagement\" is a penetration-testing run; \"team\" is a generic swarm team (蜂群)."
 				},
 				"limits": {
 					"$ref": "#/$defs/SentinelEngineLimits"
@@ -10825,7 +10847,7 @@
 					"description": "Final report markdown, once the coordinator declared the engine done."
 				},
 				"reportTemplate": {
-					"description": "The template the final report is written against, of either kind: it says whether the report is a Markdown document or a web page. Frozen when the engine was created or its template last changed; null only on a run that predates required templates, which cannot start until one is chosen.",
+					"description": "The template the final report is written against, of either kind: it says whether the report is a Markdown document or a web page. Frozen when the engine was created or its template last changed. Null on a \"team\" run with no template chosen (it then saves only a final conclusion and archives no report), and on an engagement that predates required templates, which cannot start until one is chosen.",
 					"anyOf": [
 						{
 							"anyOf": [
@@ -10905,6 +10927,7 @@
 				},
 				"targets": {
 					"type": "array",
+					"description": "Engagement target list; empty for a \"team\" run.",
 					"items": {
 						"$ref": "#/$defs/SentinelEngineTarget"
 					}
@@ -10920,6 +10943,8 @@
 			"required": [
 				"id",
 				"architecture",
+				"kind",
+				"brief",
 				"projectId",
 				"projectName",
 				"name",
@@ -10981,12 +11006,17 @@
 			"type": "object",
 			"description": "Operator input when creating an engineering run.",
 			"properties": {
+				"brief": {
+					"type": "string",
+					"description": "Task description for a \"team\" run: required and non-empty when `kind` is \"team\", ignored for an engagement."
+				},
 				"capabilities": {
 					"$ref": "#/$defs/Partial__SentinelEngineCapabilities",
 					"description": "What the run's member sessions may mount; every omitted switch is off."
 				},
 				"doctrines": {
 					"type": "array",
+					"description": "Required for an engagement (at least one); ignored for a team.",
 					"items": {
 						"type": "string"
 					}
@@ -10998,6 +11028,13 @@
 						"rule-block",
 						"rule-ai",
 						"ai"
+					]
+				},
+				"kind": {
+					"description": "Run kind; omitted means \"engagement\". A \"team\" run is a generic swarm team (蜂群).",
+					"enum": [
+						"engagement",
+						"team"
 					]
 				},
 				"limits": {
@@ -11019,7 +11056,7 @@
 				},
 				"reportTemplateId": {
 					"type": "string",
-					"description": "Names the template the final report is written against, of either kind; its kind is what the report is. Required: no template is taken by default."
+					"description": "Names the template the final report is written against, of either kind; its kind is what the report is. Required for an engagement (no template is taken by default); optional for a team — omitted means the team only saves a final conclusion and archives no report."
 				},
 				"schedule": {
 					"$ref": "#/$defs/SentinelEngineScheduleInput",
@@ -11027,14 +11064,11 @@
 				},
 				"targets": {
 					"type": "string",
-					"description": "One target per line, `target [note]`; blank lines dropped."
+					"description": "One target per line, `target [note]`; blank lines dropped. Required for an engagement, ignored for a team."
 				}
 			},
 			"required": [
-				"reportTemplateId",
 				"name",
-				"targets",
-				"doctrines",
 				"limits"
 			]
 		},
@@ -11045,6 +11079,13 @@
 				"rule-block",
 				"rule-ai",
 				"ai"
+			]
+		},
+		"SentinelEngineKind": {
+			"description": "What an execution is: a penetration-testing engagement (工程) bound to targets, doctrines and a report, or a generic multi-agent team (蜂群) driven by a task brief with an optional report.",
+			"enum": [
+				"engagement",
+				"team"
 			]
 		},
 		"SentinelEngineLimits": {
@@ -28493,7 +28534,7 @@
 		}
 	},
 	"typesSource": {
-		"hash": "51a1642a933fe90cfdca1eab2383101aa5f6adca7fe9c20b80433343479d5bfa",
+		"hash": "345c951182cd9b98c375f2876f367d18459448b42c0c359ca4b3d39ce0ba7b32",
 		"files": [
 			"packages/agent/src/agent-loop.ts",
 			"packages/agent/src/agent.ts",

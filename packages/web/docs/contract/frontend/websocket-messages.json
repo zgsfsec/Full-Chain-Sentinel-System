@@ -4176,7 +4176,7 @@
 			},
 			"engine_create": {
 				"domain": "engine",
-				"description": "新建一个工程，新建的都是 Swarm 工程。每份总报告都按一个模板撰写，没有「不用模板」的取值，也没有默认模板：`input.reportTemplateId` 必填，指定总报告所用的模板，可以是 `/api/reports/templates` 里的 Markdown 模板，也可以是 `/api/reports/html-templates` 里的 HTML 模板。模板属于哪一类，总报告就是哪一类：Markdown 文档，或由 HTML 模板排版的网页。工程创建时把这份模板冻结在自己身上。不传 `reportTemplateId` 回 `请选择报告类型和模板`。",
+				"description": "新建一个工程或蜂群（新建的都是 Swarm 架构），由 `input.kind` 区分：省略或 `engagement` 是工程，`team` 是蜂群。",
 				"fields": "`input`：SentinelEngineCreateInput",
 				"replies": [
 					"error"
@@ -4187,19 +4187,16 @@
 					"engine_update",
 					"sessions"
 				],
-				"failures": "`未配置配置目录，无法使用工程模式`、`请先创建或选择一个项目，工程属于项目`、`环境检查未通过`、`Docker 环境不可用（{detail}）。请在「设置 → 环境」中修复后复检。`、`工程能力开关格式错误`、`工程名称不能为空`、`目标列表不能为空（一行一个目标，可带备注）`、`请至少选择一个指挥思路`、`未配置守门模型：请在 设置 → 模型 给「守门模型」选一条模型（或让它跟随主模型）后再选「AI 裁判」`、`请选择报告类型和模板`、`报告模板不存在或已删除，请重新选择。`、`定时计划无效`、`计划时区无效，请重新打开页面后再试`、`开始时间必须晚于当前时间`、`暂停时间和恢复时间必须同时填写，或同时留空`、`暂停时间必须晚于开始时间`、`恢复时间必须晚于暂停时间`、`最晚停止时间必须晚于最后一次计划动作`、`协调者模型未配置：请先在「设置 → 模型 → 工程角色分配」给「协调者」选择模型（或让它跟随主模型）`",
+				"failures": "`未配置配置目录，无法使用工程模式`、`请先创建或选择一个项目，工程属于项目`、`环境检查未通过`、`Docker 环境不可用（{detail}）。请在「设置 → 环境」中修复后复检。`、`工程能力开关格式错误`、`工程名称不能为空`、`请填写蜂群名称`、`请填写任务说明`、`目标列表不能为空（一行一个目标，可带备注）`、`请至少选择一个指挥思路`、`未配置守门模型：请在 设置 → 模型 给「守门模型」选一条模型（或让它跟随主模型）后再选「AI 裁判」`、`请选择报告类型和模板`、`报告模板不存在或已删除，请重新选择。`、`定时计划无效`、`计划时区无效，请重新打开页面后再试`、`开始时间必须晚于当前时间`、`暂停时间和恢复时间必须同时填写，或同时留空`、`暂停时间必须晚于开始时间`、`恢复时间必须晚于暂停时间`、`最晚停止时间必须晚于最后一次计划动作`、`协调者模型未配置：请先在「设置 → 模型 → 工程角色分配」给「协调者」选择模型（或让它跟随主模型）`",
 				"schema": {
 					"$ref": "#/$defs/Ws.client.engine_create"
 				},
 				"example": {
 					"type": "engine_create",
 					"input": {
+						"kind": "team",
+						"brief": "示例文本",
 						"name": "示例文本",
-						"reportTemplateId": "id-1",
-						"targets": "text",
-						"doctrines": [
-							"text"
-						],
 						"presetIds": [
 							"preset-1"
 						],
@@ -4435,7 +4432,7 @@
 			},
 			"engine_add_targets": {
 				"domain": "engine",
-				"description": "给一个工程追加目标。追加的目标写进工程的目标清单，同时在黑板上发一条操作员消息，列出新增目标并提及协调者；工程运行中时协调者随即被唤醒。",
+				"description": "给一个工程追加目标。追加的目标写进工程的目标清单，同时在黑板上发一条操作员消息，列出新增目标并提及协调者；工程运行中时协调者随即被唤醒。蜂群没有目标清单，调用会失败并回 `蜂群没有目标清单，请直接向协调者追加要求`，追加要求用 `engine_steer_coordinator`。",
 				"fields": "`id`：string；`targets`：string",
 				"replies": [],
 				"broadcasts": [
@@ -4443,7 +4440,7 @@
 					"engine_update",
 					"sessions"
 				],
-				"failures": "`工程不存在`、`追加的目标列表为空`",
+				"failures": "`工程不存在`、`蜂群没有目标清单，请直接向协调者追加要求`、`追加的目标列表为空`",
 				"schema": {
 					"$ref": "#/$defs/Ws.client.engine_add_targets"
 				},
@@ -10171,6 +10168,8 @@
 						},
 						"id": "id-1",
 						"architecture": "swarm",
+						"kind": "engagement",
+						"brief": null,
 						"submissionSource": "text",
 						"projectId": "project-1",
 						"projectName": "示例文本",
@@ -10611,6 +10610,8 @@
 							},
 							"id": "id-1",
 							"architecture": "swarm",
+							"kind": "engagement",
+							"brief": null,
 							"submissionSource": "text",
 							"projectId": "project-1",
 							"projectName": "示例文本",
@@ -10893,7 +10894,7 @@
 			},
 			"engine_report": {
 				"domain": "engine",
-				"description": "工程的报告快照。",
+				"description": "工程的报告快照。蜂群没有模板时的最终结论也通过它返回；已归档版本的文件名在蜂群没有模板时用「最终结论」，其余用「总报告」。",
 				"fields": "`id`：string；`markdown`：string；`filename`：string",
 				"sentWhen": "回复 `engine_report_snapshot` 时，只发给发出消息的连接",
 				"schema": {
@@ -29347,12 +29348,17 @@
 			"type": "object",
 			"description": "Operator input when creating an engineering run.",
 			"properties": {
+				"brief": {
+					"type": "string",
+					"description": "Task description for a \"team\" run: required and non-empty when `kind` is \"team\", ignored for an engagement."
+				},
 				"capabilities": {
 					"$ref": "#/$defs/Partial__SentinelEngineCapabilities",
 					"description": "What the run's member sessions may mount; every omitted switch is off."
 				},
 				"doctrines": {
 					"type": "array",
+					"description": "Required for an engagement (at least one); ignored for a team.",
 					"items": {
 						"type": "string"
 					}
@@ -29364,6 +29370,13 @@
 						"rule-block",
 						"rule-ai",
 						"ai"
+					]
+				},
+				"kind": {
+					"description": "Run kind; omitted means \"engagement\". A \"team\" run is a generic swarm team (蜂群).",
+					"enum": [
+						"engagement",
+						"team"
 					]
 				},
 				"limits": {
@@ -29385,7 +29398,7 @@
 				},
 				"reportTemplateId": {
 					"type": "string",
-					"description": "Names the template the final report is written against, of either kind; its kind is what the report is. Required: no template is taken by default."
+					"description": "Names the template the final report is written against, of either kind; its kind is what the report is. Required for an engagement (no template is taken by default); optional for a team — omitted means the team only saves a final conclusion and archives no report."
 				},
 				"schedule": {
 					"$ref": "#/$defs/SentinelEngineScheduleInput",
@@ -29393,14 +29406,11 @@
 				},
 				"targets": {
 					"type": "string",
-					"description": "One target per line, `target [note]`; blank lines dropped."
+					"description": "One target per line, `target [note]`; blank lines dropped. Required for an engagement, ignored for a team."
 				}
 			},
 			"required": [
-				"reportTemplateId",
 				"name",
-				"targets",
-				"doctrines",
 				"limits"
 			]
 		},
@@ -29845,6 +29855,13 @@
 						"$ref": "#/$defs/SentinelSwarmAssignment"
 					}
 				},
+				"brief": {
+					"type": [
+						"string",
+						"null"
+					],
+					"description": "Task description of a \"team\" run; null for an engagement."
+				},
 				"capabilities": {
 					"$ref": "#/$defs/SentinelEngineCapabilities",
 					"description": "What this run's member sessions may mount."
@@ -29854,6 +29871,7 @@
 				},
 				"doctrines": {
 					"type": "array",
+					"description": "Command doctrine ids; empty for a \"team\" run.",
 					"items": {
 						"type": "string"
 					}
@@ -29870,6 +29888,10 @@
 				},
 				"id": {
 					"type": "string"
+				},
+				"kind": {
+					"$ref": "#/$defs/SentinelEngineKind",
+					"description": "Run kind: \"engagement\" is a penetration-testing run; \"team\" is a generic swarm team (蜂群)."
 				},
 				"limits": {
 					"$ref": "#/$defs/SentinelEngineLimits"
@@ -29926,7 +29948,7 @@
 					"description": "Final report markdown, once the coordinator declared the engine done."
 				},
 				"reportTemplate": {
-					"description": "The template the final report is written against, of either kind: it says whether the report is a Markdown document or a web page. Frozen when the engine was created or its template last changed; null only on a run that predates required templates, which cannot start until one is chosen.",
+					"description": "The template the final report is written against, of either kind: it says whether the report is a Markdown document or a web page. Frozen when the engine was created or its template last changed. Null on a \"team\" run with no template chosen (it then saves only a final conclusion and archives no report), and on an engagement that predates required templates, which cannot start until one is chosen.",
 					"anyOf": [
 						{
 							"anyOf": [
@@ -30006,6 +30028,7 @@
 				},
 				"targets": {
 					"type": "array",
+					"description": "Engagement target list; empty for a \"team\" run.",
 					"items": {
 						"$ref": "#/$defs/SentinelEngineTarget"
 					}
@@ -30021,6 +30044,8 @@
 			"required": [
 				"id",
 				"architecture",
+				"kind",
+				"brief",
 				"projectId",
 				"projectName",
 				"name",
@@ -30326,6 +30351,13 @@
 				"droid",
 				"ios",
 				"credentials"
+			]
+		},
+		"SentinelEngineKind": {
+			"description": "What an execution is: a penetration-testing engagement (工程) bound to targets, doctrines and a report, or a generic multi-agent team (蜂群) driven by a task brief with an optional report.",
+			"enum": [
+				"engagement",
+				"team"
 			]
 		},
 		"SentinelSwarmMember": {

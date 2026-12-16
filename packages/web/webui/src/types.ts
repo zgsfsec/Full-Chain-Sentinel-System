@@ -3446,6 +3446,9 @@ export type SentinelEngineStatus = "scheduled" | "running" | "paused" | "complet
 
 export type SentinelEngineArchitecture = "swarm" | "legacy";
 
+/** "engagement" is a penetration-testing run (工程); "team" is a generic swarm team (蜂群). */
+export type SentinelEngineKind = "engagement" | "team";
+
 export type SentinelSwarmMemberRole = "coordinator" | "executor" | "verifier";
 
 export type SentinelSwarmMemberStatus = "working" | "waiting" | "removed";
@@ -3757,9 +3760,14 @@ export interface SentinelEngineCapabilities {
 }
 
 export interface SentinelEngine {
+	/** Frozen report template; null on a team without one (conclusion only) or a pre-template engagement. */
 	reportTemplate?: AnyReportTemplateSnapshot | null;
 	id: string;
 	architecture: SentinelEngineArchitecture;
+	/** "engagement" is a penetration-testing run; "team" is a generic swarm team (蜂群). */
+	kind: SentinelEngineKind;
+	/** Task description of a "team" run; null for an engagement. */
+	brief: string | null;
 	submissionSource?: string;
 	projectId: string;
 	projectName: string;
@@ -3845,10 +3853,15 @@ export interface SentinelSessionPresetView {
 }
 
 export interface SentinelEngineCreateInput {
-	reportTemplateId: string;
+	/** Omitted means "engagement"; "team" creates a generic swarm team (蜂群). */
+	kind?: SentinelEngineKind;
+	/** Task description, required for a "team" run. */
+	brief?: string;
+	/** Required for an engagement; optional for a team (omitted = save only the final conclusion). */
+	reportTemplateId?: string;
 	name: string;
-	targets: string;
-	doctrines: string[];
+	targets?: string;
+	doctrines?: string[];
 	presetIds?: string[];
 	presetOptional?: boolean;
 	limits: SentinelEngineLimits;

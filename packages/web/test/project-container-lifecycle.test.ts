@@ -171,6 +171,8 @@ test("only engines with work in flight block a container stop", () => {
 	const base: Omit<SentinelEngine, "status" | "members"> = {
 		id: "e1",
 		architecture: "swarm",
+		kind: "engagement",
+		brief: null,
 		projectId: "p1",
 		projectName: "靶场",
 		name: "内网打点",

@@ -583,6 +583,77 @@ describe("starting a run", () => {
 		expect(h.manager.listEngines()).toEqual([]);
 	});
 
+	test("a team requires its name and task brief and ignores engagement fields", async () => {
+		const h = await setup({ noRun: true });
+		const base = { kind: "team" as const, brief: "整理仓库接口文档", reportTemplateId: undefined };
+		await expect(h.manager.createEngine(project(h.dir), input({ ...base, name: "  " }))).rejects.toThrow(
+			"请填写蜂群名称",
+		);
+		await expect(h.manager.createEngine(project(h.dir), input({ ...base, brief: "  " }))).rejects.toThrow(
+			"请填写任务说明",
+		);
+		expect(h.manager.listEngines()).toEqual([]);
+		const run = await h.startRun(base);
+		const engine = h.board(run);
+		expect([engine.kind, engine.brief, engine.targets, engine.doctrines, engine.reportTemplate]).toEqual([
+			"team",
+			"整理仓库接口文档",
+			[],
+			[],
+			null,
+		]);
+	});
+
+	test("a team is driven by its task brief and finishes with a final conclusion when it has no template", async () => {
+		const h = await setup({
+			input: { kind: "team", brief: "整理仓库接口文档，列出缺失的鉴权说明", reportTemplateId: undefined },
+		});
+		const run = h.first;
+		expect(h.board(run).kind).toBe("team");
+		expect(run.coordinator.prompts[0]).toContain("蜂群「内网打点」已启动");
+		expect(run.coordinator.prompts[1]).toContain("提交最终结论");
+		const snapshot = h.manager.reportSnapshot(run.engineId);
+		expect(snapshot.markdown).toContain("# 蜂群进度快照：内网打点");
+		expect(snapshot.markdown).toContain("- 任务说明：");
+		expect(snapshot.markdown).toContain("整理仓库接口文档，列出缺失的鉴权说明");
+		expect(snapshot.markdown).not.toContain("目标数");
+
+		const saved = await call(toolNamed(h.tools(run), "swarm_finish"), {
+			report: "# 最终结论\n\n接口文档缺少鉴权说明。",
+		});
+		expect(saved).toEqual({ text: "已结束，最终结论已保存。", isError: false });
+		const done = h.board(run);
+		expect([done.status, done.report, done.reportTemplate]).toEqual([
+			"completed",
+			"# 最终结论\n\n接口文档缺少鉴权说明。",
+			null,
+		]);
+		expect(done.reportVersions.map((item) => item.version)).toEqual([1]);
+		expect(h.hooks.archiveReport).not.toHaveBeenCalled();
+		expect(h.manager.reportSnapshot(run.engineId, 1)).toEqual({
+			filename: "内网打点-最终结论-v1.md",
+			markdown: "# 最终结论\n\n接口文档缺少鉴权说明。",
+		});
+	});
+
+	test("a team has no target list and can be paused and resumed without a template", async () => {
+		const h = await setup({
+			input: { kind: "team", brief: "整理仓库接口文档", reportTemplateId: undefined },
+		});
+		const run = h.first;
+		expect(() => h.manager.addTargets(run.engineId, "10.0.0.9")).toThrow("蜂群没有目标清单，请直接向协调者追加要求");
+		await h.manager.pauseEngine(run.engineId);
+		h.attach(run);
+		const resuming = h.manager.resumeEngine(run.engineId);
+		await vi.waitFor(() => expect(run.coordinator.prompts).toHaveLength(1));
+		expect(run.coordinator.prompts[0]).toContain("蜂群已恢复运行");
+		expect(run.coordinator.prompts[0]).toContain("用 swarm_finish 提交最终结论");
+		run.coordinator.finish();
+		await resuming;
+		await drain();
+		expect(h.board(run).status).toBe("running");
+	});
+
 	test("a submission makes one run however many times it arrives, and stays with its project", async () => {
 		const h = await setup({ noRun: true });
 		const submission = {
@@ -1198,6 +1269,20 @@ describe("the finish gate", () => {
 		expect((await call(finish, { report: "再来" })).text).toBe(
 			"不能结束工程：工程未在运行中，不能结束；请先继续工程",
 		);
+	});
+
+	test("a team with a report template archives its final report in the report center", async () => {
+		const h = await setup({ noRun: true });
+		const run = await h.startRun({
+			kind: "team",
+			brief: "整理接口文档",
+			reportTemplateId: "builtin-pentest",
+		});
+		const archived = await call(toolNamed(h.tools(run), "swarm_finish"), { report: "# 总报告\n\n结论。" });
+		expect(archived).toEqual({ text: "工程已结束，总报告已归档。", isError: false });
+		expect(h.hooks.archiveReport).toHaveBeenCalledTimes(1);
+		expect(h.board(run).reportTemplate?.id).toBe("builtin-pentest");
+		expect(h.manager.reportSnapshot(run.engineId, 1)?.filename).toBe("内网打点-总报告-v1.md");
 	});
 
 	test("a failed archive leaves the run running so the report can be fixed and resubmitted", async () => {
@@ -2056,6 +2141,7 @@ describe("an old commander run", () => {
 			"stopped",
 			"旧版指挥官工程仅作只读历史保留，已停止执行",
 		]);
+		expect([legacy.kind, legacy.brief]).toEqual(["engagement", null]);
 		expect(legacy.members).toEqual([]);
 		expect(legacy.tasks.map((task) => [task.id, task.status, task.vulns])).toEqual([["task-1", "done", 2]]);
 		expect(engineHasWorkInFlight(legacy)).toBe(false);

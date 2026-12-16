@@ -19,6 +19,7 @@ import type {
 	SentinelEngineCapabilities,
 	SentinelEngineEvent,
 	SentinelEngineGateMode,
+	SentinelEngineKind,
 	SentinelEngineLimits,
 	SentinelEngineSchedule,
 	SentinelEngineStatus,
@@ -66,6 +67,8 @@ const SCHEMA = `
 CREATE TABLE IF NOT EXISTS engines (
   id TEXT PRIMARY KEY,
   architecture TEXT NOT NULL DEFAULT 'legacy',
+  kind TEXT NOT NULL DEFAULT 'engagement',
+  brief TEXT,
   project_id TEXT NOT NULL,
   project_name TEXT NOT NULL,
   name TEXT NOT NULL,
@@ -282,6 +285,8 @@ CREATE TABLE IF NOT EXISTS swarm_resource_locks (
 interface EngineRow {
 	id: string;
 	architecture?: string | null;
+	kind?: string | null;
+	brief: string | null;
 	submission_source?: string | null;
 	project_id: string;
 	project_name: string;
@@ -499,6 +504,9 @@ export class EngineStore {
 		};
 		// Rows written before Swarm existed default to 'legacy' so they stay read-only history.
 		addEngineColumn("architecture", "architecture TEXT NOT NULL DEFAULT 'legacy'");
+		// Rows written before teams existed are engagements.
+		addEngineColumn("kind", "kind TEXT NOT NULL DEFAULT 'engagement'");
+		addEngineColumn("brief", "brief TEXT");
 		addEngineColumn("gate_mode", "gate_mode TEXT NOT NULL DEFAULT 'auto'");
 		addEngineColumn("preset_ids", "preset_ids TEXT NOT NULL DEFAULT '[]'");
 		addEngineColumn("preset_optional", "preset_optional INTEGER NOT NULL DEFAULT 1");
@@ -683,6 +691,8 @@ export class EngineStore {
 
 	createEngine(input: {
 		architecture?: SentinelEngineArchitecture;
+		kind?: SentinelEngineKind;
+		brief?: string | null;
 		reportTemplate?: AnyReportTemplateSnapshot | null;
 		projectId: string;
 		projectName: string;
@@ -707,6 +717,8 @@ export class EngineStore {
 			}
 		}
 		const architecture: SentinelEngineArchitecture = input.architecture ?? "swarm";
+		const kind: SentinelEngineKind = input.kind === "team" ? "team" : "engagement";
+		const brief = kind === "team" ? input.brief?.trim() || null : null;
 		const now = Date.now();
 		const id = `engine-${randomUUID()}`;
 		const status = input.status ?? "running";
@@ -720,14 +732,16 @@ export class EngineStore {
 			this.db
 				.prepare(
 					`INSERT INTO engines (
-						id, architecture, project_id, project_name, name, status, targets, doctrines,
+						id, architecture, kind, brief, project_id, project_name, name, status, targets, doctrines,
 						preset_ids, preset_optional, limits, gate_mode, capabilities, schedule,
 						created_at, started_at, report_template
-					) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+					) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 				)
 				.run(
 					id,
 					architecture,
+					kind,
+					brief,
 					input.projectId,
 					input.projectName,
 					input.name,
@@ -1982,6 +1996,8 @@ function engineFromRow(
 		reportTemplate: row.report_template ? (JSON.parse(row.report_template) as AnyReportTemplateSnapshot) : null,
 		id: row.id,
 		architecture,
+		kind: row.kind === "team" ? "team" : "engagement",
+		brief: row.brief ?? null,
 		submissionSource: row.submission_source ?? undefined,
 		projectId: row.project_id,
 		projectName: row.project_name,

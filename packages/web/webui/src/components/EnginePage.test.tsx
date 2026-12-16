@@ -10,7 +10,13 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test } from "vitest";
 import type { SentinelEngine, SentinelEngineTask, SentinelEngineTaskStatus } from "../types.ts";
-import { EngineReportTemplate, EngineReportTemplateBody, engineElapsedMs, TaskBoard } from "./EnginePage.tsx";
+import {
+	EnginePage,
+	EngineReportTemplate,
+	EngineReportTemplateBody,
+	engineElapsedMs,
+	TaskBoard,
+} from "./EnginePage.tsx";
 
 const TEMPLATE = { id: "builtin-pentest", name: "渗透测试报告", revision: "r1", markdown: "# 渗透测试报告" };
 
@@ -47,6 +53,8 @@ function fixtureEngine(
 	return {
 		id: "e1",
 		architecture: "legacy",
+		kind: "engagement",
+		brief: null,
 		projectId: "p1",
 		projectName: "靶场",
 		name: "内网打点",
@@ -145,6 +153,61 @@ test("only a scheduled or a paused engine offers another template", () => {
 	expect(body("scheduled", null)).toContain("还没有选择报告类型和模板");
 	expect(body("scheduled", null)).toContain("ant-segmented");
 	expect(body("completed", null)).toContain("没有使用模板");
+});
+
+test("a team without a template is told its final conclusion is kept, not a template report", () => {
+	const teamBody = (status: SentinelEngine["status"]) =>
+		renderToStaticMarkup(
+			createElement(EngineReportTemplateBody, {
+				engine: {
+					...fixtureEngine([], status),
+					architecture: "swarm",
+					kind: "team",
+					brief: "整理接口文档",
+					reportTemplate: null,
+				},
+				onPick: () => {},
+			}),
+		);
+	expect(teamBody("paused")).toContain("未选择报告模板：蜂群结束时只保存最终结论");
+	expect(teamBody("paused")).toContain("ant-segmented");
+	expect(teamBody("completed")).toContain("这个蜂群没有选报告模板，结束时只保存了最终结论。");
+	expect(teamBody("completed")).not.toContain("没有使用模板");
+});
+
+test("the list has a kind column and offers new swarm beside new engagement", () => {
+	const base = { ...fixtureEngine([], "running"), architecture: "swarm" as const };
+	const html = renderToStaticMarkup(
+		createElement(EnginePage, {
+			engines: [
+				{ ...base, id: "e1", name: "渗透工程", kind: "engagement" },
+				{ ...base, id: "e2", name: "资料蜂群", kind: "team", brief: "整理接口文档" },
+			],
+			doctrines: [],
+			presets: [],
+			onSend: () => {},
+			onError: () => {},
+			boards: {},
+			commanderEvents: {},
+			memberEvents: {},
+			taskEvents: {},
+			onOpenBoard: () => {},
+			onOpenMemberEvents: () => {},
+			onOpenMemberSession: () => {},
+			onOpenTaskEvents: () => {},
+			onOpenTaskSession: () => {},
+			onOpenCommanderEvents: () => {},
+			hasProject: true,
+			project: null,
+			onSaveDoctrine: async () => null,
+			judgeAvailable: false,
+		}),
+	);
+	expect(html).toContain("新建蜂群");
+	expect(html).toContain("类型");
+	expect(html).toContain("资料蜂群");
+	expect(html).toContain("蜂群");
+	expect(html).toContain("工程");
 });
 
 test("elapsed time is shown only where it is known", () => {

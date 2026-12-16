@@ -140,7 +140,7 @@ export interface SwarmCoordinatorPort extends SwarmCommonPort {
 		report: string,
 		reproduction?: CodeReproductionResult,
 		fields?: Record<string, string>,
-	): MaybePromise<{ ok: boolean; error?: string }>;
+	): MaybePromise<{ ok: boolean; error?: string; archived?: boolean }>;
 }
 
 export interface SwarmDerivePort extends SwarmCommonPort {
@@ -758,12 +758,12 @@ export function createSwarmCoordinatorTools(port: SwarmCoordinatorPort): ToolDef
 		name: "swarm_finish",
 		label: "Finish engineering run",
 		description:
-			"Archive a new version of the final report in the project report center and complete the engineering run. Refused while any member is working or any required assignment/independent review is unsettled. Honest negative conclusions (no findings / insufficient conditions / failed) are valid.",
+			"Complete the run by submitting its final conclusion or report. When a report template is set, a new version of the final markdown report is archived in the project report center; without one (a team run), the final conclusion is saved with the run and not archived. Refused while any member is working or any required assignment/independent review is unsettled. Honest negative conclusions (no findings / insufficient conditions / failed) are valid.",
 		parameters: Type.Object({
 			report: Type.String({
 				minLength: 1,
 				description:
-					"Final markdown report following the report template: coverage, verified findings (hub labels), evidence refs, negative/unverified items, failures and blockers, and operator next steps.",
+					"Final markdown report/conclusion. Follow the report template when one is set; otherwise state each assignment's conclusion, evidence location, unfinished items and blockers, plus operator next steps.",
 			}),
 			reproduction: Type.Optional(
 				Type.Object({
@@ -790,7 +790,15 @@ export function createSwarmCoordinatorTools(port: SwarmCoordinatorPort): ToolDef
 					isError: true,
 				};
 			}
-			return { content: [{ type: "text", text: "工程已结束，总报告已归档。" }], details: undefined };
+			return {
+				content: [
+					{
+						type: "text",
+						text: res.archived === false ? "已结束，最终结论已保存。" : "工程已结束，总报告已归档。",
+					},
+				],
+				details: undefined,
+			};
 		},
 	});
 
