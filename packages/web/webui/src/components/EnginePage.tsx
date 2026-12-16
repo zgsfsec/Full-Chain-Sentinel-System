@@ -2992,7 +2992,7 @@ export function CreateEngineForm(props: {
 			>
 				<Text type="secondary">
 					{t(
-						"系统按通用最佳实践补全了目标、产出物和验收标准；「（假设：…）」需要你确认。采用后会替换当前输入。",
+						"系统会生成一个宏大、穷尽式的总目标，并补全范围、产出物和验收标准；「（假设：…）」需要你确认。采用后会替换当前输入。",
 					)}
 				</Text>
 				<div className="enginewiz-brief-preview">

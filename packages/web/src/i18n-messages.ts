@@ -2619,8 +2619,8 @@ export const EN_MESSAGES: Record<string, string> = {
 	原始任务说明: "Original task brief",
 	优化后的任务说明: "Optimized task brief",
 	采用并替换: "Use and replace",
-	"系统按通用最佳实践补全了目标、产出物和验收标准；「（假设：…）」需要你确认。采用后会替换当前输入。":
-		'The optimizer filled in goals, deliverables and acceptance criteria from common practice; confirm any "(assumption: …)" notes. Using it replaces the current text.',
+	"系统会生成一个宏大、穷尽式的总目标，并补全范围、产出物和验收标准；「（假设：…）」需要你确认。采用后会替换当前输入。":
+		'The optimizer sets an ambitious, exhaustive goal and fills in scope, deliverables and acceptance criteria; confirm any "(assumption: …)" notes. Using it replaces the current text.',
 	优化失败: "Optimization failed",
 	"任务说明不能超过 {max} 字": "Task brief cannot exceed {max} characters",
 	"任务说明优化失败：{error}": "Failed to optimize the task brief: {error}",

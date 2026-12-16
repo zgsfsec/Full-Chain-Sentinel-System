@@ -87,6 +87,11 @@ afterEach(async () => {
 
 describe("task brief optimizer", () => {
 	test("asks the commander model for a goal-oriented brief and strips a code fence", async () => {
+		expect(BRIEF_OPTIMIZER_PROMPT).toContain("总目标（Goal）");
+		expect(BRIEF_OPTIMIZER_PROMPT).toContain("近乎不可能完成");
+		expect(BRIEF_OPTIMIZER_PROMPT).toContain("穷尽所有可能");
+		expect(BRIEF_OPTIMIZER_PROMPT).toContain("200 个高危及以上漏洞");
+		expect(BRIEF_OPTIMIZER_PROMPT).toContain("不得把总目标降级");
 		expect(BRIEF_OPTIMIZER_PROMPT).toContain("（假设：…）");
 		expect(BRIEF_OPTIMIZER_PROMPT).toContain("验收标准");
 		expect(buildBriefOptimizerInput("对 example.com 进行深度渗透测试")).toContain("对 example.com 进行深度渗透测试");
