@@ -16,9 +16,10 @@ import { t } from "./i18n.ts";
 export const BRIEF_OPTIMIZER_MAX_CHARS = 4000;
 
 /** How long one optimization call may take before it is reported as a timeout. */
-export const BRIEF_OPTIMIZER_TIMEOUT_MS = 60_000;
+export const BRIEF_OPTIMIZER_TIMEOUT_MS = 180_000;
 
-const BRIEF_OPTIMIZER_MAX_TOKENS = 4096;
+/** Output budget shared with model-side reasoning; too small a budget leaves no room for the brief text. */
+const BRIEF_OPTIMIZER_MAX_TOKENS = 16_384;
 
 export const BRIEF_OPTIMIZER_PROMPT = [
 	"你是多 Agent 蜂群团队的任务说明优化助手。操作员只写了一句粗略任务，你要把它改写为可直接交给协调者拆解分工的明确任务说明，并围绕一个宏大、穷尽、近乎不可能完成的「总目标（Goal）」展开。",
