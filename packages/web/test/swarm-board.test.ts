@@ -25,6 +25,7 @@ import {
 	findUnconfirmedWriteTools,
 	formatPostLine,
 	formatSwarmAssignments,
+	formatSwarmConclusionDigest,
 	formatSwarmObjects,
 	formatSwarmRoster,
 	normalizeEvidenceRefs,
@@ -530,6 +531,138 @@ describe("formatting", () => {
 				[object],
 			),
 		).toBe("- [执行中] a2「溯源」负责人：@Recon，目标：10.0.0.5，对象：10.0.0.5，派生自复核：rev1，免复核");
+	});
+});
+
+describe("conclusion digest", () => {
+	const base: SentinelSwarmAssignment = {
+		id: "a1",
+		engineId: "e1",
+		seq: 1,
+		title: "登录面排查",
+		objective: "o",
+		target: null,
+		objectId: null,
+		kind: "general",
+		sourceArtifactId: null,
+		sourceReviewId: null,
+		ownerMemberId: "m2",
+		ownerName: "Recon",
+		verifierMemberId: "m4",
+		verifierName: "auditor",
+		scopeRules: "",
+		criteria: [],
+		requiresReview: true,
+		status: "approved",
+		latestArtifactId: "art1",
+		latestReviewId: "rev1",
+		createdAt: 1,
+		updatedAt: 1,
+	};
+	const artifactOf = (
+		id: string,
+		assignmentId: string,
+		conclusion: string,
+		status: SentinelSwarmArtifact["status"] = "approved",
+	): SentinelSwarmArtifact => ({
+		id,
+		engineId: "e1",
+		assignmentId,
+		kind: "general",
+		version: 1,
+		authorMemberId: "m2",
+		authorName: "Recon",
+		summary: "s",
+		conclusion,
+		evidenceRefs: [],
+		status,
+		createdAt: 1,
+	});
+	const reviewOf = (
+		id: string,
+		assignmentId: string,
+		artifactId: string,
+		verdict: SentinelSwarmReview["verdict"],
+		issues: string[],
+	): SentinelSwarmReview => ({
+		id,
+		engineId: "e1",
+		assignmentId,
+		artifactId,
+		artifactVersion: 1,
+		verifierMemberId: "m4",
+		verifierName: "auditor",
+		verdict,
+		summary: "s",
+		issues,
+		checkedEvidence: [],
+		createdAt: 1,
+	});
+
+	test("an empty board still gets a digest heading", () => {
+		expect(formatSwarmConclusionDigest([], [], [])).toBe(
+			"【结论摘要】（自动汇总自成果与复核，供参考）\n（暂无已提交成果）",
+		);
+	});
+
+	test("it groups assignments by status and keeps conclusions and review issues", () => {
+		const digest = formatSwarmConclusionDigest(
+			[
+				base,
+				{
+					...base,
+					id: "a2",
+					title: "越权检查",
+					status: "rework_required",
+					latestArtifactId: "art2",
+					latestReviewId: "rev2",
+				},
+				{
+					...base,
+					id: "a3",
+					title: "内网扫描",
+					status: "in_progress",
+					latestArtifactId: null,
+					latestReviewId: null,
+				},
+				{ ...base, id: "a4", title: "旧事项", status: "cancelled", latestArtifactId: null, latestReviewId: null },
+			],
+			[
+				artifactOf("art1", "a1", "接口文档已整理完成，缺失鉴权说明 3 处"),
+				artifactOf("art2", "a2", "未发现越权", "rework_required"),
+			],
+			[reviewOf("rev2", "a2", "art2", "rework_required", ["缺少固定侧对比"])],
+		);
+		expect(digest).toContain(
+			"已确认（1 项）：\n- a1「登录面排查」（成果 v1）：接口文档已整理完成，缺失鉴权说明 3 处",
+		);
+		expect(digest).toContain("待复核/需补充（1 项）：");
+		expect(digest).toContain(
+			"- a2「越权检查」[需返工]（成果 v1）：未发现越权；复核 需返工（@auditor）：缺少固定侧对比",
+		);
+		expect(digest).toContain("进行中（1 项）：\n- a3「内网扫描」@Recon（执行中）");
+		expect(digest).toContain("（已取消分工 1 项，未列入摘要）");
+		expect(digest).not.toContain("旧事项");
+	});
+
+	test("long conclusions are clipped and excess items are counted instead of listed", () => {
+		const assignments = Array.from({ length: 30 }, (_, index) => ({
+			...base,
+			id: `a${index + 1}`,
+			seq: index + 1,
+			title: `事项 ${index + 1}`,
+			status: "approved" as const,
+			latestArtifactId: `art${index + 1}`,
+			latestReviewId: null,
+		}));
+		const artifacts = Array.from({ length: 30 }, (_, index) =>
+			artifactOf(`art${index + 1}`, `a${index + 1}`, `${index + 1}:${"x".repeat(400)}`),
+		);
+		const digest = formatSwarmConclusionDigest(assignments, artifacts, []);
+		expect(digest).toContain(`1:${"x".repeat(298)}…`);
+		expect(digest).not.toContain("x".repeat(299));
+		expect(digest).toMatch(/（另有 \d+ 项因摘要长度上限未列出）/);
+		expect(digest.length).toBeLessThan(3000);
 	});
 });
 

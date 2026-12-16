@@ -902,6 +902,10 @@ describe("blackboard tools", () => {
 		const read = byName(tools, "swarm_read_board");
 		const all = (await call(read, {})).text;
 		expect(all).toContain("【对象清单】\n- obj-1 [主机] 10.0.0.5");
+		expect(all).toContain("【结论摘要】（自动汇总自成果与复核，供参考）");
+		expect(all).toContain("conclusion v2");
+		expect(all).toContain("复核 需返工（@auditor）：missing the fixed-side comparison");
+		expect(all).toContain("a2「派生排查」@Recon（已分工）");
 		expect(all).toContain("对象：10.0.0.5，事项类型：审计，派生自成果：art2");
 		expect(all).toContain("最新成果：art2 v2（发现，rework_required）");
 		const assignmentDetail = (await call(read, { assignment_id: "a2" })).text;
@@ -922,6 +926,7 @@ describe("blackboard tools", () => {
 			[
 				"【团队成员】\n- @coordinator [协调者] 等待，漏洞：0",
 				"【对象清单】\n（尚无对象）",
+				"【结论摘要】（自动汇总自成果与复核，供参考）\n（暂无已提交成果）",
 				"【分工看板】\n（尚无分工）",
 				"【黑板消息】暂无匹配记录。",
 			].join("\n\n"),

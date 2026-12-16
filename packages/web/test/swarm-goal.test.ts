@@ -221,5 +221,20 @@ describe("team goal state machine", () => {
 		expect(prompt).toContain("提交最终结论");
 		expect(prompt).toContain(`连续 ${TEAM_GOAL_NO_PROGRESS_LIMIT} 轮没有任何工具调用`);
 		expect(prompt).toContain("当前已用 1 轮");
+		expect(prompt.indexOf("目标：整理接口文档")).toBeLessThan(prompt.indexOf("当前团队情况："));
+	});
+
+	test("the continuation prompt carries the conclusion digest and points to it first", () => {
+		const digest = "【结论摘要】（自动汇总自成果与复核，供参考）\n已确认（1 项）：\n- a1「排查」：无问题";
+		const prompt = buildTeamGoalContinuationPrompt({
+			goal: startTeamGoalRound(goal(), 500),
+			roundLimit: 5,
+			situation: "全队当前静默且无未结案分工。",
+			finishLabel: "最终结论",
+			digest,
+		});
+		expect(prompt).toContain(digest);
+		expect(prompt).toContain("先看【结论摘要】");
+		expect(prompt.indexOf(digest)).toBeLessThan(prompt.indexOf("当前团队情况："));
 	});
 });

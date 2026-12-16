@@ -712,6 +712,7 @@ describe("starting a run", () => {
 		const resuming = h.manager.resumeEngine(run.engineId);
 		await vi.waitFor(() => expect(run.coordinator.prompts).toHaveLength(1));
 		expect(run.coordinator.prompts[0]).toContain("蜂群已恢复运行");
+		expect(run.coordinator.prompts[0]).toContain("【结论摘要】（自动汇总自成果与复核，供参考）\n（暂无已提交成果）");
 		expect(run.coordinator.prompts[0]).toContain("用 swarm_finish 提交最终结论");
 		run.coordinator.finish();
 		await resuming;
@@ -871,6 +872,8 @@ describe("team goal", () => {
 		// End the opening no-Goal nudge: the first automatic continuation starts.
 		await h.endTurn(run);
 		expect(run.coordinator.prompts.at(-1)).toContain("【Goal 自动续跑】第 1/2 轮");
+		expect(run.coordinator.prompts.at(-1)).toContain("【结论摘要】（自动汇总自成果与复核，供参考）");
+		expect(run.coordinator.prompts.at(-1)).toContain("先看【结论摘要】");
 		expect(h.board(run).goal).toMatchObject({ roundsUsed: 1, noProgressStreak: 0 });
 
 		// A tool call during the round is progress and resets the fuse.
@@ -907,6 +910,7 @@ describe("team goal", () => {
 		const resuming = h.manager.resumeEngine(run.engineId);
 		await vi.waitFor(() => expect(run.coordinator.prompts).toHaveLength(1));
 		expect(run.coordinator.prompts[0]).toContain("蜂群已恢复运行");
+		expect(run.coordinator.prompts[0]).toContain("【结论摘要】");
 		expect(run.coordinator.prompts[0]).toContain("自动续跑 0/2 轮");
 		expect(run.coordinator.prompts[0]).toContain("Goal 仍处于进行中");
 		run.coordinator.finish();
@@ -1800,6 +1804,8 @@ describe("stopping things", () => {
 		const resuming = h.manager.resumeEngine(run.engineId);
 		await vi.waitFor(() => expect(run.coordinator.prompts).toHaveLength(1));
 		expect(run.coordinator.prompts[0]).toContain("蜂群已恢复运行");
+		expect(run.coordinator.prompts[0]).toContain("【结论摘要】（自动汇总自成果与复核，供参考）");
+		expect(run.coordinator.prompts[0]).toContain("recon 的分工");
 		expect(run.coordinator.prompts[0]).toContain("@recon");
 		run.coordinator.finish();
 		await resuming;

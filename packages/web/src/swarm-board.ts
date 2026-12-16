@@ -341,6 +341,92 @@ export function formatSwarmAssignments(
 		.join("\n");
 }
 
+const CONCLUSION_DIGEST_ITEM_CHARS = 300;
+const CONCLUSION_DIGEST_TOTAL_CHARS = 2000;
+const CONCLUSION_DIGEST_MAX_ITEMS = 24;
+
+function compactDigestText(raw: string): string {
+	const text = raw.trim().replace(/\s+/g, " ");
+	return text.length > CONCLUSION_DIGEST_ITEM_CHARS ? `${text.slice(0, CONCLUSION_DIGEST_ITEM_CHARS)}…` : text;
+}
+
+/**
+ * Deterministic summary of the latest artifact conclusions grouped by assignment
+ * status. It only reads existing records, so every member and the coordinator see
+ * the same state without another model call; negative conclusions and rework
+ * issues stay visible instead of disappearing into the linear post feed.
+ */
+export function formatSwarmConclusionDigest(
+	assignments: readonly SentinelSwarmAssignment[],
+	artifacts: readonly SentinelSwarmArtifact[],
+	reviews: readonly SentinelSwarmReview[],
+): string {
+	const artifactById = new Map(artifacts.map((item) => [item.id, item]));
+	const reviewById = new Map(reviews.map((item) => [item.id, item]));
+	const approved: string[] = [];
+	const pending: string[] = [];
+	const active: string[] = [];
+	let cancelled = 0;
+	for (const assignment of assignments) {
+		if (assignment.status === "cancelled") {
+			cancelled += 1;
+			continue;
+		}
+		const artifact = assignment.latestArtifactId ? artifactById.get(assignment.latestArtifactId) : undefined;
+		const review = assignment.latestReviewId ? reviewById.get(assignment.latestReviewId) : undefined;
+		const artifactNote = artifact ? `v${artifact.version}` : "缺失";
+		if (assignment.status === "approved") {
+			const conclusion = artifact ? compactDigestText(artifact.conclusion) : "（无成果记录）";
+			approved.push(`- ${assignment.id}「${assignment.title}」（成果 ${artifactNote}）：${conclusion}`);
+		} else if (
+			assignment.status === "submitted" ||
+			assignment.status === "in_review" ||
+			assignment.status === "rework_required" ||
+			assignment.status === "insufficient_evidence"
+		) {
+			const conclusion = artifact ? compactDigestText(artifact.conclusion) : "（无成果记录）";
+			const issues = review && review.issues.length > 0 ? `：${compactDigestText(review.issues.join("；"))}` : "";
+			const reviewNote = review
+				? `；复核 ${VERDICT_LABELS[review.verdict]}（@${review.verifierName}）${issues}`
+				: "";
+			pending.push(
+				`- ${assignment.id}「${assignment.title}」[${ASSIGNMENT_STATUS_LABELS[assignment.status]}]（成果 ${artifactNote}）：${conclusion}${reviewNote}`,
+			);
+		} else {
+			active.push(
+				`- ${assignment.id}「${assignment.title}」@${assignment.ownerName}（${ASSIGNMENT_STATUS_LABELS[assignment.status]}）`,
+			);
+		}
+	}
+
+	const lines: string[] = ["【结论摘要】（自动汇总自成果与复核，供参考）"];
+	let budget = CONCLUSION_DIGEST_TOTAL_CHARS;
+	let listed = 0;
+	let omitted = 0;
+	for (const section of [
+		{ title: "已确认", items: approved },
+		{ title: "待复核/需补充", items: pending },
+		{ title: "进行中", items: active },
+	]) {
+		if (section.items.length === 0) continue;
+		lines.push(`${section.title}（${section.items.length} 项）：`);
+		for (const item of section.items) {
+			if (listed >= CONCLUSION_DIGEST_MAX_ITEMS || budget <= 0) {
+				omitted += 1;
+				continue;
+			}
+			const clipped = item.length <= budget ? item : `${item.slice(0, Math.max(0, budget - 1))}…`;
+			lines.push(clipped);
+			budget = Math.max(0, budget - clipped.length - 1);
+			listed += 1;
+		}
+	}
+	if (listed === 0) lines.push("（暂无已提交成果）");
+	if (omitted > 0) lines.push(`（另有 ${omitted} 项因摘要长度上限未列出）`);
+	if (cancelled > 0) lines.push(`（已取消分工 ${cancelled} 项，未列入摘要）`);
+	return lines.join("\n");
+}
+
 /** Build the wake message handed to a member when pending board notifications arrive. */
 export function buildWakePrompt(input: {
 	member: SentinelSwarmMember;

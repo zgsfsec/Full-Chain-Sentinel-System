@@ -342,17 +342,20 @@ export function buildTeamGoalContinuationPrompt(input: {
 	roundLimit: number;
 	situation: string;
 	finishLabel: string;
+	digest?: string;
 }): string {
 	const limit = normalizeTeamGoalRoundLimit(input.roundLimit);
 	return [
 		`【Goal 自动续跑】第 ${input.goal.roundsUsed}/${limit} 轮`,
 		"",
 		formatTeamGoal(input.goal, limit),
+		...(input.digest ? ["", input.digest] : []),
 		"",
 		"当前团队情况：",
 		input.situation,
 		"",
 		"本轮要求：",
+		"- 先看【结论摘要】：已确认的结论不要重复验证，标记为需返工/证据不足或结论为未发现的方向要换思路或明确排除。",
 		"- 围绕待办和未满足的验收标准继续推进：安排或调整分工、催促复核/返工、取消无意义事项，不要重述已经完成的部分。",
 		"- 结束本轮前用 swarm_goal_progress 记录「已完成 / 待办 / 阻塞」，下一轮会从这份进度继续。",
 		`- 全部验收标准都有原始证据后，调用 swarm_goal_complete 逐条给出结论与证据，再调用 swarm_finish 提交${input.finishLabel}。`,

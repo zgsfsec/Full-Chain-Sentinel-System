@@ -35,6 +35,7 @@ import {
 	assignmentKindLabel,
 	formatPostLine,
 	formatSwarmAssignments,
+	formatSwarmConclusionDigest,
 	formatSwarmObjects,
 	formatSwarmRoster,
 	objectKindLabel,
@@ -274,6 +275,7 @@ function formatBoardRead(
 	if (result.goal) sections.push(formatTeamGoal(result.goal, result.goalRoundLimit ?? 1));
 	sections.push(`【团队成员】\n${formatSwarmRoster(result.members)}`);
 	sections.push(`【对象清单】\n${formatSwarmObjects(result.objects)}`);
+	sections.push(formatSwarmConclusionDigest(result.assignments, result.artifacts, result.reviews));
 	sections.push(
 		`【分工看板】\n${formatSwarmAssignments(result.assignments, result.artifacts, result.reviews, result.objects)}`,
 	);

@@ -82,6 +82,7 @@ import {
 	buildWakePrompt,
 	findUnconfirmedWriteTools,
 	formatSwarmAssignments,
+	formatSwarmConclusionDigest,
 	formatSwarmObjects,
 	formatSwarmRoster,
 	normalizeSwarmHandle,
@@ -2938,6 +2939,7 @@ export class EngineManager {
 				roundLimit,
 				situation,
 				finishLabel,
+				digest: formatSwarmConclusionDigest(engine.assignments, engine.artifacts, engine.reviews),
 			});
 			void this.promptCoordinator(entry, hint, { goalRound: true });
 			return;
@@ -3353,6 +3355,8 @@ export function resolveDispatchPreset(
 
 function buildTeamResumePrompt(engine: SentinelEngine, finishLabel: string): string {
 	const teamLines = [
+		formatSwarmConclusionDigest(engine.assignments, engine.artifacts, engine.reviews),
+		"",
 		"当前团队：",
 		formatSwarmRoster(engine.members),
 		"当前对象：",
@@ -3435,6 +3439,7 @@ function buildTeamCoordinatorBrief(
 		"- 需要把某个成果或复核延伸出的新工作单独拆出来时，可用 swarm_assign 的 source_artifact_id 或 source_review_id 标注派生来源（二选一）。成员也可以调用 swarm_derive_assignment 派生；执行者派生归自己，验证者派生归来源成果作者。返工不是派生，仍在原事项提交新版本。",
 		"- 每个分工的 objective 必须自包含：成员看不到你的对话。写清目标、范围、方法提示、产出要求与验收标准；遇到权限不明或涉及敏感操作时，让成员暂停相关动作并报告阻塞，不得猜测。",
 		"- 执行者提交候选成果后不等于已确认；独立验证者检查原始证据后给出 approved / rework_required / insufficient_evidence。运行时拒绝成员自审，旧版通过记录不自动确认新版本。",
+		"- 黑板读取中的【结论摘要】会自动汇总各分工最新结论与复核意见：安排下一步和最终收尾时先看它，避免重复验证已确认结论；「未发现漏洞、条件不足、失败」等负结论同样是有效结论，要写清范围与原因，不要略过或强行编造结论。",
 		"- 合理拆分互不冲突的并行方向，通常每 2-4 名执行者配 1 名独立验证者；不需要继续工作的空闲成员可等待或用 swarm_remove_member 永久移除。",
 		"- 成员在执行期间不要轮询等待，发完分工后直接结束本轮回复，黑板有新通知时系统会自动唤醒你。",
 		"- 可以把已验证的事实或线索通过黑板 @成员 注入；只传已验证的事实，不传猜测。",
