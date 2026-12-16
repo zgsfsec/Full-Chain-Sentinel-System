@@ -94,6 +94,11 @@ describe("task brief optimizer", () => {
 		expect(BRIEF_OPTIMIZER_PROMPT).toContain("不得把总目标降级");
 		expect(BRIEF_OPTIMIZER_PROMPT).toContain("（假设：…）");
 		expect(BRIEF_OPTIMIZER_PROMPT).toContain("验收标准");
+		expect(BRIEF_OPTIMIZER_PROMPT).toContain("不加列表、括号附注、假设或解释");
+		expect(BRIEF_OPTIMIZER_PROMPT).toContain("总目标中禁止出现任何弱化、对冲、协商措辞");
+		expect(BRIEF_OPTIMIZER_PROMPT).toContain("未达成前不得停止");
+		expect(BRIEF_OPTIMIZER_PROMPT).toContain("未达成即未完成，不得提前收尾");
+		expect(BRIEF_OPTIMIZER_PROMPT).toContain("第一条必须原样复述总目标中的精确数字指标与全覆盖要求");
 		expect(buildBriefOptimizerInput("对 example.com 进行深度渗透测试")).toContain("对 example.com 进行深度渗透测试");
 		setLibraryRole(dir, "commander", configure(dir));
 		respond = () =>
