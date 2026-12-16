@@ -87,8 +87,19 @@ async function refreshedProject(): Promise<SentinelProjectInfo> {
  * the project's current state.
  */
 async function project(): Promise<SentinelProjectInfo> {
+	return await projectMatching(() => true);
+}
+
+/**
+ * Read this project's row from the next broadcast whose row matches.
+ *
+ * A storage-usage refresh can broadcast the list while an action is still
+ * writing its state, so a state-change assertion waits for the row itself
+ * rather than for whichever list happens to arrive next.
+ */
+async function projectMatching(predicate: (project: SentinelProjectInfo) => boolean): Promise<SentinelProjectInfo> {
 	const message = (await waitFor(
-		(entry) => entry.type === "projects" && entry.projects.some((row) => row.id === projectId),
+		(entry) => entry.type === "projects" && entry.projects.some((row) => row.id === projectId && predicate(row)),
 	)) as { projects: SentinelProjectInfo[] };
 	const found = message.projects.find((entry) => entry.id === projectId);
 	if (!found) throw new Error("项目中不在列表中");
@@ -176,7 +187,7 @@ test("a stopped project reports its state and refuses to be entered", async () =
 	expect((await refreshedProject()).state).toBe("running");
 
 	send({ type: "stop_project", id: projectId });
-	const stopped = await project();
+	const stopped = await projectMatching((row) => row.state === "stopped" && row.manualStop === true);
 	expect(stopped.state).toBe("stopped");
 	expect(stopped.manualStop).toBe(true);
 
@@ -188,7 +199,7 @@ test("a stopped project reports its state and refuses to be entered", async () =
 
 test("starting it again makes the project usable", async () => {
 	send({ type: "start_project", id: projectId });
-	const started = await project();
+	const started = await projectMatching((row) => row.state === "running" && row.manualStop === false);
 	expect(started.state).toBe("running");
 	expect(started.manualStop).toBe(false);
 
@@ -221,7 +232,7 @@ test("removing only the container keeps the project, its records and its files",
 	}
 
 	send({ type: "remove_project", id: projectId, confirmName: "stop-demo", scope: "container" });
-	const kept = await project();
+	const kept = await projectMatching((row) => row.state === "missing" && row.manualStop === true);
 	expect(kept.state).toBe("missing");
 	expect(kept.manualStop).toBe(true);
 	// The work directory and the records are untouched. The finding is read from
@@ -251,6 +262,12 @@ test("removing the project data deletes the records, the sessions and the work d
 	)) as { projects: SentinelProjectInfo[] };
 	expect(after.projects.some((entry) => entry.id === projectId)).toBe(false);
 
+	// A storage refresh can broadcast the list after the registry entry is gone
+	// but before the handler finishes purging files, so wait for the deletions.
+	const deadline = Date.now() + 3000;
+	while ((existsSync(sessionFile) || existsSync(workDir)) && Date.now() < deadline) {
+		await new Promise((resolve) => setTimeout(resolve, 25));
+	}
 	expect(existsSync(sessionFile)).toBe(false);
 	expect(existsSync(workDir)).toBe(false);
 	const store = new VulnerabilityStore(join(agentDir, "vulnerabilities.db"));

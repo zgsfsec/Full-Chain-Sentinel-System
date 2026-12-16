@@ -72,6 +72,7 @@ case "$cmd" in
 			resolver=""
 			watch_owner=""
 			watch_hash=""
+			work_root=""
 			for arg in "$@"; do
 				[ "$prev" = "--name" ] && name="$arg"
 				[ "$prev" = "--network" ] && network="$arg"
@@ -81,12 +82,19 @@ case "$cmd" in
 						sentinel.watch.hash=*) watch_hash="\${arg#sentinel.watch.hash=}" ;;
 					esac
 				fi
+				if [ "$prev" = "-v" ]; then
+					case "$arg" in *:/work) work_root="\${arg%:/work}" ;; esac
+				fi
 				case "$arg" in *:/etc/sentinel-gateway:ro) gateway_dir="\${arg%:/etc/sentinel-gateway:ro}" ;; esac
 				case "$arg" in *:/etc/resolv.conf) resolver="\${arg%:/etc/resolv.conf}" ;; esac
 				prev="$arg"
 			done
 			if [ -n "$name" ]; then
 				mark running "$name"
+				if [ -n "$work_root" ]; then
+					mkdir -p "$meta"
+					printf '%s' "$work_root" > "$meta/$name.workroot"
+				fi
 				if [ -n "$gateway_dir" ]; then
 					printf '%s' "$gateway_dir" > "$meta/$name.gateway"
 					printf '%s' "$resolver" > "$meta/$name.resolver"
@@ -248,12 +256,16 @@ case "$cmd" in
 			export "$2"
 			shift 2
 		done
+		container_name="$1"
 		shift
 		# Remaining arguments: sh -c <script> zg <args...>
 		shift 2
 		script="$1"; shift
 		[ "$1" = "zg" ] && shift
 		root="\${SENTINEL_FAKE_WORKDIR:-/work}"
+		if [ -n "$container_name" ] && [ -f "$meta/$container_name.workroot" ]; then
+			root=$(cat "$meta/$container_name.workroot")
+		fi
 		script=$(printf '%s' "$script" | sed "s#/work#\${root}#g")
 		# Tooling the console keeps outside the work directory (the replayd binary
 		# lives in /opt/sentinel) is redirected too, so scripts that inspect or write

@@ -5,7 +5,7 @@ import { withGatewayLock } from "./gateway.ts";
 import { readNetworkSecurity, validateNetworkSecurity } from "./network-security.ts";
 import { readNetworkChanges, writeNetworkChanges } from "./network-security-store.ts";
 import type { NetworkSecurityChange, NetworkSecurityRule } from "./network-security-types.ts";
-import { listProjects, updateProjectNetworkSecurity } from "./projects.ts";
+import { listProjects, resolveOwnerTarget, updateProjectNetworkSecurity } from "./projects.ts";
 
 /** Add-only: the agent cannot disable protection, select auto approval or enable the private group. */
 export function requestNetworkRule(
@@ -15,13 +15,15 @@ export function requestNetworkRule(
 	reason: string,
 	sessionId: string,
 ): Promise<NetworkSecurityChange> {
-	return withGatewayLock(`${agentDir}:${id}:requests`, async () => {
-		if (!listProjects(agentDir).projects.some((project) => project.id === id)) throw new Error("项目不存在");
-		const config = readNetworkSecurity(agentDir, id);
+	const owner = resolveOwnerTarget(agentDir, id);
+	if (!owner) throw new Error("项目不存在");
+	const ownerId = owner.id;
+	return withGatewayLock(`${agentDir}:${ownerId}:requests`, async () => {
+		const config = readNetworkSecurity(agentDir, ownerId);
 		if (config.mode !== "allowlist") throw new Error("请由用户先在「执行与审计 → 出网管理」选择出网白名单模式");
 		const normalized = validateNetworkSecurity({ ...config, allow: [rule] }).allow[0];
 		if (!reason.trim() || reason.length > 2000) throw new Error("添加原因必须为 1–2000 个字符");
-		const changes = readNetworkChanges(agentDir, id);
+		const changes = readNetworkChanges(agentDir, ownerId);
 		const duplicate = changes.find(
 			(item) => item.state === "pending" && JSON.stringify(item.rule) === JSON.stringify(normalized),
 		);
@@ -37,7 +39,7 @@ export function requestNetworkRule(
 			state: "pending",
 		};
 		if (config.agentAdditions === "auto") {
-			const result = await updateProjectNetworkSecurity(agentDir, id, (current) => {
+			const result = await updateProjectNetworkSecurity(agentDir, ownerId, (current) => {
 				if (current.mode !== "allowlist" || current.agentAdditions !== "auto")
 					throw new Error("白名单审批设置已变更，请重试");
 				return {
@@ -50,7 +52,7 @@ export function requestNetworkRule(
 			change.state = result.state === "blocked" ? "blocked" : "auto";
 			change.detail = result.detail;
 		}
-		writeNetworkChanges(agentDir, id, [change, ...changes]);
+		writeNetworkChanges(agentDir, ownerId, [change, ...changes]);
 		return change;
 	});
 }
@@ -62,15 +64,16 @@ export function decideNetworkRule(
 	approve: boolean,
 	assertAccess: () => void,
 ): Promise<void> {
-	return withGatewayLock(`${agentDir}:${id}:requests`, async () => {
+	const ownerId = resolveOwnerTarget(agentDir, id)?.id ?? id;
+	return withGatewayLock(`${agentDir}:${ownerId}:requests`, async () => {
 		assertAccess();
-		const changes = readNetworkChanges(agentDir, id);
+		const changes = readNetworkChanges(agentDir, ownerId);
 		const change = changes.find((item) => item.id === requestId && item.state === "pending");
 		if (!change) throw new Error("白名单申请不存在或已处理");
 		if (approve) {
 			const result = await updateProjectNetworkSecurity(
 				agentDir,
-				id,
+				ownerId,
 				(current) => {
 					if (current.mode !== "allowlist") throw new Error("当前项目未使用出网白名单模式");
 					return {
@@ -85,7 +88,7 @@ export function decideNetworkRule(
 			change.state = result.state === "blocked" ? "blocked" : "approved";
 			change.detail = result.detail;
 		} else change.state = "rejected";
-		writeNetworkChanges(agentDir, id, changes);
+		writeNetworkChanges(agentDir, ownerId, changes);
 	});
 }
 
@@ -109,9 +112,10 @@ export function createNetworkSecurityTools(agentDir: string, projectId: string |
 					),
 				}),
 				async execute(_id, input) {
-					const changes = readNetworkChanges(agentDir, project.id);
+					const ownerId = resolveOwnerTarget(agentDir, project.id)?.id ?? project.id;
+					const changes = readNetworkChanges(agentDir, ownerId);
 					const data = {
-						config: readNetworkSecurity(agentDir, project.id),
+						config: readNetworkSecurity(agentDir, ownerId),
 						requests: (input.request_id
 							? changes.filter((item) => item.id === input.request_id)
 							: [

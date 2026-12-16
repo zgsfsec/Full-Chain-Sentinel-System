@@ -18,7 +18,7 @@ import { basename, join } from "node:path";
 import type { AgentToolResult, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { defineTool } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { execInContainer } from "./docker.ts";
+import { containerPathFor, execInContainer } from "./docker.ts";
 import type { DroidDevice } from "./droid.ts";
 import type { DroidGateway } from "./droid-gateway.ts";
 import { DROID_MAX_STREAM_BYTES } from "./droid-protocol.ts";
@@ -44,6 +44,8 @@ export interface DroidToolContext {
 	enabled: () => boolean;
 	/** The active project's container, for the apk_* tools' jadx/apktool runs. */
 	container: () => string;
+	/** Project directory inside the container (/work/<hash>, or /work for legacy). */
+	containerRoot?: () => string;
 	/** Host work directory; evidence files are saved under it. */
 	workDir: () => string;
 	/**
@@ -489,9 +491,13 @@ export function createApkTools(ctx: DroidToolContext): ToolDefinition[] {
 				const hostApk = join(ctx.workDir(), apkPath);
 				const outName = basename(apkPath).replace(/\.apk$/i, "");
 				const outDir = `/work/decompiled/${outName}`;
-				const result = await execInContainer(ctx.container(), script(outDir, `/work/${apkPath}`), [], {
-					timeoutMs: defaultTimeoutMs,
-				});
+				const root = ctx.containerRoot?.() ?? "/work";
+				const result = await execInContainer(
+					ctx.container(),
+					script(containerPathFor(outDir, root), containerPathFor(`/work/${apkPath}`, root)),
+					[],
+					{ timeoutMs: defaultTimeoutMs },
+				);
 				if (result.code !== 0) {
 					return failure(`反编译失败（退出码 ${result.code}）：${truncate(result.stderr || result.stdout, 4000)}`);
 				}
@@ -529,9 +535,10 @@ export function createApkTools(ctx: DroidToolContext): ToolDefinition[] {
 		async execute(_toolCallId, params): Promise<AgentToolResult<{ ok: boolean; path?: string }>> {
 			const outName = basename(params.apk).replace(/\.apk$/i, "");
 			const dir = `/work/decompiled/${outName}`;
+			const containerDir = containerPathFor(dir, ctx.containerRoot?.() ?? "/work");
 			const result = await execInContainer(
 				ctx.container(),
-				`set -e; f=$(find '${dir}/res' -name AndroidManifest.xml | head -1); [ -n "$f" ] || { echo '未找到 AndroidManifest.xml：请先 apk_decompile'; exit 1; }; python3 - "$f" <<'PYEOF'
+				`set -e; f=$(find '${containerDir}/res' -name AndroidManifest.xml | head -1); [ -n "$f" ] || { echo '未找到 AndroidManifest.xml：请先 apk_decompile'; exit 1; }; python3 - "$f" <<'PYEOF'
 import re, sys, xml.etree.ElementTree as ET
 tree = ET.parse(sys.argv[1])
 root = tree.getroot()
@@ -562,7 +569,7 @@ PYEOF`,
 				{ timeoutMs: 120_000 },
 			);
 			if (result.code !== 0) return failure(`解析失败：${truncate(result.stderr || result.stdout, 4000)}`);
-			const hardening = await detectHardening(ctx.container(), dir);
+			const hardening = await detectHardening(ctx.container(), containerDir);
 			return {
 				content: [
 					{
@@ -595,7 +602,8 @@ PYEOF`,
 		async execute(_toolCallId, params): Promise<AgentToolResult<{ ok: boolean }>> {
 			const outName = basename(params.apk).replace(/\.apk$/i, "");
 			const dir = `/work/decompiled/${outName}`;
-			const scopeDir = params.scope === "res" ? `${dir}/res` : params.scope === "all" ? dir : `${dir}/src`;
+			const rootDir = params.scope === "res" ? `${dir}/res` : params.scope === "all" ? dir : `${dir}/src`;
+			const scopeDir = containerPathFor(rootDir, ctx.containerRoot?.() ?? "/work");
 			const limit = Math.min(Math.max(params.limit ?? 200, 1), 1000);
 			const result = await execInContainer(
 				ctx.container(),
@@ -605,7 +613,7 @@ PYEOF`,
 			);
 			const text = result.stdout;
 			return {
-				content: [{ type: "text", text: `检索 ${scopeDir}（${params.pattern}）：\n${truncate(text, 20_000)}` }],
+				content: [{ type: "text", text: `检索 ${rootDir}（${params.pattern}）：\n${truncate(text, 20_000)}` }],
 				details: { ok: true },
 			};
 		},

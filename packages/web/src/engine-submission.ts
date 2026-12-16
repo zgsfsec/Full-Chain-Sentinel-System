@@ -39,7 +39,7 @@ export function submissionBrief(
 	forCoordinator = false,
 ): string {
 	const path = submissionInputPath(project, engineId);
-	const containerPath = containerWorkPath(path, project.cwd);
+	const containerPath = containerWorkPath(path, project.cwd, project.containerRoot);
 	return [
 		submission.brief,
 		`工程输入 JSON（容器内路径，供执行者/验证者按需读取）：${containerPath}`,

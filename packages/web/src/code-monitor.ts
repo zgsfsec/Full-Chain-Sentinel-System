@@ -41,7 +41,7 @@ import {
 } from "./code-monitor-store.ts";
 import { CODE_VULN_TAGS, type CodeVulnTag } from "./code-vuln-tags.ts";
 import { nextCronTime, parseCronExpression, validateCronExpression } from "./cron.ts";
-import { execInContainer } from "./docker.ts";
+import { containerPathFor, execInContainer } from "./docker.ts";
 import type {
 	SentinelCodeActivityFilter,
 	SentinelCodeActivityView,
@@ -1421,7 +1421,7 @@ export class CodeMonitorManager {
 		if (!container) throw new Error("项目没有可用容器");
 		if (!safeSha(row.sha)) throw new Error("提交 SHA 不合法");
 		const slug = repoSlug(monitor.owner, monitor.repo, monitor.id);
-		const workRoot = `/work/opensource/${slug}`;
+		const workRoot = containerPathFor(`/work/opensource/${slug}`, project.containerRoot);
 		const scriptPath = `/root/.sentinel/oss/${monitor.id}.sh`;
 		const token = this.token(monitor.id);
 		const script = buildSourceScript({

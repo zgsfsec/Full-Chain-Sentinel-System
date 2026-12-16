@@ -19,7 +19,6 @@
  */
 
 import { t } from "./i18n.ts";
-import type { SentinelProject } from "./projects.ts";
 import { projectProxySettings, projectSidecarName } from "./projects.ts";
 import type { SentinelProxy } from "./protocol.ts";
 import { AUTO_NODE_TAG, PROXY_OUTBOUND_TAG, projectProxyConfigPath, proxyEnabled, readProxies } from "./proxy.ts";
@@ -44,7 +43,7 @@ export function switchableNode(proxy: SentinelProxy | null, nodeTag: string): bo
  */
 export async function switchProjectNode(
 	agentDir: string,
-	project: SentinelProject,
+	project: { id: string; executorId?: string; proxyId?: string | null; proxyNode?: string },
 	nodeTag: string,
 	/** How the sidecar's control port is found; injectable for tests. */
 	resolveEndpoint = proxyApiEndpoint,

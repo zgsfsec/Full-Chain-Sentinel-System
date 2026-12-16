@@ -84,6 +84,7 @@ export async function collectReportAttachments(options: {
 	base?: string;
 	workDir?: string;
 	container?: string;
+	containerRoot?: string;
 	paths?: string[];
 	reservedBytes: number;
 }): Promise<ArchivedReportAttachment[]> {
@@ -112,7 +113,13 @@ export async function collectReportAttachments(options: {
 			if (!decoded || /^[a-z][a-z0-9+.-]*:/i.test(decoded) || decoded.startsWith("//"))
 				throw new Error("只支持项目内本地文件。");
 			const path = decoded.startsWith("/") ? decoded : posix.join(options.base ?? "/work", decoded);
-			const data = await readProjectFile(path, options.workDir, options.container, MAX_FILE_BYTES);
+			const data = await readProjectFile(
+				path,
+				options.workDir,
+				options.container,
+				MAX_FILE_BYTES,
+				options.containerRoot,
+			);
 			const name =
 				posix
 					.basename(path)

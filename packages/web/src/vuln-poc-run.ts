@@ -26,8 +26,8 @@
 import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { TextDecoder } from "node:util";
-import { killContainerBashProcesses, recordConsoleExec } from "./docker.ts";
-import { resolveWorkPath, WORK_ROOT, writeFile } from "./files.ts";
+import { containerPathFor, killContainerBashProcesses, recordConsoleExec } from "./docker.ts";
+import { resolveWorkPath, writeFile } from "./files.ts";
 import { t } from "./i18n.ts";
 import { effectivePocCommand, pocScriptPath } from "./poc-run-shared.ts";
 import type { SentinelVulnPoc } from "./protocol.ts";
@@ -74,7 +74,7 @@ export interface VulnPocRunDeps {
 	/** Paused containers cannot accept docker exec, even when Running is true. */
 	containerState(container: string): Promise<"running" | "paused" | "stopped">;
 	/** Writes the recorded script into the record's folder, before the command runs. */
-	writeScript(container: string, path: string, script: string): Promise<void>;
+	writeScript(container: string, path: string, script: string, containerRoot?: string): Promise<void>;
 	/** Starts the process; injectable so the bookkeeping is testable without Docker. */
 	start(run: VulnPocRun & { cols: number; rows: number }): ChildProcessWithoutNullStreams;
 	/** Kills what the run started inside the container, which outlive the console's end of it. */
@@ -88,6 +88,8 @@ export interface VulnPocRuns {
 		/** The record's label; it names the folder the script is written to. */
 		label: string;
 		container: string;
+		/** Project directory inside the container (/work/<hash>, or /work for legacy). */
+		containerRoot?: string;
 		poc: SentinelVulnPoc;
 		cols: number;
 		rows: number;
@@ -153,8 +155,8 @@ function spawnRun(run: VulnPocRun & { cols: number; rows: number }): ChildProces
 
 const defaultDeps: VulnPocRunDeps = {
 	containerState,
-	writeScript: async (container, path, script) => {
-		await writeFile(container, path, Buffer.from(script, "utf8"));
+	writeScript: async (container, path, script, containerRoot) => {
+		await writeFile(container, path, Buffer.from(script, "utf8"), undefined, containerRoot);
 	},
 	start: spawnRun,
 	kill: (container, runId) => killContainerBashProcesses(container, `SENTINEL_EXEC_ID=${runId}`),
@@ -266,9 +268,11 @@ export function createVulnPocRun(hooks: VulnPocRunHooks, deps: VulnPocRunDeps = 
 
 		// Contained once more on the server's side: the path is built from what the
 		// record stores, and what is written and what runs are this same string.
-		const scriptPath = resolveWorkPath(pocScriptPath(input.label, input.poc.filename));
+		const containerRoot = (input.containerRoot ?? "/work").replace(/\/+$/, "") || "/work";
+		const logicalScriptPath = resolveWorkPath(pocScriptPath(input.label, input.poc.filename));
+		const scriptPath = containerPathFor(logicalScriptPath, containerRoot);
 		try {
-			await deps.writeScript(input.container, scriptPath, input.poc.script);
+			await deps.writeScript(input.container, logicalScriptPath, input.poc.script, containerRoot);
 		} catch (error) {
 			return { outcome: "failed", error: error instanceof Error ? error.message : String(error) };
 		}
@@ -278,7 +282,7 @@ export function createVulnPocRun(hooks: VulnPocRunHooks, deps: VulnPocRunDeps = 
 			vulnId: input.vulnId,
 			container: input.container,
 			command: effectivePocCommand(input.poc.command, scriptPath, input.poc.filename),
-			cwd: WORK_ROOT,
+			cwd: containerRoot,
 			startedAt: deps.now(),
 			cols: clamp(cols, 20, 500, DEFAULT_COLS),
 			rows: clamp(rows, 5, 200, DEFAULT_ROWS),

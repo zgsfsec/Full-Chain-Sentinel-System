@@ -1,12 +1,14 @@
 /** HTTP endpoints for per-project container security watch, modeled on traffic-api.ts. */
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { ContainerSecurityError, type ContainerSecurityManager } from "./container-security.ts";
+import { resolveOwnerTarget } from "./projects.ts";
 
 export async function handleContainerSecurityApi(
 	request: IncomingMessage,
 	response: ServerResponse,
 	manager: ContainerSecurityManager | undefined,
 	context: { project: () => { id: string } | null; authorized: () => boolean },
+	agentDir?: string,
 ): Promise<void> {
 	response.setHeader("cache-control", "no-store");
 	response.setHeader("x-content-type-options", "nosniff");
@@ -53,13 +55,15 @@ export async function handleContainerSecurityApi(
 		};
 		assertAccess();
 		if (typeof id !== "string") throw new ContainerSecurityError("项目 ID 无效。");
+		// Container security watches the executor environment; a project id maps to its owner.
+		const ownerId = agentDir ? (resolveOwnerTarget(agentDir, id)?.id ?? id) : id;
 
 		if (request.method === "GET") {
 			let value: unknown;
-			if (path === "" || path === "/") value = await manager.status(id);
-			else if (path === "/processes") value = await manager.listProcesses(id);
-			else if (path === "/alerts") value = await manager.listAlerts(id);
-			else if (path === "/inspections") value = await manager.listInspections(id);
+			if (path === "" || path === "/") value = await manager.status(ownerId);
+			else if (path === "/processes") value = await manager.listProcesses(ownerId);
+			else if (path === "/alerts") value = await manager.listAlerts(ownerId);
+			else if (path === "/inspections") value = await manager.listInspections(ownerId);
 			else throw new ContainerSecurityError("接口不存在或请求方法错误。", 404);
 			assertAccess();
 			json(value);
@@ -68,33 +72,33 @@ export async function handleContainerSecurityApi(
 
 		let value: unknown;
 		if (path === "" || path === "/") {
-			value = await manager.saveConfig(id, body);
+			value = await manager.saveConfig(ownerId, body);
 		} else if (path === "/scan") {
 			if (body.slow !== undefined && typeof body.slow !== "boolean") {
 				throw new ContainerSecurityError("slow 参数应为布尔值。");
 			}
-			value = await manager.triggerScan(id, body.slow === true);
+			value = await manager.triggerScan(ownerId, body.slow === true);
 		} else if (path === "/evidence") {
-			value = await manager.requestEvidence(id, body.processes as { hostPid: number; start: number }[]);
+			value = await manager.requestEvidence(ownerId, body.processes as { hostPid: number; start: number }[]);
 		} else if (path === "/kill") {
-			value = await manager.killProcess(id, {
+			value = await manager.killProcess(ownerId, {
 				hostPid: body.hostPid as number,
 				start: body.start as number,
 				signal: body.signal as "KILL" | "TERM" | undefined,
 			});
 		} else if (path === "/alerts/ack") {
-			value = manager.acknowledgeAlerts(id, {
+			value = manager.acknowledgeAlerts(ownerId, {
 				alertId: typeof body.alertId === "string" ? body.alertId : undefined,
 				all: body.all === true,
 			});
 		} else if (path === "/judge") {
-			value = await manager.judgeNow(id, {
+			value = await manager.judgeNow(ownerId, {
 				alertId: typeof body.alertId === "string" ? body.alertId : undefined,
 				hostPid: typeof body.hostPid === "number" ? body.hostPid : undefined,
 				start: typeof body.start === "number" ? body.start : undefined,
 			});
 		} else if (path === "/inspect") {
-			value = await manager.inspectNow(id);
+			value = await manager.inspectNow(ownerId);
 		} else {
 			throw new ContainerSecurityError("接口不存在或请求方法错误。", 404);
 		}

@@ -6,7 +6,7 @@
 | --- | --- |
 | 上行消息 | 7 种 |
 | 下行消息 | 1 种 |
-| 处理代码 | `packages/web/src/server.ts` 第 3304–3307、3308–3324、3325–3395、3396–3435、3436–3454、3455–3473、3474–3505行 |
+| 处理代码 | `packages/web/src/server.ts` 第 3431–3434、3645–3663、3664–3738、3739–3779、3780–3799、3800–3819、3820–3852行 |
 
 字段形状以 `packages/web/src/protocol.ts` 为准（浏览器视角在 `packages/web/webui/src/types.ts`）。通用约定见 [README](README.md)。「字段」一行给出字段名、类型和类型定义里的注释。
 
@@ -33,16 +33,16 @@
 
 ### `add_project`
 
-新建一个项目：一个工作目录和一个容器。
+新建一个项目：一个工作目录，并关联已有执行器（`executorId`）或随项目创建一个独立执行器。项目工作目录位于共享项目根下的短 hash 子目录，容器内路径为 `/work/<hash>`。
 
 | 项目 | 内容 |
 | --- | --- |
-| 字段 | `name`：string；`proxyId`（可选）：string | null；`proxyNode`（可选）：string |
+| 字段 | `name`：string；`proxyId`（可选）：string | null；`proxyNode`（可选）：string；`executorId`（可选）：string |
 | 回复请求方 | `error` |
-| 广播 | `projects` |
+| 广播 | `executors`、`projects` |
 | 失败文案 | `内部错误：agentDir 未初始化` |
 
-这条消息没有成功时的直接回复。同时向所有控制台广播 `projects`。失败的原因写在结果消息的 `error` 字段里：`项目名称不能为空`、`已存在同名项目`、`工具镜像尚未构建，请先构建镜像后再创建项目`、`代理镜像 {image} 尚未拉取，请先到「代理」页拉取镜像`、`容器创建失败：{error}`、`代理配置无法生成：{error}`、`隧道 DNS 无法写入：{error}`、`代理容器启动失败：{error}`。处理中抛出的其它异常，原文作为 `error` 的文案返回。
+这条消息没有成功时的直接回复。同时向所有控制台广播 `executors`、`projects`。失败的原因写在结果消息的 `error` 字段里：`项目名称不能为空`、`已存在同名项目`、`执行器不存在`、`工具镜像尚未构建，请先构建镜像后再创建项目`、`代理镜像 {image} 尚未拉取，请先到「代理」页拉取镜像`、`容器创建失败：{error}`、`代理配置无法生成：{error}`、`隧道 DNS 无法写入：{error}`、`代理容器启动失败：{error}`。处理中抛出的其它异常，原文作为 `error` 的文案返回。
 
 ```json
 {
@@ -60,10 +60,10 @@
 | --- | --- |
 | 字段 | `id`：string；`confirmName`：string；`scope`："container" | "data" |
 | 回复请求方 | `error` |
-| 广播 | `projects`、`snapshot`、`vulns`、`assets_changed` |
+| 广播 | `projects`、`executors`、`snapshot`、`vulns`、`assets_changed` |
 | 失败文案 | `内部错误：agentDir 未初始化`、`项目不存在`、`确认失败：请输入完整项目名「{name}」`、`工程不存在` |
 
-这条消息没有成功时的直接回复。同时向所有控制台广播 `projects`、`snapshot`。状态实际发生变化时，还会向所有控制台广播 `vulns`、`assets_changed`；什么都没变时不发。失败的原因写在结果消息的 `error` 字段里：`项目不存在`、`容器删除失败：{error}`、`工作目录为空，拒绝删除`、`工作目录不在项目根目录下，拒绝删除：{dir}`。处理中抛出的其它异常，原文作为 `error` 的文案返回。
+这条消息没有成功时的直接回复。同时向所有控制台广播 `executors`、`projects`、`snapshot`。状态实际发生变化时，还会向所有控制台广播 `vulns`、`assets_changed`；什么都没变时不发。失败的原因写在结果消息的 `error` 字段里：`项目不存在`、`容器删除失败：{error}`、`工作目录为空，拒绝删除`、`工作目录不在项目根目录下，拒绝删除：{dir}`。处理中抛出的其它异常，原文作为 `error` 的文案返回。
 
 ```json
 {
@@ -82,7 +82,7 @@
 | --- | --- |
 | 字段 | `id`：string |
 | 回复请求方 | `error` |
-| 广播 | `snapshot`、`projects` |
+| 广播 | `snapshot`、`projects`、`executors` |
 | 失败文案 | `内部错误：agentDir 未初始化`、`项目不存在`、`该项目还有正在运行的内容（{engines} 个工程、{sessions} 个会话）：请先暂停工程或等它结束，再停止容器` |
 
 这条消息没有成功时的直接回复。同时向所有控制台广播 `snapshot`、`projects`。失败的原因写在结果消息的 `error` 字段里：`项目不存在`、`容器停止失败：{error}`。处理中抛出的其它异常，原文作为 `error` 的文案返回。
@@ -104,7 +104,7 @@
 | --- | --- |
 | 字段 | `id`：string |
 | 回复请求方 | `error` |
-| 广播 | `environment`、`projects` |
+| 广播 | `environment`、`projects`、`executors` |
 | 失败文案 | `内部错误：agentDir 未初始化` |
 
 这条消息没有成功时的直接回复。同时向所有控制台广播 `environment`、`projects`。失败的原因写在结果消息的 `error` 字段里：`项目不存在`、`容器启动失败：{error}`。处理中抛出的其它异常，原文作为 `error` 的文案返回。
@@ -126,7 +126,7 @@
 | --- | --- |
 | 字段 | `id`：string |
 | 回复请求方 | `error` |
-| 广播 | `projects`、`environment` |
+| 广播 | `projects`、`environment`、`executors` |
 | 失败文案 | `内部错误：agentDir 未初始化` |
 
 这条消息没有成功时的直接回复。同时向所有控制台广播 `projects`、`environment`。失败的原因写在结果消息的 `error` 字段里：`项目不存在`、`工具镜像尚未构建，请先构建镜像后再重建容器`、`容器删除失败：{error}`、`代理容器删除失败：{error}`、`容器重建失败：{error}`。处理中抛出的其它异常，原文作为 `error` 的文案返回。

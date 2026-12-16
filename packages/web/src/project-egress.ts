@@ -5,19 +5,19 @@ import { recordConsoleExec, runDocker } from "./docker.ts";
 import { withGatewayLock } from "./gateway.ts";
 import { getServerLanguage } from "./i18n.ts";
 import type { ProjectEgressIp } from "./project-egress-types.ts";
-import { listProjects, recordProjectEgressIp } from "./projects.ts";
+import { recordOwnerEgressIp, resolveOwnerTarget } from "./projects.ts";
 
 const pending = new Map<string, Promise<ProjectEgressIp>>();
 
-/** Measure the existing container's actual route; never fall back to the host. */
+/** Measure the existing executor container's actual route; never fall back to the host. */
 export function testProjectEgressIp(agentDir: string, projectId: string): Promise<ProjectEgressIp> {
-	const key = `${agentDir}:${projectId}`;
+	const key = `${agentDir}:${resolveOwnerTarget(agentDir, projectId)?.id ?? projectId}`;
 	const existing = pending.get(key);
 	if (existing) return existing;
 	const operation = withGatewayLock(key, async () => {
-		const project = listProjects(agentDir).projects.find((entry) => entry.id === projectId);
-		if (!project) throw new Error(getServerLanguage() === "en" ? "Project not found." : "项目不存在。");
-		if (project.manualStop) {
+		const owner = resolveOwnerTarget(agentDir, projectId);
+		if (!owner) throw new Error(getServerLanguage() === "en" ? "Project not found." : "项目不存在。");
+		if (owner.manualStop) {
 			throw new Error(
 				getServerLanguage() === "en" ? "Start the project container before testing." : "请先启动项目容器再测试。",
 			);
@@ -25,7 +25,7 @@ export function testProjectEgressIp(agentDir: string, projectId: string): Promis
 		const execId = randomUUID();
 		recordConsoleExec({
 			type: "start",
-			container: project.container,
+			container: owner.container,
 			kind: "exec",
 			id: execId,
 			command: "curl https://ping0.cc/geo",
@@ -35,7 +35,7 @@ export function testProjectEgressIp(agentDir: string, projectId: string): Promis
 				"exec",
 				"-e",
 				`SENTINEL_EXEC_ID=${execId}`,
-				project.container,
+				owner.container,
 				"curl",
 				"--disable",
 				"--fail",
@@ -51,7 +51,7 @@ export function testProjectEgressIp(agentDir: string, projectId: string): Promis
 			],
 			{ timeoutMs: 10000 },
 		);
-		recordConsoleExec({ type: "end", container: project.container, id: execId, endedAt: Date.now() });
+		recordConsoleExec({ type: "end", container: owner.container, id: execId, endedAt: Date.now() });
 		// ping0 /geo returns IP, location, ASN and organization on separate lines.
 		const [ip, location] = response.stdout
 			.trim()
@@ -59,7 +59,7 @@ export function testProjectEgressIp(agentDir: string, projectId: string): Promis
 			.map((line) => line.trim());
 		if (response.code === 0 && ip && isIP(ip) && location) {
 			const result = { ip, location, testedAt: Date.now() };
-			recordProjectEgressIp(agentDir, projectId, result);
+			recordOwnerEgressIp(agentDir, owner.id, result);
 			return result;
 		}
 		throw new Error(
@@ -87,15 +87,24 @@ export async function handleProjectEgressApi(
 		}
 		const url = new URL(request.url ?? "/", "http://localhost");
 		const projectId = url.searchParams.get("projectId");
-		const project = listProjects(agentDir).projects.find((entry) => entry.id === projectId);
-		if (!project) {
+		const executorId = url.searchParams.get("executorId");
+		const owner = resolveOwnerTarget(agentDir, projectId ?? executorId ?? "");
+		if (!owner) {
 			status = 404;
-			throw new Error(getServerLanguage() === "en" ? "Project not found." : "项目不存在。");
+			throw new Error(
+				getServerLanguage() === "en"
+					? projectId
+						? "Project not found."
+						: "Executor not found."
+					: projectId
+						? "项目不存在。"
+						: "执行器不存在。",
+			);
 		}
 		if (request.method === "GET") {
-			body = { result: project.egressIp ?? null };
+			body = { result: owner.egressIp ?? null };
 		} else if (request.method === "POST") {
-			body = { result: await testProjectEgressIp(agentDir, project.id) };
+			body = { result: await testProjectEgressIp(agentDir, owner.id) };
 		} else {
 			status = 405;
 			response.setHeader("allow", "GET, POST");

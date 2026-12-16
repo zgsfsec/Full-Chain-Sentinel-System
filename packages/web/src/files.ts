@@ -81,6 +81,18 @@ export function resolveWorkPath(input: string): string {
 }
 
 /**
+ * Translate a logical `/work/...` path to the project's real directory inside the
+ * executor container. `containerRoot` is `/work/<hash>` when the executor mounts
+ * the shared projects root; legacy single-project environments keep `/work`.
+ */
+function containerPathOf(target: string, containerRoot = "/work"): string {
+	const base = containerRoot.replace(/\/+$/, "") || "/work";
+	if (base === "/work") return target;
+	if (target === WORK_ROOT) return base;
+	return `${base}${target.slice(WORK_ROOT.length)}`;
+}
+
+/**
  * Map a path an agent may have copied from a file tool to its container name.
  *
  * The coding file tools run with the host project directory as cwd, while bash
@@ -115,9 +127,14 @@ export function toContainerWorkPath(input: string, hostWorkDir: string): string 
 }
 
 /** Verify a path is a directory inside /work, returning its normalized form. */
-export async function requireDirectory(container: string, path: string, signal?: AbortSignal): Promise<string> {
+export async function requireDirectory(
+	container: string,
+	path: string,
+	signal?: AbortSignal,
+	containerRoot?: string,
+): Promise<string> {
 	const target = resolveWorkPath(path);
-	const result = await execInContainer(container, '[ -d "$1" ] || exit 2', [target], {
+	const result = await execInContainer(container, '[ -d "$1" ] || exit 2', [containerPathOf(target, containerRoot)], {
 		signal,
 		timeoutMs: 15000,
 	});
@@ -156,7 +173,7 @@ function fail(action: string, code: number, stderr: string): never {
 export async function listFiles(
 	workDir: string,
 	path: string,
-	options: { container?: string | null; signal?: AbortSignal } = {},
+	options: { container?: string | null; signal?: AbortSignal; containerRoot?: string } = {},
 ): Promise<{ path: string; entries: SentinelFileEntry[] }> {
 	const target = resolveWorkPath(path);
 	try {
@@ -164,7 +181,7 @@ export async function listFiles(
 	} catch (error) {
 		if (!isPermissionError(error)) throw describeListError(error);
 		if (!options.container) throw describeListError(error);
-		return await listFilesInContainer(options.container, target, options.signal);
+		return await listFilesInContainer(options.container, target, options.signal, options.containerRoot);
 	}
 }
 
@@ -245,9 +262,13 @@ export async function listFilesInContainer(
 	container: string,
 	path: string,
 	signal?: AbortSignal,
+	containerRoot?: string,
 ): Promise<{ path: string; entries: SentinelFileEntry[] }> {
 	const target = resolveWorkPath(path);
-	const result = await execInContainer(container, LIST_SCRIPT, [target], { signal, timeoutMs: 30000 });
+	const result = await execInContainer(container, LIST_SCRIPT, [containerPathOf(target, containerRoot)], {
+		signal,
+		timeoutMs: 30000,
+	});
 	if (result.code !== 0) {
 		if (result.code === 2) throw new Error(t("目录不存在或不可读"));
 		fail(t("读取目录"), result.code, result.stderr);
@@ -280,9 +301,11 @@ export async function readFilePreview(
 	container: string,
 	path: string,
 	signal?: AbortSignal,
+	containerRoot?: string,
 ): Promise<SentinelFilePreview> {
 	const target = resolveWorkPath(path);
-	const result = await execInContainer(container, PREVIEW_SCRIPT, [target, String(PREVIEW_MAX_BYTES + 1)], {
+	const mapped = containerPathOf(target, containerRoot);
+	const result = await execInContainer(container, PREVIEW_SCRIPT, [mapped, String(PREVIEW_MAX_BYTES + 1)], {
 		signal,
 		timeoutMs: 30000,
 	});
@@ -315,12 +338,18 @@ export async function downloadFile(
 	container: string,
 	path: string,
 	signal?: AbortSignal,
+	containerRoot?: string,
 ): Promise<{ path: string; size: number; data: string }> {
 	const target = resolveWorkPath(path);
-	const result = await execInContainer(container, DOWNLOAD_SCRIPT, [target, String(TRANSFER_MAX_BYTES)], {
-		signal,
-		timeoutMs: 120000,
-	});
+	const result = await execInContainer(
+		container,
+		DOWNLOAD_SCRIPT,
+		[containerPathOf(target, containerRoot), String(TRANSFER_MAX_BYTES)],
+		{
+			signal,
+			timeoutMs: 120000,
+		},
+	);
 	if (result.code !== 0) fail(t("下载"), result.code, result.stderr);
 	return { path: target, size: result.stdoutBytes.length, data: result.stdoutBytes.toString("base64") };
 }
@@ -333,12 +362,13 @@ export async function writeFile(
 	path: string,
 	content: Buffer,
 	signal?: AbortSignal,
+	containerRoot?: string,
 ): Promise<{ path: string; size: number }> {
 	const target = resolveWorkPath(path);
 	if (content.length > TRANSFER_MAX_BYTES) {
 		throw new Error(t("上传失败：文件超过 {max}MB 上限", { max: TRANSFER_MAX_BYTES / 1024 / 1024 }));
 	}
-	const result = await execInContainer(container, WRITE_SCRIPT, [target], {
+	const result = await execInContainer(container, WRITE_SCRIPT, [containerPathOf(target, containerRoot)], {
 		stdin: content,
 		signal,
 		timeoutMs: 120000,
@@ -347,17 +377,27 @@ export async function writeFile(
 	return { path: target, size: content.length };
 }
 
-const DELETE_SCRIPT = ['[ "$1" != "/work" ] || exit 4', 'rm -r -- "$1" || exit 2'].join("\n");
+const DELETE_SCRIPT = ['[ "$1" != "$2" ] || exit 4', 'rm -r -- "$1" || exit 2'].join("\n");
 
-export async function deletePath(container: string, path: string, signal?: AbortSignal): Promise<void> {
+export async function deletePath(
+	container: string,
+	path: string,
+	signal?: AbortSignal,
+	containerRoot?: string,
+): Promise<void> {
 	const target = resolveWorkPath(path);
 	if (target === WORK_ROOT) throw new Error(t("删除失败：不允许操作 /work 根目录"));
-	const result = await execInContainer(container, DELETE_SCRIPT, [target], { signal, timeoutMs: 60000 });
+	const result = await execInContainer(
+		container,
+		DELETE_SCRIPT,
+		[containerPathOf(target, containerRoot), containerPathOf(WORK_ROOT, containerRoot)],
+		{ signal, timeoutMs: 60000 },
+	);
 	if (result.code !== 0) fail(t("删除"), result.code, result.stderr);
 }
 
 const RENAME_SCRIPT = [
-	'[ "$1" != "/work" ] || exit 4',
+	'[ "$1" != "$3" ] || exit 4',
 	'[ -e "$1" ] || exit 2',
 	'[ -e "$2" ] && exit 5',
 	'mkdir -p "$(dirname "$2")" || exit 2',
@@ -369,23 +409,41 @@ export async function renamePath(
 	from: string,
 	to: string,
 	signal?: AbortSignal,
+	containerRoot?: string,
 ): Promise<{ from: string; to: string }> {
 	const source = resolveWorkPath(from);
 	const target = resolveWorkPath(to);
 	if (source === WORK_ROOT || target === WORK_ROOT) {
 		throw new Error(t("重命名失败：不允许操作 /work 根目录"));
 	}
-	const result = await execInContainer(container, RENAME_SCRIPT, [source, target], { signal, timeoutMs: 60000 });
+	const result = await execInContainer(
+		container,
+		RENAME_SCRIPT,
+		[
+			containerPathOf(source, containerRoot),
+			containerPathOf(target, containerRoot),
+			containerPathOf(WORK_ROOT, containerRoot),
+		],
+		{ signal, timeoutMs: 60000 },
+	);
 	if (result.code !== 0) fail(t("重命名"), result.code, result.stderr);
 	return { from: source, to: target };
 }
 
 const MKDIR_SCRIPT = ['mkdir -p "$1" || exit 2'].join("\n");
 
-export async function makeDirectory(container: string, path: string, signal?: AbortSignal): Promise<{ path: string }> {
+export async function makeDirectory(
+	container: string,
+	path: string,
+	signal?: AbortSignal,
+	containerRoot?: string,
+): Promise<{ path: string }> {
 	const target = resolveWorkPath(path);
 	if (target === WORK_ROOT) throw new Error(t("新建目录失败：目录已存在"));
-	const result = await execInContainer(container, MKDIR_SCRIPT, [target], { signal, timeoutMs: 30000 });
+	const result = await execInContainer(container, MKDIR_SCRIPT, [containerPathOf(target, containerRoot)], {
+		signal,
+		timeoutMs: 30000,
+	});
 	if (result.code !== 0) fail(t("新建目录"), result.code, result.stderr);
 	return { path: target };
 }

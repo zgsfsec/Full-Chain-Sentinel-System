@@ -93,7 +93,7 @@ import { recordConsoleFileWrite } from "./container-security.ts";
 import { CredentialStore } from "./credential-store.ts";
 import { CREDENTIAL_TOOL_NAMES, createCredentialTools, SessionCredentialAccess } from "./credential-tool.ts";
 import { parseCredentialRefs } from "./credentials.ts";
-import { containerWorkPath, dockerBashOperations } from "./docker.ts";
+import { containerPathFor, containerWorkPath, dockerBashOperations } from "./docker.ts";
 import { DroidStore, droidDbPath } from "./droid.ts";
 import type { DroidGateway } from "./droid-gateway.ts";
 import { createApkTools, createDroidTools, DROID_TOOL_NAMES, type DroidToolContext } from "./droid-tool.ts";
@@ -237,7 +237,15 @@ import { PocSubscriptions } from "./poc-subscriptions.ts";
 import { createPocTools } from "./poc-tool.ts";
 import { LIST_CAP, type PocImportOptions, PocStore, pocsDbPath } from "./pocs.ts";
 import { ensureBuiltinPresets, findPreset, readPresetText } from "./presets.ts";
-import { ensureProjectReady, listProjects, renameProject, type SentinelProject } from "./projects.ts";
+import {
+	ensureProjectReady,
+	listOwnerTargets,
+	listProjects,
+	projectContainerRoot,
+	projectOwnerId,
+	renameProject,
+	type SentinelProject,
+} from "./projects.ts";
 import type {
 	SentinelApiModel,
 	SentinelApiModelEvent,
@@ -483,10 +491,14 @@ interface ManagedSession {
 	 */
 	projectId: string | null;
 	projectName: string | null;
+	/** Executor/legacy owner key of the environment this session runs in. */
+	ownerId: string | null;
 	/** Container executing this session's tools, captured with the project. */
 	container: string;
 	/** Host work directory of this session, not the active project's. */
 	cwd: string;
+	/** Project directory inside the executor container (/work/<hash>, or /work for legacy). */
+	containerRoot: string;
 	/** This session's command mode: its own override, or the console default. */
 	modeOf: () => SentinelMode;
 	/**
@@ -594,7 +606,7 @@ export interface MemberSessionOptions {
 	/** What the run's members may mount, fixed when the engine was created. */
 	capabilities?: SentinelEngineCapabilities;
 	/** The engine's project, which may differ from the viewed one. */
-	project: { id: string; name: string; container: string; cwd: string };
+	project: { id: string; name: string; container: string; cwd: string; containerRoot?: string };
 	/** Extra system-prompt text: the member's Swarm role instructions. */
 	appendPrompt: string;
 	/** Preset agent id for this member; null means the default agent. */
@@ -629,6 +641,8 @@ interface BashGateContext {
 	modeOf: () => SentinelMode;
 	/** Host side of the /work mount, so the judge is shown the container path. */
 	hostWorkDir: string;
+	/** Project directory inside the container (/work/<hash>, or /work for legacy). */
+	containerRoot?: string;
 	projectId: string | null;
 	projectName: string | null;
 	sessionId: () => string | null;
@@ -690,6 +704,7 @@ export class SentinelRuntime {
 	private activeProjectId: string | undefined;
 	private activeProjectName: string | undefined;
 	private activeContainer: string | undefined;
+	private activeContainerRoot = "/work";
 	private readonly agentDir: string;
 	private sessionDir: string;
 	private readonly hooks: SentinelRuntimeHooks;
@@ -744,13 +759,14 @@ export class SentinelRuntime {
 	constructor(options: {
 		cwd: string;
 		agentDir?: string;
-		activeProject?: { id: string; name: string; container?: string; cwd?: string };
+		activeProject?: { id: string; name: string; container?: string; cwd?: string; containerRoot?: string };
 		hooks: SentinelRuntimeHooks;
 	}) {
 		this.cwd = options.cwd;
 		this.activeProjectId = options.activeProject?.id;
 		this.activeProjectName = options.activeProject?.name;
 		this.activeContainer = options.activeProject?.container;
+		this.activeContainerRoot = options.activeProject?.containerRoot ?? "/work";
 		if (options.activeProject) {
 			this.cwd = options.activeProject.cwd ?? this.cwd;
 		}
@@ -821,14 +837,15 @@ export class SentinelRuntime {
 
 	/** Project checks must not construct or clone the conversation transcript. */
 	get currentProject(): SentinelStateSnapshot["project"] {
-		return this.activeProjectId
-			? {
-					id: this.activeProjectId,
-					name: this.activeProjectName ?? "",
-					cwd: this.cwd,
-					container: this.activeContainer ?? null,
-				}
-			: null;
+		if (!this.activeProjectId) return null;
+		const root = this.activeContainerRoot || "/work";
+		return {
+			id: this.activeProjectId,
+			name: this.activeProjectName ?? "",
+			cwd: this.cwd,
+			container: this.activeContainer ?? null,
+			...(root !== "/work" ? { containerRoot: root } : {}),
+		};
 	}
 
 	/** The active session's file path, for messages that mean "the current session". */
@@ -869,8 +886,14 @@ export class SentinelRuntime {
 	}
 
 	/** Activate a container project: sessions live on the host under its workDir, tools exec in the container. */
-	async switchProject(project: { id: string; name: string; container?: string; cwd: string }): Promise<void> {
-		await this.applyProject(project.id, project.name, project.cwd, project.container);
+	async switchProject(project: {
+		id: string;
+		name: string;
+		container?: string;
+		cwd: string;
+		containerRoot?: string;
+	}): Promise<void> {
+		await this.applyProject(project.id, project.name, project.cwd, project.container, project.containerRoot);
 	}
 
 	/** Renaming must not switch projects or replace a live conversation. */
@@ -891,11 +914,13 @@ export class SentinelRuntime {
 		name: string | undefined,
 		cwd: string,
 		container: string | undefined,
+		containerRoot?: string,
 	): Promise<void> {
 		this.cwd = cwd;
 		this.activeProjectId = id;
 		this.activeProjectName = name;
 		this.activeContainer = container;
+		this.activeContainerRoot = containerRoot ?? "/work";
 		this.sessionDir = getDefaultSessionDir(this.cwd, this.agentDir);
 		this.activeKey = await this.createSessionInto(SessionManager.create(this.cwd, this.sessionDir || undefined));
 		this.evictReleasedTaskSessions();
@@ -994,6 +1019,13 @@ export class SentinelRuntime {
 		const cwd = manager.getCwd();
 		const container = task ? task.project.container : this.requireContainer();
 		const project = task ? { id: task.project.id, name: task.project.name } : this.projectOfWorkDir(cwd);
+		const record = this.projectRecordOfWorkDir(cwd);
+		const containerRoot = task
+			? (task.project.containerRoot ?? (record ? projectContainerRoot(record) : "/work"))
+			: record
+				? projectContainerRoot(record)
+				: this.activeContainerRoot;
+		const ownerId = record ? projectOwnerId(record) : (project?.id ?? null);
 		await this.ensureModelRuntime();
 
 		const model = task?.modelEntryId
@@ -1016,8 +1048,10 @@ export class SentinelRuntime {
 			unsubscribe: () => {},
 			projectId: project?.id ?? null,
 			projectName: project?.name ?? null,
+			ownerId,
 			container,
 			cwd,
+			containerRoot,
 			// A console session follows its own override or the console-wide default;
 			// a task session follows its engine's gate, never the console's.
 			modeOf: task ? () => task.gateMode : () => this.effectiveMode(managed),
@@ -1054,6 +1088,7 @@ export class SentinelRuntime {
 		const gateContext: Omit<BashGateContext, "label"> = {
 			modeOf: managed.modeOf,
 			hostWorkDir: cwd,
+			containerRoot,
 			projectId: managed.projectId,
 			projectName: managed.projectName,
 			sessionId: () => manager.getSessionId(),
@@ -1062,7 +1097,7 @@ export class SentinelRuntime {
 		const sourceLabel = task ? () => memberSourceLabel(task.taskTitle) : () => this.sessionLabel(managed);
 		const bash = this.createGatedBash(
 			manager.getCwd(),
-			dockerBashOperations(container, { hostWorkDir: manager.getCwd() }),
+			dockerBashOperations(container, { hostWorkDir: manager.getCwd(), containerRoot }),
 			{ ...gateContext, label: sourceLabel },
 		);
 
@@ -1125,8 +1160,8 @@ export class SentinelRuntime {
 		// what puts web_search/web_extract in the tool list at all.
 		const webSearchOn = permissions.web_search && usablePoolKeys(this.agentDir).length > 0;
 		const mitmContext = {
-			center: new MitmCenter(this.agentDir, () => listProjects(this.agentDir).projects),
-			projectId: managed.projectId,
+			center: new MitmCenter(this.agentDir, () => listOwnerTargets(this.agentDir)),
+			projectId: managed.ownerId ?? managed.projectId,
 		};
 		const customTools: ToolDefinition[] = [
 			// An engineering task writes no report of its own: the commander's final
@@ -1139,6 +1174,7 @@ export class SentinelRuntime {
 							store: this.reports,
 							workDir: cwd,
 							container,
+							containerRoot,
 							template: () => readSessionReportTemplate(manager.getBranch()),
 							provenance: () => {
 								if (!sessionProject) return undefined;
@@ -1235,6 +1271,7 @@ export class SentinelRuntime {
 				: createCaptureTools({
 						gateway: () => this.droidGateway,
 						container: () => managed.container,
+						containerRoot: () => managed.containerRoot,
 						workDir: () => managed.cwd,
 						project: () =>
 							managed.projectId ? { id: managed.projectId, name: managed.projectName ?? t("未命名项目") } : null,
@@ -1258,7 +1295,7 @@ export class SentinelRuntime {
 							createGatedBash: () =>
 								this.createGatedBash(
 									manager.getCwd(),
-									dockerBashOperations(container, { hostWorkDir: manager.getCwd() }),
+									dockerBashOperations(container, { hostWorkDir: manager.getCwd(), containerRoot }),
 									{ ...gateContext, label: () => "子代理" },
 								),
 							createSessionContext: (appendSystemPrompt) =>
@@ -1400,10 +1437,16 @@ export class SentinelRuntime {
 			// Supervision follows an ordinary conversation on screen only; Swarm member sessions are never supervised.
 			const supervised = managed.key === this.activeKey && !managed.taskSession;
 			if (event.type === "tool_execution_start") {
-				if ((event.toolName === "write" || event.toolName === "edit") && managed.projectId) {
+				if ((event.toolName === "write" || event.toolName === "edit") && (managed.ownerId ?? managed.projectId)) {
 					const path = (event.args as { path?: unknown } | undefined)?.path;
 					if (typeof path === "string") {
-						recordConsoleFileWrite(managed.projectId, toContainerWorkPath(path, managed.cwd));
+						const logical = toContainerWorkPath(path, managed.cwd);
+						if (logical) {
+							recordConsoleFileWrite(
+								managed.ownerId ?? managed.projectId,
+								containerPathFor(logical, managed.containerRoot),
+							);
+						}
 					}
 				}
 				if (managed.goal?.running) managed.goal.roundToolCalls += 1;
@@ -1703,7 +1746,7 @@ export class SentinelRuntime {
 		const gatedOps: BashOperations = {
 			exec: (command, commandCwd, options) => {
 				const mode = context.modeOf();
-				const workCwd = containerWorkPath(commandCwd, context.hostWorkDir);
+				const workCwd = containerWorkPath(commandCwd, context.hostWorkDir, context.containerRoot);
 				// The branches below are the only place a bash call can be let
 				// through without the judge, so they are also where 「自动审批」 gets
 				// its rows. The `ai` branch records inside `gatekeeper.guard`.
@@ -1800,6 +1843,12 @@ export class SentinelRuntime {
 	 */
 	private projectOfWorkDir(cwd: string): { id: string; name: string } | undefined {
 		return resolveSessionProject(listProjects(this.agentDir).projects, cwd);
+	}
+
+	/** The registry record a session directory belongs to, for its executor project root. */
+	private projectRecordOfWorkDir(cwd: string): SentinelProject | undefined {
+		const resolved = resolveFsPath(cwd);
+		return listProjects(this.agentDir).projects.find((project) => resolveFsPath(project.workDir) === resolved);
 	}
 
 	/**
@@ -3279,6 +3328,7 @@ export class SentinelRuntime {
 			gateway: () => this.droidGateway,
 			enabled: () => managed.droidOn,
 			container: () => managed.container,
+			containerRoot: () => managed.containerRoot,
 			workDir: () => managed.cwd,
 			guard: (deviceName, command) => this.guardDroidCommand(managed, deviceName, command),
 		};
@@ -3387,6 +3437,7 @@ export class SentinelRuntime {
 		return {
 			enabled: () => managed.reportsOn,
 			container: () => managed.container,
+			containerRoot: () => managed.containerRoot,
 			workDir: () => managed.cwd,
 			guard: (tool, summary, payload) => this.guardReplayCommand(managed, tool, summary, payload),
 			ensure: (options) => this.ensureReplayService(managed, options),
@@ -3409,7 +3460,8 @@ export class SentinelRuntime {
 		// Host networking shares the host loopback, which is the only case where the
 		// operator's browser can open the service UI directly.
 		const hostNetwork = readContainerNetwork(this.agentDir) === "host";
-		return ensureReplayd(managed.container, managed.cwd, { ...options, hostNetwork });
+		const containerRoot = project ? projectContainerRoot(project) : managed.containerRoot;
+		return ensureReplayd(managed.container, managed.cwd, { ...options, hostNetwork, containerRoot });
 	}
 
 	/**
@@ -3565,6 +3617,7 @@ export class SentinelRuntime {
 			enabled: () => managed.iosOn,
 			workDir: () => managed.cwd,
 			container: () => managed.container,
+			containerRoot: () => managed.containerRoot,
 			guard: (deviceName, command) => this.guardIosCommand(managed, deviceName, command),
 			project: () =>
 				managed.projectId ? { id: managed.projectId, name: managed.projectName ?? t("未命名项目") } : null,
@@ -4207,6 +4260,7 @@ export class SentinelRuntime {
 			this.activeProjectId = undefined;
 			this.activeProjectName = undefined;
 			this.activeContainer = undefined;
+			this.activeContainerRoot = "/work";
 		}
 		this.hooks.onStateChange();
 	}
@@ -5448,27 +5502,46 @@ export class SentinelRuntime {
 	 * Directory listing of /work. The host side of the mount is read directly;
 	 * the container is only consulted for a directory the host user cannot read.
 	 */
+	private activeContainerRootValue(): string {
+		return this.active?.containerRoot ?? this.activeContainerRoot;
+	}
+
 	async listFiles(path: string): Promise<{ path: string; entries: SentinelFileEntry[] }> {
-		return await listFiles(this.cwd, path, { container: this.requireContainer() });
+		return await listFiles(this.cwd, path, {
+			container: this.requireContainer(),
+			containerRoot: this.activeContainerRootValue(),
+		});
 	}
 
 	async readFile(path: string): Promise<SentinelFilePreview> {
 		// Evidence records written before submit-time normalization can still hold
 		// the host path; preview must resolve that to the same file's /work name.
 		const mapped = toContainerWorkPath(path, this.cwd) ?? path;
-		return await readFilePreview(this.requireContainer(), mapped);
+		return await readFilePreview(this.requireContainer(), mapped, undefined, this.activeContainerRootValue());
 	}
 
 	async writeFile(path: string, text: string): Promise<{ path: string; size: number }> {
-		return await writeFile(this.requireContainer(), path, Buffer.from(text, "utf-8"));
+		return await writeFile(
+			this.requireContainer(),
+			path,
+			Buffer.from(text, "utf-8"),
+			undefined,
+			this.activeContainerRootValue(),
+		);
 	}
 
 	async uploadFile(path: string, base64: string): Promise<{ path: string; size: number }> {
-		return await writeFile(this.requireContainer(), path, Buffer.from(base64, "base64"));
+		return await writeFile(
+			this.requireContainer(),
+			path,
+			Buffer.from(base64, "base64"),
+			undefined,
+			this.activeContainerRootValue(),
+		);
 	}
 
 	async downloadFile(path: string): Promise<{ path: string; size: number; data: string }> {
-		return await downloadFile(this.requireContainer(), path);
+		return await downloadFile(this.requireContainer(), path, undefined, this.activeContainerRootValue());
 	}
 
 	/**
@@ -5476,25 +5549,32 @@ export class SentinelRuntime {
 	 * runs later, in the server's manager, so the container name is captured
 	 * here while the request is tied to this project.
 	 */
-	async prepareFolderArchive(path: string): Promise<{ container: string; path: string; projectName: string }> {
+	async prepareFolderArchive(path: string): Promise<{
+		container: string;
+		containerRoot: string;
+		path: string;
+		projectName: string;
+	}> {
 		const container = this.requireContainer();
+		const containerRoot = this.activeContainerRootValue();
 		return {
 			container,
-			path: await requireDirectory(container, path),
+			containerRoot,
+			path: await requireDirectory(container, path, undefined, containerRoot),
 			projectName: this.currentProject?.name ?? "work",
 		};
 	}
 
 	async deletePath(path: string): Promise<void> {
-		await deletePath(this.requireContainer(), path);
+		await deletePath(this.requireContainer(), path, undefined, this.activeContainerRootValue());
 	}
 
 	async renamePath(from: string, to: string): Promise<{ from: string; to: string }> {
-		return await renamePath(this.requireContainer(), from, to);
+		return await renamePath(this.requireContainer(), from, to, undefined, this.activeContainerRootValue());
 	}
 
 	async makeDirectory(path: string): Promise<{ path: string }> {
-		return await makeDirectory(this.requireContainer(), path);
+		return await makeDirectory(this.requireContainer(), path, undefined, this.activeContainerRootValue());
 	}
 
 	/** Sub-agent runs of the viewed session, newest first, without process steps. */

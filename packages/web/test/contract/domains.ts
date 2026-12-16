@@ -157,6 +157,22 @@ export const DOMAINS = {
 		],
 		["proxy_config", "project_proxy_saved", "singbox_pull_started", "singbox_pull_log", "singbox_pull_result"],
 	),
+	executors: domain(
+		"执行器",
+		[
+			"list_executors",
+			"add_executor",
+			"rename_executor",
+			"remove_executor",
+			"stop_executor",
+			"start_executor",
+			"recreate_executor",
+			"set_executor_proxy",
+			"switch_executor_node",
+			"set_project_executor",
+		],
+		["executors", "executor_proxy_saved"],
+	),
 	projects: domain(
 		"项目",
 		[

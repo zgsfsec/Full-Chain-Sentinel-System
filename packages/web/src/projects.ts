@@ -1,18 +1,21 @@
 /**
- * Project registry: each project owns a Docker container running the sentinel
- * toolbox image plus a host-side working directory mounted at /work.
- * Sessions, approvals, and reports stay on the host; only tool execution
- * happens inside the container.
+ * Project registry. A project owns a host-side work directory, sessions,
+ * approvals and records; tool execution happens in the executor it links to.
  *
- * A project may also own a sing-box sidecar, in which case its container takes
- * that sidecar's network namespace instead of the host or bridge network. The two
- * containers are then a pair with an order that matters: the sidecar starts first,
- * stops last, and is never restarted while the project container is up.
+ * The work directory is one short-hash subdirectory of the shared work root
+ * (`~/.sentinel/projects/<hash>`), mounted as `/work/<hash>` in every executor
+ * container that mounts the root at `/work`. That keeps project data owned by
+ * the project while any executor can run any project without a new mount.
+ *
+ * Records written before executors existed keep their legacy fields and are
+ * treated as their own single container environment until the startup
+ * migration turns them into one executor each.
  */
 
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { getSessionDirPath } from "@earendil-works/pi-coding-agent";
 import { applyProjectContainerHosts } from "./container-hosts.ts";
 import { readContainerNetwork } from "./container-network.ts";
 import {
@@ -25,12 +28,35 @@ import {
 	createContainer,
 	ensureContainer,
 	hasImage,
-	projectWorkDir,
+	projectsRoot,
+	projectWorkDirFor,
 	removeContainer,
 	runDocker,
 	SENTINEL_IMAGE,
 	stopContainer,
+	workDirNameFor,
 } from "./docker.ts";
+import {
+	addExecutor,
+	changeExecutorProxy,
+	clearProxyFromExecutors,
+	ensureExecutorReady,
+	executorProjectCount,
+	findExecutor,
+	listExecutors,
+	readExecutorRecords,
+	recordExecutorEgressIp,
+	recreateExecutor,
+	refreshExecutorGateways,
+	removeExecutor,
+	removeExecutorContainer,
+	type SentinelExecutor,
+	type SentinelExecutorRecord,
+	setExecutorProxy,
+	startExecutor,
+	stopExecutor,
+	writeExecutorRecords,
+} from "./executors.ts";
 import { ensureGateway, projectGatewayDir, withGatewayLock } from "./gateway.ts";
 import { t } from "./i18n.ts";
 import { installProjectMitmCa } from "./mitm-certificate.ts";
@@ -47,7 +73,6 @@ import type { ProjectEgressIp } from "./project-egress-types.ts";
 import type { SentinelProxySettings } from "./protocol.ts";
 import {
 	AUTO_NODE_TAG,
-	isTunnelMode,
 	projectOpenVpnAuthPath,
 	projectOpenVpnConfigPath,
 	projectOpenVpnHookPath,
@@ -63,7 +88,6 @@ import {
 	ensureOpenVpnRunning,
 	ensureSingboxRunning,
 	ensureWireGuardRunning,
-	hasSingboxImage,
 	readPushedDnsWhenReady,
 	removeSingboxContainer,
 	singboxContainerNameFor,
@@ -75,36 +99,29 @@ import {
 } from "./singbox.ts";
 import { ensureTrafficRuntime, installTrafficCa, stopTrafficRuntime, trafficDirectory } from "./traffic-runtime.ts";
 
-export interface SentinelProject {
+export interface SentinelProjectRecord {
 	id: string;
 	name: string;
-	/** Docker container running the toolbox image. */
-	container: string;
-	/** Host directory mounted at /work in the container. */
+	/** Executor (Docker environment) running this project's tools. */
+	executorId?: string;
+	/** Host directory mounted at /work/<workDirName> in the executor. */
 	workDir: string;
+	/** Short hash directory name under the shared work root. */
+	workDirName?: string;
 	createdAt: string;
-	/** Kept until the operator successfully tests this project's exit again. */
+	/** Legacy fields, only present on records written before executors existed. */
+	container?: string;
 	egressIp?: ProjectEgressIp;
-	/**
-	 * The operator stopped this project's container on purpose.
-	 *
-	 * Docker state is not enough to tell an intentional stop from a container
-	 * that exited with the host: the first must wait for an explicit start, the
-	 * second may be started again whenever the project is used.
-	 */
 	manualStop?: boolean;
-	/**
-	 * Which proxy this project's container is built with. Absent follows the
-	 * default on the 代理 page — which is what lets a later change to that default
-	 * reach every project that never made a choice of its own — `null` means the
-	 * operator turned the proxy off for this project on purpose, and a string
-	 * names a profile.
-	 */
 	proxyId?: string | null;
-	/** Which node of that profile's subscription, when this project pins one. */
 	proxyNode?: string;
-	/** Persistent isolated gateway; proxy changes keep both container identities. */
 	gateway?: boolean;
+}
+
+export interface SentinelProject extends SentinelProjectRecord {
+	/** Docker container running the toolbox image (resolved from the executor). */
+	container: string;
+	executorName?: string;
 }
 
 interface ProjectsFile {
@@ -112,15 +129,20 @@ interface ProjectsFile {
 	lastActiveProjectId?: string;
 }
 
+interface RawProjectsFile {
+	projects: SentinelProjectRecord[];
+	lastActiveProjectId?: string;
+}
+
 function projectsPath(agentDir: string): string {
 	return `${agentDir}/projects.json`;
 }
 
-function readProjects(agentDir: string): ProjectsFile {
+function readRawProjects(agentDir: string): RawProjectsFile {
 	const path = projectsPath(agentDir);
 	if (!existsSync(path)) return { projects: [] };
 	try {
-		const parsed = JSON.parse(readFileSync(path, "utf-8")) as ProjectsFile;
+		const parsed = JSON.parse(readFileSync(path, "utf-8")) as RawProjectsFile;
 		if (!Array.isArray(parsed.projects)) return { projects: [] };
 		return parsed;
 	} catch {
@@ -128,14 +150,201 @@ function readProjects(agentDir: string): ProjectsFile {
 	}
 }
 
-function writeProjects(agentDir: string, file: ProjectsFile): void {
+function writeRawProjects(agentDir: string, file: RawProjectsFile): void {
 	const path = projectsPath(agentDir);
 	mkdirSync(dirname(path), { recursive: true });
-	writeFileSync(path, `${JSON.stringify(file, null, "\t")}\n`, { mode: 0o600 });
+	writeFileSync(path, `${JSON.stringify({ ...file, projects: file.projects.map(toRecord) }, null, "\t")}\n`, {
+		mode: 0o600,
+	});
 }
 
+function toRecord(record: SentinelProjectRecord): SentinelProjectRecord {
+	const out: SentinelProjectRecord = {
+		id: record.id,
+		name: record.name,
+		createdAt: record.createdAt,
+		workDir: record.workDir,
+	};
+	if (record.executorId) {
+		out.executorId = record.executorId;
+		if (record.workDirName) out.workDirName = record.workDirName;
+		return out;
+	}
+	if (record.container !== undefined) out.container = record.container;
+	if (record.egressIp !== undefined) out.egressIp = record.egressIp;
+	if (record.manualStop !== undefined) out.manualStop = record.manualStop;
+	if (record.proxyId !== undefined) out.proxyId = record.proxyId;
+	if (record.proxyNode !== undefined) out.proxyNode = record.proxyNode;
+	if (record.gateway !== undefined) out.gateway = record.gateway;
+	return out;
+}
+
+function hydrateProject(record: SentinelProjectRecord, executors: Map<string, SentinelExecutor>): SentinelProject {
+	const project: SentinelProject = { ...record, container: record.container ?? "" };
+	if (!record.executorId) return project;
+	const executor = executors.get(record.executorId);
+	project.container = containerNameFor(record.executorId);
+	delete project.egressIp;
+	delete project.manualStop;
+	delete project.proxyId;
+	delete project.proxyNode;
+	delete project.gateway;
+	if (executor) {
+		project.executorName = executor.name;
+		if (executor.egressIp !== undefined) project.egressIp = executor.egressIp;
+		if (executor.manualStop) project.manualStop = true;
+		if (executor.proxyId !== undefined) project.proxyId = executor.proxyId;
+		if (executor.proxyNode !== undefined) project.proxyNode = executor.proxyNode;
+		if (executor.gateway !== undefined) project.gateway = executor.gateway;
+	}
+	return project;
+}
+
+function executorMap(agentDir: string): Map<string, SentinelExecutor> {
+	return new Map(listExecutors(agentDir).map((executor) => [executor.id, executor]));
+}
+
+/** All projects, hydrated with the container and network settings of their executor. */
 export function listProjects(agentDir: string): ProjectsFile {
-	return readProjects(agentDir);
+	const raw = readRawProjects(agentDir);
+	const executors = executorMap(agentDir);
+	return {
+		projects: raw.projects.map((project) => hydrateProject(project, executors)),
+		...(raw.lastActiveProjectId !== undefined ? { lastActiveProjectId: raw.lastActiveProjectId } : {}),
+	};
+}
+
+function projectById(agentDir: string, id: string): SentinelProject | undefined {
+	return listProjects(agentDir).projects.find((project) => project.id === id);
+}
+
+/** The key under which the executable environment's state is stored. */
+export function projectOwnerId(project: { id: string; executorId?: string }): string {
+	return project.executorId ?? project.id;
+}
+
+/**
+ * One executable environment as the auxiliary runtimes (traffic, MITM,
+ * container-security) and executor APIs address it: an executor shared by
+ * projects, or a legacy project that still owns its own container.
+ */
+export interface OwnerTarget {
+	id: string;
+	name: string;
+	container: string;
+	workDir: string;
+	gateway?: boolean;
+	manualStop?: boolean;
+	proxyId?: string | null;
+	proxyNode?: string;
+	egressIp?: ProjectEgressIp;
+	/** Gateway/proxy sidecar container name of this environment. */
+	sidecarName: string;
+	/** The projects currently linked to this environment, oldest first. */
+	projects: SentinelProject[];
+}
+
+function ownerTargetFromProject(agentDir: string, project: SentinelProject, all: SentinelProject[]): OwnerTarget {
+	const id = projectOwnerId(project);
+	const owner = projectOwner(agentDir, project);
+	return {
+		id,
+		name: owner.name,
+		container: owner.container,
+		workDir: project.workDir,
+		sidecarName: singboxContainerNameFor(id),
+		...(owner.gateway !== undefined ? { gateway: owner.gateway } : {}),
+		...(owner.manualStop !== undefined ? { manualStop: owner.manualStop } : {}),
+		...(owner.proxyId !== undefined ? { proxyId: owner.proxyId } : {}),
+		...(owner.proxyNode !== undefined ? { proxyNode: owner.proxyNode } : {}),
+		...(owner.egressIp !== undefined ? { egressIp: owner.egressIp } : {}),
+		projects: all.filter((entry) => projectOwnerId(entry) === id),
+	};
+}
+
+/** Every executable environment: executors (with or without projects) plus legacy project containers. */
+export function listOwnerTargets(agentDir: string): OwnerTarget[] {
+	const projects = listProjects(agentDir).projects;
+	const targets = new Map<string, OwnerTarget>();
+	for (const project of projects) {
+		const id = projectOwnerId(project);
+		if (targets.has(id)) continue;
+		targets.set(id, ownerTargetFromProject(agentDir, project, projects));
+	}
+	for (const executor of listExecutors(agentDir)) {
+		if (targets.has(executor.id)) continue;
+		targets.set(executor.id, {
+			id: executor.id,
+			name: executor.name,
+			container: executor.container,
+			workDir: "",
+			sidecarName: singboxContainerNameFor(executor.id),
+			...(executor.gateway !== undefined ? { gateway: executor.gateway } : {}),
+			...(executor.manualStop !== undefined ? { manualStop: executor.manualStop } : {}),
+			...(executor.proxyId !== undefined ? { proxyId: executor.proxyId } : {}),
+			...(executor.proxyNode !== undefined ? { proxyNode: executor.proxyNode } : {}),
+			...(executor.egressIp !== undefined ? { egressIp: executor.egressIp } : {}),
+			projects: [],
+		});
+	}
+	return [...targets.values()];
+}
+
+/** Accept a project id or an executor/owner id and return the environment it runs in. */
+export function resolveOwnerTarget(agentDir: string, id: string): OwnerTarget | undefined {
+	const projects = listProjects(agentDir).projects;
+	const project = projects.find((entry) => entry.id === id);
+	if (project) return ownerTargetFromProject(agentDir, project, projects);
+	const executor = findExecutor(agentDir, id);
+	if (!executor) return undefined;
+	return {
+		id: executor.id,
+		name: executor.name,
+		container: executor.container,
+		workDir: "",
+		sidecarName: singboxContainerNameFor(executor.id),
+		...(executor.gateway !== undefined ? { gateway: executor.gateway } : {}),
+		...(executor.manualStop !== undefined ? { manualStop: executor.manualStop } : {}),
+		...(executor.proxyId !== undefined ? { proxyId: executor.proxyId } : {}),
+		...(executor.proxyNode !== undefined ? { proxyNode: executor.proxyNode } : {}),
+		...(executor.egressIp !== undefined ? { egressIp: executor.egressIp } : {}),
+		projects: projects.filter((entry) => projectOwnerId(entry) === executor.id),
+	};
+}
+
+/** The project's work directory as seen inside its executor container. */
+export function projectContainerRoot(project: Pick<SentinelProject, "workDirName">): string {
+	return project.workDirName ? `/work/${project.workDirName}` : "/work";
+}
+
+/** The executor-shaped record describing the environment a project runs in. */
+export function projectOwner(agentDir: string, project: SentinelProject): SentinelExecutor {
+	if (project.executorId) {
+		const executor = findExecutor(agentDir, project.executorId);
+		if (executor) return executor;
+		return {
+			id: project.executorId,
+			name: project.executorName ?? project.name,
+			createdAt: project.createdAt,
+			container: project.container || containerNameFor(project.executorId),
+			proxyId: project.proxyId,
+			proxyNode: project.proxyNode,
+			gateway: project.gateway,
+			manualStop: project.manualStop,
+			egressIp: project.egressIp,
+		};
+	}
+	return {
+		id: project.id,
+		name: project.name,
+		createdAt: project.createdAt,
+		container: project.container,
+		proxyId: project.proxyId,
+		proxyNode: project.proxyNode,
+		gateway: project.gateway,
+		manualStop: project.manualStop,
+		egressIp: project.egressIp,
+	};
 }
 
 /** Security intent is persisted even when a legacy container must remain paused. */
@@ -162,7 +371,7 @@ export function saveProjectNetworkSecurity(
 	);
 }
 
-/** Compute additions while holding the project lock so concurrent agents cannot lose rules. */
+/** Compute additions while holding the owner lock so concurrent agents cannot lose rules. */
 export function updateProjectNetworkSecurity(
 	agentDir: string,
 	id: string,
@@ -171,40 +380,41 @@ export function updateProjectNetworkSecurity(
 ): Promise<NetworkSecurityStatus> {
 	return withGatewayLock(`${agentDir}:${id}`, async () => {
 		assertAccess();
-		const project = readProjects(agentDir).projects.find((entry) => entry.id === id);
-		if (!project) throw new Error("项目不存在");
-		const previous = readNetworkSecurity(agentDir, id);
+		const owner = resolveOwnerTarget(agentDir, id);
+		if (!owner) throw new Error("项目不存在");
+		const ownerId = owner.id;
+		const previous = readNetworkSecurity(agentDir, ownerId);
 		const config = validateNetworkSecurity(update(previous));
 		const networkModeChanged = (config.mode === "allowlist") !== (previous.mode === "allowlist");
-		const state = await runDocker(["inspect", "-f", "{{.State.Running}} {{.State.Paused}}", project.container], {
+		const state = await runDocker(["inspect", "-f", "{{.State.Running}} {{.State.Paused}}", owner.container], {
 			timeoutMs: 15000,
 		});
 		assertAccess();
-		writeNetworkSecurity(agentDir, id, config);
+		writeNetworkSecurity(agentDir, ownerId, config);
 		const running = state.code === 0 && state.stdout.startsWith("true");
 		const resume = running && state.stdout.trim() === "true false";
+		const worker = { id: ownerId, container: owner.container, gateway: owner.gateway };
 		try {
 			if (running && (config.enabled || previous.enabled || networkModeChanged))
-				await containWorker(project.container);
+				await containWorker(owner.container);
 			if (running && networkModeChanged) {
-				await containWorker(project.container);
+				await containWorker(owner.container);
 				throw new Error("出网模式已保存，请在项目页重建容器以应用独立网关；/work 保留，容器内安装会清除");
 			}
-			await requireSecureWorker(agentDir, project);
-			if (running && project.gateway) {
-				const ready = await ensureGateway(agentDir, project, projectProxySettings(agentDir, project));
+			await requireSecureWorker(agentDir, worker);
+			if (running && owner.gateway) {
+				const ready = await ensureGateway(agentDir, owner, projectProxySettings(agentDir, owner));
 				if (!ready.ok) throw new Error(ready.error ?? "网关安全规则应用失败");
 			}
-			await requireSecureWorker(agentDir, project);
+			await requireSecureWorker(agentDir, worker);
 			if (resume && (config.enabled || previous.enabled)) {
-				const resumed = await runDocker(["unpause", project.container], { timeoutMs: 15000 });
+				const resumed = await runDocker(["unpause", owner.container], { timeoutMs: 15000 });
 				if (resumed.code !== 0) throw new Error("安全规则已更新，容器恢复失败，请检查项目状态");
 			}
-			if (running && config.mode === "allowlist")
-				await ensureTrafficRuntime(agentDir, project, projectSidecarName(project));
-			return await networkSecurityStatus(agentDir, project);
+			if (running && config.mode === "allowlist") await ensureTrafficRuntime(agentDir, worker, owner.sidecarName);
+			return await networkSecurityStatus(agentDir, worker);
 		} catch (error) {
-			if (running) await containWorker(project.container);
+			if (running) await containWorker(owner.container);
 			return {
 				projectId: id,
 				config,
@@ -215,65 +425,80 @@ export function updateProjectNetworkSecurity(
 	});
 }
 
-/** Change the display name while keeping the project's directory and container. */
+/** Change the display name while keeping the project's directory, executor and container. */
 export function renameProject(
 	agentDir: string,
 	id: string,
 	input: string,
 ): Promise<{ project?: SentinelProject; error?: string }> {
-	return withGatewayLock(`${agentDir}:${id}`, async () => {
-		const file = readProjects(agentDir);
-		const project = file.projects.find((entry) => entry.id === id);
-		if (!project) return { error: t("项目不存在") };
+	const project = projectById(agentDir, id);
+	const lockId = project ? projectOwnerId(project) : id;
+	return withGatewayLock(`${agentDir}:${lockId}`, async () => {
+		const file = readRawProjects(agentDir);
+		const record = file.projects.find((entry) => entry.id === id);
+		if (!record) return { error: t("项目不存在") };
 		const name = input.trim();
 		if (!name) return { error: t("项目名称不能为空") };
 		if (file.projects.some((entry) => entry.id !== id && entry.name === name)) {
 			return { error: t("已存在同名项目") };
 		}
-		project.name = name;
-		writeProjects(agentDir, file);
-		return { project };
+		const previousName = record.name;
+		record.name = name;
+		writeRawProjects(agentDir, file);
+		const executors = readExecutorRecords(agentDir);
+		const auto = executors.executors.find((entry) => entry.id === id && entry.auto && entry.name === previousName);
+		if (auto && !executors.executors.some((entry) => entry.id !== id && entry.name === name)) {
+			auto.name = name;
+			writeExecutorRecords(agentDir, executors);
+		}
+		return { project: projectById(agentDir, id) };
 	});
 }
 
 export function recordProjectEgressIp(agentDir: string, id: string, result: ProjectEgressIp): void {
-	const file = readProjects(agentDir);
-	const project = file.projects.find((entry) => entry.id === id);
+	const project = projectById(agentDir, id);
 	if (!project) throw new Error(t("项目不存在"));
-	project.egressIp = result;
-	writeProjects(agentDir, file);
+	if (project.executorId) {
+		recordExecutorEgressIp(agentDir, project.executorId, result);
+		return;
+	}
+	recordOwnerEgressIp(agentDir, id, result);
+}
+
+/** Record an exit measured from an environment, addressed by owner id or legacy project id. */
+export function recordOwnerEgressIp(agentDir: string, ownerId: string, result: ProjectEgressIp): void {
+	if (findExecutor(agentDir, ownerId)) {
+		recordExecutorEgressIp(agentDir, ownerId, result);
+		return;
+	}
+	const file = readRawProjects(agentDir);
+	const record = file.projects.find((entry) => entry.id === ownerId);
+	if (!record) throw new Error(t("项目不存在"));
+	record.egressIp = result;
+	writeRawProjects(agentDir, file);
 }
 
 /**
- * The proxy one project's container is created with, or null when it runs
- * without one. A profile that no longer exists resolves to null: the operator
- * deleted the node, so the project falls back to a direct network rather than to
- * a configuration nothing can build.
+ * The proxy one project's executor is created with, or null when it runs without
+ * one. A profile that no longer exists resolves to null.
  */
-export function projectProxySettings(agentDir: string, project: SentinelProject): SentinelProxySettings | null {
-	const settings = resolveProjectProxy(agentDir, project.proxyId);
-	if (!settings || settings.mode !== "subscription" || !project.proxyNode) return settings;
-	// A pinned node that the subscription no longer carries falls back to the
-	// profile's own choice: the node was renamed or dropped by the provider, and a
-	// project that cannot build its configuration is worse than one that moved.
-	if (project.proxyNode !== AUTO_NODE_TAG && !settings.nodes.some((node) => node.tag === project.proxyNode))
+export function projectProxySettings(
+	agentDir: string,
+	project: { executorId?: string; proxyId?: string | null; proxyNode?: string },
+): SentinelProxySettings | null {
+	const source = project.executorId ? (findExecutor(agentDir, project.executorId) ?? project) : project;
+	const settings = resolveProjectProxy(agentDir, source.proxyId);
+	if (!settings || settings.mode !== "subscription" || !source.proxyNode) return settings;
+	if (source.proxyNode !== AUTO_NODE_TAG && !settings.nodes.some((node) => node.tag === source.proxyNode))
 		return settings;
-	return { ...settings, nodeTag: project.proxyNode };
+	return { ...settings, nodeTag: source.proxyNode };
 }
 
-/** The sidecar container name of a project, whether or not one exists yet. */
-export function projectSidecarName(project: SentinelProject): string {
-	return singboxContainerNameFor(project.id);
+/** The sidecar container name of a project's executor, whether or not one exists yet. */
+export function projectSidecarName(project: { id: string; executorId?: string }): string {
+	return singboxContainerNameFor(projectOwnerId(project));
 }
 
-/**
- * Bring a project's proxy sidecar up and return what the container needs.
- *
- * Nothing is created for a project whose proxy is off. When it is on, the
- * configuration is written and the sidecar started *before* the caller creates or
- * starts the project container, because Docker cannot join a namespace that is
- * not running.
- */
 async function prepareSidecar(
 	agentDir: string,
 	project: SentinelProject,
@@ -282,17 +507,13 @@ async function prepareSidecar(
 > {
 	const settings = projectProxySettings(agentDir, project);
 	if (project.gateway) {
-		const ready = await ensureGateway(agentDir, project, settings);
+		const ready = await ensureGateway(agentDir, projectOwner(agentDir, project), settings);
 		return ready.ok
 			? { ok: true, sidecar: ready.sidecar, resolvConfPath: ready.resolvConfPath }
 			: { ok: false, error: ready.error ?? t("网关启动失败") };
 	}
 	if (!proxyEnabled(settings)) return { ok: true };
 	const sidecar = projectSidecarName(project);
-
-	// A tunnel is a different sidecar, not a different outbound: it runs
-	// `wg-quick`, and the container gets the tunnel's resolver as a mounted
-	// `/etc/resolv.conf` so lookups do not escape through Docker's own DNS.
 	if (settings.mode === "wireguard") {
 		const written = writeProjectWireGuardConfig(agentDir, project.id, settings.wireguard);
 		if (!written.ok) return { ok: false, error: t("代理配置无法生成：{error}", { error: written.error }) };
@@ -304,23 +525,17 @@ async function prepareSidecar(
 		}
 		return { ok: true, sidecar, configPath: written.path, resolvConfPath: resolver.path };
 	}
-
-	// OpenVPN is the other tunnel: the same shared namespace, but the sidecar stays in
-	// the foreground, and the resolver may only become known once the server pushes it.
 	if (settings.mode === "openvpn") {
 		const written = writeProjectOpenVpnFiles(agentDir, project.id, settings.openvpn);
 		if (!written.ok) return { ok: false, error: t("代理配置无法生成：{error}", { error: written.error }) };
 		const up = await ensureOpenVpnRunning(sidecar, written.files, SENTINEL_IMAGE);
 		if (!up.ok) return { ok: false, error: t("代理容器启动失败：{error}", { error: up.error ?? "" }) };
-		// The profile's own resolver wins; what the server pushed is the fallback, and
-		// it is only known now that the tunnel is up.
 		const dns = written.dns.length > 0 ? written.dns : await readPushedDnsWhenReady(written.files.pushedDnsPath);
 		if (dns.length === 0) return { ok: true, sidecar, configPath: written.files.configPath };
 		const resolver = writeProjectResolvConf(agentDir, project.id, dns.join(", "));
 		if (!resolver.ok) return { ok: false, error: t("隧道 DNS 无法写入：{error}", { error: resolver.error }) };
 		return { ok: true, sidecar, configPath: written.files.configPath, resolvConfPath: resolver.path };
 	}
-
 	const written = await writeProjectProxyConfig(agentDir, project.id, settings);
 	if (!written.ok) return { ok: false, error: t("代理配置无法生成：{error}", { error: written.error }) };
 	const up = await ensureSingboxRunning(sidecar, written.path, settings.image);
@@ -328,61 +543,6 @@ async function prepareSidecar(
 		return { ok: false, error: t("代理容器启动失败：{error}", { error: up.error ?? "" }) };
 	}
 	return { ok: true, sidecar, configPath: written.path };
-}
-
-/**
- * Make sure the project's container is running, on the network its current
- * settings call for.
- *
- * Two states are repaired here instead of reported, because in both the container
- * is already unusable and `/work` survives the repair:
- *
- * - A namespace that has gone stale (the sidecar was restarted or replaced under a
- *   running container): the container keeps running with no interfaces at all, so
- *   it is rebuilt onto the sidecar's current namespace.
- * - A container that is gone while its sidecar still serves an older
- *   configuration: the sidecar is recreated with it, since there is no container
- *   layer left to lose.
- *
- * A container that is merely on the wrong network (the proxy was switched on after
- * it was created) or that is serving a configuration the operator has since
- * replaced is left alone: both still work, and replacing the container would throw
- * away its layer without being asked. The environment page is what tells the
- * operator to rebuild it.
- */
-async function bringProjectUp(
-	agentDir: string,
-	project: SentinelProject,
-	resumePaused = false,
-): Promise<{ ok: boolean; created: boolean; error?: string }> {
-	const ready = await bringProjectContainerUp(agentDir, project);
-	if (!ready.ok) return ready;
-	try {
-		const state = await runDocker(["inspect", "-f", "{{.State.Running}} {{.State.Paused}}", project.container], {
-			timeoutMs: 15000,
-		});
-		if (state.code !== 0) throw new Error("无法验证容器运行状态");
-		if (state.stdout.trim() === "true true") {
-			if (!resumePaused) throw new Error("容器已暂停，请在项目页显式启动或重建");
-			const resumed = await runDocker(["unpause", project.container], { timeoutMs: 15000 });
-			if (resumed.code !== 0) throw new Error("容器恢复失败，请检查 Docker 状态");
-		}
-		await installProjectMitmCa(agentDir, project);
-		// Docker rewrites /etc/hosts on every start, so the entries saved for this
-		// project are written again here. A failure is reported, never fatal: the
-		// container is up and usable, and the operator can apply them from the page.
-		const hosts = await applyProjectContainerHosts(agentDir, project);
-		if (!hosts.ok) console.error("[container-hosts]", project.container, hosts.error);
-		if (readNetworkSecurity(agentDir, project.id).mode === "allowlist")
-			await ensureTrafficRuntime(agentDir, project, projectSidecarName(project));
-		await installTrafficCa(agentDir, project);
-		await ensureContainerSecurityRuntime(agentDir, project).catch((error: unknown) =>
-			console.error("[container-security]", error),
-		);
-		return ready;
-	} catch (error) {
-		return { ...ready, ok: false, error: error instanceof Error ? error.message : String(error) };
-	}
 }
 
 async function bringProjectContainerUp(
@@ -401,7 +561,6 @@ async function bringProjectContainerUp(
 		const config = readNetworkSecurity(agentDir, project.id);
 		const health = config.mode === "allowlist" ? null : await checkSidecar(project.container, prepared.sidecar, "");
 		if (health?.exists && (!health.joined || health.netnsStale)) {
-			// A restart can rejoin the namespace without destroying the writable layer.
 			const stopped = await stopContainer(project.container);
 			if (!stopped.ok) return { ok: false, created: false, error: stopped.error };
 		}
@@ -421,9 +580,6 @@ async function bringProjectContainerUp(
 	const health = await checkSidecar(project.container, sidecar, prepared.configPath);
 	const rebuild = !health.exists || health.netnsStale;
 	if (rebuild && health.configStale) {
-		// The configuration moved on while the sidecar kept running, and the
-		// container is being replaced anyway: rebuild both, in the only order that
-		// leaves the new container on a namespace something is routing.
 		const dropped = await removeSingboxContainer(sidecar);
 		if (!dropped.ok) return { ok: false, created: false, error: dropped.error };
 		const again = await prepareSidecar(agentDir, project);
@@ -436,120 +592,126 @@ async function bringProjectContainerUp(
 	return ensureContainer(project.container, project.workDir, network, sidecar, prepared.resolvConfPath);
 }
 
-/** Register a project: creates the container and its host work directory. */
+/** Legacy container bring-up kept for records that predate executors. */
+async function bringProjectUpLegacy(
+	agentDir: string,
+	project: SentinelProject,
+	resumePaused = false,
+): Promise<{ ok: boolean; created: boolean; error?: string }> {
+	const ready = await bringProjectContainerUp(agentDir, project);
+	if (!ready.ok) return ready;
+	try {
+		const state = await runDocker(["inspect", "-f", "{{.State.Running}} {{.State.Paused}}", project.container], {
+			timeoutMs: 15000,
+		});
+		if (state.code !== 0) throw new Error("无法验证容器运行状态");
+		if (state.stdout.trim() === "true true") {
+			if (!resumePaused) throw new Error("容器已暂停，请在项目页显式启动或重建");
+			const resumed = await runDocker(["unpause", project.container], { timeoutMs: 15000 });
+			if (resumed.code !== 0) throw new Error("容器恢复失败，请检查 Docker 状态");
+		}
+		await installProjectMitmCa(agentDir, project);
+		const hosts = await applyProjectContainerHosts(agentDir, project);
+		if (!hosts.ok) console.error("[container-hosts]", project.container, hosts.error);
+		if (readNetworkSecurity(agentDir, project.id).mode === "allowlist")
+			await ensureTrafficRuntime(agentDir, project, projectSidecarName(project));
+		await installTrafficCa(agentDir, project);
+		await ensureContainerSecurityRuntime(agentDir, project).catch((error: unknown) =>
+			console.error("[container-security]", error),
+		);
+		return ready;
+	} catch (error) {
+		return { ...ready, ok: false, error: error instanceof Error ? error.message : String(error) };
+	}
+}
+
+/** Register a project: creates its work directory and links (or creates) its executor. */
 export async function addProject(
 	agentDir: string,
-	input: { name: string; proxyId?: string | null; proxyNode?: string },
+	input: { name: string; proxyId?: string | null; proxyNode?: string; executorId?: string },
 ): Promise<{ project?: SentinelProject; error?: string }> {
 	const name = input.name.trim();
 	if (!name) return { error: t("项目名称不能为空") };
-	const file = readProjects(agentDir);
-	if (file.projects.some((project) => project.name === name)) {
+	const raw = readRawProjects(agentDir);
+	if (raw.projects.some((project) => project.name === name)) {
 		return { error: t("已存在同名项目") };
 	}
 	if (!(await hasImage())) {
 		return { error: t("工具镜像尚未构建，请先构建镜像后再创建项目") };
 	}
 	const id = randomUUID();
-	const container = containerNameFor(id);
-	// A renamed project keeps its original directory. Reusing its old name must
-	// create an independent directory rather than mount the first project's data.
-	const preferredDir = projectWorkDir(name);
-	const workDir = readProjects(agentDir).projects.some((entry) => entry.workDir === preferredDir)
-		? `${preferredDir}-${id}`
-		: preferredDir;
-	mkdirSync(workDir, { recursive: true });
-	const project: SentinelProject = {
+	let executor: SentinelExecutor | undefined;
+	if (input.executorId) {
+		executor = findExecutor(agentDir, input.executorId);
+		if (!executor) return { error: t("执行器不存在") };
+	} else {
+		const created = await addExecutor(agentDir, {
+			id,
+			name,
+			auto: true,
+			proxyId: input.proxyId,
+			proxyNode: input.proxyNode,
+		});
+		if (created.error || !created.executor) return { error: created.error ?? t("执行器创建失败") };
+		executor = created.executor;
+	}
+	const taken = new Set(
+		listProjects(agentDir)
+			.projects.map((project) => project.workDirName)
+			.filter(Boolean),
+	);
+	const dirName = workDirNameFor(id, taken as Set<string>);
+	const workDir = projectWorkDirFor(dirName);
+	const record: SentinelProjectRecord = {
 		id,
 		name,
-		container,
+		executorId: executor.id,
 		workDir,
-		gateway: true,
+		workDirName: dirName,
 		createdAt: new Date().toISOString(),
 	};
-	if (input.proxyId !== undefined) project.proxyId = input.proxyId;
-	if (input.proxyNode?.trim()) project.proxyNode = input.proxyNode.trim();
-	const settings = projectProxySettings(agentDir, project);
-	// A tunnel runs its own client in the toolbox image, so none of this applies to
-	// it; `prepareSidecar` writes its configuration and starts it.
-	if (proxyEnabled(settings) && !isTunnelMode(settings.mode)) {
-		// A project that cannot get its sidecar must not be registered: the
-		// container would come up without the network the operator asked for.
-		if (!(await hasSingboxImage(settings.image))) {
-			return {
-				error: t("代理镜像 {image} 尚未拉取，请先到「代理」页拉取镜像", { image: settings.image }),
-			};
-		}
-	}
-	// The gateway validates its candidate before starting any project processes.
-	const prepared = await prepareSidecar(agentDir, project);
-	const created = prepared.ok
-		? await createContainer(
-				container,
-				workDir,
-				readContainerNetwork(agentDir),
-				prepared.sidecar,
-				prepared.resolvConfPath,
-				readNetworkSecurity(agentDir, project.id).mode === "allowlist"
-					? "allowlist"
-					: readNetworkSecurity(agentDir, project.id).enabled,
-			)
-		: { ok: false, error: prepared.error };
-	if (!created.ok) {
-		await removeContainer(container);
-		await removeSingboxContainer(projectSidecarName(project));
-		rmSync(projectGatewayDir(agentDir, id), { recursive: true, force: true });
-		rmSync(projectResolvConfPath(agentDir, id), { force: true });
-		rmSync(projectProxyConfigPath(agentDir, id), { force: true });
-		return { error: t("容器创建失败：{error}", { error: created.error ?? "" }) };
-	}
-	// Other projects may have changed while Docker was preparing this pair.
-	const latest = readProjects(agentDir);
-	latest.projects.push(project);
-	writeProjects(agentDir, latest);
-	if (readNetworkSecurity(agentDir, project.id).mode === "allowlist")
-		await ensureTrafficRuntime(agentDir, project, projectSidecarName(project));
-	await installTrafficCa(agentDir, project).catch((error: unknown) => console.error("[traffic]", error));
-	return { project };
+	const latest = readRawProjects(agentDir);
+	latest.projects.push(record);
+	writeRawProjects(agentDir, latest);
+	return { project: projectById(agentDir, id) };
 }
 
-/**
- * Replace a project's container, keeping its id, name and host work directory.
- *
- * Docker cannot change a container's network after creation, so applying a new
- * network mode, a new proxy, or new capabilities means replacing the container —
- * and with a proxy, the sidecar as well, in that order. The work directory is a
- * bind mount and survives; the container's own layer does not, so anything
- * installed with apt or written outside /work is lost.
- */
+/** Replace a project's executor container, keeping the project and executor identities. */
 export async function recreateProject(
 	agentDir: string,
 	id: string,
 ): Promise<{ project?: SentinelProject; error?: string }> {
-	return withGatewayLock(`${agentDir}:${id}`, () => recreateProjectUnlocked(agentDir, id));
+	const project = projectById(agentDir, id);
+	if (!project) return { error: t("项目不存在") };
+	if (project.executorId) {
+		const count = executorProjectCount(agentDir, project.executorId);
+		if (count > 1) return { error: t("该项目使用共享执行器，请在「执行器」页重建整个执行器") };
+		const recreated = await recreateExecutor(agentDir, project.executorId);
+		if (recreated.error) return { error: recreated.error };
+		return { project: projectById(agentDir, id) };
+	}
+	return withGatewayLock(`${agentDir}:${id}`, () => recreateProjectLegacy(agentDir, id));
 }
 
-async function recreateProjectUnlocked(
+async function recreateProjectLegacy(
 	agentDir: string,
 	id: string,
 ): Promise<{ project?: SentinelProject; error?: string }> {
-	const file = readProjects(agentDir);
-	const project = file.projects.find((entry) => entry.id === id);
-	if (!project) return { error: t("项目不存在") };
+	const raw = readRawProjects(agentDir);
+	const project = listProjects(agentDir).projects.find((entry) => entry.id === id);
+	const record = raw.projects.find((entry) => entry.id === id);
+	if (!project || !record) return { error: t("项目不存在") };
 	if (!(await hasImage())) {
 		return { error: t("工具镜像尚未构建，请先构建镜像后再重建容器") };
 	}
 	const removed = await removeContainer(project.container);
 	if (!removed.ok) return { error: t("容器删除失败：{error}", { error: removed.error ?? "" }) };
-	// The sidecar goes too: its namespace is gone the moment it is replaced, and
-	// reusing the container would leave the new project container on a namespace
-	// nothing is routing.
 	const sidecar = projectSidecarName(project);
 	await stopTrafficRuntime(agentDir, project.id, true);
 	await stopContainerSecurityRuntime(agentDir, project.id, true);
 	const removedSidecar = await removeSingboxContainer(sidecar);
 	if (!removedSidecar.ok) return { error: t("代理容器删除失败：{error}", { error: removedSidecar.error ?? "" }) };
-	project.gateway = true;
+	record.gateway = true;
 	const prepared = await prepareSidecar(agentDir, project);
 	if (!prepared.ok) return { error: prepared.error };
 	const created = await createContainer(
@@ -565,8 +727,6 @@ async function recreateProjectUnlocked(
 	if (!created.ok) return { error: t("容器重建失败：{error}", { error: created.error ?? "" }) };
 	try {
 		await installProjectMitmCa(agentDir, project);
-		// A rebuilt container starts from Docker's own /etc/hosts, so the saved
-		// entries have to be written again, exactly as after any other start.
 		const hosts = await applyProjectContainerHosts(agentDir, project);
 		if (!hosts.ok) console.error("[container-hosts]", project.container, hosts.error);
 		if (readNetworkSecurity(agentDir, project.id).mode === "allowlist")
@@ -578,39 +738,66 @@ async function recreateProjectUnlocked(
 	} catch (error) {
 		return { error: error instanceof Error ? error.message : String(error) };
 	}
-	// A freshly created container is running: an earlier manual stop is spent.
-	delete project.manualStop;
-	writeProjects(agentDir, file);
-	return { project };
+	delete record.manualStop;
+	writeRawProjects(agentDir, raw);
+	return { project: projectById(agentDir, id) };
 }
 
 /**
  * Remove a project's container, or the project itself.
  *
- * `container` keeps the registry entry and everything on the host: the container
- * is disposable, the work directory and the records are not. The project is left
- * needing an explicit start, which recreates the container from current settings.
- * `data` unregisters the project; its stored data is deleted by the caller, which
- * owns the databases and the session files.
- *
- * The proxy sidecar is removed either way — it is part of the container pair and
- * is recreated with it.
+ * A dedicated auto-created executor goes with its only project; a shared or
+ * explicitly created executor stays. `container` keeps the registry entry and
+ * everything on the host; `data` unregisters the project and deletes the data
+ * the project alone owns.
  */
 export async function removeProject(
 	agentDir: string,
 	id: string,
 	scope: ProjectRemoveScope = "data",
 ): Promise<{ removed?: SentinelProject; error?: string }> {
-	return withGatewayLock(`${agentDir}:${id}`, () => removeProjectUnlocked(agentDir, id, scope));
+	const project = projectById(agentDir, id);
+	if (!project) return { error: t("项目不存在") };
+	if (project.executorId) {
+		const count = executorProjectCount(agentDir, project.executorId);
+		if (scope === "container") {
+			if (count > 1) return { error: t("该项目使用共享执行器，无法单独删除容器；请到「执行器」页操作") };
+			const removed = await removeExecutorContainer(agentDir, project.executorId);
+			if (removed.error) return { error: removed.error };
+			return { removed: projectById(agentDir, id) ?? project };
+		}
+		return removeProjectWithExecutor(agentDir, id, project);
+	}
+	return withGatewayLock(`${agentDir}:${id}`, () => removeProjectLegacyUnlocked(agentDir, id, scope));
 }
 
-async function removeProjectUnlocked(
+async function removeProjectWithExecutor(
+	agentDir: string,
+	id: string,
+	project: SentinelProject,
+): Promise<{ removed?: SentinelProject; error?: string }> {
+	const executorId = project.executorId;
+	if (!executorId) return { error: t("项目不存在") };
+	const raw = readRawProjects(agentDir);
+	const index = raw.projects.findIndex((entry) => entry.id === id);
+	if (index < 0) return { error: t("项目不存在") };
+	raw.projects.splice(index, 1);
+	if (raw.lastActiveProjectId === id) delete raw.lastActiveProjectId;
+	writeRawProjects(agentDir, raw);
+	const executor = findExecutor(agentDir, executorId);
+	if (executor?.auto && executorProjectCount(agentDir, executorId) === 0) {
+		await removeExecutor(agentDir, executorId);
+	}
+	return { removed: project };
+}
+
+async function removeProjectLegacyUnlocked(
 	agentDir: string,
 	id: string,
 	scope: ProjectRemoveScope = "data",
 ): Promise<{ removed?: SentinelProject; error?: string }> {
-	const file = readProjects(agentDir);
-	const project = file.projects.find((entry) => entry.id === id);
+	const raw = readRawProjects(agentDir);
+	const project = listProjects(agentDir).projects.find((entry) => entry.id === id);
 	if (!project) return { error: t("项目不存在") };
 	const removed = await removeContainer(project.container);
 	if (!removed.ok) return { error: t("容器删除失败：{error}", { error: removed.error ?? "" }) };
@@ -618,22 +805,18 @@ async function removeProjectUnlocked(
 	await stopTrafficRuntime(agentDir, project.id, true);
 	await stopContainerSecurityRuntime(agentDir, project.id, true);
 	if (scope === "container") {
-		project.manualStop = true;
-		writeProjects(agentDir, file);
+		const record = raw.projects.find((entry) => entry.id === id);
+		if (record) record.manualStop = true;
+		writeRawProjects(agentDir, raw);
 		return { removed: project };
 	}
-	const index = file.projects.findIndex((entry) => entry.id === id);
-	file.projects.splice(index, 1);
-	if (file.lastActiveProjectId === id) delete file.lastActiveProjectId;
-	writeProjects(agentDir, file);
-	// The generated configuration carries the node credentials — and a tunnel's
-	// private key — so a deleted project does not keep either on disk.
+	const index = raw.projects.findIndex((entry) => entry.id === id);
+	raw.projects.splice(index, 1);
+	if (raw.lastActiveProjectId === id) delete raw.lastActiveProjectId;
+	writeRawProjects(agentDir, raw);
 	rmSync(projectProxyConfigPath(agentDir, id), { force: true });
 	rmSync(projectWireGuardConfigPath(agentDir, id), { force: true });
 	rmSync(projectResolvConfPath(agentDir, id), { force: true });
-	// An OpenVPN project's four files: the configuration carries the private key, the
-	// credentials file the password, and the hook and pushed resolvers mean nothing
-	// without them.
 	rmSync(projectOpenVpnConfigPath(agentDir, id), { force: true });
 	rmSync(projectOpenVpnAuthPath(agentDir, id), { force: true });
 	rmSync(projectOpenVpnHookPath(agentDir, id), { force: true });
@@ -647,12 +830,7 @@ async function removeProjectUnlocked(
 }
 
 /**
- * Point one project at a proxy profile, or clear the choice.
- *
- * `proxyId` absent goes back to following the default on the 代理 page, `null`
- * turns the proxy off for this project, and an id names a profile. Only the id is
- * stored — the profile itself is edited in one place and reaches every project
- * that picked it.
+ * Point one project's executor at a proxy profile, or clear the choice.
  */
 export function setProjectProxy(
 	agentDir: string,
@@ -660,14 +838,18 @@ export function setProjectProxy(
 	proxyId: string | null | undefined,
 	proxyNode?: string,
 ): { project?: SentinelProject; error?: string } {
-	const file = readProjects(agentDir);
-	const project = file.projects.find((entry) => entry.id === id);
+	const project = projectById(agentDir, id);
 	if (!project) return { error: t("项目不存在") };
-	// A node only means something next to the profile that holds it, so switching
-	// away from a profile — or to one without a subscription — drops the pin.
+	if (project.executorId) {
+		const saved = setExecutorProxy(agentDir, project.executorId, proxyId, proxyNode);
+		if (saved.error) return { error: saved.error };
+		return { project: projectById(agentDir, id) };
+	}
+	const raw = readRawProjects(agentDir);
+	const record = raw.projects.find((entry) => entry.id === id);
+	if (!record) return { error: t("项目不存在") };
 	const settings = resolveProjectProxy(agentDir, proxyId);
 	const node = proxyNode?.trim();
-	// `auto` is not a node but a choice: let sing-box rank the nodes on a timer.
 	if (
 		node &&
 		node !== AUTO_NODE_TAG &&
@@ -676,12 +858,12 @@ export function setProjectProxy(
 	) {
 		return { error: t("节点不存在") };
 	}
-	if (proxyId === undefined) delete project.proxyId;
-	else project.proxyId = proxyId;
-	if (node && settings?.mode === "subscription") project.proxyNode = node;
-	else delete project.proxyNode;
-	writeProjects(agentDir, file);
-	return { project };
+	if (proxyId === undefined) delete record.proxyId;
+	else record.proxyId = proxyId;
+	if (node && settings?.mode === "subscription") record.proxyNode = node;
+	else delete record.proxyNode;
+	writeRawProjects(agentDir, raw);
+	return { project: projectById(agentDir, id) };
 }
 
 /** Apply first, then persist the choice; rejected changes do not replace it. */
@@ -691,8 +873,17 @@ export function changeProjectProxy(
 	proxyId: string | null | undefined,
 	proxyNode?: string,
 ): Promise<{ project?: SentinelProject; error?: string; applied?: boolean }> {
+	const current = projectById(agentDir, id);
+	if (!current) return Promise.resolve({ error: t("项目不存在") });
+	if (current.executorId) {
+		return changeExecutorProxy(agentDir, current.executorId, proxyId, proxyNode).then((saved) => ({
+			...(saved.error ? {} : { project: projectById(agentDir, id) }),
+			...(saved.error ? { error: saved.error } : {}),
+			applied: saved.applied,
+		}));
+	}
 	return withGatewayLock(`${agentDir}:${id}`, async () => {
-		const project = readProjects(agentDir).projects.find((entry) => entry.id === id);
+		const project = projectById(agentDir, id);
 		if (!project) return { error: t("项目不存在") };
 		try {
 			await requireSecureWorker(agentDir, project);
@@ -710,7 +901,7 @@ export function changeProjectProxy(
 		)
 			return { error: t("节点不存在") };
 		if (project.gateway && !project.manualStop) {
-			const ready = await ensureGateway(agentDir, next, settings);
+			const ready = await ensureGateway(agentDir, projectOwner(agentDir, project), settings);
 			if (!ready.ok) return { error: ready.error };
 		}
 		return {
@@ -722,135 +913,266 @@ export function changeProjectProxy(
 
 /** Profile refreshes and default changes reach each running persistent gateway. */
 export async function refreshProjectGateways(agentDir: string): Promise<string[]> {
-	const errors: string[] = [];
-	for (const project of readProjects(agentDir).projects) {
-		if (!project.gateway || project.manualStop) continue;
-		const result = await withGatewayLock(`${agentDir}:${project.id}`, async () => {
-			const current = readProjects(agentDir).projects.find((entry) => entry.id === project.id);
-			if (!current?.gateway || current.manualStop) return { ok: true };
-			try {
-				await requireSecureWorker(agentDir, current);
-			} catch (error) {
-				return { ok: false, error: error instanceof Error ? error.message : String(error) };
-			}
-			return ensureGateway(agentDir, current, projectProxySettings(agentDir, current));
-		});
-		if (!result.ok) errors.push(`${project.name}: ${result.error}`);
-	}
-	return errors;
+	return refreshExecutorGateways(agentDir);
 }
 
-/**
- * Drop a deleted profile from every project that pointed at it.
- *
- * The projects fall back to following the default: the node is gone, but the
- * project's intent ("use a proxy") is not the thing that changed.
- */
+/** Drop a deleted profile from every environment that pointed at it. */
 export function clearProxyFromProjects(agentDir: string, proxyId: string): void {
-	const file = readProjects(agentDir);
+	clearProxyFromExecutors(agentDir, proxyId);
+	const raw = readRawProjects(agentDir);
 	let touched = false;
-	for (const project of file.projects) {
-		if (project.proxyId !== proxyId) continue;
+	for (const project of raw.projects) {
+		if (project.executorId || project.proxyId !== proxyId) continue;
 		delete project.proxyId;
 		delete project.proxyNode;
 		touched = true;
 	}
-	if (touched) writeProjects(agentDir, file);
+	if (touched) writeRawProjects(agentDir, raw);
+}
+
+/** Re-link a project to another executor without moving its work directory. */
+export async function setProjectExecutor(
+	agentDir: string,
+	projectId: string,
+	executorId: string,
+): Promise<{ project?: SentinelProject; error?: string }> {
+	const project = projectById(agentDir, projectId);
+	if (!project) return { error: t("项目不存在") };
+	if (!findExecutor(agentDir, executorId)) return { error: t("执行器不存在") };
+	if (project.executorId === executorId) return { project };
+	const previousExecutorId = project.executorId;
+	const raw = readRawProjects(agentDir);
+	const record = raw.projects.find((entry) => entry.id === projectId);
+	if (!record) return { error: t("项目不存在") };
+	record.executorId = executorId;
+	writeRawProjects(agentDir, raw);
+	if (previousExecutorId) {
+		const previous = findExecutor(agentDir, previousExecutorId);
+		if (previous?.auto && executorProjectCount(agentDir, previousExecutorId) === 0) {
+			await removeExecutor(agentDir, previousExecutorId);
+		}
+	}
+	return { project: projectById(agentDir, projectId) };
 }
 
 export function setLastActiveProject(agentDir: string, id: string | undefined): void {
-	const file = readProjects(agentDir);
-	file.lastActiveProjectId = id;
-	writeProjects(agentDir, file);
+	const raw = readRawProjects(agentDir);
+	if (id === undefined) delete raw.lastActiveProjectId;
+	else raw.lastActiveProjectId = id;
+	writeRawProjects(agentDir, raw);
 }
 
 /** Resolve the startup project; returns nothing when it is gone or none was set. */
 export async function resolveStartupProject(agentDir: string): Promise<{ project?: SentinelProject }> {
-	const file = readProjects(agentDir);
+	const file = listProjects(agentDir);
 	const last = file.projects.find((project) => project.id === file.lastActiveProjectId);
-	// Going through the readiness check keeps a deliberately stopped project
-	// stopped: starting it is the operator's click, not a side effect of a restart.
 	if (last && (await ensureProjectReady(last, agentDir))) return { project: last };
 	return {};
 }
 
-/** The project's container state as the operator should see it. */
+/** The runtime environment's container state as the operator should see it. */
 export type ProjectContainerState = "running" | "stopped" | "missing";
 
 /** What a delete request covers: just the container, or everything the project owns. */
 export type ProjectRemoveScope = "container" | "data";
 
 /**
- * Verify a project's container is usable, starting it when it is merely stopped
- * and creating it when it is gone.
- *
- * A project the operator stopped by hand is never started here: it needs an
- * explicit 「启动容器」, or the stop would be undone by the next click.
+ * Verify a project's environment is usable, starting it when it is merely stopped
+ * and creating it when it is gone. A deliberately stopped environment is never
+ * started here: it needs an explicit start.
  */
 export async function ensureProjectReady(project: SentinelProject, agentDir: string): Promise<boolean> {
-	return withGatewayLock(`${agentDir}:${project.id}`, async () => {
-		const current = readProjects(agentDir).projects.find((entry) => entry.id === project.id) ?? project;
-		if (current.manualStop) return false;
-		return (await bringProjectUp(agentDir, current)).ok;
+	const current = projectById(agentDir, project.id) ?? project;
+	if (current.manualStop) return false;
+	if (current.executorId) return ensureExecutorReady(agentDir, current.executorId);
+	return withGatewayLock(`${agentDir}:${current.id}`, async () => {
+		const latest = projectById(agentDir, current.id) ?? current;
+		if (latest.manualStop) return false;
+		return (await bringProjectUpLegacy(agentDir, latest)).ok;
 	});
 }
 
-/**
- * Stop a project's container and remember that it was intentional.
- *
- * The container is kept: it can be started again with its installed packages
- * intact, which is what separates this from removing or rebuilding it. The
- * sidecar is stopped after it — stopping the sidecar first would leave the
- * container on a namespace nothing is routing.
- */
+/** Stop a project's executor container and remember that it was intentional. */
 export async function stopProject(
 	agentDir: string,
 	id: string,
 ): Promise<{ project?: SentinelProject; error?: string }> {
-	return withGatewayLock(`${agentDir}:${id}`, () => stopProjectUnlocked(agentDir, id));
+	const project = projectById(agentDir, id);
+	if (!project) return { error: t("项目不存在") };
+	if (project.executorId) {
+		if (executorProjectCount(agentDir, project.executorId) > 1) {
+			return { error: t("该项目使用共享执行器，请在「执行器」页停止整个执行器") };
+		}
+		const stopped = await stopExecutor(agentDir, project.executorId);
+		if (stopped.error) return { error: stopped.error };
+		return { project: projectById(agentDir, id) };
+	}
+	return withGatewayLock(`${agentDir}:${id}`, () => stopProjectLegacyUnlocked(agentDir, id));
 }
 
-async function stopProjectUnlocked(
+async function stopProjectLegacyUnlocked(
 	agentDir: string,
 	id: string,
 ): Promise<{ project?: SentinelProject; error?: string }> {
-	const file = readProjects(agentDir);
-	const project = file.projects.find((entry) => entry.id === id);
-	if (!project) return { error: t("项目不存在") };
+	const raw = readRawProjects(agentDir);
+	const record = raw.projects.find((entry) => entry.id === id);
+	const project = projectById(agentDir, id);
+	if (!record || !project) return { error: t("项目不存在") };
 	const stopped = await stopContainer(project.container);
 	if (!stopped.ok && stopped.error) return { error: t("容器停止失败：{error}", { error: stopped.error }) };
-	// Only a project that is proxied has a sidecar to stop, and the check is the
-	// settings rather than Docker: an inspect on every stop of every project would
-	// cost more than the edge it covers (a proxy switched off but not yet applied
-	// by a rebuild, whose sidecar is left for that rebuild or for deletion).
 	await stopContainerSecurityRuntime(agentDir, project.id);
 	if (project.gateway || proxyEnabled(projectProxySettings(agentDir, project))) {
 		await stopTrafficRuntime(agentDir, project.id);
 		await stopSingboxContainer(projectSidecarName(project));
 	}
-	project.manualStop = true;
-	writeProjects(agentDir, file);
-	return { project };
+	record.manualStop = true;
+	writeRawProjects(agentDir, raw);
+	return { project: projectById(agentDir, id) };
 }
 
-/** Start a project's container again, creating it when it no longer exists. */
+/** Start a project's environment again, creating its container when it no longer exists. */
 export async function startProject(
 	agentDir: string,
 	id: string,
 ): Promise<{ project?: SentinelProject; created?: boolean; error?: string }> {
-	return withGatewayLock(`${agentDir}:${id}`, () => startProjectUnlocked(agentDir, id));
+	const project = projectById(agentDir, id);
+	if (!project) return { error: t("项目不存在") };
+	if (project.executorId) {
+		if (executorProjectCount(agentDir, project.executorId) > 1) {
+			return { error: t("该项目使用共享执行器，请在「执行器」页启动整个执行器") };
+		}
+		const started = await startExecutor(agentDir, project.executorId);
+		if (started.error) return { error: started.error };
+		return { project: projectById(agentDir, id), created: started.created };
+	}
+	return withGatewayLock(`${agentDir}:${id}`, () => startProjectLegacyUnlocked(agentDir, id));
 }
 
-async function startProjectUnlocked(
+async function startProjectLegacyUnlocked(
 	agentDir: string,
 	id: string,
 ): Promise<{ project?: SentinelProject; created?: boolean; error?: string }> {
-	const file = readProjects(agentDir);
-	const project = file.projects.find((entry) => entry.id === id);
-	if (!project) return { error: t("项目不存在") };
-	const ready = await bringProjectUp(agentDir, project, true);
+	const raw = readRawProjects(agentDir);
+	const record = raw.projects.find((entry) => entry.id === id);
+	const project = projectById(agentDir, id);
+	if (!record || !project) return { error: t("项目不存在") };
+	const ready = await bringProjectUpLegacy(agentDir, project, true);
 	if (!ready.ok) return { error: t("容器启动失败：{error}", { error: ready.error ?? "" }) };
-	delete project.manualStop;
-	writeProjects(agentDir, file);
-	return { project, created: ready.created };
+	delete record.manualStop;
+	writeRawProjects(agentDir, raw);
+	return { project: projectById(agentDir, id), created: ready.created };
+}
+
+// =========================================================================
+// Migration from one-container-per-project records
+// =========================================================================
+
+function moveDirectory(from: string, to: string): void {
+	if (from === to || !existsSync(from)) return;
+	mkdirSync(dirname(to), { recursive: true });
+	if (!existsSync(to)) {
+		try {
+			renameSync(from, to);
+			return;
+		} catch {
+			// Cross-device moves fall back to copy and remove.
+		}
+	}
+	cpSync(from, to, { recursive: true });
+	rmSync(from, { recursive: true, force: true });
+}
+
+function rewriteSessionCwd(directory: string, from: string, to: string): void {
+	for (const entry of readdirSync(directory, { withFileTypes: true })) {
+		const path = join(directory, entry.name);
+		if (entry.isDirectory()) {
+			rewriteSessionCwd(path, from, to);
+			continue;
+		}
+		if (!entry.name.endsWith(".jsonl")) continue;
+		const lines = readFileSync(path, "utf8").split("\n");
+		if (!lines[0]) continue;
+		try {
+			const header = JSON.parse(lines[0]) as { cwd?: unknown };
+			if (header.cwd !== from) continue;
+			header.cwd = to;
+			lines[0] = JSON.stringify(header);
+			writeFileSync(path, lines.join("\n"));
+		} catch {
+			// A corrupt first line is left alone; the session itself is still readable.
+		}
+	}
+}
+
+/**
+ * Turn every pre-executor project into its own dedicated executor: move its
+ * work directory to a short-hash name under the shared root, move its session
+ * directory along with it and rewrite each session header's cwd, then replace
+ * the old container so the next start mounts the shared work root.
+ */
+export async function migrateProjectsToExecutors(agentDir: string): Promise<{ migrated: number }> {
+	const raw = readRawProjects(agentDir);
+	const executorsFile = readExecutorRecords(agentDir);
+	const existingExecutors = new Set(executorsFile.executors.map((executor) => executor.id));
+	const takenNames = new Set(raw.projects.map((project) => project.workDirName).filter(Boolean) as string[]);
+	let migrated = 0;
+	const oldContainers: string[] = [];
+	let executorsChanged = false;
+	for (const project of raw.projects) {
+		if (project.executorId) continue;
+		const record: SentinelExecutorRecord = {
+			id: project.id,
+			name: project.name,
+			createdAt: project.createdAt || new Date().toISOString(),
+			auto: true,
+		};
+		if (project.gateway !== undefined) record.gateway = project.gateway;
+		if (project.proxyId !== undefined) record.proxyId = project.proxyId;
+		if (project.proxyNode !== undefined) record.proxyNode = project.proxyNode;
+		if (project.manualStop !== undefined) record.manualStop = project.manualStop;
+		if (project.egressIp !== undefined) record.egressIp = project.egressIp;
+		if (!existingExecutors.has(project.id)) {
+			executorsFile.executors.push(record);
+			existingExecutors.add(project.id);
+			executorsChanged = true;
+		}
+		const dirName = workDirNameFor(project.id, takenNames);
+		takenNames.add(dirName);
+		const oldWorkDir = project.workDir;
+		const newWorkDir = join(projectsRoot(), dirName);
+		if (oldWorkDir && resolve(oldWorkDir) !== resolve(newWorkDir)) {
+			moveDirectory(oldWorkDir, newWorkDir);
+			if (oldWorkDir !== "/work") {
+				const oldSession = getSessionDirPath(oldWorkDir, agentDir);
+				const newSession = getSessionDirPath(newWorkDir, agentDir);
+				if (existsSync(oldSession) && oldSession !== newSession) {
+					moveDirectory(oldSession, newSession);
+					rewriteSessionCwd(newSession, oldWorkDir, newWorkDir);
+				}
+			}
+		} else if (oldWorkDir) {
+			mkdirSync(oldWorkDir, { recursive: true });
+		}
+		if (project.container) oldContainers.push(project.container);
+		project.executorId = project.id;
+		project.workDir = newWorkDir;
+		project.workDirName = dirName;
+		delete project.container;
+		delete project.gateway;
+		delete project.proxyId;
+		delete project.proxyNode;
+		delete project.manualStop;
+		delete project.egressIp;
+		migrated++;
+	}
+	if (migrated === 0) return { migrated: 0 };
+	if (executorsChanged) writeExecutorRecords(agentDir, executorsFile);
+	writeRawProjects(agentDir, raw);
+	// Old project containers mounted the project directory directly at /work;
+	// removing them makes the next start recreate them with the shared work root.
+	for (const container of oldContainers) {
+		const removed = await removeContainer(container).catch(() => ({ ok: false }));
+		if (!removed.ok) continue;
+	}
+	return { migrated };
 }

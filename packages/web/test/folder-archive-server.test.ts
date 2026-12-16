@@ -13,11 +13,10 @@ import { afterAll, beforeAll, expect, test } from "vitest";
 import WebSocket from "ws";
 import type { SentinelClientMessage, SentinelServerMessage } from "../src/protocol.ts";
 import { startSentinelServer } from "../src/server.ts";
-import { type FakeDocker, installFakeDocker, projectSlug } from "./fake-docker.ts";
+import { type FakeDocker, installFakeDocker } from "./fake-docker.ts";
 
 const PROJECT = "文件夹打包";
 let tempRoot = "";
-let workDir = "";
 let serverUrl = "";
 let fakeDocker: FakeDocker | undefined;
 let closeServer: (() => void) | undefined;
@@ -71,9 +70,7 @@ beforeAll(async () => {
 	tempRoot = mkdtempSync(join(tmpdir(), "sentinel-folder-server-"));
 	const agentDir = join(tempRoot, "agent");
 	mkdirSync(agentDir, { recursive: true });
-	workDir = join(tempRoot, "projects", projectSlug(PROJECT));
-	mkdirSync(workDir, { recursive: true });
-	fakeDocker = installFakeDocker(tempRoot, workDir);
+	fakeDocker = installFakeDocker(tempRoot, join(tempRoot, "projects"));
 	const started = await startSentinelServer({
 		cwd: join(tempRoot, "workspace"),
 		agentDir,
@@ -93,18 +90,21 @@ beforeAll(async () => {
 	const project = await waitFor(
 		(message) => message.type === "projects" && message.projects.some((entry) => entry.name === PROJECT),
 	).then((message) =>
-		(message as { projects: { id: string; name: string }[] }).projects.find((entry) => entry.name === PROJECT),
+		(message as { projects: { id: string; name: string; cwd: string }[] }).projects.find(
+			(entry) => entry.name === PROJECT,
+		),
 	);
 	expect(project).toBeDefined();
 	send({ type: "switch_project", id: project?.id ?? "" });
 	await waitFor((message) => message.type === "projects" && message.activeProjectId === (project?.id ?? ""));
 
-	const sub = join(workDir, "sub");
+	const projectRoot = project?.cwd ?? "";
+	const sub = join(projectRoot, "sub");
 	mkdirSync(join(sub, "deep"), { recursive: true });
 	writeFileSync(join(sub, "one.txt"), "one");
 	writeFileSync(join(sub, ".hidden"), "hidden");
 	writeFileSync(join(sub, "deep", "two.txt"), "two");
-	writeFileSync(join(workDir, "root.txt"), "root");
+	writeFileSync(join(projectRoot, "root.txt"), "root");
 	if (process.platform !== "win32") {
 		symlinkSync("/etc/passwd", join(sub, "link"));
 	}

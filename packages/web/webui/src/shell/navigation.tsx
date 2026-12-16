@@ -70,6 +70,7 @@ export const NAV_GROUPS: { group: string; icon: MenuIcon; items: MenuEntry[] }[]
 			{ page: "chat", label: t("对话"), icon: MessageOutlined },
 			{ page: "engine", label: t("工程"), icon: BuildOutlined },
 			{ page: "projects", label: t("项目"), icon: AppstoreOutlined },
+			{ page: "executors", label: t("执行器"), icon: ContainerOutlined },
 		],
 	},
 	{

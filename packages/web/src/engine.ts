@@ -51,7 +51,7 @@ import { buildModelingBrief, modelingRecordLine } from "./modeling.ts";
 import { hasEnabledNotifyChannel, sendNotifications } from "./notify.ts";
 import { readNotifyConfig } from "./notify-config.ts";
 import { findPreset, listEnabledPresets, listPresets, presetBriefLines } from "./presets.ts";
-import { listProjects } from "./projects.ts";
+import { listProjects, projectContainerRoot } from "./projects.ts";
 import type {
 	SentinelApiModelSummary,
 	SentinelEngine,
@@ -1710,6 +1710,7 @@ export class EngineManager {
 					name: project.name,
 					container: project.container ?? "",
 					cwd: project.cwd,
+					...(project.containerRoot ? { containerRoot: project.containerRoot } : {}),
 				},
 				gateMode: latestEngine.gateMode,
 				capabilities: latestEngine.capabilities,
@@ -3347,7 +3348,14 @@ export class EngineManager {
 		if (!project) {
 			throw new Error(t("工程所属项目「{project}」已不存在，无法继续执行", { project: engine.projectName }));
 		}
-		return { id: project.id, name: project.name, cwd: project.workDir, container: project.container };
+		const containerRoot = projectContainerRoot(project);
+		return {
+			id: project.id,
+			name: project.name,
+			cwd: project.workDir,
+			container: project.container,
+			...(containerRoot !== "/work" ? { containerRoot } : {}),
+		};
 	}
 
 	private async ensureModelRuntime(): Promise<ModelRuntime> {

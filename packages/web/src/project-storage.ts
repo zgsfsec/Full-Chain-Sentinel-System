@@ -15,7 +15,7 @@ import {
 } from "./proxy.ts";
 import { singboxContainerNameFor } from "./singbox.ts";
 
-type StorageProject = Pick<SentinelProject, "id" | "workDir" | "container">;
+type StorageProject = Pick<SentinelProject, "id" | "executorId" | "workDir" | "container">;
 interface StorageEntry {
 	project: StorageProject;
 	usage?: ProjectStorageUsage;
@@ -61,20 +61,21 @@ export async function measureProjectStorage(
 	project: StorageProject,
 	signal: AbortSignal = new AbortController().signal,
 ): Promise<ProjectStorageUsage> {
+	const ownerId = project.executorId ?? project.id;
 	const paths = [
 		project.workDir,
 		getSessionDirPath(project.workDir, agentDir),
-		join(agentDir, "mitm", project.id),
-		join(agentDir, "gateways", project.id),
-		projectProxyConfigPath(agentDir, project.id),
-		projectWireGuardConfigPath(agentDir, project.id),
-		projectResolvConfPath(agentDir, project.id),
-		projectOpenVpnConfigPath(agentDir, project.id),
-		projectOpenVpnAuthPath(agentDir, project.id),
-		projectOpenVpnHookPath(agentDir, project.id),
-		projectOpenVpnPushedDnsPath(agentDir, project.id),
+		join(agentDir, "mitm", ownerId),
+		join(agentDir, "gateways", ownerId),
+		projectProxyConfigPath(agentDir, ownerId),
+		projectWireGuardConfigPath(agentDir, ownerId),
+		projectResolvConfPath(agentDir, ownerId),
+		projectOpenVpnConfigPath(agentDir, ownerId),
+		projectOpenVpnAuthPath(agentDir, ownerId),
+		projectOpenVpnHookPath(agentDir, ownerId),
+		projectOpenVpnPushedDnsPath(agentDir, ownerId),
 	];
-	const names = [...new Set([project.container, singboxContainerNameFor(project.id)])];
+	const names = [...new Set([project.container, singboxContainerNameFor(ownerId)])];
 	const [host, containers] = await Promise.all([
 		directoryUsage(paths, signal),
 		runDocker(["container", "inspect", "--size", "--format", "{{.Name}}\t{{.SizeRw}}", ...names], {

@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import WebSocket from "ws";
+import { workDirNameFor } from "../src/docker.ts";
 import type { SentinelClientMessage, SentinelServerMessage, SentinelStateSnapshot } from "../src/protocol.ts";
 import { startSentinelServer } from "../src/server.ts";
 import { type FakeDocker, installFakeDocker, projectSlug } from "./fake-docker.ts";
@@ -127,6 +128,7 @@ test("creating a project makes the chat available", async () => {
 	const entered = await snapshotWhere((snapshot_) => snapshot_.project !== null);
 	expect(entered.project?.id).toBe(project?.id);
 	expect(entered.activeSessionId).not.toBeNull();
-	// The work directory is where the panel will look; it is created on entry.
-	expect(entered.project?.cwd).toBe(join(tempRoot, "projects", projectSlug("noproject-test")));
+	// The work directory is where the panel will look; it lives under the shared
+	// work root at the project's short hash.
+	expect(entered.project?.cwd).toBe(join(tempRoot, "projects", workDirNameFor(project?.id ?? "")));
 });

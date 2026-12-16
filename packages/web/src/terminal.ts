@@ -55,7 +55,13 @@ export interface TerminalDeps {
 	/** Paused containers cannot accept docker exec, even when Running is true. */
 	containerState(container: string): Promise<"running" | "paused" | "stopped">;
 	/** Starts the shell; injectable so the bookkeeping is testable without Docker. */
-	start(container: string, cols: number, rows: number, terminalId?: string): ChildProcessWithoutNullStreams;
+	start(
+		container: string,
+		cols: number,
+		rows: number,
+		terminalId?: string,
+		workdir?: string,
+	): ChildProcessWithoutNullStreams;
 	now(): number;
 }
 
@@ -64,6 +70,8 @@ export interface Terminal {
 		projectId: string;
 		projectName: string;
 		container: string;
+		/** Project directory inside the container; defaults to /work. */
+		containerRoot?: string;
 		cols: number;
 		rows: number;
 	}): Promise<TerminalOpenResult>;
@@ -80,6 +88,8 @@ interface Live {
 	decoder: TextDecoder;
 	chunks: string[];
 	length: number;
+	/** Project directory the shell opens in; tied to the session like the container. */
+	containerRoot: string;
 }
 
 function clamp(value: number, low: number, high: number, fallback: number): number {
@@ -103,6 +113,7 @@ function spawnShell(
 	cols: number,
 	rows: number,
 	terminalId?: string,
+	workdir = "/work",
 ): ChildProcessWithoutNullStreams {
 	const command = SHELL.replace("{rows}", String(rows)).replace("{cols}", String(cols));
 	// `script` gives the shell a pty inside the container; `-q` keeps its own banner
@@ -117,7 +128,7 @@ function spawnShell(
 			"TERM=xterm-256color",
 			...(terminalId ? ["-e", `SENTINEL_TERMINAL_ID=${terminalId}`] : []),
 			"-w",
-			"/work",
+			workdir,
 			container,
 			"script",
 			"-qfc",
@@ -177,13 +188,15 @@ export function createTerminal(hooks: TerminalHooks, deps: TerminalDeps = defaul
 		projectId: string;
 		projectName: string;
 		container: string;
+		containerRoot?: string;
 		cols: number;
 		rows: number;
 	}): Live => {
 		const terminalId = randomUUID();
+		const containerRoot = input.containerRoot ?? "/work";
 		// A shell the operator opened has no end to report: what they start in it is theirs to keep.
 		recordConsoleExec({ type: "start", container: input.container, kind: "terminal", id: terminalId });
-		const child = deps.start(input.container, input.cols, input.rows, terminalId);
+		const child = deps.start(input.container, input.cols, input.rows, terminalId, containerRoot);
 		const entry: Live = {
 			session: {
 				status: "running",
@@ -196,6 +209,7 @@ export function createTerminal(hooks: TerminalHooks, deps: TerminalDeps = defaul
 				code: null,
 			},
 			child,
+			containerRoot,
 			// A chunk boundary can fall inside a multi-byte character; the streaming
 			// decoder keeps the tail until the rest arrives.
 			decoder: new TextDecoder("utf-8"),
@@ -239,7 +253,11 @@ export function createTerminal(hooks: TerminalHooks, deps: TerminalDeps = defaul
 			}
 
 			const existing = live.get(input.projectId);
-			if (existing?.session.status === "running" && existing.session.container === input.container) {
+			if (
+				existing?.session.status === "running" &&
+				existing.session.container === input.container &&
+				existing.containerRoot === (input.containerRoot ?? "/work")
+			) {
 				return { outcome: "opened", session: existing.session, replay: replay(existing) };
 			}
 			if (existing) {

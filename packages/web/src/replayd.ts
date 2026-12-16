@@ -34,18 +34,28 @@ import { type ReplaydArch, readReplaydBinary, replaydArchFromUname, replaydBinar
 /** Binary path inside the container. Not under /work: it is tooling, not evidence. */
 export const REPLAYD_BIN = "/opt/sentinel/replayd";
 
-/** Data directory inside the container (host path: `<workDir>/.sentinel/replayd`). */
+/** Data directory for the legacy /work root (host path: `<workDir>/.sentinel/replayd`). */
 export const REPLAYD_DATA_DIR = "/work/.sentinel/replayd";
 
-/** Log file inside the container, tailed into error messages when startup fails. */
-const REPLAYD_LOG = `${REPLAYD_DATA_DIR}/replayd.log`;
+/** Log file for a replayd data directory, tailed into error messages when startup fails. */
+function replaydLogFor(dataDir: string): string {
+	return `${dataDir}/replayd.log`;
+}
+
+/** Data directory inside the container for one project root. */
+function replaydDataDirFor(containerRoot?: string): string {
+	const base = (containerRoot ?? "/work").replace(/\/+$/, "") || "/work";
+	return base === "/work" ? REPLAYD_DATA_DIR : `${base}/.sentinel/replayd`;
+}
 
 /**
  * `pgrep -f` seen from the exec'd shell: the pattern text itself is part of that
  * shell's command line, so the first character is bracketed to keep pgrep from
  * matching its own invocation.
  */
-const REPLAYD_PROC_PATTERN = `[r]eplayd -data-dir ${REPLAYD_DATA_DIR}`;
+function replaydProcPattern(dataDir: string): string {
+	return `[r]eplayd -data-dir ${dataDir}`;
+}
 
 const MAX_PORT_CANDIDATES = 24;
 const HEALTH_POLL_ATTEMPTS = 40;
@@ -82,6 +92,8 @@ export interface EnsureReplaydOptions {
 	start?: boolean;
 	/** Host network mode publishes the container loopback on the host, so a URL works. */
 	hostNetwork?: boolean;
+	/** Project directory inside the container (/work/<hash>, or /work for legacy). */
+	containerRoot?: string;
 }
 
 interface CacheEntry {
@@ -190,12 +202,17 @@ interface InspectResult {
 	health?: Health;
 }
 
-async function inspectContainer(containerName: string, port: number, signal?: AbortSignal): Promise<InspectResult> {
+async function inspectContainer(
+	containerName: string,
+	port: number,
+	dataDir: string,
+	signal?: AbortSignal,
+): Promise<InspectResult> {
 	const result = await execInContainer(
 		containerName,
 		`machine=$(uname -m); echo "MACHINE=$machine"; ` +
 			`if [ -x ${REPLAYD_BIN} ]; then echo "SHA=$(sha256sum ${REPLAYD_BIN} | cut -d' ' -f1)"; else echo "SHA="; fi; ` +
-			`if pgrep -f "${REPLAYD_PROC_PATTERN}" >/dev/null 2>&1; then echo "PROC=running"; else echo "PROC=stopped"; fi; ` +
+			`if pgrep -f "${replaydProcPattern(dataDir)}" >/dev/null 2>&1; then echo "PROC=running"; else echo "PROC=stopped"; fi; ` +
 			`curl -sS -m 2 http://127.0.0.1:${port}/api/health 2>/dev/null | head -c 4000`,
 		[],
 		{ signal, timeoutMs: 30_000 },
@@ -240,10 +257,10 @@ async function pushBinary(
 	return { ok: true };
 }
 
-async function stopStaleReplayd(containerName: string, signal?: AbortSignal): Promise<void> {
+async function stopStaleReplayd(containerName: string, dataDir: string, signal?: AbortSignal): Promise<void> {
 	// Only our own data directory: another project's container shares the host
 	// loopback in host network mode and must keep running.
-	await execInContainer(containerName, `pkill -f "${REPLAYD_PROC_PATTERN}" >/dev/null 2>&1 || true`, [], {
+	await execInContainer(containerName, `pkill -f "${replaydProcPattern(dataDir)}" >/dev/null 2>&1 || true`, [], {
 		signal,
 		timeoutMs: 15_000,
 	});
@@ -253,17 +270,20 @@ async function startReplayd(
 	containerName: string,
 	port: number,
 	proxyPort: number,
+	dataDir: string,
+	containerRoot: string,
 	signal?: AbortSignal,
 ): Promise<{ ok: boolean; health?: Health; output: string }> {
+	const log = replaydLogFor(dataDir);
 	const script =
-		`mkdir -p ${REPLAYD_DATA_DIR} && cd /work && ` +
-		`nohup ${REPLAYD_BIN} -data-dir ${REPLAYD_DATA_DIR} -listen 127.0.0.1:${port} ` +
+		`mkdir -p ${dataDir} && cd ${containerRoot} && ` +
+		`nohup ${REPLAYD_BIN} -data-dir ${dataDir} -listen 127.0.0.1:${port} ` +
 		`-proxy-listen 127.0.0.1:${proxyPort} -log-format json -quiet ` +
-		`>> ${REPLAYD_LOG} 2>&1 </dev/null & ` +
+		`>> ${log} 2>&1 </dev/null & ` +
 		`i=0; while [ $i -lt ${HEALTH_POLL_ATTEMPTS} ]; do ` +
 		`body=$(curl -sS -m 2 http://127.0.0.1:${port}/api/health 2>/dev/null) && { printf '%s' "$body"; exit 0; }; ` +
 		`i=$((i+1)); sleep 0.25; done; ` +
-		`echo "--- replayd 启动失败，日志末尾："; tail -n 20 ${REPLAYD_LOG} 2>/dev/null; exit 1`;
+		`echo "--- replayd 启动失败，日志末尾："; tail -n 20 ${log} 2>/dev/null; exit 1`;
 	const result = await execInContainer(containerName, script, [], { signal, timeoutMs: 60_000 });
 	if (result.code !== 0) {
 		return { ok: false, output: result.stdout.trim() || result.stderr.trim() || `docker exec 退出码 ${result.code}` };
@@ -300,6 +320,8 @@ async function ensureReplaydOnce(
 	options: EnsureReplaydOptions = {},
 ): Promise<ReplaydStatus> {
 	const freshMs = options.freshMs ?? DEFAULT_FRESH_MS;
+	const containerRoot = (options.containerRoot ?? "/work").replace(/\/+$/, "") || "/work";
+	const dataDir = replaydDataDirFor(containerRoot);
 	const cached = statusCache.get(containerName);
 	if (!options.force && cached && cached.status.state === "running" && Date.now() - cached.at < freshMs) {
 		return cached.status;
@@ -329,10 +351,10 @@ async function ensureReplaydOnce(
 			arch,
 			binary: REPLAYD_BIN,
 			binarySource: source,
-			dataDir: REPLAYD_DATA_DIR,
+			dataDir,
 		});
 
-	const probe = await inspectContainer(containerName, replaydPorts(containerName).port, options.signal);
+	const probe = await inspectContainer(containerName, replaydPorts(containerName).port, dataDir, options.signal);
 	if (probe.arch === undefined) {
 		return remember({
 			state: "unsupported",
@@ -353,7 +375,7 @@ async function ensureReplaydOnce(
 	for (let attempt = 0; attempt < attempts; attempt++) {
 		const { port, proxyPort } = replaydPorts(containerName, attempt);
 		const health = attempt === 0 ? probe.health : await readHealth(containerName, port, options.signal);
-		if (health !== undefined && health.dataDir !== REPLAYD_DATA_DIR) {
+		if (health !== undefined && health.dataDir !== dataDir) {
 			// Somebody else owns this port; leave that process alone.
 			lastError = `端口 ${port} 已被其它 replayd 实例占用`;
 			continue;
@@ -372,7 +394,7 @@ async function ensureReplaydOnce(
 					arch: probe.arch,
 					binary: REPLAYD_BIN,
 					binarySource: binary.path,
-					dataDir: REPLAYD_DATA_DIR,
+					dataDir,
 					error: probe.processAlive ? "replayd 进程存在但未响应健康检查" : undefined,
 				}),
 			);
@@ -388,8 +410,8 @@ async function ensureReplaydOnce(
 			}
 			binaryReady = true;
 		}
-		await stopStaleReplayd(containerName, options.signal);
-		const started = await startReplayd(containerName, port, proxyPort, options.signal);
+		await stopStaleReplayd(containerName, dataDir, options.signal);
+		const started = await startReplayd(containerName, port, proxyPort, dataDir, containerRoot, options.signal);
 		if (!started.ok) {
 			lastError = started.output;
 			continue;
@@ -421,6 +443,8 @@ export interface ReplaydRequestOptions {
 	/** Client-side budget; the curl timeout is derived from it. */
 	timeoutMs?: number;
 	signal?: AbortSignal;
+	/** Project directory inside the container (/work/<hash>, or /work for legacy). */
+	containerRoot?: string;
 }
 
 /** Trailer curl writes after the body, so an API error still yields its envelope. */
@@ -435,7 +459,8 @@ const HTTP_STATUS_MARKER = "SENTINEL_HTTP=";
 export async function replaydRequest<T>(options: ReplaydRequestOptions): Promise<ReplaydApiResult<T>> {
 	const timeoutMs = options.timeoutMs ?? 120_000;
 	const maxTimeSec = Math.max(5, Math.ceil(timeoutMs / 1000));
-	const auth = `-H "Authorization: Bearer $(cat ${REPLAYD_DATA_DIR}/token)"`;
+	const dataDir = replaydDataDirFor(options.containerRoot);
+	const auth = `-H "Authorization: Bearer $(cat ${dataDir}/token)"`;
 	const headers = options.body === undefined ? auth : `${auth} -H 'Content-Type: application/json'`;
 	const payload = options.body === undefined ? "" : " --data-binary @-";
 	const script =
@@ -471,10 +496,11 @@ export async function replaydArtifact(
 	container: string,
 	port: number,
 	artifactId: string,
-	options: { signal?: AbortSignal; timeoutMs?: number } = {},
+	options: { signal?: AbortSignal; timeoutMs?: number; containerRoot?: string } = {},
 ): Promise<{ ok: true; bytes: Buffer } | { ok: false; error: string }> {
+	const dataDir = replaydDataDirFor(options.containerRoot);
 	const script =
-		`curl -sS -f --max-time 120 -H "Authorization: Bearer $(cat ${REPLAYD_DATA_DIR}/token)" ` +
+		`curl -sS -f --max-time 120 -H "Authorization: Bearer $(cat ${dataDir}/token)" ` +
 		`http://127.0.0.1:${port}/api/artifacts/${artifactId}`;
 	const result = await execInContainer(container, script, [], {
 		signal: options.signal,

@@ -2,7 +2,7 @@
 	"$schema": "https://json-schema.org/draft/2020-12/schema",
 	"$comment": "由 scripts/generate-contract-api.mjs 生成，不要手改。WebSocket `/ws` 上每一种消息的结构、样例和服务端的回应。",
 	"title": "全链哨兵 WebSocket 消息",
-	"description": "一帧一条 JSON 对象，`type` 是消息名，其余字段平铺在同一层。`messages.client` 是浏览器发给服务端的 243 种，`messages.server` 是服务端发给浏览端的 134 种。\n每条的 `schema` 指向 `$defs` 里的 JSON Schema（draft 2020-12），`example` 是一个符合它的样例。\n上行消息另有 `replies`（只回给发出消息的连接的消息）、`broadcasts`（发给所有连接的消息）、`failures`（处理失败时回的 `error` 文案）；\n下行消息另有 `sentWhen`（什么情况下发出）。`domain` 是功能域，完整说明在 docs/contract/websocket/<domain>.md。\n每种消息的完整说明在 docs/contract/websocket/ 下，先读 connection.md。",
+	"description": "一帧一条 JSON 对象，`type` 是消息名，其余字段平铺在同一层。`messages.client` 是浏览器发给服务端的 253 种，`messages.server` 是服务端发给浏览端的 136 种。\n每条的 `schema` 指向 `$defs` 里的 JSON Schema（draft 2020-12），`example` 是一个符合它的样例。\n上行消息另有 `replies`（只回给发出消息的连接的消息）、`broadcasts`（发给所有连接的消息）、`failures`（处理失败时回的 `error` 文案）；\n下行消息另有 `sentWhen`（什么情况下发出）。`domain` 是功能域，完整说明在 docs/contract/websocket/<domain>.md。\n每种消息的完整说明在 docs/contract/websocket/ 下，先读 connection.md。",
 	"connection": {
 		"path": "/ws",
 		"url": "{{wsHost}}/ws",
@@ -72,6 +72,12 @@
 			"document": "../websocket/proxy.md",
 			"client": 12,
 			"server": 5
+		},
+		"executors": {
+			"title": "执行器",
+			"document": "../websocket/executors.md",
+			"client": 10,
+			"server": 2
 		},
 		"projects": {
 			"title": "项目",
@@ -1969,6 +1975,214 @@
 					"proxyNode": "香港 01"
 				}
 			},
+			"list_executors": {
+				"domain": "executors",
+				"description": "取执行器列表，每个执行器带容器状态、关联项目和代理信息。",
+				"fields": "无",
+				"replies": [
+					"executors"
+				],
+				"broadcasts": [],
+				"failures": "无",
+				"schema": {
+					"$ref": "#/$defs/Ws.client.list_executors"
+				},
+				"example": {
+					"type": "list_executors"
+				}
+			},
+			"add_executor": {
+				"domain": "executors",
+				"description": "新建一个执行器：按当前网络模式和代理设置创建容器与网关，不关联任何项目。",
+				"fields": "`name`：string；`proxyId`（可选）：string | null；`proxyNode`（可选）：string",
+				"replies": [
+					"error"
+				],
+				"broadcasts": [
+					"executors",
+					"projects"
+				],
+				"failures": "`内部错误：agentDir 未初始化`",
+				"schema": {
+					"$ref": "#/$defs/Ws.client.add_executor"
+				},
+				"example": {
+					"type": "add_executor",
+					"name": "示例文本",
+					"proxyNode": "text"
+				}
+			},
+			"rename_executor": {
+				"domain": "executors",
+				"description": "修改执行器名称，容器和运行时数据保持原标识。",
+				"fields": "`id`：string；`name`：string",
+				"replies": [
+					"error"
+				],
+				"broadcasts": [
+					"executors",
+					"projects"
+				],
+				"failures": "`内部错误：agentDir 未初始化`",
+				"schema": {
+					"$ref": "#/$defs/Ws.client.rename_executor"
+				},
+				"example": {
+					"type": "rename_executor",
+					"id": "id-1",
+					"name": "示例文本"
+				}
+			},
+			"remove_executor": {
+				"domain": "executors",
+				"description": "删除一个执行器：删除容器、网关/代理侧车和该执行器拥有的运行时数据。需要输入完整的执行器名确认，仍有项目关联时拒绝删除。",
+				"fields": "`id`：string；`confirmName`：string",
+				"replies": [
+					"error"
+				],
+				"broadcasts": [
+					"executors",
+					"projects"
+				],
+				"failures": "`内部错误：agentDir 未初始化`、`执行器不存在`、`确认失败：请输入完整执行器名「{name}」`",
+				"schema": {
+					"$ref": "#/$defs/Ws.client.remove_executor"
+				},
+				"example": {
+					"type": "remove_executor",
+					"id": "id-1",
+					"confirmName": "示例文本"
+				}
+			},
+			"stop_executor": {
+				"domain": "executors",
+				"description": "停止执行器的容器，并记录为手动停止。关联项目仍有运行中的工程或会话时拒绝停止。",
+				"fields": "`id`：string",
+				"replies": [
+					"error"
+				],
+				"broadcasts": [
+					"executors",
+					"projects",
+					"snapshot"
+				],
+				"failures": "`内部错误：agentDir 未初始化`、`执行器不存在`、`该执行器还有正在运行的内容（{engines} 个工程、{sessions} 个会话）：请先暂停工程或等它结束，再停止容器`",
+				"schema": {
+					"$ref": "#/$defs/Ws.client.stop_executor"
+				},
+				"example": {
+					"type": "stop_executor",
+					"id": "id-1"
+				}
+			},
+			"start_executor": {
+				"domain": "executors",
+				"description": "启动执行器的容器；容器不存在时按当前设置重新创建。",
+				"fields": "`id`：string",
+				"replies": [
+					"error"
+				],
+				"broadcasts": [
+					"environment",
+					"executors",
+					"projects"
+				],
+				"failures": "`内部错误：agentDir 未初始化`",
+				"schema": {
+					"$ref": "#/$defs/Ws.client.start_executor"
+				},
+				"example": {
+					"type": "start_executor",
+					"id": "id-1"
+				}
+			},
+			"recreate_executor": {
+				"domain": "executors",
+				"description": "重建执行器的容器：换掉工作容器与网关，保留执行器 ID、关联项目和工作目录。",
+				"fields": "`id`：string",
+				"replies": [
+					"error"
+				],
+				"broadcasts": [
+					"environment",
+					"executors",
+					"projects"
+				],
+				"failures": "`内部错误：agentDir 未初始化`",
+				"schema": {
+					"$ref": "#/$defs/Ws.client.recreate_executor"
+				},
+				"example": {
+					"type": "recreate_executor",
+					"id": "id-1"
+				}
+			},
+			"set_executor_proxy": {
+				"domain": "executors",
+				"description": "设置一个执行器的代理来源或节点。先应用到运行中的网关，再保存选择；失败的更改不会覆盖原设置。",
+				"fields": "`executorId`：string；`proxyId`（可选）：string | null；`proxyNode`（可选）：string",
+				"replies": [
+					"error",
+					"executor_proxy_saved"
+				],
+				"broadcasts": [
+					"executors",
+					"projects"
+				],
+				"failures": "`内部错误：agentDir 未初始化`",
+				"schema": {
+					"$ref": "#/$defs/Ws.client.set_executor_proxy"
+				},
+				"example": {
+					"type": "set_executor_proxy",
+					"executorId": "id-1",
+					"proxyNode": "text"
+				}
+			},
+			"switch_executor_node": {
+				"domain": "executors",
+				"description": "立即切换执行器网关正在使用的出口节点，并记录为后续使用的节点。只改变节点，不重建工作容器。",
+				"fields": "`executorId`：string；`nodeTag`：string",
+				"replies": [
+					"error",
+					"executor_proxy_saved"
+				],
+				"broadcasts": [
+					"executors",
+					"projects"
+				],
+				"failures": "`内部错误：agentDir 未初始化`、`执行器不存在`",
+				"schema": {
+					"$ref": "#/$defs/Ws.client.switch_executor_node"
+				},
+				"example": {
+					"type": "switch_executor_node",
+					"executorId": "id-1",
+					"nodeTag": "text"
+				}
+			},
+			"set_project_executor": {
+				"domain": "executors",
+				"description": "把一个项目切换到另一个执行器。不移动项目工作目录和会话；切换后当前项目会退出，需要重新进入。",
+				"fields": "`projectId`：string；`executorId`：string",
+				"replies": [
+					"error"
+				],
+				"broadcasts": [
+					"executors",
+					"projects",
+					"snapshot"
+				],
+				"failures": "`内部错误：agentDir 未初始化`",
+				"schema": {
+					"$ref": "#/$defs/Ws.client.set_project_executor"
+				},
+				"example": {
+					"type": "set_project_executor",
+					"projectId": "id-1",
+					"executorId": "executor-1"
+				}
+			},
 			"list_projects": {
 				"domain": "projects",
 				"description": "取项目列表，每个项目带容器状态和统计。",
@@ -1987,12 +2201,13 @@
 			},
 			"add_project": {
 				"domain": "projects",
-				"description": "新建一个项目：一个工作目录和一个容器。",
-				"fields": "`name`：string；`proxyId`（可选）：string | null；`proxyNode`（可选）：string",
+				"description": "新建一个项目：一个工作目录，并关联已有执行器（`executorId`）或随项目创建一个独立执行器。项目工作目录位于共享项目根下的短 hash 子目录，容器内路径为 `/work/<hash>`。",
+				"fields": "`name`：string；`proxyId`（可选）：string | null；`proxyNode`（可选）：string；`executorId`（可选）：string",
 				"replies": [
 					"error"
 				],
 				"broadcasts": [
+					"executors",
 					"projects"
 				],
 				"failures": "`内部错误：agentDir 未初始化`",
@@ -2014,6 +2229,7 @@
 				],
 				"broadcasts": [
 					"projects",
+					"executors",
 					"snapshot",
 					"vulns",
 					"assets_changed"
@@ -2038,7 +2254,8 @@
 				],
 				"broadcasts": [
 					"snapshot",
-					"projects"
+					"projects",
+					"executors"
 				],
 				"failures": "`内部错误：agentDir 未初始化`、`项目不存在`、`该项目还有正在运行的内容（{engines} 个工程、{sessions} 个会话）：请先暂停工程或等它结束，再停止容器`",
 				"schema": {
@@ -2058,7 +2275,8 @@
 				],
 				"broadcasts": [
 					"environment",
-					"projects"
+					"projects",
+					"executors"
 				],
 				"failures": "`内部错误：agentDir 未初始化`",
 				"schema": {
@@ -2078,7 +2296,8 @@
 				],
 				"broadcasts": [
 					"projects",
-					"environment"
+					"environment",
+					"executors"
 				],
 				"failures": "`内部错误：agentDir 未初始化`",
 				"schema": {
@@ -7538,6 +7757,56 @@
 				"example": {
 					"type": "singbox_pull_result",
 					"ok": true
+				}
+			},
+			"executors": {
+				"domain": "executors",
+				"description": "执行器列表，每个执行器带容器状态、关联项目、代理与出口 IP，以及 `auto`、`manualStop`、`gateway` 等标记。",
+				"fields": "`executors`：SentinelExecutorInfo[]；`error`（可选）：string",
+				"sentWhen": "连接建立时发给新连接；由 `broadcastExecutors` 在 `list_executors`（只回请求方）、`add_executor`、`rename_executor`、`remove_executor`、`stop_executor`、`start_executor`、`recreate_executor`、`set_executor_proxy`、`switch_executor_node`、`set_project_executor`、`add_project`、`remove_project`、`stop_project`、`start_project`、`recreate_project` 及代理变更后发送",
+				"schema": {
+					"$ref": "#/$defs/Ws.server.executors"
+				},
+				"example": {
+					"type": "executors",
+					"executors": [
+						{
+							"id": "id-1",
+							"name": "示例文本",
+							"container": "sentinel-project-1",
+							"state": "running",
+							"manualStop": false,
+							"projectCount": 2,
+							"projectNames": [
+								"示例文本",
+								"示例文本二"
+							],
+							"gateway": true,
+							"proxyId": "proxy-1",
+							"proxyName": "示例文本",
+							"proxyNode": "text",
+							"proxyNodeName": "示例文本",
+							"egressIp": {
+								"ip": "203.0.113.10",
+								"location": "示例位置",
+								"testedAt": 1763973000000
+							}
+						}
+					]
+				}
+			},
+			"executor_proxy_saved": {
+				"domain": "executors",
+				"description": "执行器的代理设置保存后的结果。",
+				"fields": "`executorId`：string；`error`（可选）：string；`applied`（可选）：boolean",
+				"sentWhen": "回复 `set_executor_proxy`、`switch_executor_node` 时，只发给发出消息的连接",
+				"schema": {
+					"$ref": "#/$defs/Ws.server.executor_proxy_saved"
+				},
+				"example": {
+					"type": "executor_proxy_saved",
+					"executorId": "id-1",
+					"applied": true
 				}
 			},
 			"projects": {
@@ -13353,8 +13622,24 @@
 					],
 					"description": "Docker container executing this project's tools."
 				},
+				"containerRoot": {
+					"type": "string",
+					"description": "Project directory inside the executor container (`/work/<hash>`); absent when it is `/work`."
+				},
 				"cwd": {
 					"type": "string"
+				},
+				"executorId": {
+					"type": "string",
+					"description": "Executor (Docker environment) linked to this project."
+				},
+				"executorName": {
+					"type": "string",
+					"description": "Executor display name, for the project row."
+				},
+				"executorProjectCount": {
+					"type": "number",
+					"description": "How many projects share the linked executor."
 				},
 				"gateCount": {
 					"type": "number",
@@ -21930,6 +22215,335 @@
 				"ok"
 			]
 		},
+		"Ws.client.list_executors": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "list_executors"
+				}
+			},
+			"required": [
+				"type"
+			]
+		},
+		"Ws.client.add_executor": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "add_executor"
+				},
+				"name": {
+					"type": "string"
+				},
+				"proxyId": {
+					"type": [
+						"string",
+						"null"
+					]
+				},
+				"proxyNode": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"type",
+				"name"
+			]
+		},
+		"Ws.client.rename_executor": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "rename_executor"
+				},
+				"id": {
+					"type": "string"
+				},
+				"name": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"type",
+				"id",
+				"name"
+			]
+		},
+		"Ws.client.remove_executor": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "remove_executor"
+				},
+				"confirmName": {
+					"type": "string"
+				},
+				"id": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"type",
+				"id",
+				"confirmName"
+			]
+		},
+		"Ws.client.stop_executor": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "stop_executor"
+				},
+				"id": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"type",
+				"id"
+			]
+		},
+		"Ws.client.start_executor": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "start_executor"
+				},
+				"id": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"type",
+				"id"
+			]
+		},
+		"Ws.client.recreate_executor": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "recreate_executor"
+				},
+				"id": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"type",
+				"id"
+			]
+		},
+		"Ws.client.set_executor_proxy": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "set_executor_proxy"
+				},
+				"executorId": {
+					"type": "string"
+				},
+				"proxyId": {
+					"type": [
+						"string",
+						"null"
+					]
+				},
+				"proxyNode": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"type",
+				"executorId"
+			]
+		},
+		"Ws.client.switch_executor_node": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "switch_executor_node"
+				},
+				"executorId": {
+					"type": "string"
+				},
+				"nodeTag": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"type",
+				"executorId",
+				"nodeTag"
+			]
+		},
+		"Ws.client.set_project_executor": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "set_project_executor"
+				},
+				"executorId": {
+					"type": "string"
+				},
+				"projectId": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"type",
+				"projectId",
+				"executorId"
+			]
+		},
+		"Ws.server.executors": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "executors"
+				},
+				"error": {
+					"type": "string"
+				},
+				"executors": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/SentinelExecutorInfo"
+					}
+				}
+			},
+			"required": [
+				"type",
+				"executors"
+			]
+		},
+		"SentinelExecutorInfo": {
+			"type": "object",
+			"description": "One executor: a Docker environment (work container + gateway sidecar) that one or more projects share. Its container, proxy, egress policy and audit runtimes live at the executor level.",
+			"properties": {
+				"auto": {
+					"type": "boolean",
+					"description": "Created together with its only project; removed with it."
+				},
+				"container": {
+					"type": "string"
+				},
+				"egressIp": {
+					"description": "Last successful exit-IP probe of the executor container.",
+					"anyOf": [
+						{
+							"$ref": "#/$defs/ProjectEgressIp"
+						},
+						{
+							"type": "null"
+						}
+					]
+				},
+				"gateway": {
+					"type": "boolean",
+					"description": "Persistent isolated gateway."
+				},
+				"id": {
+					"type": "string"
+				},
+				"manualStop": {
+					"type": "boolean",
+					"description": "The operator stopped this executor container on purpose."
+				},
+				"name": {
+					"type": "string"
+				},
+				"projectCount": {
+					"type": "number",
+					"description": "How many projects are linked to this executor."
+				},
+				"projectNames": {
+					"type": "array",
+					"description": "Display names of the linked projects, for the executor row.",
+					"items": {
+						"type": "string"
+					}
+				},
+				"proxyId": {
+					"type": [
+						"string",
+						"null"
+					],
+					"description": "Proxy profile: absent follows the default, null means none."
+				},
+				"proxyName": {
+					"type": [
+						"string",
+						"null"
+					]
+				},
+				"proxyNode": {
+					"type": "string"
+				},
+				"proxyNodeName": {
+					"type": [
+						"string",
+						"null"
+					]
+				},
+				"state": {
+					"enum": [
+						"running",
+						"missing",
+						"stopped"
+					]
+				}
+			},
+			"required": [
+				"id",
+				"name",
+				"container",
+				"state",
+				"manualStop",
+				"projectCount",
+				"projectNames"
+			]
+		},
+		"ProjectEgressIp": {
+			"type": "object",
+			"description": "The last successful, explicitly requested public IP measurement for a project.",
+			"properties": {
+				"ip": {
+					"type": "string"
+				},
+				"location": {
+					"type": "string",
+					"description": "Absent on results saved before geographic lookup was added."
+				},
+				"testedAt": {
+					"type": "number"
+				}
+			},
+			"required": [
+				"ip",
+				"testedAt"
+			]
+		},
+		"Ws.server.executor_proxy_saved": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "executor_proxy_saved"
+				},
+				"applied": {
+					"type": "boolean"
+				},
+				"error": {
+					"type": "string"
+				},
+				"executorId": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"type",
+				"executorId"
+			]
+		},
 		"Ws.client.list_projects": {
 			"type": "object",
 			"properties": {
@@ -21946,6 +22560,9 @@
 			"properties": {
 				"type": {
 					"const": "add_project"
+				},
+				"executorId": {
+					"type": "string"
 				},
 				"name": {
 					"type": "string"

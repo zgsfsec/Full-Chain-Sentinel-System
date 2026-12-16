@@ -96,6 +96,8 @@ export async function submitReport(options: {
 	attachments?: string[];
 	workDir: string;
 	container?: string;
+	/** Project directory inside the container (/work/<hash>, or /work for legacy). */
+	containerRoot?: string;
 	/** The template the report is written against, frozen when reports were enabled; an HTML one also names the fields the agent reports. */
 	template?: AnyReportTemplateSnapshot | null;
 	fields?: unknown;
@@ -120,9 +122,15 @@ export async function submitReport(options: {
 		throw new Error("markdown 和 path 必须且只能提供一个。");
 	const markdown =
 		options.path !== undefined
-			? (await readProjectFile(options.path, options.workDir, options.container, MAX_MARKDOWN_BYTES)).toString(
-					"utf8",
-				)
+			? (
+					await readProjectFile(
+						options.path,
+						options.workDir,
+						options.container,
+						MAX_MARKDOWN_BYTES,
+						options.containerRoot,
+					)
+				).toString("utf8")
 			: (options.markdown ?? "");
 	if (!markdown.trim()) throw new Error("报告正文不能为空。");
 	if (Buffer.byteLength(markdown) > MAX_MARKDOWN_BYTES) throw new Error("报告正文超过 1 MB 上限。");
@@ -157,7 +165,13 @@ export async function submitReport(options: {
 			}
 			const imagePath = path.startsWith("/") ? path : posix.join(base, path);
 			try {
-				data = await readProjectFile(imagePath, options.workDir, options.container, MAX_IMAGE_BYTES);
+				data = await readProjectFile(
+					imagePath,
+					options.workDir,
+					options.container,
+					MAX_IMAGE_BYTES,
+					options.containerRoot,
+				);
 			} catch (error) {
 				throw new Error(`报告图片归档失败（${source}）：${error instanceof Error ? error.message : String(error)}`);
 			}
@@ -183,6 +197,7 @@ export async function submitReport(options: {
 		base,
 		workDir: options.workDir,
 		container: options.container,
+		containerRoot: options.containerRoot,
 		paths: options.attachments,
 		reservedBytes: total,
 	});

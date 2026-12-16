@@ -11563,6 +11563,93 @@
 				"proxies"
 			]
 		},
+		"SentinelExecutorInfo": {
+			"type": "object",
+			"description": "One executor: a Docker environment (work container + gateway sidecar) that one or more projects share. Its container, proxy, egress policy and audit runtimes live at the executor level.",
+			"properties": {
+				"auto": {
+					"type": "boolean",
+					"description": "Created together with its only project; removed with it."
+				},
+				"container": {
+					"type": "string"
+				},
+				"egressIp": {
+					"description": "Last successful exit-IP probe of the executor container.",
+					"anyOf": [
+						{
+							"$ref": "#/$defs/ProjectEgressIp"
+						},
+						{
+							"type": "null"
+						}
+					]
+				},
+				"gateway": {
+					"type": "boolean",
+					"description": "Persistent isolated gateway."
+				},
+				"id": {
+					"type": "string"
+				},
+				"manualStop": {
+					"type": "boolean",
+					"description": "The operator stopped this executor container on purpose."
+				},
+				"name": {
+					"type": "string"
+				},
+				"projectCount": {
+					"type": "number",
+					"description": "How many projects are linked to this executor."
+				},
+				"projectNames": {
+					"type": "array",
+					"description": "Display names of the linked projects, for the executor row.",
+					"items": {
+						"type": "string"
+					}
+				},
+				"proxyId": {
+					"type": [
+						"string",
+						"null"
+					],
+					"description": "Proxy profile: absent follows the default, null means none."
+				},
+				"proxyName": {
+					"type": [
+						"string",
+						"null"
+					]
+				},
+				"proxyNode": {
+					"type": "string"
+				},
+				"proxyNodeName": {
+					"type": [
+						"string",
+						"null"
+					]
+				},
+				"state": {
+					"enum": [
+						"running",
+						"missing",
+						"stopped"
+					]
+				}
+			},
+			"required": [
+				"id",
+				"name",
+				"container",
+				"state",
+				"manualStop",
+				"projectCount",
+				"projectNames"
+			]
+		},
 		"SentinelFileEntry": {
 			"type": "object",
 			"description": "One directory entry in the container work directory.",
@@ -14864,8 +14951,24 @@
 					],
 					"description": "Docker container executing this project's tools."
 				},
+				"containerRoot": {
+					"type": "string",
+					"description": "Project directory inside the executor container (`/work/<hash>`); absent when it is `/work`."
+				},
 				"cwd": {
 					"type": "string"
+				},
+				"executorId": {
+					"type": "string",
+					"description": "Executor (Docker environment) linked to this project."
+				},
+				"executorName": {
+					"type": "string",
+					"description": "Executor display name, for the project row."
+				},
+				"executorProjectCount": {
+					"type": "number",
+					"description": "How many projects share the linked executor."
 				},
 				"gateCount": {
 					"type": "number",
@@ -20172,11 +20275,38 @@
 				"id"
 			]
 		},
+		"Ws.client.add_executor": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "add_executor"
+				},
+				"name": {
+					"type": "string"
+				},
+				"proxyId": {
+					"type": [
+						"string",
+						"null"
+					]
+				},
+				"proxyNode": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"type",
+				"name"
+			]
+		},
 		"Ws.client.add_project": {
 			"type": "object",
 			"properties": {
 				"type": {
 					"const": "add_project"
+				},
+				"executorId": {
+					"type": "string"
 				},
 				"name": {
 					"type": "string"
@@ -22103,6 +22233,17 @@
 				"type"
 			]
 		},
+		"Ws.client.list_executors": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "list_executors"
+				}
+			},
+			"required": [
+				"type"
+			]
+		},
 		"Ws.client.list_files": {
 			"type": "object",
 			"properties": {
@@ -22509,6 +22650,21 @@
 				"path"
 			]
 		},
+		"Ws.client.recreate_executor": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "recreate_executor"
+				},
+				"id": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"type",
+				"id"
+			]
+		},
 		"Ws.client.recreate_project": {
 			"type": "object",
 			"properties": {
@@ -22569,6 +22725,25 @@
 				"prefix"
 			]
 		},
+		"Ws.client.remove_executor": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "remove_executor"
+				},
+				"confirmName": {
+					"type": "string"
+				},
+				"id": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"type",
+				"id",
+				"confirmName"
+			]
+		},
 		"Ws.client.remove_model_entry": {
 			"type": "object",
 			"properties": {
@@ -22627,6 +22802,25 @@
 				"type",
 				"entryId",
 				"label"
+			]
+		},
+		"Ws.client.rename_executor": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "rename_executor"
+				},
+				"id": {
+					"type": "string"
+				},
+				"name": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"type",
+				"id",
+				"name"
 			]
 		},
 		"Ws.client.rename_path": {
@@ -23288,6 +23482,30 @@
 				"id"
 			]
 		},
+		"Ws.client.set_executor_proxy": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "set_executor_proxy"
+				},
+				"executorId": {
+					"type": "string"
+				},
+				"proxyId": {
+					"type": [
+						"string",
+						"null"
+					]
+				},
+				"proxyNode": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"type",
+				"executorId"
+			]
+		},
 		"Ws.client.set_global_mode": {
 			"type": "object",
 			"properties": {
@@ -23430,6 +23648,25 @@
 				"type",
 				"id",
 				"enabled"
+			]
+		},
+		"Ws.client.set_project_executor": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "set_project_executor"
+				},
+				"executorId": {
+					"type": "string"
+				},
+				"projectId": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"type",
+				"projectId",
+				"executorId"
 			]
 		},
 		"Ws.client.set_project_proxy": {
@@ -23607,6 +23844,21 @@
 				"limit"
 			]
 		},
+		"Ws.client.start_executor": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "start_executor"
+				},
+				"id": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"type",
+				"id"
+			]
+		},
 		"Ws.client.start_goal": {
 			"type": "object",
 			"properties": {
@@ -23695,6 +23947,21 @@
 				"type",
 				"id",
 				"text"
+			]
+		},
+		"Ws.client.stop_executor": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "stop_executor"
+				},
+				"id": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"type",
+				"id"
 			]
 		},
 		"Ws.client.stop_plugin": {
@@ -23964,6 +24231,25 @@
 			},
 			"required": [
 				"type"
+			]
+		},
+		"Ws.client.switch_executor_node": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "switch_executor_node"
+				},
+				"executorId": {
+					"type": "string"
+				},
+				"nodeTag": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"type",
+				"executorId",
+				"nodeTag"
 			]
 		},
 		"Ws.client.switch_project": {
@@ -25328,6 +25614,48 @@
 			"required": [
 				"type",
 				"message"
+			]
+		},
+		"Ws.server.executor_proxy_saved": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "executor_proxy_saved"
+				},
+				"applied": {
+					"type": "boolean"
+				},
+				"error": {
+					"type": "string"
+				},
+				"executorId": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"type",
+				"executorId"
+			]
+		},
+		"Ws.server.executors": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "executors"
+				},
+				"error": {
+					"type": "string"
+				},
+				"executors": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/SentinelExecutorInfo"
+					}
+				}
+			},
+			"required": [
+				"type",
+				"executors"
 			]
 		},
 		"Ws.server.file_download": {
@@ -27601,6 +27929,9 @@
 		"Ws.client.abort_subagent": {
 			"$ref": "#/$defs/Ws.client.abort_subagent"
 		},
+		"Ws.client.add_executor": {
+			"$ref": "#/$defs/Ws.client.add_executor"
+		},
 		"Ws.client.add_project": {
 			"$ref": "#/$defs/Ws.client.add_project"
 		},
@@ -27949,6 +28280,9 @@
 		"Ws.client.list_engines": {
 			"$ref": "#/$defs/Ws.client.list_engines"
 		},
+		"Ws.client.list_executors": {
+			"$ref": "#/$defs/Ws.client.list_executors"
+		},
 		"Ws.client.list_files": {
 			"$ref": "#/$defs/Ws.client.list_files"
 		},
@@ -28021,6 +28355,9 @@
 		"Ws.client.read_file": {
 			"$ref": "#/$defs/Ws.client.read_file"
 		},
+		"Ws.client.recreate_executor": {
+			"$ref": "#/$defs/Ws.client.recreate_executor"
+		},
 		"Ws.client.recreate_project": {
 			"$ref": "#/$defs/Ws.client.recreate_project"
 		},
@@ -28033,6 +28370,9 @@
 		"Ws.client.remove_allowed_prefix": {
 			"$ref": "#/$defs/Ws.client.remove_allowed_prefix"
 		},
+		"Ws.client.remove_executor": {
+			"$ref": "#/$defs/Ws.client.remove_executor"
+		},
 		"Ws.client.remove_model_entry": {
 			"$ref": "#/$defs/Ws.client.remove_model_entry"
 		},
@@ -28041,6 +28381,9 @@
 		},
 		"Ws.client.rename_branch": {
 			"$ref": "#/$defs/Ws.client.rename_branch"
+		},
+		"Ws.client.rename_executor": {
+			"$ref": "#/$defs/Ws.client.rename_executor"
 		},
 		"Ws.client.rename_path": {
 			"$ref": "#/$defs/Ws.client.rename_path"
@@ -28135,6 +28478,9 @@
 		"Ws.client.set_default_proxy": {
 			"$ref": "#/$defs/Ws.client.set_default_proxy"
 		},
+		"Ws.client.set_executor_proxy": {
+			"$ref": "#/$defs/Ws.client.set_executor_proxy"
+		},
 		"Ws.client.set_global_mode": {
 			"$ref": "#/$defs/Ws.client.set_global_mode"
 		},
@@ -28155,6 +28501,9 @@
 		},
 		"Ws.client.set_preset_enabled": {
 			"$ref": "#/$defs/Ws.client.set_preset_enabled"
+		},
+		"Ws.client.set_project_executor": {
+			"$ref": "#/$defs/Ws.client.set_project_executor"
 		},
 		"Ws.client.set_project_proxy": {
 			"$ref": "#/$defs/Ws.client.set_project_proxy"
@@ -28186,6 +28535,9 @@
 		"Ws.client.set_websearch_query_limit": {
 			"$ref": "#/$defs/Ws.client.set_websearch_query_limit"
 		},
+		"Ws.client.start_executor": {
+			"$ref": "#/$defs/Ws.client.start_executor"
+		},
 		"Ws.client.start_goal": {
 			"$ref": "#/$defs/Ws.client.start_goal"
 		},
@@ -28200,6 +28552,9 @@
 		},
 		"Ws.client.steer_subagent": {
 			"$ref": "#/$defs/Ws.client.steer_subagent"
+		},
+		"Ws.client.stop_executor": {
+			"$ref": "#/$defs/Ws.client.stop_executor"
 		},
 		"Ws.client.stop_plugin": {
 			"$ref": "#/$defs/Ws.client.stop_plugin"
@@ -28236,6 +28591,9 @@
 		},
 		"Ws.client.supervisor_stop": {
 			"$ref": "#/$defs/Ws.client.supervisor_stop"
+		},
+		"Ws.client.switch_executor_node": {
+			"$ref": "#/$defs/Ws.client.switch_executor_node"
 		},
 		"Ws.client.switch_project": {
 			"$ref": "#/$defs/Ws.client.switch_project"
@@ -28440,6 +28798,12 @@
 		},
 		"Ws.server.error": {
 			"$ref": "#/$defs/Ws.server.error"
+		},
+		"Ws.server.executor_proxy_saved": {
+			"$ref": "#/$defs/Ws.server.executor_proxy_saved"
+		},
+		"Ws.server.executors": {
+			"$ref": "#/$defs/Ws.server.executors"
 		},
 		"Ws.server.file_download": {
 			"$ref": "#/$defs/Ws.server.file_download"
@@ -28722,7 +29086,7 @@
 		}
 	},
 	"typesSource": {
-		"hash": "2f42fb296fc8d73591c75abbe465bf0d074af984ad9ced2189a596d830139ffc",
+		"hash": "792c4f9e4c7e2818514ff74fa342fab57a75df1bb76deb470dfce0874466f2bc",
 		"files": [
 			"packages/agent/src/agent-loop.ts",
 			"packages/agent/src/agent.ts",
@@ -29318,6 +29682,7 @@
 			"packages/web/src/engine-store.ts",
 			"packages/web/src/engine-submission.ts",
 			"packages/web/src/engine.ts",
+			"packages/web/src/executors.ts",
 			"packages/web/src/files.ts",
 			"packages/web/src/frida-scripts-ios.ts",
 			"packages/web/src/frida-scripts.ts",

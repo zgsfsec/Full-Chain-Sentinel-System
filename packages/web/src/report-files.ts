@@ -10,6 +10,7 @@ export async function readProjectFile(
 	workDir: string,
 	container: string | undefined,
 	maxBytes: number,
+	containerRoot?: string,
 ): Promise<Buffer> {
 	const containerPath = toContainerWorkPath(input, workDir);
 	if (!containerPath || containerPath === "/work") throw new Error(`文件路径不在项目工作目录内：${input}`);
@@ -39,7 +40,7 @@ export async function readProjectFile(
 	} catch (error) {
 		// Container-created files can be root-owned on a native Linux host.
 		if (!container || !(error instanceof Error) || !("code" in error) || error.code !== "EACCES") throw error;
-		const downloaded = await downloadFile(container, `/work/${rel.split(sep).join("/")}`);
+		const downloaded = await downloadFile(container, `/work/${rel.split(sep).join("/")}`, undefined, containerRoot);
 		if (downloaded.size > maxBytes) throw new Error(`文件超过 ${maxBytes / 1024 / 1024} MB 上限：${input}`);
 		return Buffer.from(downloaded.data, "base64");
 	}

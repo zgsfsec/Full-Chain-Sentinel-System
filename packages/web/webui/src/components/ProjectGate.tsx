@@ -8,7 +8,8 @@ import { FolderOpenOutlined, PlusOutlined, SettingOutlined } from "@ant-design/i
 import { Alert, Button, Card, Form, Input, List, Typography } from "antd";
 import { useState } from "react";
 import { t } from "../i18n.ts";
-import type { SentinelProjectInfo, SentinelProxyConfigView } from "../types.ts";
+import type { SentinelExecutorInfo, SentinelProjectInfo, SentinelProxyConfigView } from "../types.ts";
+import { NEW_EXECUTOR, ProjectExecutorField } from "./ProjectExecutorField.tsx";
 import { type ProjectProxyChoice, projectProxyId, projectProxyNode } from "./ProjectProxyDialog.tsx";
 import { ProjectProxyFields } from "./ProjectProxyFields.tsx";
 
@@ -18,6 +19,7 @@ export function ProjectGate({
 	projects,
 	busy,
 	proxyConfig,
+	executors = [],
 	onCreate,
 	onSwitch,
 	onOpenSettings,
@@ -25,7 +27,8 @@ export function ProjectGate({
 	projects: SentinelProjectInfo[];
 	busy: boolean;
 	proxyConfig: SentinelProxyConfigView;
-	onCreate: (name: string, proxyId?: string | null, proxyNode?: string) => Promise<string | null>;
+	executors?: SentinelExecutorInfo[];
+	onCreate: (name: string, proxyId?: string | null, proxyNode?: string, executorId?: string) => Promise<string | null>;
 	onSwitch: (id: string) => void;
 	onOpenSettings: () => void;
 }) {
@@ -33,12 +36,19 @@ export function ProjectGate({
 	const [error, setError] = useState<string | null>(null);
 	const [submitting, setSubmitting] = useState(false);
 	const [createProxy, setCreateProxy] = useState<ProjectProxyChoice>({ kind: "inherit" });
+	const [createExecutor, setCreateExecutor] = useState<string>(NEW_EXECUTOR);
 
 	const submit = async () => {
 		if (!name.trim() || submitting || busy) return;
 		setSubmitting(true);
 		setError(null);
-		const message = await onCreate(name.trim(), projectProxyId(createProxy), projectProxyNode(createProxy));
+		const linkedExecutor = createExecutor === NEW_EXECUTOR ? undefined : createExecutor;
+		const message = await onCreate(
+			name.trim(),
+			linkedExecutor ? undefined : projectProxyId(createProxy),
+			linkedExecutor ? undefined : projectProxyNode(createProxy),
+			linkedExecutor,
+		);
 		setSubmitting(false);
 		if (message) {
 			setError(message);
@@ -46,6 +56,7 @@ export function ProjectGate({
 		}
 		setName("");
 		setCreateProxy({ kind: "inherit" });
+		setCreateExecutor(NEW_EXECUTOR);
 	};
 
 	return (
@@ -70,7 +81,15 @@ export function ProjectGate({
 						onChange={(event) => setName(event.target.value)}
 					/>
 					</Form.Item>
-					<ProjectProxyFields config={proxyConfig} choice={createProxy} disabled={submitting || busy} onChange={setCreateProxy} />
+					<ProjectExecutorField
+						executors={executors}
+						value={createExecutor}
+						disabled={submitting || busy}
+						onChange={setCreateExecutor}
+					/>
+					{createExecutor === NEW_EXECUTOR ? (
+						<ProjectProxyFields config={proxyConfig} choice={createProxy} disabled={submitting || busy} onChange={setCreateProxy} />
+					) : null}
 					<Button
 						type="primary"
 						icon={<PlusOutlined />}

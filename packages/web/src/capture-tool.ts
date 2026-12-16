@@ -14,7 +14,7 @@ import type { AgentToolResult, ToolDefinition } from "@earendil-works/pi-coding-
 import { defineTool } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import type { CaptureStore, HttpEntry } from "./captures.ts";
-import { execInContainer } from "./docker.ts";
+import { containerPathFor, execInContainer } from "./docker.ts";
 import type { DroidGateway } from "./droid-gateway.ts";
 import { parseTsharkHttpJson } from "./pcap-http.ts";
 
@@ -39,6 +39,8 @@ const DEVICE_PCAP = "/data/local/tmp/droid-capture.pcap";
 export interface CaptureToolContext {
 	gateway: () => DroidGateway | undefined;
 	container: () => string;
+	/** Project directory inside the container (/work/<hash>, or /work for legacy). */
+	containerRoot?: () => string;
 	workDir: () => string;
 	/** The active project; imports and queries are project-scoped. */
 	project: () => { id: string; name: string } | null;
@@ -174,9 +176,10 @@ export function createCaptureTools(ctx: CaptureToolContext): ToolDefinition[] {
 			const name = `capture-${new Date().toISOString().replace(/[:.]/g, "-")}.pcap`;
 			const target = join(dir, name);
 			writePcap(target, bytes);
+			const pcapPath = containerPathFor(`/work/evidence/pcap/${name}`, ctx.containerRoot?.() ?? "/work");
 			const parsed = await execInContainer(
 				ctx.container(),
-				`set -e; f='/work/evidence/pcap/${name}'; echo '== 协议分布 =='; tshark -r "$f" -q -z io,phs 2>/dev/null | head -30; echo; echo '== 明文 HTTP 请求 =='; tshark -r "$f" -Y http.request -T fields -e frame.number -e ip.dst -e http.host -e http.request.method -e http.request.uri 2>/dev/null | head -60; echo; echo '== DNS 查询 =='; tshark -r "$f" -Y dns.flags.response==0 -T fields -e dns.qry.name 2>/dev/null | sort -u | head -40`,
+				`set -e; f='${pcapPath}'; echo '== 协议分布 =='; tshark -r "$f" -q -z io,phs 2>/dev/null | head -30; echo; echo '== 明文 HTTP 请求 =='; tshark -r "$f" -Y http.request -T fields -e frame.number -e ip.dst -e http.host -e http.request.method -e http.request.uri 2>/dev/null | head -60; echo; echo '== DNS 查询 =='; tshark -r "$f" -Y dns.flags.response==0 -T fields -e dns.qry.name 2>/dev/null | sort -u | head -40`,
 				[],
 				{ timeoutMs: 180_000 },
 			);
@@ -219,7 +222,8 @@ export function createCaptureTools(ctx: CaptureToolContext): ToolDefinition[] {
 			if (params.format === "pcap") {
 				let cPath: string;
 				try {
-					cPath = containerPathOf(ctx.workDir(), hostPath);
+					const root = ctx.containerRoot?.() ?? "/work";
+					cPath = containerPathFor(containerPathOf(ctx.workDir(), hostPath), root);
 				} catch (error) {
 					return failure(error instanceof Error ? error.message : String(error));
 				}

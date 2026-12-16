@@ -8,6 +8,7 @@ import * as devices from "./devices.ts";
 import * as discovery from "./discovery.ts";
 import * as engine from "./engine.ts";
 import * as environment from "./environment.ts";
+import * as executors from "./executors.ts";
 import * as files_terminal from "./files-terminal.ts";
 import * as gatekeeper from "./gatekeeper.ts";
 import * as modeling from "./modeling.ts";
@@ -34,6 +35,7 @@ export const CLIENT_EXAMPLES = {
 	...permissions_presets.client,
 	...environment.client,
 	...proxy.client,
+	...executors.client,
 	...projects.client,
 	...files_terminal.client,
 	...vulns.client,
@@ -61,6 +63,7 @@ export const SERVER_EXAMPLES = {
 	...permissions_presets.server,
 	...environment.server,
 	...proxy.server,
+	...executors.server,
 	...projects.server,
 	...files_terminal.server,
 	...vulns.server,

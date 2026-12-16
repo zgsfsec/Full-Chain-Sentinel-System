@@ -47,6 +47,8 @@ export interface ReplayToolContext {
 	enabled: () => boolean;
 	/** The active project's container. */
 	container: () => string;
+	/** Project directory inside the container (/work/<hash>, or /work for legacy). */
+	containerRoot?: () => string;
 	/** Host work directory; screenshots are saved under it. */
 	workDir: () => string;
 	/**
@@ -144,7 +146,10 @@ async function collectScreenshot(
 	options: { signal?: AbortSignal } = {},
 ): Promise<ScreenshotResult | { error: string }> {
 	if (artifactId === undefined || artifactId === "") return { error: "replayd 没有返回截图产物" };
-	const artifact = await replaydArtifact(container, port, artifactId, { signal: options.signal });
+	const artifact = await replaydArtifact(container, port, artifactId, {
+		signal: options.signal,
+		containerRoot: ctx.containerRoot?.() ?? "/work",
+	});
 	if (!artifact.ok) return { error: `取截图失败：${artifact.error}` };
 	const target = evidencePath(ctx.workDir(), prefix, "png");
 	writeFileSync(target, artifact.bytes);
@@ -296,6 +301,7 @@ export function createReplayTools(ctx: ReplayToolContext): ToolDefinition[] {
 					: undefined;
 			const result = await replaydRequest<CaptureResponseView>({
 				container: ctx.container(),
+				containerRoot: ctx.containerRoot?.() ?? "/work",
 				port: ready.status.port!,
 				method: "POST",
 				path: "/api/capture",
@@ -382,6 +388,7 @@ export function createReplayTools(ctx: ReplayToolContext): ToolDefinition[] {
 			if (params.source) query.set("source", params.source);
 			const result = await replaydRequest<FlowsView>({
 				container: ctx.container(),
+				containerRoot: ctx.containerRoot?.() ?? "/work",
 				port: ready.status.port!,
 				method: "GET",
 				path: `/api/flows?${query.toString()}`,

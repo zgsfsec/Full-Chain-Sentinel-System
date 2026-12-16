@@ -13,7 +13,7 @@ import {
 	mitmBlobPath,
 	readMitmStore,
 } from "./mitm-store.ts";
-import { listProjects, projectSidecarName } from "./projects.ts";
+import { type OwnerTarget, resolveOwnerTarget } from "./projects.ts";
 import { PYTHON_TRAFFIC_SEARCH } from "./traffic-body-search.ts";
 import {
 	ensureTrafficRuntime,
@@ -37,14 +37,14 @@ export class TrafficCenter {
 		this.agentDir = agentDir;
 		this.docker = docker;
 	}
-	private project(id: string) {
-		const project = listProjects(this.agentDir).projects.find((entry) => entry.id === id);
-		if (!project) throw new MitmError("项目不存在。", 404);
-		return project;
+	private owner(id: string): OwnerTarget {
+		const owner = resolveOwnerTarget(this.agentDir, id);
+		if (!owner) throw new MitmError("项目不存在。", 404);
+		return owner;
 	}
 	directory(id: string): string {
-		this.project(id);
-		return join(trafficDirectory(this.agentDir, id), "data");
+		const owner = this.owner(id);
+		return join(trafficDirectory(this.agentDir, owner.id), "data");
 	}
 	private async running(id: string): Promise<boolean> {
 		const state = await this.docker([
@@ -62,8 +62,9 @@ export class TrafficCenter {
 		return state.stdout.trim() === `true ${owner}`;
 	}
 	async reader(id: string): Promise<MitmReader> {
-		const directory = this.directory(id);
-		if (!(await this.running(id))) return readMitmStore(directory);
+		const owner = this.owner(id);
+		const directory = this.directory(owner.id);
+		if (!(await this.running(owner.id))) return readMitmStore(directory);
 		return async (queries) => {
 			if (this.readers >= 4) throw new MitmError("流量查询繁忙，请稍后重试。", 503);
 			this.readers++;
@@ -71,7 +72,7 @@ export class TrafficCenter {
 				const result = await this.docker(
 					[
 						"exec",
-						trafficContainer(id),
+						trafficContainer(owner.id),
 						"python3",
 						"-c",
 						MITM_READ_SCRIPT.replaceAll("/data/", "/traffic/data/").replace(
@@ -90,21 +91,22 @@ export class TrafficCenter {
 		};
 	}
 	async status(id: string): Promise<TrafficStatus> {
-		const project = this.project(id);
-		const config = readTrafficConfig(this.agentDir, id);
+		const owner = this.owner(id);
+		const ownerId = owner.id;
+		const config = readTrafficConfig(this.agentDir, ownerId);
 		const result: TrafficStatus = {
 			projectId: id,
 			config,
-			state: !project.gateway ? "legacy" : config.enabled ? "stopped" : "disabled",
+			state: !owner.gateway ? "legacy" : config.enabled ? "stopped" : "disabled",
 			error: null,
 			storage: { usedBytes: 0, flows: 0 },
 			activeConnections: 0,
 		};
-		const errorFile = join(trafficDirectory(this.agentDir, id), "runtime-error.json");
+		const errorFile = join(trafficDirectory(this.agentDir, ownerId), "runtime-error.json");
 		if (existsSync(errorFile)) result.error = JSON.parse(readFileSync(errorFile, "utf8")) as string | null;
 		try {
-			if (await this.running(id)) {
-				const live = JSON.parse(await trafficControl(id, "GET", "/status", {}, this.docker)) as {
+			if (await this.running(ownerId)) {
+				const live = JSON.parse(await trafficControl(ownerId, "GET", "/status", {}, this.docker)) as {
 					storage: TrafficStatus["storage"];
 					activeConnections: number;
 					error: string;
@@ -117,7 +119,7 @@ export class TrafficCenter {
 					error: live.error || result.error,
 				};
 			}
-			const directory = this.directory(id);
+			const directory = this.directory(ownerId);
 			if (existsSync(join(directory, "replayd.db"))) {
 				const [rows] = await readMitmStore(directory)([
 					{
@@ -139,27 +141,29 @@ export class TrafficCenter {
 		return result;
 	}
 	async save(id: string, value: unknown): Promise<TrafficStatus> {
-		return withGatewayLock(`${this.agentDir}:${id}`, async () => {
-			const project = this.project(id);
+		const owner = this.owner(id);
+		const ownerId = owner.id;
+		return withGatewayLock(`${this.agentDir}:${ownerId}`, async () => {
 			if (!value || typeof value !== "object" || Array.isArray(value)) throw new MitmError("流量配置格式错误。");
-			const config = validateTrafficConfig({ ...readTrafficConfig(this.agentDir, id), ...value });
-			writeTrafficConfig(this.agentDir, id, config);
-			if (project.gateway && !project.manualStop) {
-				await ensureTrafficRuntime(this.agentDir, project, projectSidecarName(project), this.docker);
-				await installTrafficCa(this.agentDir, project);
+			const config = validateTrafficConfig({ ...readTrafficConfig(this.agentDir, ownerId), ...value });
+			writeTrafficConfig(this.agentDir, ownerId, config);
+			if (owner.gateway && !owner.manualStop) {
+				await ensureTrafficRuntime(this.agentDir, owner, owner.sidecarName, this.docker);
+				await installTrafficCa(this.agentDir, owner);
 			}
 			return this.status(id);
 		});
 	}
 	async list(id: string, params: URLSearchParams) {
+		const ownerId = this.owner(id).id;
 		const protocol = params.get("protocol")?.trim();
 		if (protocol && !/^(http|https|tcp|udp|icmp|ip-\d{1,3})$/.test(protocol)) throw new MitmError("协议筛选无效。");
 		const body = params.get("body")?.trim();
 		if (body && body.length > 2048) throw new MitmError("正文搜索最多 2048 个字符。");
 		return listMitmFlows(
-			this.directory(id),
+			this.directory(ownerId),
 			params,
-			await this.reader(id),
+			await this.reader(ownerId),
 			this.counts,
 			[],
 			protocol,
@@ -172,6 +176,7 @@ export class TrafficCenter {
 		);
 	}
 	async *export(id: string, params: URLSearchParams, assertAccess: () => void): AsyncGenerator<string> {
+		const ownerId = this.owner(id).id;
 		const filters = new URLSearchParams(params);
 		filters.delete("cursor");
 		filters.delete("page");
@@ -179,7 +184,7 @@ export class TrafficCenter {
 		filters.delete("refreshCount");
 		const counts = new MitmCountCache();
 		// Freeze membership at start so an active capture cannot extend the export forever.
-		const reader = await this.reader(id);
+		const reader = await this.reader(ownerId);
 		const [boundary] = await reader([{ sql: "SELECT COALESCE(MAX(rowid),0) AS last FROM flows", params: [] }]);
 		const through = (boundary[0] as { last: number } | undefined)?.last ?? 0;
 		const snapshotReader: MitmReader = (queries) =>
@@ -189,7 +194,7 @@ export class TrafficCenter {
 					params: [through, ...q.params],
 				})),
 			);
-		const directory = this.directory(id);
+		const directory = this.directory(ownerId);
 		let cursor: string | null | undefined;
 		do {
 			assertAccess();
@@ -260,12 +265,14 @@ export class TrafficCenter {
 		} while (cursor);
 	}
 	async detail(id: string, flowId: string) {
-		return getMitmFlow(this.directory(id), flowId, await this.reader(id));
+		const ownerId = this.owner(id).id;
+		return getMitmFlow(this.directory(ownerId), flowId, await this.reader(ownerId));
 	}
 	async delete(id: string, ids?: unknown): Promise<number> {
-		return withGatewayLock(`${this.agentDir}:${id}`, async () => {
-			const directory = this.directory(id);
-			const live = await this.running(id);
+		const ownerId = this.owner(id).id;
+		return withGatewayLock(`${this.agentDir}:${ownerId}`, async () => {
+			const directory = this.directory(ownerId);
+			const live = await this.running(ownerId);
 			const deleted = await deleteMitmFlows(
 				directory,
 				ids,
@@ -273,7 +280,7 @@ export class TrafficCenter {
 					? async (queries) => {
 							const result = JSON.parse(
 								await trafficControl(
-									id,
+									ownerId,
 									"POST",
 									"/delete",
 									{ ids: queries[0].params.length ? queries[0].params : null, confirm: true },

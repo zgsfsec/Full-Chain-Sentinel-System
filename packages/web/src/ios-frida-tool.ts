@@ -13,7 +13,7 @@ import { basename, join } from "node:path";
 import type { AgentToolResult, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { defineTool } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { execInContainer } from "./docker.ts";
+import { containerPathFor, execInContainer } from "./docker.ts";
 import { iosBuiltinScriptNames, resolveIosBuiltinScript } from "./frida-scripts-ios.ts";
 import { sectionOutput } from "./frida-tool.ts";
 import type { IosDevice } from "./ios.ts";
@@ -86,6 +86,7 @@ function materializeScripts(
 ): { paths: string[]; names: string[] } | { error: string } {
 	const dir = join(ctx.workDir(), "frida");
 	mkdirSync(dir, { recursive: true });
+	const containerRoot = ctx.containerRoot?.() ?? "/work";
 	const paths: string[] = [];
 	const names: string[] = [];
 	for (let index = 0; index < specs.length; index++) {
@@ -95,7 +96,7 @@ function materializeScripts(
 		if ("name" in resolved) {
 			const file = `ios-${resolved.name}-${index}.js`;
 			writeFileSync(join(dir, file), resolved.source);
-			paths.push(`/work/frida/${file}`);
+			paths.push(containerPathFor(`/work/frida/${file}`, containerRoot));
 			names.push(resolved.name);
 		} else {
 			const rel = resolved.path.replace(/^\/work\/?/, "");
@@ -104,7 +105,7 @@ function materializeScripts(
 					error: `脚本不存在：${resolved.path}。iOS 内建脚本：${iosBuiltinScriptNames().join("、")}；或给一个 /work 下的自定义脚本路径`,
 				};
 			}
-			paths.push(`/work/${rel}`);
+			paths.push(containerPathFor(`/work/${rel}`, containerRoot));
 			names.push(basename(rel));
 		}
 	}

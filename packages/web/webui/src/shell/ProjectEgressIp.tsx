@@ -8,14 +8,26 @@ import "./project-egress-ip.css";
 
 const tx = (zh: string, en: string) => (getLanguage() === "en" ? en : zh);
 
-/** Mounted with the project id as its key so late replies cannot reach another project. */
-export function ProjectEgressIp({ projectId, connected }: { projectId: string; connected: boolean }) {
+/** Mounted with the project/executor id as its key so late replies cannot reach another row. */
+export function ProjectEgressIp({
+	projectId,
+	executorId,
+	connected,
+}: {
+	projectId?: string;
+	executorId?: string;
+	connected: boolean;
+}) {
 	const [result, setResult] = useState<EgressResult | null>(null);
 	const [loading, setLoading] = useState(true);
 	const [testing, setTesting] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const pending = useRef<AbortController | null>(null);
-	const url = `/api/projects/egress-ip?projectId=${encodeURIComponent(projectId)}`;
+	const subject = executorId
+		? `/api/projects/egress-ip?executorId=${encodeURIComponent(executorId)}`
+		: `/api/projects/egress-ip?projectId=${encodeURIComponent(projectId ?? "")}`;
+	const url = subject;
+	const scopeLabel = executorId ? tx("按执行器保存", "Saved per executor") : tx("按项目保存", "Saved per project");
 
 	useEffect(() => {
 		const controller = new AbortController();
@@ -69,10 +81,15 @@ export function ProjectEgressIp({ projectId, connected }: { projectId: string; c
 			: tx("检测出口 IP", "Check exit IP");
 
 	return (
-		<div className="project-egress-ip" role="group" aria-label={tx("项目出口 IP", "Project exit IP")} aria-busy={loading || testing}>
+		<div
+			className="project-egress-ip"
+			role="group"
+			aria-label={executorId ? tx("执行器出口 IP", "Executor exit IP") : tx("项目出口 IP", "Project exit IP")}
+			aria-busy={loading || testing}
+		>
 			{result ? (
 				<Tooltip
-					title={`${result.ip}${result.location ? ` · ${result.location}` : ""} · ${tx("上次测试", "Last tested")}: ${new Date(result.testedAt).toLocaleString()} · ${tx("按项目保存，仅重新测试时更新", "Saved per project; updated only when retested")}`}
+					title={`${result.ip}${result.location ? ` · ${result.location}` : ""} · ${tx("上次测试", "Last tested")}: ${new Date(result.testedAt).toLocaleString()} · ${scopeLabel}，${tx("仅重新测试时更新", "updated only when retested")}`}
 				>
 					<span className="project-egress-ip__value" role="status">
 						<span className="project-egress-ip__address">{result.ip}</span>

@@ -2,7 +2,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { networkSecurityStatus } from "./network-security.ts";
 import { readNetworkChanges } from "./network-security-store.ts";
 import { decideNetworkRule } from "./network-security-tool.ts";
-import { listProjects, saveProjectNetworkSecurity } from "./projects.ts";
+import { resolveOwnerTarget, saveProjectNetworkSecurity } from "./projects.ts";
 
 export async function handleNetworkSecurityApi(
 	request: IncomingMessage,
@@ -62,28 +62,29 @@ export async function handleNetworkSecurityApi(
 		};
 		assertAccess();
 		if (typeof id !== "string") throw new Error("项目 ID 无效");
-		const project = listProjects(agentDir).projects.find((entry) => entry.id === id);
-		if (!project) throw new Error("项目不存在");
+		const owner = resolveOwnerTarget(agentDir, id);
+		if (!owner) throw new Error("项目不存在");
+		const ownerId = owner.id;
 		if (
 			request.method === "GET" &&
 			new URL(request.url ?? "/", "http://localhost").searchParams.get("changesOnly") === "1"
 		) {
-			json({ projectId: id, requests: readNetworkChanges(agentDir, id) });
+			json({ projectId: id, requests: readNetworkChanges(agentDir, ownerId) });
 			return;
 		}
 		if (body.action !== undefined && body.action !== "approve" && body.action !== "reject")
 			throw new Error("白名单操作无效");
 		if (request.method === "POST" && (body.action === "approve" || body.action === "reject")) {
 			if (typeof body.requestId !== "string") throw new Error("需要白名单申请 ID");
-			await decideNetworkRule(agentDir, id, body.requestId, body.action === "approve", assertAccess);
+			await decideNetworkRule(agentDir, ownerId, body.requestId, body.action === "approve", assertAccess);
 		}
 		const result =
 			request.method === "POST" && body.action === undefined
 				? await saveProjectNetworkSecurity(agentDir, id, body, assertAccess)
-				: await networkSecurityStatus(agentDir, project);
+				: await networkSecurityStatus(agentDir, owner);
 		if (request.method === "POST") await context.changed?.();
 		assertAccess();
-		json(result);
+		json({ ...result, projectId: id });
 	} catch (error) {
 		if (error instanceof Error && error.message === "白名单已变更，请刷新后重试") status = 409;
 		json({ error: error instanceof Error ? error.message : "网络安全配置操作失败" }, status);

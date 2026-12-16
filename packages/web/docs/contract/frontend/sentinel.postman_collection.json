@@ -3955,7 +3955,7 @@
 					]
 				},
 				{
-					"name": "项目最近一次测得的出口 IP  GET /api/projects/egress-ip",
+					"name": "项目或执行器最近一次测得的出口 IP  GET /api/projects/egress-ip",
 					"request": {
 						"method": "GET",
 						"header": [
@@ -3965,7 +3965,7 @@
 							}
 						],
 						"url": {
-							"raw": "{{baseUrl}}/api/projects/egress-ip?projectId=project-1",
+							"raw": "{{baseUrl}}/api/projects/egress-ip?projectId=project-1&executorId=executor-1",
 							"host": [
 								"{{baseUrl}}"
 							],
@@ -3978,11 +3978,16 @@
 								{
 									"key": "projectId",
 									"value": "project-1",
-									"disabled": false
+									"disabled": true
+								},
+								{
+									"key": "executorId",
+									"value": "executor-1",
+									"disabled": true
 								}
 							]
 						},
-						"description": "鉴权：需要入口 Cookie（先打开过入口地址）、登录后的会话 Cookie、账号已接受授权承诺。"
+						"description": "`projectId` 与 `executorId` 二选一：传项目 ID 时返回其执行器的出口 IP，传执行器 ID 时直接返回该执行器的出口 IP。\n鉴权：需要入口 Cookie（先打开过入口地址）、登录后的会话 Cookie、账号已接受授权承诺。"
 					},
 					"response": [
 						{
@@ -3996,7 +4001,7 @@
 									}
 								],
 								"url": {
-									"raw": "{{baseUrl}}/api/projects/egress-ip?projectId=project-1",
+									"raw": "{{baseUrl}}/api/projects/egress-ip?projectId=project-1&executorId=executor-1",
 									"host": [
 										"{{baseUrl}}"
 									],
@@ -4009,7 +4014,12 @@
 										{
 											"key": "projectId",
 											"value": "project-1",
-											"disabled": false
+											"disabled": true
+										},
+										{
+											"key": "executorId",
+											"value": "executor-1",
+											"disabled": true
 										}
 									]
 								}
@@ -4037,7 +4047,7 @@
 									}
 								],
 								"url": {
-									"raw": "{{baseUrl}}/api/projects/egress-ip?projectId=project-1",
+									"raw": "{{baseUrl}}/api/projects/egress-ip?projectId=project-1&executorId=executor-1",
 									"host": [
 										"{{baseUrl}}"
 									],
@@ -4050,7 +4060,12 @@
 										{
 											"key": "projectId",
 											"value": "project-1",
-											"disabled": false
+											"disabled": true
+										},
+										{
+											"key": "executorId",
+											"value": "executor-1",
+											"disabled": true
 										}
 									]
 								}
@@ -4078,7 +4093,7 @@
 									}
 								],
 								"url": {
-									"raw": "{{baseUrl}}/api/projects/egress-ip?projectId=project-1",
+									"raw": "{{baseUrl}}/api/projects/egress-ip?projectId=project-1&executorId=executor-1",
 									"host": [
 										"{{baseUrl}}"
 									],
@@ -4091,7 +4106,12 @@
 										{
 											"key": "projectId",
 											"value": "project-1",
-											"disabled": false
+											"disabled": true
+										},
+										{
+											"key": "executorId",
+											"value": "executor-1",
+											"disabled": true
 										}
 									]
 								}
@@ -4111,7 +4131,7 @@
 					]
 				},
 				{
-					"name": "测试项目的出口 IP  POST /api/projects/egress-ip",
+					"name": "测试项目或执行器的出口 IP  POST /api/projects/egress-ip",
 					"request": {
 						"method": "POST",
 						"header": [
@@ -4121,7 +4141,7 @@
 							}
 						],
 						"url": {
-							"raw": "{{baseUrl}}/api/projects/egress-ip?projectId=project-1",
+							"raw": "{{baseUrl}}/api/projects/egress-ip?projectId=project-1&executorId=executor-1",
 							"host": [
 								"{{baseUrl}}"
 							],
@@ -4134,11 +4154,16 @@
 								{
 									"key": "projectId",
 									"value": "project-1",
-									"disabled": false
+									"disabled": true
+								},
+								{
+									"key": "executorId",
+									"value": "executor-1",
+									"disabled": true
 								}
 							]
 						},
-						"description": "用项目自己的出口真实访问一次外部服务。\n鉴权：需要入口 Cookie（先打开过入口地址）、登录后的会话 Cookie、账号已接受授权承诺。"
+						"description": "用项目所属执行器或指定执行器的出口真实访问一次外部服务。\n鉴权：需要入口 Cookie（先打开过入口地址）、登录后的会话 Cookie、账号已接受授权承诺。"
 					},
 					"response": [
 						{
@@ -4152,7 +4177,7 @@
 									}
 								],
 								"url": {
-									"raw": "{{baseUrl}}/api/projects/egress-ip?projectId=project-1",
+									"raw": "{{baseUrl}}/api/projects/egress-ip?projectId=project-1&executorId=executor-1",
 									"host": [
 										"{{baseUrl}}"
 									],
@@ -4165,7 +4190,12 @@
 										{
 											"key": "projectId",
 											"value": "project-1",
-											"disabled": false
+											"disabled": true
+										},
+										{
+											"key": "executorId",
+											"value": "executor-1",
+											"disabled": true
 										}
 									]
 								}
@@ -4193,7 +4223,7 @@
 									}
 								],
 								"url": {
-									"raw": "{{baseUrl}}/api/projects/egress-ip?projectId=project-1",
+									"raw": "{{baseUrl}}/api/projects/egress-ip?projectId=project-1&executorId=executor-1",
 									"host": [
 										"{{baseUrl}}"
 									],
@@ -4206,7 +4236,12 @@
 										{
 											"key": "projectId",
 											"value": "project-1",
-											"disabled": false
+											"disabled": true
+										},
+										{
+											"key": "executorId",
+											"value": "executor-1",
+											"disabled": true
 										}
 									]
 								}
@@ -4234,7 +4269,7 @@
 									}
 								],
 								"url": {
-									"raw": "{{baseUrl}}/api/projects/egress-ip?projectId=project-1",
+									"raw": "{{baseUrl}}/api/projects/egress-ip?projectId=project-1&executorId=executor-1",
 									"host": [
 										"{{baseUrl}}"
 									],
@@ -4247,7 +4282,12 @@
 										{
 											"key": "projectId",
 											"value": "project-1",
-											"disabled": false
+											"disabled": true
+										},
+										{
+											"key": "executorId",
+											"value": "executor-1",
+											"disabled": true
 										}
 									]
 								}
@@ -4275,7 +4315,7 @@
 									}
 								],
 								"url": {
-									"raw": "{{baseUrl}}/api/projects/egress-ip?projectId=project-1",
+									"raw": "{{baseUrl}}/api/projects/egress-ip?projectId=project-1&executorId=executor-1",
 									"host": [
 										"{{baseUrl}}"
 									],
@@ -4288,7 +4328,12 @@
 										{
 											"key": "projectId",
 											"value": "project-1",
-											"disabled": false
+											"disabled": true
+										},
+										{
+											"key": "executorId",
+											"value": "executor-1",
+											"disabled": true
 										}
 									]
 								}
@@ -4316,7 +4361,7 @@
 									}
 								],
 								"url": {
-									"raw": "{{baseUrl}}/api/projects/egress-ip?projectId=project-1",
+									"raw": "{{baseUrl}}/api/projects/egress-ip?projectId=project-1&executorId=executor-1",
 									"host": [
 										"{{baseUrl}}"
 									],
@@ -4329,7 +4374,12 @@
 										{
 											"key": "projectId",
 											"value": "project-1",
-											"disabled": false
+											"disabled": true
+										},
+										{
+											"key": "executorId",
+											"value": "executor-1",
+											"disabled": true
 										}
 									]
 								}
@@ -32341,7 +32391,7 @@
 							}
 						}
 					},
-					"description": "控制台的大部分功能走一条 WebSocket：`{{wsHost}}/ws`。握手时要带入口 Cookie 和会话 Cookie，Postman 会附上它为这个域名保存的 Cookie。\n握手被拒时，先看请求右上角的 Cookies 里有没有 `sentinel-gate` 和 `sentinel-auth` 两个（域名要和 `baseUrl` 的一致），没有就照「0. 先做这三步」在同一个域名下请求一次。\n\n没带入口 Cookie 时握手回 `404`；没登录回 `401`；没接受授权承诺回 `403`。\n\n一帧一条 JSON 对象，`type` 是消息名，其余字段平铺在同一层。连接建立后服务端依次推 `ui_config`、`snapshot`、`projects` 等 11 种消息，\n每 25 秒 ping 一次。只记最后一次登录：别处登录后这条连接以关闭码 `4001` 关闭。\n\n377 种消息的结构、样例和服务端会回什么，在同目录的 websocket-messages.json；每种消息的完整说明在 docs/contract/websocket/ 下。\n下面每个功能域一条请求，说明里列了这个域全部上行消息的样例，复制一条发出去即可。",
+					"description": "控制台的大部分功能走一条 WebSocket：`{{wsHost}}/ws`。握手时要带入口 Cookie 和会话 Cookie，Postman 会附上它为这个域名保存的 Cookie。\n握手被拒时，先看请求右上角的 Cookies 里有没有 `sentinel-gate` 和 `sentinel-auth` 两个（域名要和 `baseUrl` 的一致），没有就照「0. 先做这三步」在同一个域名下请求一次。\n\n没带入口 Cookie 时握手回 `404`；没登录回 `401`；没接受授权承诺回 `403`。\n\n一帧一条 JSON 对象，`type` 是消息名，其余字段平铺在同一层。连接建立后服务端依次推 `ui_config`、`snapshot`、`projects` 等 11 种消息，\n每 25 秒 ping 一次。只记最后一次登录：别处登录后这条连接以关闭码 `4001` 关闭。\n\n389 种消息的结构、样例和服务端会回什么，在同目录的 websocket-messages.json；每种消息的完整说明在 docs/contract/websocket/ 下。\n下面每个功能域一条请求，说明里列了这个域全部上行消息的样例，复制一条发出去即可。",
 					"response": []
 				},
 				{
@@ -32625,6 +32675,34 @@
 					"response": []
 				},
 				{
+					"name": "执行器  /ws",
+					"request": {
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{wsHost}}/ws",
+							"protocol": "ws",
+							"host": [
+								"{{wsHost}}"
+							],
+							"path": [
+								"ws"
+							]
+						},
+						"body": {
+							"mode": "raw",
+							"raw": "",
+							"options": {
+								"raw": {
+									"language": "text"
+								}
+							}
+						}
+					},
+					"description": "执行器。地址 `{{wsHost}}/ws`，先看「连接说明」。\n\n这个域有 10 种上行消息、2 种下行消息。下面是每种上行消息的样例，复制一条发送；\n它会回什么、会广播什么、失败时回什么，在 docs/contract/websocket/executors.md。\n\n### `list_executors`\n\n取执行器列表，每个执行器带容器状态、关联项目和代理信息。\n\n发送：\n```json\n{\n  \"type\": \"list_executors\"\n}\n```\n\n回给发送方：`executors`\n\n### `add_executor`\n\n新建一个执行器：按当前网络模式和代理设置创建容器与网关，不关联任何项目。\n\n发送：\n```json\n{\n  \"type\": \"add_executor\",\n  \"name\": \"示例文本\",\n  \"proxyNode\": \"text\"\n}\n```\n\n回给发送方：`error`\n广播给所有连接：`executors`、`projects`\n失败时：`内部错误：agentDir 未初始化`\n\n### `rename_executor`\n\n修改执行器名称，容器和运行时数据保持原标识。\n\n发送：\n```json\n{\n  \"type\": \"rename_executor\",\n  \"id\": \"id-1\",\n  \"name\": \"示例文本\"\n}\n```\n\n回给发送方：`error`\n广播给所有连接：`executors`、`projects`\n失败时：`内部错误：agentDir 未初始化`\n\n### `remove_executor`\n\n删除一个执行器：删除容器、网关/代理侧车和该执行器拥有的运行时数据。需要输入完整的执行器名确认，仍有项目关联时拒绝删除。\n\n发送：\n```json\n{\n  \"type\": \"remove_executor\",\n  \"id\": \"id-1\",\n  \"confirmName\": \"示例文本\"\n}\n```\n\n回给发送方：`error`\n广播给所有连接：`executors`、`projects`\n失败时：`内部错误：agentDir 未初始化`、`执行器不存在`、`确认失败：请输入完整执行器名「{name}」`\n\n### `stop_executor`\n\n停止执行器的容器，并记录为手动停止。关联项目仍有运行中的工程或会话时拒绝停止。\n\n发送：\n```json\n{\n  \"type\": \"stop_executor\",\n  \"id\": \"id-1\"\n}\n```\n\n回给发送方：`error`\n广播给所有连接：`executors`、`projects`、`snapshot`\n失败时：`内部错误：agentDir 未初始化`、`执行器不存在`、`该执行器还有正在运行的内容（{engines} 个工程、{sessions} 个会话）：请先暂停工程或等它结束，再停止容器`\n\n### `start_executor`\n\n启动执行器的容器；容器不存在时按当前设置重新创建。\n\n发送：\n```json\n{\n  \"type\": \"start_executor\",\n  \"id\": \"id-1\"\n}\n```\n\n回给发送方：`error`\n广播给所有连接：`environment`、`executors`、`projects`\n失败时：`内部错误：agentDir 未初始化`\n\n### `recreate_executor`\n\n重建执行器的容器：换掉工作容器与网关，保留执行器 ID、关联项目和工作目录。\n\n发送：\n```json\n{\n  \"type\": \"recreate_executor\",\n  \"id\": \"id-1\"\n}\n```\n\n回给发送方：`error`\n广播给所有连接：`environment`、`executors`、`projects`\n失败时：`内部错误：agentDir 未初始化`\n\n### `set_executor_proxy`\n\n设置一个执行器的代理来源或节点。先应用到运行中的网关，再保存选择；失败的更改不会覆盖原设置。\n\n发送：\n```json\n{\n  \"type\": \"set_executor_proxy\",\n  \"executorId\": \"id-1\",\n  \"proxyNode\": \"text\"\n}\n```\n\n回给发送方：`error`、`executor_proxy_saved`\n广播给所有连接：`executors`、`projects`\n失败时：`内部错误：agentDir 未初始化`\n\n### `switch_executor_node`\n\n立即切换执行器网关正在使用的出口节点，并记录为后续使用的节点。只改变节点，不重建工作容器。\n\n发送：\n```json\n{\n  \"type\": \"switch_executor_node\",\n  \"executorId\": \"id-1\",\n  \"nodeTag\": \"text\"\n}\n```\n\n回给发送方：`error`、`executor_proxy_saved`\n广播给所有连接：`executors`、`projects`\n失败时：`内部错误：agentDir 未初始化`、`执行器不存在`\n\n### `set_project_executor`\n\n把一个项目切换到另一个执行器。不移动项目工作目录和会话；切换后当前项目会退出，需要重新进入。\n\n发送：\n```json\n{\n  \"type\": \"set_project_executor\",\n  \"projectId\": \"id-1\",\n  \"executorId\": \"executor-1\"\n}\n```\n\n回给发送方：`error`\n广播给所有连接：`executors`、`projects`、`snapshot`\n失败时：`内部错误：agentDir 未初始化`",
+					"response": []
+				},
+				{
 					"name": "项目  /ws",
 					"request": {
 						"method": "GET",
@@ -32649,7 +32727,7 @@
 							}
 						}
 					},
-					"description": "项目。地址 `{{wsHost}}/ws`，先看「连接说明」。\n\n这个域有 7 种上行消息、1 种下行消息。下面是每种上行消息的样例，复制一条发送；\n它会回什么、会广播什么、失败时回什么，在 docs/contract/websocket/projects.md。\n\n### `list_projects`\n\n取项目列表，每个项目带容器状态和统计。\n\n发送：\n```json\n{\n  \"type\": \"list_projects\"\n}\n```\n\n广播给所有连接：`projects`\n\n### `add_project`\n\n新建一个项目：一个工作目录和一个容器。\n\n发送：\n```json\n{\n  \"type\": \"add_project\",\n  \"name\": \"示例文本\",\n  \"proxyNode\": \"text\"\n}\n```\n\n回给发送方：`error`\n广播给所有连接：`projects`\n失败时：`内部错误：agentDir 未初始化`\n\n### `remove_project`\n\n删除一个项目，可以选择只删容器还是连数据一起删。需要输入完整的项目名确认。\n\n发送：\n```json\n{\n  \"type\": \"remove_project\",\n  \"id\": \"id-1\",\n  \"confirmName\": \"示例文本\",\n  \"scope\": \"data\"\n}\n```\n\n回给发送方：`error`\n广播给所有连接：`projects`、`snapshot`、`vulns`、`assets_changed`\n失败时：`内部错误：agentDir 未初始化`、`项目不存在`、`确认失败：请输入完整项目名「{name}」`、`工程不存在`\n\n### `stop_project`\n\n停止项目的容器。\n\n发送：\n```json\n{\n  \"type\": \"stop_project\",\n  \"id\": \"id-1\"\n}\n```\n\n回给发送方：`error`\n广播给所有连接：`snapshot`、`projects`\n失败时：`内部错误：agentDir 未初始化`、`项目不存在`、`该项目还有正在运行的内容（{engines} 个工程、{sessions} 个会话）：请先暂停工程或等它结束，再停止容器`\n\n### `start_project`\n\n启动项目的容器。\n\n发送：\n```json\n{\n  \"type\": \"start_project\",\n  \"id\": \"id-1\"\n}\n```\n\n回给发送方：`error`\n广播给所有连接：`environment`、`projects`\n失败时：`内部错误：agentDir 未初始化`\n\n### `recreate_project`\n\n重建项目的容器：换掉容器，保留项目和工作目录。\n\n发送：\n```json\n{\n  \"type\": \"recreate_project\",\n  \"id\": \"id-1\"\n}\n```\n\n回给发送方：`error`\n广播给所有连接：`projects`、`environment`\n失败时：`内部错误：agentDir 未初始化`\n\n### `switch_project`\n\n切换当前项目。\n\n发送：\n```json\n{\n  \"type\": \"switch_project\",\n  \"id\": \"id-1\"\n}\n```\n\n回给发送方：`error`\n广播给所有连接：`projects`、`sessions`、`snapshot`\n失败时：`内部错误：agentDir 未初始化`、`项目不存在`",
+					"description": "项目。地址 `{{wsHost}}/ws`，先看「连接说明」。\n\n这个域有 7 种上行消息、1 种下行消息。下面是每种上行消息的样例，复制一条发送；\n它会回什么、会广播什么、失败时回什么，在 docs/contract/websocket/projects.md。\n\n### `list_projects`\n\n取项目列表，每个项目带容器状态和统计。\n\n发送：\n```json\n{\n  \"type\": \"list_projects\"\n}\n```\n\n广播给所有连接：`projects`\n\n### `add_project`\n\n新建一个项目：一个工作目录，并关联已有执行器（`executorId`）或随项目创建一个独立执行器。项目工作目录位于共享项目根下的短 hash 子目录，容器内路径为 `/work/<hash>`。\n\n发送：\n```json\n{\n  \"type\": \"add_project\",\n  \"name\": \"示例文本\",\n  \"proxyNode\": \"text\"\n}\n```\n\n回给发送方：`error`\n广播给所有连接：`executors`、`projects`\n失败时：`内部错误：agentDir 未初始化`\n\n### `remove_project`\n\n删除一个项目，可以选择只删容器还是连数据一起删。需要输入完整的项目名确认。\n\n发送：\n```json\n{\n  \"type\": \"remove_project\",\n  \"id\": \"id-1\",\n  \"confirmName\": \"示例文本\",\n  \"scope\": \"data\"\n}\n```\n\n回给发送方：`error`\n广播给所有连接：`projects`、`executors`、`snapshot`、`vulns`、`assets_changed`\n失败时：`内部错误：agentDir 未初始化`、`项目不存在`、`确认失败：请输入完整项目名「{name}」`、`工程不存在`\n\n### `stop_project`\n\n停止项目的容器。\n\n发送：\n```json\n{\n  \"type\": \"stop_project\",\n  \"id\": \"id-1\"\n}\n```\n\n回给发送方：`error`\n广播给所有连接：`snapshot`、`projects`、`executors`\n失败时：`内部错误：agentDir 未初始化`、`项目不存在`、`该项目还有正在运行的内容（{engines} 个工程、{sessions} 个会话）：请先暂停工程或等它结束，再停止容器`\n\n### `start_project`\n\n启动项目的容器。\n\n发送：\n```json\n{\n  \"type\": \"start_project\",\n  \"id\": \"id-1\"\n}\n```\n\n回给发送方：`error`\n广播给所有连接：`environment`、`projects`、`executors`\n失败时：`内部错误：agentDir 未初始化`\n\n### `recreate_project`\n\n重建项目的容器：换掉容器，保留项目和工作目录。\n\n发送：\n```json\n{\n  \"type\": \"recreate_project\",\n  \"id\": \"id-1\"\n}\n```\n\n回给发送方：`error`\n广播给所有连接：`projects`、`environment`、`executors`\n失败时：`内部错误：agentDir 未初始化`\n\n### `switch_project`\n\n切换当前项目。\n\n发送：\n```json\n{\n  \"type\": \"switch_project\",\n  \"id\": \"id-1\"\n}\n```\n\n回给发送方：`error`\n广播给所有连接：`projects`、`sessions`、`snapshot`\n失败时：`内部错误：agentDir 未初始化`、`项目不存在`",
 					"response": []
 				},
 				{

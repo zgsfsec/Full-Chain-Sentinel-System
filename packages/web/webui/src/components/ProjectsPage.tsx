@@ -13,6 +13,7 @@
  */
 
 import {
+	ApartmentOutlined,
 	DeleteOutlined,
 	EditOutlined,
 	EllipsisOutlined,
@@ -29,9 +30,10 @@ import { Alert, App, Badge, Button, Dropdown, Form, Input, Modal, Radio, Space, 
 import { useState } from "react";
 import { getLanguage, t } from "../i18n.ts";
 import { renameProject } from "../project-rename.ts";
-import type { SentinelProjectInfo, SentinelProxyConfigView } from "../types.ts";
+import type { SentinelExecutorInfo, SentinelProjectInfo, SentinelProxyConfigView } from "../types.ts";
 import { Page } from "../ui/Page.tsx";
 import { deleteConfirmMatches, PROJECT_REMOVE_OPTIONS } from "./ProjectDeleteDialog.tsx";
+import { NEW_EXECUTOR, ProjectExecutorField } from "./ProjectExecutorField.tsx";
 import { ProjectProxyDialog, type ProjectProxyChoice, projectProxyId, projectProxyNode } from "./ProjectProxyDialog.tsx";
 import { ProjectProxyFields } from "./ProjectProxyFields.tsx";
 
@@ -73,12 +75,14 @@ export function ProjectsPage({
 	activeProject,
 	busy,
 	proxyConfig,
+	executors = [],
 	onCreate,
 	onRecreate,
 	onRemove,
 	onStop,
 	onStart,
 	onSaveProxy,
+	onSetExecutor,
 }: {
 	projects: SentinelProjectInfo[];
 	activeProject: SentinelProjectInfo | null;
@@ -86,12 +90,15 @@ export function ProjectsPage({
 	busy: boolean;
 	/** Proxy profiles and the default, for creation and the row dialog. */
 	proxyConfig: SentinelProxyConfigView;
-	onCreate: (name: string, proxyId?: string | null, proxyNode?: string) => Promise<string | null>;
+	/** Available executors, for linking a project at creation or later. */
+	executors?: SentinelExecutorInfo[];
+	onCreate: (name: string, proxyId?: string | null, proxyNode?: string, executorId?: string) => Promise<string | null>;
 	onRecreate: (id: string) => Promise<string | null>;
 	onRemove: (id: string, confirmName: string, scope: "container" | "data") => Promise<string | null>;
 	onStop: (id: string) => Promise<string | null>;
 	onStart: (id: string) => Promise<string | null>;
 	onSaveProxy: (id: string, proxyId: string | null | undefined, proxyNode?: string) => Promise<string | null>;
+	onSetExecutor?: (projectId: string, executorId: string) => Promise<string | null>;
 }) {
 	const { message, modal } = App.useApp();
 	/** Same reason as the header picker: an older server's payload must not blank the page. */
@@ -101,15 +108,22 @@ export function ProjectsPage({
 	const [createOpen, setCreateOpen] = useState(false);
 	const [createForm] = Form.useForm<{ name: string }>();
 	const [createProxy, setCreateProxy] = useState<ProjectProxyChoice>({ kind: "inherit" });
+	const [createExecutor, setCreateExecutor] = useState<string>(NEW_EXECUTOR);
 	const [confirmName, setConfirmName] = useState("");
 	const [scope, setScope] = useState<"container" | "data">("container");
 	const [deleteFor, setDeleteFor] = useState<SentinelProjectInfo | null>(null);
 	const [proxyFor, setProxyFor] = useState<SentinelProjectInfo | null>(null);
+	const [executorFor, setExecutorFor] = useState<SentinelProjectInfo | null>(null);
+	const [executorTarget, setExecutorTarget] = useState("");
 	const [renameFor, setRenameFor] = useState<SentinelProjectInfo | null>(null);
 	const [renameName, setRenameName] = useState("");
 	const [renameError, setRenameError] = useState<string | null>(null);
 	const [renaming, setRenaming] = useState(false);
 	const renameTitle = getLanguage() === "en" ? "Rename project" : "修改项目名称";
+
+	/** A project shares its container, proxy and audit scope with other projects on the same executor. */
+	const shared = (project: SentinelProjectInfo): boolean => (project.executorProjectCount ?? 0) > 1;
+	const sharedHint = t("该项目使用共享执行器，请在「执行器」页操作整个执行器");
 
 	const confirmRename = async () => {
 		if (!renameFor || renaming) return;
@@ -153,10 +167,19 @@ export function ProjectsPage({
 		const name = createForm.getFieldValue("name")?.trim();
 		if (!name) return;
 		if (actionBusy) return;
-		const ok = await run(() => onCreate(name, projectProxyId(createProxy), projectProxyNode(createProxy)));
+		const linkedExecutor = createExecutor === NEW_EXECUTOR ? undefined : createExecutor;
+		const ok = await run(() =>
+			onCreate(
+				name,
+				linkedExecutor ? undefined : projectProxyId(createProxy),
+				linkedExecutor ? undefined : projectProxyNode(createProxy),
+				linkedExecutor,
+			),
+		);
 		if (ok) {
 			createForm.resetFields();
 			setCreateProxy({ kind: "inherit" });
+			setCreateExecutor(NEW_EXECUTOR);
 			setCreateOpen(false);
 			message.success(t("项目已创建"));
 		}
@@ -201,7 +224,7 @@ export function ProjectsPage({
 
 	const openDelete = (project: SentinelProjectInfo) => {
 		setConfirmName("");
-		setScope("container");
+		setScope(shared(project) ? "data" : "container");
 		setDeleteFor(project);
 	};
 
@@ -222,7 +245,7 @@ export function ProjectsPage({
 			width: 180,
 			ellipsis: { showTitle: true },
 			render: (_, project) => (
-				<Space size={6}>
+				<Space size={6} wrap>
 					<Text strong ellipsis title={project.name}>
 						{project.name}
 					</Text>
@@ -230,6 +253,23 @@ export function ProjectsPage({
 						<Tag color="blue" variant="filled">
 							{t("当前")}
 						</Tag>
+					) : null}
+					{project.executorName ? (
+						<Tooltip
+							title={
+								shared(project)
+									? t("执行器「{name}」：与另外 {count} 个项目共享容器、代理与 /work 根目录", {
+											name: project.executorName,
+											count: (project.executorProjectCount ?? 1) - 1,
+										})
+									: t("执行器「{name}」", { name: project.executorName })
+							}
+						>
+							<Tag icon={<ApartmentOutlined />} variant="filled" color={shared(project) ? "purple" : undefined}>
+								{project.executorName}
+								{shared(project) ? ` · ${project.executorProjectCount}` : ""}
+							</Tag>
+						</Tooltip>
 					) : null}
 				</Space>
 			),
@@ -348,6 +388,7 @@ export function ProjectsPage({
 			align: "right",
 			render: (_, project) => {
 				const running = project.state === "running";
+				const isShared = shared(project);
 				return (
 					<Space size={4} wrap={false}>
 						{running ? (
@@ -355,9 +396,11 @@ export function ProjectsPage({
 								size="small"
 								type="text"
 								icon={<StopOutlined />}
-								disabled={locked(project)}
-								title={stateHint(project)}
-								onClick={() => stop(project)}
+								disabled={locked(project) || isShared}
+								title={isShared ? sharedHint : stateHint(project)}
+								onClick={() => {
+									if (!isShared) stop(project);
+								}}
 							>
 								{t("停止")}
 							</Button>
@@ -367,9 +410,11 @@ export function ProjectsPage({
 								size="small"
 								type="text"
 								icon={<PlayCircleOutlined />}
-								disabled={actionBusy}
-								title={stateHint(project)}
-								onClick={() => start(project)}
+								disabled={actionBusy || isShared}
+								title={isShared ? sharedHint : stateHint(project)}
+								onClick={() => {
+									if (!isShared) start(project);
+								}}
 							>
 								{t("启动")}
 							</Button>
@@ -391,8 +436,37 @@ export function ProjectsPage({
 											setRenameError(null);
 										},
 									},
-									{ key: "recreate", label: t("重建容器"), icon: <ReloadOutlined />, onClick: () => recreate(project) },
-									{ key: "proxy", label: t("代理设置"), icon: <GlobalOutlined />, onClick: () => setProxyFor(project) },
+									{
+										key: "recreate",
+										label: isShared ? t("重建容器（请在执行器页操作）") : t("重建容器"),
+										icon: <ReloadOutlined />,
+										disabled: isShared,
+										onClick: () => {
+											if (!isShared) recreate(project);
+										},
+									},
+									{
+										key: "proxy",
+										label: isShared ? t("代理设置（请在执行器页操作）") : t("代理设置"),
+										icon: <GlobalOutlined />,
+										disabled: isShared,
+										onClick: () => {
+											if (!isShared) setProxyFor(project);
+										},
+									},
+									...(onSetExecutor && project.executorId
+										? [
+												{
+													key: "executor",
+													label: t("切换执行器"),
+													icon: <ApartmentOutlined />,
+													onClick: () => {
+														setExecutorFor(project);
+														setExecutorTarget(project.executorId ?? "");
+													},
+												},
+											]
+										: []),
 									{ type: "divider" },
 									{
 										key: "delete",
@@ -428,9 +502,16 @@ export function ProjectsPage({
 	return (
 		<Page
 			title={t("项目")}
-			description={t("每个项目拥有独立工作目录与容器；会话、漏洞和文件都按项目隔离。")}
+			description={t("每个项目拥有独立工作目录；可关联执行器共享容器环境，会话、漏洞和文件按项目隔离。")}
 			extra={
-				<Button type="primary" icon={<PlusOutlined />} onClick={() => setCreateOpen(true)}>
+				<Button
+					type="primary"
+					icon={<PlusOutlined />}
+					onClick={() => {
+						setCreateExecutor(NEW_EXECUTOR);
+						setCreateOpen(true);
+					}}
+				>
 					{t("新建项目")}
 				</Button>
 			}
@@ -499,11 +580,12 @@ export function ProjectsPage({
 
 			<div className="project-hints">
 				<Text type="secondary">
-					{t("项目工作目录挂载到容器的")} <code>/work</code>
-					{t("，bash 与「文件」页看到的都是它。")}
+					{t("项目工作目录在执行器容器内的")} <code>/work/&lt;hash&gt;</code>
+					{t(" 下，bash 与「文件」页看到的逻辑路径是")} <code>/work</code>
+					{t("。")}
 				</Text>
 				<Text type="secondary">
-					{t("容器的网络模式、代理等创建期设置改完后，用「重建容器」让已有项目生效；删除项目不可恢复。")}
+					{t("共享执行器的项目请在「执行器」页停止、启动、重建或设置代理；删除项目不可恢复。")}
 				</Text>
 			</div>
 
@@ -527,7 +609,15 @@ export function ProjectsPage({
 					>
 						<Input autoFocus placeholder={t("例如：客户内网")} onPressEnter={() => void create()} />
 					</Form.Item>
-					<ProjectProxyFields config={proxyConfig} choice={createProxy} disabled={actionBusy} onChange={setCreateProxy} />
+					<ProjectExecutorField
+						executors={executors}
+						value={createExecutor}
+						disabled={actionBusy}
+						onChange={setCreateExecutor}
+					/>
+					{createExecutor === NEW_EXECUTOR ? (
+						<ProjectProxyFields config={proxyConfig} choice={createProxy} disabled={actionBusy} onChange={setCreateProxy} />
+					) : null}
 				</Form>
 			</Modal>
 
@@ -589,17 +679,26 @@ export function ProjectsPage({
 						/>
 						<Radio.Group value={scope} onChange={(event) => setScope(event.target.value as "container" | "data")}>
 							<Space orientation="vertical">
-								{PROJECT_REMOVE_OPTIONS.map((option) => (
-									<Radio key={option.scope} value={option.scope}>
-										{option.label}
-										{option.danger ? (
-											<Text type="danger" className="ui-hint">
-												{" "}
-												{t("连同工作目录、会话与漏洞记录")}
-											</Text>
-										) : null}
-									</Radio>
-								))}
+								{PROJECT_REMOVE_OPTIONS.map((option) => {
+									const blocked = option.scope === "container" && shared(deleteFor);
+									return (
+										<Radio key={option.scope} value={option.scope} disabled={blocked}>
+											{option.label}
+											{blocked ? (
+												<Text type="secondary" className="ui-hint">
+													{" "}
+													{t("（共享执行器，请在「执行器」页删除容器）")}
+												</Text>
+											) : null}
+											{option.danger ? (
+												<Text type="danger" className="ui-hint">
+													{" "}
+													{t("连同工作目录、会话与漏洞记录")}
+												</Text>
+											) : null}
+										</Radio>
+									);
+								})}
 							</Space>
 						</Radio.Group>
 					</div>
@@ -619,6 +718,59 @@ export function ProjectsPage({
 					}}
 				/>
 			) : null}
+
+			<Modal
+				title={t("切换执行器")}
+				open={executorFor !== null}
+				okText={t("确认切换")}
+				cancelText={t("取消")}
+				confirmLoading={actionBusy}
+				okButtonProps={{
+					disabled:
+						!executorFor || !executorTarget || executorTarget === executorFor.executorId || actionBusy,
+				}}
+				onOk={() => {
+					const project = executorFor;
+					const target = executorTarget;
+					if (!project || !target || !onSetExecutor) return;
+					setExecutorFor(null);
+					void run(() => onSetExecutor(project.id, target));
+				}}
+				onCancel={() => setExecutorFor(null)}
+				destroyOnHidden
+			>
+				{executorFor ? (
+					<Space orientation="vertical" size={10} style={{ width: "100%" }}>
+						<Alert
+							type="info"
+							showIcon
+							title={t(
+								"切换只改变项目关联的执行器，不移动项目工作目录与会话。切换后当前项目会退出，需要重新进入。",
+							)}
+						/>
+						<Radio.Group value={executorTarget} onChange={(event) => setExecutorTarget(String(event.target.value))}>
+							<Space orientation="vertical" size={8} style={{ width: "100%" }}>
+								{executors.map((executor) => (
+									<Radio key={executor.id} value={executor.id} disabled={executor.id === executorFor.executorId}>
+										<Space size={8} wrap>
+											<Text strong>{executor.name}</Text>
+											<Text type="secondary">
+												{t("{count} 个项目", { count: executor.projectCount })}
+											</Text>
+											{executor.id === executorFor.executorId ? (
+												<Text type="secondary">{t("当前")}</Text>
+											) : null}
+										</Space>
+									</Radio>
+								))}
+							</Space>
+						</Radio.Group>
+						{executors.length === 0 ? (
+							<Text type="secondary">{t("还没有可切换的执行器")}</Text>
+						) : null}
+					</Space>
+				) : null}
+			</Modal>
 		</Page>
 	);
 }

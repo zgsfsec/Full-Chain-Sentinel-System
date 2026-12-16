@@ -87,6 +87,10 @@ PERSISTENCE = [
 WORK_FILES = [
     "/work/AGENTS.md", "/work/CLAUDE.md", "/work/SYSTEM.md", "/work/APPEND_SYSTEM.md",
     "/work/.sentinel/settings.json", "/work/.sentinel/settings.local.json", "/work/.git/config", "/work/.git/hooks/*",
+    # Shared executors mount each project under /work/<short-hash>.
+    "/work/*/AGENTS.md", "/work/*/CLAUDE.md", "/work/*/SYSTEM.md", "/work/*/APPEND_SYSTEM.md",
+    "/work/*/.sentinel/settings.json", "/work/*/.sentinel/settings.local.json", "/work/*/.git/config",
+    "/work/*/.git/hooks/*",
 ]
 CORE_BINARIES = [
     "/bin/bash", "/bin/sh", "/bin/dash", "/usr/bin/env", "/usr/bin/ps", "/usr/bin/top", "/usr/bin/ss",
@@ -98,7 +102,7 @@ CORE_BINARIES = [
     "/usr/bin/setcap", "/usr/bin/nohup", "/usr/bin/timeout", "/usr/bin/script",
 ]
 HOT_DIRS = ["/tmp", "/var/tmp", "/dev/shm", "/root", "/usr/local/bin", "/usr/local/sbin", "/opt", "/etc/cron.d",
-            "/usr/local/lib", "/work/.sentinel"]
+            "/usr/local/lib", "/work/.sentinel", "/work/*/.sentinel"]
 LISTEN_STATES = {"0A"}
 ACTIVE_STATES = {"01", "02", "03"}
 
@@ -942,10 +946,22 @@ class Sensor:
         document = {"at": now, "baseline": baseline, "files": [], "hot": [], "packageActivity": self.package_activity()}
         for area, patterns in (("persistence", PERSISTENCE), ("work", WORK_FILES), ("binary", CORE_BINARIES)):
             document["files"].extend(self.scan_files(root, area, patterns, baseline))
+        hot_dirs = []
         for directory in HOT_DIRS:
+            if "*" in directory:
+                hot_dirs.extend(path[len(root):] for path in sorted(glob.glob(root + directory))[:128])
+            else:
+                hot_dirs.append(directory)
+        for directory in hot_dirs:
             entry = self.scan_directory(root, directory, baseline)
             if entry:
                 document["hot"].append(entry)
+        wildcard_dirs = [directory for directory in HOT_DIRS if "*" in directory]
+        if wildcard_dirs:
+            visited = set(hot_dirs)
+            for key in list(self.reference["hot"]):
+                if key not in visited and any(key.startswith(pattern.split("*", 1)[0]) for pattern in wildcard_dirs):
+                    del self.reference["hot"][key]
         self.write_json(os.path.join(self.data, "reference", "state.json"), self.reference)
         self.last_slow_at = now
         self.next_slow = time.monotonic() + self.slow_interval

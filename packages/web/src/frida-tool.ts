@@ -13,7 +13,7 @@ import { basename, join } from "node:path";
 import type { AgentToolResult, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { defineTool } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { execInContainer } from "./docker.ts";
+import { containerPathFor, execInContainer } from "./docker.ts";
 import type { DroidToolContext } from "./droid-tool.ts";
 import { builtinScriptNames, resolveBuiltinScript, scriptBanner } from "./frida-scripts.ts";
 
@@ -80,6 +80,7 @@ async function materializeScripts(
 ): Promise<{ paths: string[]; names: string[] } | { error: string }> {
 	const dir = join(ctx.workDir(), "frida");
 	mkdirSync(dir, { recursive: true });
+	const containerRoot = ctx.containerRoot?.() ?? "/work";
 	const paths: string[] = [];
 	const names: string[] = [];
 	for (let index = 0; index < specs.length; index++) {
@@ -90,7 +91,7 @@ async function materializeScripts(
 			// Params make the same builtin resolve differently; index keeps runs apart.
 			const file = `${resolved.name}-${index}.js`;
 			writeFileSync(join(dir, file), resolved.source);
-			paths.push(`/work/frida/${file}`);
+			paths.push(containerPathFor(`/work/frida/${file}`, containerRoot));
 			names.push(resolved.name);
 		} else {
 			const rel = resolved.path.replace(/^\/work\/?/, "");
@@ -99,7 +100,7 @@ async function materializeScripts(
 					error: `脚本不存在：${resolved.path}。内建脚本：${builtinScriptNames().join("、")}；或给一个 /work 下的自定义脚本路径`,
 				};
 			}
-			paths.push(`/work/${rel}`);
+			paths.push(containerPathFor(`/work/${rel}`, containerRoot));
 			names.push(basename(rel));
 		}
 	}
@@ -319,7 +320,7 @@ export function createFridaTools(ctx: DroidToolContext): ToolDefinition[] {
 			// pass by simply running longer.
 			const run = await inContainer(
 				ctx,
-				`timeout ${seconds + 5} frida -H ${tunnel.address} -f '${params.app.replace(/'/g, "")}' -l '/work/frida/dex_dump.js' -q 2>&1`,
+				`timeout ${seconds + 5} frida -H ${tunnel.address} -f '${params.app.replace(/'/g, "")}' -l '${containerPathFor("/work/frida/dex_dump.js", ctx.containerRoot?.() ?? "/work")}' -q 2>&1`,
 				(seconds + 10) * 1000,
 			);
 			const listing = await gateway.request(
@@ -373,9 +374,12 @@ export function createFridaTools(ctx: DroidToolContext): ToolDefinition[] {
 				return failure(`拉取失败：${pull.ok ? "tar 为空" : (pull.error ?? "未知错误")}`);
 			}
 			const outDir = `/work/evidence/unpack/${pack}`;
+			const root = ctx.containerRoot?.() ?? "/work";
+			const containerOutDir = containerPathFor(outDir, root);
+			const containerTar = containerPathFor(`/work/evidence/unpack/${pack}.tar`, root);
 			const extract = await execInContainer(
 				ctx.container(),
-				`rm -rf '${outDir}' && mkdir -p '${outDir}' && tar xf '/work/evidence/unpack/${pack}.tar' -C '${outDir}' && ls -la '${outDir}' | head -40`,
+				`rm -rf '${containerOutDir}' && mkdir -p '${containerOutDir}' && tar xf '${containerTar}' -C '${containerOutDir}' && ls -la '${containerOutDir}' | head -40`,
 				[],
 				{ timeoutMs: 120_000 },
 			);

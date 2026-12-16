@@ -40,6 +40,7 @@ const REPLAY: readonly ClientType[] = [
 	"get_plugins",
 	"list_official_plugins",
 	"list_projects",
+	"list_executors",
 	"list_subagents",
 	"list_vulns",
 	"list_assets",

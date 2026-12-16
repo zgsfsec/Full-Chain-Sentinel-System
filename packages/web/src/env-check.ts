@@ -21,7 +21,7 @@ import { GATEWAY_RUNTIME } from "./gateway-runtime.ts";
 import { t } from "./i18n.ts";
 import { resolveLibraryRole } from "./model-library.ts";
 import { DEFAULT_TEST_URL } from "./node-test.ts";
-import { listProjects, projectSidecarName } from "./projects.ts";
+import { listOwnerTargets } from "./projects.ts";
 import type { SentinelEnvItem, SentinelEnvReport, SentinelProxyConfigView } from "./protocol.ts";
 import {
 	DEFAULT_SINGBOX_IMAGE,
@@ -354,7 +354,7 @@ async function checkProjectContainers(agentDir: string | undefined): Promise<Sen
 	if (!agentDir) {
 		return skipped("project-containers", GROUP_CONTAINER, t("项目容器"), t("未配置配置目录"));
 	}
-	const { projects } = listProjects(agentDir);
+	const projects = listOwnerTargets(agentDir);
 	if (projects.length === 0) {
 		return passed("project-containers", GROUP_CONTAINER, t("项目容器"), t("尚未创建项目"));
 	}
@@ -388,11 +388,11 @@ async function checkProjectContainers(agentDir: string | undefined): Promise<Sen
 		const actual = networkKind(mode);
 		if (actual && actual !== (project.gateway || wantsProxy ? "proxy" : wanted)) wrongNetwork.push(project.name);
 		if (project.gateway && actual === "proxy") {
-			const health = await checkSidecar(project.container, projectSidecarName(project), "");
+			const health = await checkSidecar(project.container, project.sidecarName, "");
 			if (health.netnsStale) staleNamespace.push(project.name);
 			if (status === "running" && !project.manualStop) {
 				const probe = await runDocker(
-					["exec", projectSidecarName(project), "sh", "/etc/sentinel-gateway/runtime.sh", "status"],
+					["exec", project.sidecarName, "sh", "/etc/sentinel-gateway/runtime.sh", "status"],
 					{ timeoutMs: 15000 },
 				);
 				if (probe.code !== 0) unhealthyGateways.push(project.name);
@@ -403,7 +403,7 @@ async function checkProjectContainers(agentDir: string | undefined): Promise<Sen
 			// started, so a rebuild is what applies it.
 			const health = await checkSidecar(
 				project.container,
-				projectSidecarName(project),
+				project.sidecarName,
 				settings?.mode === "wireguard"
 					? projectWireGuardConfigPath(agentDir, project.id)
 					: settings?.mode === "openvpn"
@@ -529,7 +529,7 @@ async function checkProxySidecars(agentDir: string | undefined): Promise<Sentine
 	if (!agentDir) {
 		return skipped("proxy-containers", GROUP_CONTAINER, t("代理容器"), t("未配置配置目录"));
 	}
-	const { projects } = listProjects(agentDir);
+	const projects = listOwnerTargets(agentDir);
 	const proxied = projects.filter(
 		(project) => project.gateway || proxyEnabled(resolveProjectProxy(agentDir, project.proxyId)),
 	);
@@ -544,7 +544,7 @@ async function checkProxySidecars(agentDir: string | undefined): Promise<Sentine
 	const stopped: string[] = [];
 	const missing: string[] = [];
 	for (const project of proxied) {
-		const state = await singboxState(projectSidecarName(project));
+		const state = await singboxState(project.sidecarName);
 		if (state === "missing") missing.push(project.name);
 		else if (state === "stopped") stopped.push(project.name);
 	}
@@ -579,12 +579,13 @@ async function checkProjectMounts(agentDir: string | undefined): Promise<Sentine
 	if (!agentDir) {
 		return skipped("project-mounts", GROUP_CONTAINER, t("工作目录挂载"), t("未配置配置目录"));
 	}
-	const { projects } = listProjects(agentDir);
+	const projects = listOwnerTargets(agentDir);
 	if (projects.length === 0) {
 		return passed("project-mounts", GROUP_CONTAINER, t("工作目录挂载"), t("尚未创建项目"));
 	}
 	const legacy: string[] = [];
 	let inspected = 0;
+	const rootMount = `${projectsRoot()}->${projectsRoot()}`;
 	for (const project of projects) {
 		const inspect = await runDocker(
 			["inspect", "-f", "{{range .Mounts}}{{.Source}}->{{.Destination}} {{end}}", project.container],
@@ -597,7 +598,8 @@ async function checkProjectMounts(agentDir: string | undefined): Promise<Sentine
 		if (inspect.code !== 0 || !line.includes("->")) continue;
 		inspected += 1;
 		const mounts = line.split(/\s+/);
-		if (!mounts.includes(`${project.workDir}->${project.workDir}`)) legacy.push(project.name);
+		const workMount = project.workDir ? `${project.workDir}->${project.workDir}` : "";
+		if (!mounts.includes(rootMount) && (!workMount || !mounts.includes(workMount))) legacy.push(project.name);
 	}
 	if (inspected === 0) {
 		return skipped("project-mounts", GROUP_CONTAINER, t("工作目录挂载"), t("无法读取挂载信息"));

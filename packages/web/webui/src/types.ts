@@ -5,6 +5,7 @@ import type { CodeVulnTag } from "../../src/code-vuln-tags.ts";
 import type { CodeReproductionResult } from "../../src/code-reproduction.ts";
 import type { UiLanguage } from "../../src/i18n-messages.ts";
 import type { SentinelNotifyConfig, SentinelNotifyStatus, SentinelNotifyTarget } from "../../src/notify-types.ts";
+import type { ProjectEgressIp } from "../../src/project-egress-types.ts";
 import type { ProjectStorageUsage } from "../../src/project-storage-types.ts";
 import type { AnyReportTemplateSnapshot, ReportTemplateKind } from "../../src/report-types.ts";
 import { t } from "./i18n.ts";
@@ -74,6 +75,7 @@ export type SentinelPageId =
 	| "dashboard"
 	| "chat"
 	| "projects"
+	| "executors"
 	| "proxies"
 	| "vulns"
 	| "reports"
@@ -459,6 +461,31 @@ export interface SentinelApprovalRule {
 	level: SentinelRuleLevel;
 }
 
+/** One executor: a Docker environment that one or more projects share. */
+export interface SentinelExecutorInfo {
+	id: string;
+	name: string;
+	container: string;
+	state: "running" | "stopped" | "missing";
+	/** Created together with its only project; removed with it. */
+	auto?: boolean;
+	/** The operator stopped this executor container on purpose. */
+	manualStop: boolean;
+	/** How many projects are linked to this executor. */
+	projectCount: number;
+	/** Display names of the linked projects, for the executor row. */
+	projectNames: string[];
+	/** Persistent isolated gateway. */
+	gateway?: boolean;
+	/** Proxy profile: absent follows the default, null means none. */
+	proxyId?: string | null;
+	proxyName?: string | null;
+	proxyNode?: string;
+	proxyNodeName?: string | null;
+	/** Last successful exit-IP probe of the executor container. */
+	egressIp?: ProjectEgressIp | null;
+}
+
 export interface SentinelProjectInfo {
 	id: string;
 	name: string;
@@ -467,6 +494,14 @@ export interface SentinelProjectInfo {
 	storage?: ProjectStorageUsage;
 	/** Docker container executing this project's tools. */
 	container?: string | null;
+	/** Project directory inside the executor container (`/work/<hash>`); absent when it is `/work`. */
+	containerRoot?: string;
+	/** Executor (Docker environment) linked to this project. */
+	executorId?: string;
+	/** Executor display name, for the project row. */
+	executorName?: string;
+	/** How many projects share the linked executor. */
+	executorProjectCount?: number;
 	/** Sessions recorded for this project, counted from the session directory. */
 	sessionCount?: number;
 	/** Docker's view of the container: absent when there is no container at all. */
@@ -2164,8 +2199,14 @@ export type SentinelClientMessage =
 	| { type: "test_notify"; target: SentinelNotifyTarget }
 	| { type: "get_stats" }
 	| { type: "list_projects" }
-	/** `proxyId` absent follows the default on the 代理 page, `null` means none. */
-	| { type: "add_project"; name: string; proxyId?: string | null; proxyNode?: string }
+	/** `executorId` links the project to an existing executor; absent creates one for it. */
+	| {
+			type: "add_project";
+			name: string;
+			proxyId?: string | null;
+			proxyNode?: string;
+			executorId?: string;
+	  }
 	/** What a removal covers: the container only, or the project and its data. */
 	| { type: "remove_project"; id: string; confirmName: string; scope: "container" | "data" }
 	/** Stop the container deliberately: it stays, but using the project needs an explicit start. */
@@ -2175,6 +2216,26 @@ export type SentinelClientMessage =
 	/** Replace a project's container so changed settings (network mode) apply. */
 	| { type: "recreate_project"; id: string }
 	| { type: "switch_project"; id: string }
+	/** Replace the project's executor container so changed settings apply. */
+	| { type: "recreate_executor"; id: string }
+	| { type: "stop_executor"; id: string }
+	| { type: "start_executor"; id: string }
+	| { type: "list_executors" }
+	/** `name` plus optional proxy; creates a Docker environment with no projects yet. */
+	| {
+			type: "add_executor";
+			name: string;
+			proxyId?: string | null;
+			proxyNode?: string;
+	  }
+	| { type: "rename_executor"; id: string; name: string }
+	| { type: "remove_executor"; id: string; confirmName: string }
+	/** Set or clear one executor's proxy; `proxyId` absent clears it. */
+	| { type: "set_executor_proxy"; executorId: string; proxyId?: string | null; proxyNode?: string }
+	/** Move a running executor's node now, and record the choice for later. */
+	| { type: "switch_executor_node"; executorId: string; nodeTag: string }
+	/** Re-link a project to another executor without moving its work directory. */
+	| { type: "set_project_executor"; projectId: string; executorId: string }
 	| { type: "list_files"; path: string }
 	| { type: "read_file"; path: string }
 	| { type: "write_file"; path: string; text: string }
@@ -2562,6 +2623,7 @@ export type SentinelServerMessage =
 	| { type: "notify_test_result"; result: SentinelTestResult }
 	| { type: "stats"; stats: SentinelStatsView }
 	| { type: "projects"; projects: SentinelProjectInfo[]; activeProjectId: string | null }
+	| { type: "executors"; executors: SentinelExecutorInfo[]; error?: string }
 	| { type: "files"; path: string; entries: SentinelFileEntry[] }
 	| { type: "file_preview"; preview: SentinelFilePreview }
 	| { type: "file_download"; path: string; size: number; data: string; mimeType: string }
@@ -2673,6 +2735,7 @@ export type SentinelServerMessage =
 	| { type: "singbox_pull_log"; line: string }
 	| { type: "singbox_pull_result"; ok: boolean; error?: string }
 	| { type: "project_proxy_saved"; projectId: string; error?: string; applied?: boolean }
+	| { type: "executor_proxy_saved"; executorId: string; error?: string; applied?: boolean }
 	| { type: "asset_config"; config: SentinelAssetConfigView }
 	| { type: "asset_test_result"; platform: SentinelAssetPlatform; result: SentinelTestResult }
 	| { type: "websearch_config"; config: SentinelWebSearchConfigView }

@@ -14,10 +14,17 @@
 import { Alert, Button, Descriptions, Input, Modal, Radio, Space, Steps, Typography } from "antd";
 import { useState } from "react";
 import { t } from "../i18n.ts";
-import { AUTO_NODE_TAG, type SentinelProjectInfo, type SentinelProxyConfigView } from "../types.ts";
+import { AUTO_NODE_TAG, type SentinelProxyConfigView } from "../types.ts";
 import { describeProfile } from "./ProxyPage.tsx";
 
 const { Text } = Typography;
+
+/** The proxy fields shared by a project and its executor. */
+export type ProxySubject = {
+	name: string;
+	proxyId?: string | null;
+	proxyNode?: string;
+};
 
 /** A project's stored choice, as the dialog's three states. */
 export type ProjectProxyChoice =
@@ -25,10 +32,10 @@ export type ProjectProxyChoice =
 	| { kind: "off" }
 	| { kind: "proxy"; id: string; nodeTag?: string };
 
-export function projectProxyChoice(project: SentinelProjectInfo): ProjectProxyChoice {
-	if (project.proxyId === undefined) return { kind: "inherit" };
-	if (project.proxyId === null) return { kind: "off" };
-	return { kind: "proxy", id: project.proxyId, nodeTag: project.proxyNode };
+export function projectProxyChoice(subject: ProxySubject): ProjectProxyChoice {
+	if (subject.proxyId === undefined) return { kind: "inherit" };
+	if (subject.proxyId === null) return { kind: "off" };
+	return { kind: "proxy", id: subject.proxyId, nodeTag: subject.proxyNode };
 }
 
 /** The `proxyId` a choice stores: absent for inherit, null for off. */
@@ -44,14 +51,18 @@ export function projectProxyNode(choice: ProjectProxyChoice): string | undefined
 }
 
 type ProjectProxyProps = {
-	project: SentinelProjectInfo;
+	project: ProxySubject;
+	/** Whether the dialog edits a project's executor proxy or an executor directly. */
+	kind?: "project" | "executor";
 	config: SentinelProxyConfigView;
 	busy: boolean;
 	onConfirm: (proxyId: string | null | undefined, proxyNode?: string) => void;
 	onCancel: () => void;
 };
 
-export function ProjectProxyDialogBody({ project, config, busy, onConfirm, onCancel }: ProjectProxyProps) {
+export function ProjectProxyDialogBody({ project, kind = "project", config, busy, onConfirm, onCancel }: ProjectProxyProps) {
+	const executor = kind === "executor";
+	const subject = executor ? t("执行器") : t("项目");
 	const [nodeQuery, setNodeQuery] = useState("");
 	const [step, setStep] = useState(1);
 	const [choice, setChoice] = useState<ProjectProxyChoice>(() => {
@@ -109,7 +120,11 @@ export function ProjectProxyDialogBody({ project, config, busy, onConfirm, onCan
 
 			{step === 1 ? (
 				<div className="proxydlg-panel">
-					<Text type="secondary">{t("为项目选择代理来源：默认设置、直连或某个代理档案。")}</Text>
+					<Text type="secondary">
+						{executor
+							? t("为执行器选择代理来源：默认设置、直连或某个代理档案。")
+							: t("为项目选择代理来源：默认设置、直连或某个代理档案。")}
+					</Text>
 					<Radio.Group
 						className="proxydlg-options"
 						value={choice.kind === "proxy" ? `proxy:${choice.id}` : choice.kind}
@@ -124,15 +139,21 @@ export function ProjectProxyDialogBody({ project, config, busy, onConfirm, onCan
 							<Radio value="inherit" className={choice.kind === "inherit" ? "proxydlg-card is-on" : "proxydlg-card"}>
 								<Text strong>{t("跟随默认")}</Text>
 								<Text type="secondary" className="proxydlg-card__text">
-									{defaultName
-										? t("当前默认：{name}；默认改了，这个项目也跟着改。", { name: defaultName })
-										: t("当前默认是不使用代理；默认改了，这个项目也跟着改。")}
+									{executor
+										? defaultName
+											? t("当前默认：{name}；默认改了，这个执行器也跟着改。", { name: defaultName })
+											: t("当前默认是不使用代理；默认改了，这个执行器也跟着改。")
+										: defaultName
+											? t("当前默认：{name}；默认改了，这个项目也跟着改。", { name: defaultName })
+											: t("当前默认是不使用代理；默认改了，这个项目也跟着改。")}
 								</Text>
 							</Radio>
 							<Radio value="off" className={choice.kind === "off" ? "proxydlg-card is-on" : "proxydlg-card"}>
 								<Text strong>{t("不使用代理")}</Text>
 								<Text type="secondary" className="proxydlg-card__text">
-									{t("通过项目网关直连，不使用代理出口。访问宿主机请使用 host.docker.internal。")}
+									{executor
+										? t("通过执行器网关直连，不使用代理出口。访问宿主机请使用 host.docker.internal。")
+										: t("通过项目网关直连，不使用代理出口。访问宿主机请使用 host.docker.internal。")}
 								</Text>
 							</Radio>
 							{list.map((proxy) => {
@@ -149,7 +170,9 @@ export function ProjectProxyDialogBody({ project, config, busy, onConfirm, onCan
 										<Text type="secondary" className="proxydlg-card__text">
 											{proxy.mode === "subscription"
 												? proxyNodes.length > 0
-													? t("{count} 个节点，可以只给这个项目指定一个", { count: proxyNodes.length })
+													? executor
+														? t("{count} 个节点，可以只给这个执行器指定一个", { count: proxyNodes.length })
+														: t("{count} 个节点，可以只给这个项目指定一个", { count: proxyNodes.length })
 													: t("订阅未拉取")
 												: describeProfile(proxy)}
 										</Text>
@@ -245,24 +268,34 @@ export function ProjectProxyDialogBody({ project, config, busy, onConfirm, onCan
 
 			{step === 3 ? (
 				<div className="proxydlg-panel">
-					<Text strong>{t("确认项目代理设置")}</Text>
+					<Text strong>{executor ? t("确认执行器代理设置") : t("确认项目代理设置")}</Text>
 					<Descriptions
 						size="small"
 						column={1}
 						bordered
 						items={[
-							{ key: "project", label: t("项目"), children: project.name },
+							{ key: "subject", label: subject, children: project.name },
 							{ key: "source", label: t("代理来源"), children: sourceName },
 							{ key: "node", label: t("出口节点"), children: nodeName },
-							{ key: "scope", label: t("生效范围"), children: t("仅当前项目") },
+							{
+								key: "scope",
+								label: t("生效范围"),
+								children: executor ? t("该执行器下的所有项目") : t("仅当前项目"),
+							},
 						]}
 					/>
 					<Alert
 						type="info"
 						showIcon
-						title={t(
-							"新建项目使用独立网关，切换代理或节点无需重建工作容器。已停止的项目将在下次启动时应用；旧项目需重建一次以迁移到网关结构。",
-						)}
+						title={
+							executor
+								? t(
+										"执行器使用独立网关，切换代理或节点无需重建工作容器。已停止的执行器将在下次启动时应用。",
+									)
+								: t(
+										"新建项目使用独立网关，切换代理或节点无需重建工作容器。已停止的项目将在下次启动时应用；旧项目需重建一次以迁移到网关结构。",
+									)
+						}
 					/>
 				</div>
 			) : null}
@@ -304,7 +337,7 @@ export function ProjectProxyDialog(props: ProjectProxyProps) {
 			className="project-proxy-dialog"
 			title={
 				<Space size={8}>
-					<Text strong>{t("项目代理")}</Text>
+					<Text strong>{props.kind === "executor" ? t("执行器代理") : t("项目代理")}</Text>
 					<Text type="secondary">{props.project.name}</Text>
 				</Space>
 			}

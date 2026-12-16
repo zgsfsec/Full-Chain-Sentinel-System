@@ -10,6 +10,8 @@ export function createReportTool(options: {
 	provenance: () => ReportProvenance | undefined;
 	workDir: string;
 	container?: string;
+	/** Project directory inside the container (/work/<hash>, or /work for legacy). */
+	containerRoot?: string;
 	/** The template frozen on the conversation's branch; an HTML one also names the fields `fields` may hold. */
 	template: () => AnyReportTemplateSnapshot | null | undefined;
 }): ToolDefinition {
@@ -73,6 +75,7 @@ export function createReportTool(options: {
 					store: options.store,
 					workDir: options.workDir,
 					container: options.container,
+					containerRoot: options.containerRoot,
 					provenance,
 					key: `${provenance.sessionId ?? "session"}:${toolCallId}`,
 					...params,

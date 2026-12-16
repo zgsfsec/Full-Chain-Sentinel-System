@@ -53,6 +53,19 @@ import { testModelConfig } from "./endpoint-probe.ts";
 import { EngineManager, engineHasWorkInFlight } from "./engine.ts";
 import { handleEngineBriefApi } from "./engine-brief-api.ts";
 import { checkEnvironment } from "./env-check.ts";
+import {
+	addExecutor,
+	changeExecutorProxy,
+	executorProjectCount,
+	findExecutor,
+	listExecutors,
+	recreateExecutor,
+	removeExecutor,
+	renameExecutor,
+	setExecutorProxy,
+	startExecutor,
+	stopExecutor,
+} from "./executors.ts";
 import { guessMimeType } from "./files.ts";
 import { FolderArchiveManager, folderArchiveContentDisposition } from "./folder-archive.ts";
 import { handleGateAuditExport } from "./gate-audit-export.ts";
@@ -91,12 +104,18 @@ import {
 	changeProjectProxy,
 	clearProxyFromProjects,
 	ensureProjectReady,
+	listOwnerTargets,
 	listProjects,
+	migrateProjectsToExecutors,
+	projectContainerRoot,
+	projectOwnerId,
 	recreateProject,
 	refreshProjectGateways,
 	removeProject,
+	resolveOwnerTarget,
 	resolveStartupProject,
 	setLastActiveProject,
+	setProjectExecutor,
 	setProjectProxy,
 	startProject,
 	stopProject,
@@ -104,6 +123,7 @@ import {
 import type {
 	SentinelClientMessage,
 	SentinelEnvReport,
+	SentinelExecutorInfo,
 	SentinelProjectInfo,
 	SentinelProxy,
 	SentinelProxyConfigView,
@@ -555,6 +575,7 @@ export async function startSentinelServer(
 	// The authorization promise follows authentication too: it is tied to the
 	// account that accepts it, so a console with no account has nothing to record.
 	const consentEnabled = options.consent ?? (options.auth !== false && Boolean(agentDir));
+	if (agentDir) await migrateProjectsToExecutors(agentDir);
 	const startup = agentDir ? await resolveStartupProject(agentDir) : {};
 	// The operator's own shell. It is not a tool call: it is never gated and never
 	// audited, and it outlives the panel that opened it — a listener started there has
@@ -583,6 +604,7 @@ export async function startSentinelServer(
 					name: startup.project.name,
 					container: startup.project.container,
 					cwd: startup.project.workDir,
+					containerRoot: projectContainerRoot(startup.project),
 				}
 			: undefined,
 		hooks: {
@@ -613,7 +635,7 @@ export async function startSentinelServer(
 			onSupervisorAdvice: (advice) => broadcast({ type: "supervisor_advice", advice }),
 		},
 	});
-	const mitm = agentDir ? new MitmCenter(agentDir, () => listProjects(agentDir).projects) : undefined;
+	const mitm = agentDir ? new MitmCenter(agentDir, () => listOwnerTargets(agentDir)) : undefined;
 	const traffic = agentDir ? new TrafficCenter(agentDir) : undefined;
 	const pocImports = new PocImportManager((file, onProgress, signal) =>
 		runtime.importPocBytes([file], { onProgress, signal }),
@@ -677,6 +699,7 @@ export async function startSentinelServer(
 							markdown,
 							workDir: project.workDir,
 							container: project.container,
+							containerRoot: projectContainerRoot(project),
 							template: reportTemplate,
 							fields,
 						});
@@ -729,7 +752,13 @@ export async function startSentinelServer(
 					(id) => {
 						const project = listProjects(agentDir).projects.find((entry) => entry.id === id);
 						return project
-							? { id: project.id, name: project.name, cwd: project.workDir, container: project.container }
+							? {
+									id: project.id,
+									name: project.name,
+									cwd: project.workDir,
+									container: project.container,
+									containerRoot: projectContainerRoot(project),
+								}
 							: undefined;
 					},
 					() => runtime.credentialStore,
@@ -745,7 +774,13 @@ export async function startSentinelServer(
 					project: (projectId) => {
 						const project = listProjects(agentDir).projects.find((entry) => entry.id === projectId);
 						return project
-							? { id: project.id, name: project.name, cwd: project.workDir, container: project.container }
+							? {
+									id: project.id,
+									name: project.name,
+									cwd: project.workDir,
+									container: project.container,
+									containerRoot: projectContainerRoot(project),
+								}
 							: undefined;
 					},
 					ensureContainer: async (info) => {
@@ -770,7 +805,13 @@ export async function startSentinelServer(
 							.join("；");
 						const reproDoctrine = listDoctrines(agentDir).find((item) => item.id === "oss-1day-repro");
 						const engine = await engines.createEngine(
-							{ id: project.id, name: project.name, cwd: project.workDir, container: project.container },
+							{
+								id: project.id,
+								name: project.name,
+								cwd: project.workDir,
+								container: project.container,
+								containerRoot: projectContainerRoot(project),
+							},
 							{
 								name: `1day ${monitor.owner}/${monitor.repo} ${commit.shortSha}`,
 								targets: `${monitor.repoUrl} ${note}`,
@@ -819,9 +860,16 @@ export async function startSentinelServer(
 	codeMonitors?.start();
 	const containerSecurity = agentDir
 		? new ContainerSecurityManager(agentDir, {
-				listProjects: () => listProjects(agentDir).projects,
-				projectTargets: (projectId) =>
-					(engines?.listEngines(projectId) ?? []).flatMap((engine) => engine.targets.map((entry) => entry.target)),
+				listProjects: () => listOwnerTargets(agentDir),
+				projectTargets: (ownerId) => {
+					const target = resolveOwnerTarget(agentDir, ownerId);
+					const ids = target ? target.projects.map((project) => project.id) : [ownerId];
+					return ids.flatMap((projectId) =>
+						(engines?.listEngines(projectId) ?? []).flatMap((engine) =>
+							engine.targets.map((entry) => entry.target),
+						),
+					);
+				},
 				notify: async (project, alert) => {
 					const config = runtime.getNotifyConfig();
 					if (!hasEnabledNotifyChannel(config, "containerSecurity")) return false;
@@ -838,7 +886,13 @@ export async function startSentinelServer(
 			? new IntelligenceManager(intelligenceStore, engines, (id) => {
 					const project = listProjects(agentDir).projects.find((entry) => entry.id === id);
 					return project
-						? { id: project.id, name: project.name, cwd: project.workDir, container: project.container }
+						? {
+								id: project.id,
+								name: project.name,
+								cwd: project.workDir,
+								container: project.container,
+								containerRoot: projectContainerRoot(project),
+							}
 						: undefined;
 				})
 			: undefined;
@@ -1035,7 +1089,8 @@ export async function startSentinelServer(
 		const proxies = readProxies(agentDir);
 		const projects = listProjects(agentDir).projects;
 		projectStorage?.retain(new Set(projects.map((project) => project.id)));
-		return projects.map(({ id, name, workDir, container, manualStop, proxyId, proxyNode }) => {
+		return projects.map((project) => {
+			const { id, name, workDir, container, manualStop, proxyId, proxyNode, executorId, executorName } = project;
 			const wanted = proxyId === undefined ? proxies.defaultId : proxyId;
 			const profile = proxies.proxies.find((entry) => entry.id === wanted);
 			// The node the row shows is the one that will actually be used: a pinned
@@ -1044,15 +1099,24 @@ export async function startSentinelServer(
 			const nodes = profile?.mode === "subscription" ? profile.nodes : [];
 			const chosen =
 				nodes.find((node) => node.tag === proxyNode) ?? nodes.find((node) => node.tag === profile?.nodeTag);
+			const containerRoot = projectContainerRoot(project);
 			return {
 				id,
 				name,
 				cwd: workDir,
 				container,
-				storage: projectStorage?.get({ id, workDir, container }, refreshStorage),
+				...(containerRoot !== "/work" ? { containerRoot } : {}),
+				...(executorId
+					? {
+							executorId,
+							executorName: executorName ?? name,
+							executorProjectCount: executorProjectCount(agentDir, executorId),
+						}
+					: {}),
+				storage: projectStorage?.get({ id, executorId, workDir, container }, refreshStorage),
 				state: states.get(container) ?? "missing",
 				manualStop: manualStop === true,
-				trafficAudit: readTrafficConfig(agentDir, id).enabled,
+				trafficAudit: readTrafficConfig(agentDir, projectOwnerId(project)).enabled,
 				sessionCount: runtime.countProjectSessions(workDir),
 				vulnCount: runtime.countProjectVulns(id),
 				assetCount: runtime.countProjectAssets(id),
@@ -1063,6 +1127,48 @@ export async function startSentinelServer(
 				proxyNodeName: nodes.length > 0 ? (chosen?.name ?? null) : null,
 			};
 		});
+	}
+
+	/** Every executor with its real container state, proxy resolution and linked projects. */
+	async function executorInfos(): Promise<SentinelExecutorInfo[]> {
+		if (!agentDir) return [];
+		const states = await containerStates();
+		const proxies = readProxies(agentDir);
+		const projects = listProjects(agentDir).projects;
+		return listExecutors(agentDir).map((executor) => {
+			const wanted = executor.proxyId === undefined ? proxies.defaultId : executor.proxyId;
+			const profile = proxies.proxies.find((entry) => entry.id === wanted);
+			const nodes = profile?.mode === "subscription" ? profile.nodes : [];
+			const chosen =
+				nodes.find((node) => node.tag === executor.proxyNode) ??
+				nodes.find((node) => node.tag === profile?.nodeTag);
+			const linked = projects.filter((project) => project.executorId === executor.id);
+			return {
+				id: executor.id,
+				name: executor.name,
+				container: executor.container,
+				state: states.get(executor.container) ?? "missing",
+				...(executor.auto ? { auto: true } : {}),
+				manualStop: executor.manualStop === true,
+				projectCount: linked.length,
+				projectNames: linked.map((project) => project.name),
+				gateway: executor.gateway ?? false,
+				proxyId: executor.proxyId,
+				proxyName: profile?.name ?? null,
+				proxyNode: executor.proxyNode,
+				proxyNodeName: nodes.length > 0 ? (chosen?.name ?? null) : null,
+				egressIp: executor.egressIp ?? null,
+			};
+		});
+	}
+
+	async function broadcastExecutors(socket?: WebSocket): Promise<void> {
+		const message = { type: "executors", executors: await executorInfos() } satisfies SentinelServerMessage;
+		if (socket) {
+			if (socket.readyState === WebSocket.OPEN) sendTo(socket, message);
+			return;
+		}
+		broadcast(message);
 	}
 
 	/**
@@ -1197,6 +1303,7 @@ export async function startSentinelServer(
 			if (errors.length > 0) broadcast({ type: "error", message: errors.join("\n") });
 		}
 		await broadcastProjects();
+		await broadcastExecutors();
 		await ensureEnvironment(true);
 		broadcastEnvironment();
 	}
@@ -1240,6 +1347,7 @@ export async function startSentinelServer(
 				return;
 			}
 			await broadcastProjects(false);
+			broadcastExecutors();
 			sendJson(response, { id: result.project.id, name: result.project.name });
 		} catch (error) {
 			if (!response.destroyed) {
@@ -1951,12 +2059,18 @@ export async function startSentinelServer(
 				return;
 			}
 			if (path === "/api/container-security" || path.startsWith("/api/container-security/")) {
-				void handleContainerSecurityApi(request, response, containerSecurity, {
-					project: () => runtime.currentProject,
-					authorized: () =>
-						(!authEnabled || hasValidSession(currentAuth(), request)) &&
-						!consentFor(currentAuth()?.username ?? null).required,
-				});
+				void handleContainerSecurityApi(
+					request,
+					response,
+					containerSecurity,
+					{
+						project: () => runtime.currentProject,
+						authorized: () =>
+							(!authEnabled || hasValidSession(currentAuth(), request)) &&
+							!consentFor(currentAuth()?.username ?? null).required,
+					},
+					agentDir,
+				);
 				return;
 			}
 			if (path === "/api/projects/network-security") {
@@ -2237,6 +2351,7 @@ export async function startSentinelServer(
 				activeProjectId: runtime.currentProject?.id ?? null,
 			});
 		});
+		if (agentDir) void broadcastExecutors(socket);
 		// Engineering mode: the engine list and doctrine list are pushed per connect.
 		broadcastEngines(socket);
 		if (agentDir) sendTo(socket, { type: "doctrines", doctrines: listDoctrines(agentDir) });
@@ -2853,6 +2968,7 @@ export async function startSentinelServer(
 						applied: switched.applied,
 					} satisfies SentinelServerMessage);
 					await broadcastProjects();
+					await broadcastExecutors();
 					return;
 				}
 				case "set_default_proxy": {
@@ -2916,6 +3032,7 @@ export async function startSentinelServer(
 						applied: saved.applied,
 					} satisfies SentinelServerMessage);
 					await broadcastProjects();
+					await broadcastExecutors();
 					await ensureEnvironment(true);
 					broadcastEnvironment();
 					return;
@@ -3315,6 +3432,216 @@ export async function startSentinelServer(
 					await broadcastProjects();
 					return;
 				}
+				case "list_executors": {
+					await broadcastExecutors(socket);
+					return;
+				}
+				case "add_executor": {
+					if (!agentDir) {
+						sendError(socket, t("内部错误：agentDir 未初始化"));
+						return;
+					}
+					const created = await addExecutor(agentDir, {
+						name: message.name,
+						proxyId: message.proxyId,
+						proxyNode: message.proxyNode,
+					});
+					if (created.error) {
+						sendError(socket, created.error);
+						return;
+					}
+					await broadcastExecutors();
+					await broadcastProjects();
+					return;
+				}
+				case "rename_executor": {
+					if (!agentDir) {
+						sendError(socket, t("内部错误：agentDir 未初始化"));
+						return;
+					}
+					const renamed = await renameExecutor(agentDir, message.id, message.name);
+					if (renamed.error) {
+						sendError(socket, renamed.error);
+						return;
+					}
+					await broadcastExecutors();
+					await broadcastProjects();
+					return;
+				}
+				case "remove_executor": {
+					if (!agentDir) {
+						sendError(socket, t("内部错误：agentDir 未初始化"));
+						return;
+					}
+					const executor = findExecutor(agentDir, message.id);
+					if (!executor) {
+						sendError(socket, t("执行器不存在"));
+						return;
+					}
+					if (message.confirmName !== executor.name) {
+						sendError(socket, t("确认失败：请输入完整执行器名「{name}」", { name: executor.name }));
+						return;
+					}
+					const removed = await removeExecutor(agentDir, message.id);
+					if (removed.error) {
+						sendError(socket, removed.error);
+						return;
+					}
+					await broadcastExecutors();
+					await broadcastProjects();
+					return;
+				}
+				case "stop_executor": {
+					if (!agentDir) {
+						sendError(socket, t("内部错误：agentDir 未初始化"));
+						return;
+					}
+					const executor = findExecutor(agentDir, message.id);
+					if (!executor) {
+						sendError(socket, t("执行器不存在"));
+						return;
+					}
+					const linked = listProjects(agentDir).projects.filter((project) => project.executorId === executor.id);
+					let busyEngines = 0;
+					let busySessions = 0;
+					for (const project of linked) {
+						const busy = projectActivity(project.id);
+						busyEngines += busy.engines;
+						busySessions += busy.sessions;
+					}
+					if (busyEngines > 0 || busySessions > 0) {
+						sendError(
+							socket,
+							t(
+								"该执行器还有正在运行的内容（{engines} 个工程、{sessions} 个会话）：请先暂停工程或等它结束，再停止容器",
+								{ engines: busyEngines, sessions: busySessions },
+							),
+						);
+						return;
+					}
+					const stopped = await stopExecutor(agentDir, executor.id);
+					if (stopped.error) {
+						sendError(socket, stopped.error);
+						return;
+					}
+					const activeLinked = linked.find((project) => project.id === runtime.currentProject?.id);
+					if (activeLinked) {
+						await runtime.detachProject(activeLinked.workDir);
+						broadcastSnapshot();
+					}
+					await broadcastExecutors();
+					await broadcastProjects();
+					return;
+				}
+				case "start_executor": {
+					if (!agentDir) {
+						sendError(socket, t("内部错误：agentDir 未初始化"));
+						return;
+					}
+					const started = await startExecutor(agentDir, message.id);
+					if (started.error) {
+						sendError(socket, started.error);
+						return;
+					}
+					if (started.created) {
+						await ensureEnvironment(true);
+						broadcastEnvironment();
+					}
+					await broadcastExecutors();
+					await broadcastProjects();
+					return;
+				}
+				case "recreate_executor": {
+					if (!agentDir) {
+						sendError(socket, t("内部错误：agentDir 未初始化"));
+						return;
+					}
+					const recreated = await recreateExecutor(agentDir, message.id);
+					if (recreated.error) {
+						sendError(socket, recreated.error);
+						return;
+					}
+					await broadcastExecutors();
+					await broadcastProjects();
+					await ensureEnvironment(true);
+					broadcastEnvironment();
+					return;
+				}
+				case "set_executor_proxy": {
+					if (!agentDir) {
+						sendError(socket, t("内部错误：agentDir 未初始化"));
+						return;
+					}
+					const saved = await changeExecutorProxy(
+						agentDir,
+						message.executorId,
+						message.proxyId,
+						message.proxyNode,
+					);
+					if (saved.error) {
+						sendError(socket, saved.error);
+						return;
+					}
+					sendTo(socket, {
+						type: "executor_proxy_saved",
+						executorId: message.executorId,
+						applied: saved.applied,
+					} satisfies SentinelServerMessage);
+					await broadcastExecutors();
+					await broadcastProjects();
+					return;
+				}
+				case "switch_executor_node": {
+					if (!agentDir) {
+						sendError(socket, t("内部错误：agentDir 未初始化"));
+						return;
+					}
+					const executor = findExecutor(agentDir, message.executorId);
+					if (!executor) {
+						sendError(socket, t("执行器不存在"));
+						return;
+					}
+					const switched = executor.gateway
+						? await changeExecutorProxy(agentDir, executor.id, executor.proxyId, message.nodeTag)
+						: await switchProjectNode(agentDir, executor, message.nodeTag);
+					if (switched.error) {
+						sendError(socket, switched.error);
+						return;
+					}
+					if (!executor.gateway) {
+						const stored = setExecutorProxy(agentDir, executor.id, executor.proxyId, message.nodeTag);
+						if (stored.error) {
+							sendError(socket, stored.error);
+							return;
+						}
+					}
+					sendTo(socket, {
+						type: "executor_proxy_saved",
+						executorId: executor.id,
+						applied: switched.applied,
+					} satisfies SentinelServerMessage);
+					await broadcastExecutors();
+					await broadcastProjects();
+					return;
+				}
+				case "set_project_executor": {
+					if (!agentDir) {
+						sendError(socket, t("内部错误：agentDir 未初始化"));
+						return;
+					}
+					const moved = await setProjectExecutor(agentDir, message.projectId, message.executorId);
+					if (moved.error) {
+						sendError(socket, moved.error);
+						return;
+					}
+					if (moved.project && runtime.currentProject?.id === moved.project.id) {
+						await runtime.detachProject(moved.project.workDir);
+						broadcastSnapshot();
+					}
+					await broadcastExecutors();
+					await broadcastProjects();
+					return;
+				}
 				case "add_project": {
 					if (!agentDir) {
 						sendError(socket, t("内部错误：agentDir 未初始化"));
@@ -3324,11 +3651,13 @@ export async function startSentinelServer(
 						name: message.name,
 						proxyId: message.proxyId,
 						proxyNode: message.proxyNode,
+						executorId: message.executorId,
 					});
 					if (result.error) {
 						sendError(socket, result.error);
 						return;
 					}
+					await broadcastExecutors();
 					await broadcastProjects();
 					return;
 				}
@@ -3362,14 +3691,17 @@ export async function startSentinelServer(
 						if (wasActive) await runtime.detachProject(target.workDir);
 						console.error(`[sentinel-server] 删除项目 ${target.name} 的容器，项目与数据保留`);
 						await broadcastProjects();
+						await broadcastExecutors();
 						if (wasActive) broadcastSnapshot();
 						return;
 					}
 					// Scope "data": unregister, remove the container, and delete what the
 					// project owned — records, session files and the work directory.
-					const result = mitm
-						? await mitm.purge(message.id, () => removeProject(agentDir, message.id, "data"))
-						: await removeProject(agentDir, message.id, "data");
+					// A shared executor's MITM service belongs to the executor, not the project.
+					const result =
+						mitm && !target.executorId
+							? await mitm.purge(message.id, () => removeProject(agentDir, message.id, "data"))
+							: await removeProject(agentDir, message.id, "data");
 					if (result.error) {
 						sendError(socket, result.error);
 						return;
@@ -3400,6 +3732,7 @@ export async function startSentinelServer(
 						`[sentinel-server] 删除项目 ${target.name}，连带删除 ${purged} 条漏洞记录、${purgedGates} 条守门记录、${purgedModels} 份业务建模记录、${purgedCaptures} 条抓包记录、${purgedAssetQueries} 条资产测绘记录、${purgedLibraryAssets} 条资产库记录、${purgedWebSearch} 条 Web 搜索记录、${purgedSupervisor} 个监督会话、${purgedSessions} 个会话文件${workDir.ok ? "与工作目录" : `（工作目录未删除：${workDir.error ?? ""}）`}`,
 					);
 					await broadcastProjects();
+					await broadcastExecutors();
 					broadcastSnapshot();
 					return;
 				}
@@ -3441,6 +3774,7 @@ export async function startSentinelServer(
 						broadcastSnapshot();
 					}
 					await broadcastProjects();
+					await broadcastExecutors();
 					return;
 				}
 				case "start_project": {
@@ -3460,6 +3794,7 @@ export async function startSentinelServer(
 						broadcastEnvironment();
 					}
 					await broadcastProjects();
+					await broadcastExecutors();
 					return;
 				}
 				case "recreate_project": {
@@ -3477,6 +3812,7 @@ export async function startSentinelServer(
 						return;
 					}
 					await broadcastProjects();
+					await broadcastExecutors();
 					await ensureEnvironment(true);
 					broadcastEnvironment();
 					return;
@@ -3508,6 +3844,7 @@ export async function startSentinelServer(
 						name: target.name,
 						container: target.container,
 						cwd: target.workDir,
+						containerRoot: projectContainerRoot(target),
 					});
 					await broadcastProjects();
 					await broadcastSessions();
@@ -3636,6 +3973,7 @@ export async function startSentinelServer(
 						projectId: project.id,
 						projectName: project.name,
 						container: project.container,
+						...(project.containerRoot ? { containerRoot: project.containerRoot } : {}),
 						cols: message.cols,
 						rows: message.rows,
 					});
@@ -3828,6 +4166,7 @@ export async function startSentinelServer(
 						vulnId: vuln.id,
 						label: vuln.label,
 						container: project.container,
+						...(project.containerRoot ? { containerRoot: project.containerRoot } : {}),
 						poc: vuln.poc,
 						cols: message.cols,
 						rows: message.rows,

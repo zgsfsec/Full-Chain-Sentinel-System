@@ -1174,9 +1174,15 @@ paths:
   /api/projects/egress-ip:
     get:
       tags: [项目]
-      summary: 项目最近一次测得的出口 IP
+      summary: 项目或执行器最近一次测得的出口 IP
+      description: "`projectId` 与 `executorId` 二选一：传项目 ID 时返回其执行器的出口 IP，传执行器 ID 时直接返回该执行器的出口 IP。"
       parameters:
-        - $ref: "#/components/parameters/projectId"
+        - name: projectId
+          in: query
+          schema: { type: string }
+          example: project-1
+          description: "项目的 ID；与 `executorId` 二选一。"
+        - $ref: "#/components/parameters/executorId"
       responses:
         "200":
           description: "没测过时 `result` 是 `null`；测过时是 `ip`、`location` 和测试时间 `testedAt`（毫秒时间戳）。"
@@ -1189,10 +1195,15 @@ paths:
           $ref: "#/components/responses/ServiceUnavailable"
     post:
       tags: [项目]
-      summary: 测试项目的出口 IP
-      description: 用项目自己的出口真实访问一次外部服务。
+      summary: 测试项目或执行器的出口 IP
+      description: 用项目所属执行器或指定执行器的出口真实访问一次外部服务。
       parameters:
-        - $ref: "#/components/parameters/projectId"
+        - name: projectId
+          in: query
+          schema: { type: string }
+          example: project-1
+          description: "项目的 ID；与 `executorId` 二选一。"
+        - $ref: "#/components/parameters/executorId"
       responses:
         "200":
           description: 测试结果，`result` 里有 `ip`、`location` 和 `testedAt`（毫秒时间戳）。
@@ -4461,6 +4472,12 @@ components:
       schema: { type: string }
       example: project-1
       description: "当前项目的 ID。必须是被选中的那个项目，`GET /api/assets/import` 可以拿到它。"
+    executorId:
+      name: executorId
+      in: query
+      schema: { type: string }
+      example: executor-1
+      description: "执行器的 ID；用于按执行器查询或测试出口 IP，与 `projectId` 二选一。"
     page:
       name: page
       in: query

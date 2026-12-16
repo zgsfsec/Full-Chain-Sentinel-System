@@ -25,7 +25,9 @@ import { t } from "./i18n.ts";
 /** The folder to archive and the container that can read it. */
 export interface FolderArchiveSource {
 	container: string;
-	/** Normalized container path, /work or below it. */
+	/** Project directory inside the container (/work/<hash>, or /work for legacy). */
+	containerRoot?: string;
+	/** Normalized logical path, /work or below it. */
 	path: string;
 	/** Used only for the root archive's filename. */
 	projectName: string;
@@ -110,7 +112,8 @@ async function runContainerTar(
 ): Promise<{ code: number; stderr: string }> {
 	if (signal.aborted) return { code: 130, stderr: "" };
 	const relative = source.path === WORK_ROOT ? "." : source.path.slice(WORK_ROOT.length + 1);
-	const child = spawnInContainer(source.container, 'exec tar -cz -C /work -- "$1"', [relative]);
+	const root = (source.containerRoot ?? "/work").replace(/\/+$/, "") || "/work";
+	const child = spawnInContainer(source.container, 'exec tar -cz -C "$2" -- "$1"', [relative, root]);
 	const output = createWriteStream(source.filePath, { flags: "wx", mode: 0o600 });
 	let bytes = 0;
 	let stderr = "";

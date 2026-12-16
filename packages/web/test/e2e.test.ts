@@ -1193,8 +1193,10 @@ beforeAll(async () => {
 	// Create and enter the project every other test runs inside.
 	send({ type: "add_project", name: PROJECT_NAME });
 	const created = await waitFor((message) => message.type === "projects" && message.projects.length === 1);
-	const projectId = (created as { projects: Array<{ id: string }> }).projects[0]?.id ?? "";
+	const createdRow = (created as { projects: Array<{ id: string; cwd: string }> }).projects[0];
+	const projectId = createdRow?.id ?? "";
 	expect(projectId).not.toBe("");
+	workDir = createdRow?.cwd ?? workDir;
 	mainProjectId = projectId;
 	send({ type: "switch_project", id: projectId });
 	const entered = await snapshotWhere((snapshot_) => snapshot_.project?.id === projectId);

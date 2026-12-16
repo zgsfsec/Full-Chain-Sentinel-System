@@ -32,7 +32,7 @@ import type { AgentToolResult, ToolDefinition } from "@earendil-works/pi-coding-
 import { defineTool } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import type { CaptureStore } from "./captures.ts";
-import { execInContainer } from "./docker.ts";
+import { containerPathFor, execInContainer } from "./docker.ts";
 import type { IosDevice } from "./ios.ts";
 import { IOS_MAX_STREAM_BYTES, type IosRequestInput, type IosResult } from "./ios-protocol.ts";
 import { machoInfo } from "./macho.ts";
@@ -95,6 +95,8 @@ export interface IosToolContext {
 	workDir: () => string;
 	/** The project container, for the ipa_* static tools (unzip / plistutil). */
 	container: () => string;
+	/** Project directory inside the container (/work/<hash>, or /work for legacy). */
+	containerRoot?: () => string;
 	/**
 	 * The approval chain for device commands (mode auto/review/ai). Returns the
 	 * command that may run (the approval card may edit it), or rejects with a
@@ -180,11 +182,11 @@ function parseJson(text: string | undefined, what: string): unknown {
 	}
 }
 
-/** Map a host path under the project to its path inside the container (/work). */
+/** Map a host path under the project to its path inside the container. */
 export function containerPath(ctx: IosToolContext, hostPath: string): string {
 	const rel = relative(resolve(ctx.workDir()), resolve(hostPath));
 	if (rel === "" || rel.startsWith("..")) throw new Error("路径必须在工程目录内");
-	return `/work/${rel.split(sep).join("/")}`;
+	return containerPathFor(`/work/${rel.split(sep).join("/")}`, ctx.containerRoot?.() ?? "/work");
 }
 
 /** Stream one device file to a local path; returns the byte count. */

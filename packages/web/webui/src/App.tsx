@@ -49,6 +49,7 @@ import { PocSourcesPanel } from "./components/PocSourcesPanel.tsx";
 import { type PresetImportNotice, PresetPanel } from "./components/PresetPanel.tsx";
 import { ProjectGate } from "./components/ProjectGate.tsx";
 import { ProjectsPage } from "./components/ProjectsPage.tsx";
+import { ExecutorsPage } from "./components/ExecutorsPage.tsx";
 import { ProxyPage } from "./components/ProxyPage.tsx";
 import { RunFold } from "./components/RunFold.tsx";
 import { SecurityPanel } from "./components/SecurityPanel.tsx";
@@ -110,6 +111,7 @@ import type {
 	SentinelEngine,
 	SentinelSwarmBoardSnapshot,
 	SentinelEnvReport,
+	SentinelExecutorInfo,
 	SentinelFileEntry,
 	SentinelFilePreview,
 	SentinelForkPoint,
@@ -401,7 +403,9 @@ export function App() {
 	const [branchOpen, setBranchOpen] = useState(() => localStorage.getItem("sentinel-branch-open") === "1");
 	const [projects, setProjects] = useState<SentinelProjectInfo[]>([]);
 	const [activeProject, setActiveProject] = useState<SentinelProjectInfo | null>(null);
+	const [executors, setExecutors] = useState<SentinelExecutorInfo[]>([]);
 	const [projectAction] = useState(() => new ProjectAction());
+	const [executorAction] = useState(() => new ProjectAction());
 	const [tree, setTree] = useState<SessionTreeNodeView[]>([]);
 	const [leafId, setLeafId] = useState<string | null>(null);
 	const [forkPoints, setForkPoints] = useState<SentinelForkPoint[]>([]);
@@ -1236,6 +1240,15 @@ export function App() {
 					}
 					return;
 				}
+				case "executor_proxy_saved": {
+					if (message.error) {
+						executorAction.failed(message.error);
+						pushError(t("执行器代理保存失败：{error}", { error: message.error }));
+						return;
+					}
+					executorAction.succeeded();
+					return;
+				}
 				case "image_build_log":
 					setBuildLog((prev) => [...prev.slice(-499), message.line]);
 					return;
@@ -1393,6 +1406,11 @@ export function App() {
 					// This broadcast is how create / remove / rebuild report success, so it
 					// has to release the form that is waiting for one.
 					projectAction.succeeded();
+					break;
+				case "executors":
+					setExecutors(Array.isArray(message.executors) ? message.executors : []);
+					// Executor lifecycle actions report success through the broadcast.
+					executorAction.succeeded();
 					break;
 				case "files":
 					filePathRef.current = message.path;
@@ -1845,6 +1863,7 @@ export function App() {
 							: message.message,
 					);
 					projectAction.failed(message.message);
+					executorAction.failed(message.message);
 					break;
 			}
 		},
@@ -2049,6 +2068,7 @@ export function App() {
 					"get_environment",
 					"get_stats",
 					"list_projects",
+					"list_executors",
 					"list_code_monitors",
 					"get_state",
 					"get_gatekeeper_config",
@@ -2137,9 +2157,69 @@ export function App() {
 
 	/** Create a project and resolve with the server's error message, if any. */
 	const addProject = useCallback(
-		(name: string, proxyId?: string | null, proxyNode?: string): Promise<string | null> =>
-			projectAction.run(() => send({ type: "add_project", name, proxyId, proxyNode })),
+		(name: string, proxyId?: string | null, proxyNode?: string, executorId?: string): Promise<string | null> =>
+			projectAction.run(() => send({ type: "add_project", name, proxyId, proxyNode, executorId })),
 		[projectAction, send],
+	);
+
+	const setProjectExecutor = useCallback(
+		(projectId: string, executorId: string): Promise<string | null> =>
+			projectAction.run(() => send({ type: "set_project_executor", projectId, executorId })),
+		[projectAction, send],
+	);
+
+	/** Executor lifecycle actions answer through the executors broadcast. */
+	const addExecutor = useCallback(
+		(name: string, proxyId?: string | null, proxyNode?: string): Promise<string | null> =>
+			executorAction.run(() => send({ type: "add_executor", name, proxyId, proxyNode }), 180000),
+		[executorAction, send],
+	);
+
+	const renameExecutor = useCallback(
+		(id: string, name: string): Promise<string | null> =>
+			executorAction.run(() => send({ type: "rename_executor", id, name })),
+		[executorAction, send],
+	);
+
+	const removeExecutor = useCallback(
+		(id: string, confirmName: string): Promise<string | null> =>
+			executorAction.run(() => send({ type: "remove_executor", id, confirmName }), 120000),
+		[executorAction, send],
+	);
+
+	const stopExecutor = useCallback(
+		(id: string): Promise<string | null> => executorAction.run(() => send({ type: "stop_executor", id })),
+		[executorAction, send],
+	);
+
+	const startExecutor = useCallback(
+		(id: string): Promise<string | null> => executorAction.run(() => send({ type: "start_executor", id }), 180000),
+		[executorAction, send],
+	);
+
+	const recreateExecutor = useCallback(
+		(id: string): Promise<string | null> =>
+			executorAction.run(() => send({ type: "recreate_executor", id }), 240000),
+		[executorAction, send],
+	);
+
+	/** Save an executor's proxy; a different node on the same profile switches it live. */
+	const saveExecutorProxy = useCallback(
+		(id: string, proxyId: string | null | undefined, proxyNode?: string): Promise<string | null> => {
+			const executor = executors.find((entry) => entry.id === id);
+			const sameProfile = executor !== undefined && executor.proxyId === proxyId;
+			if (sameProfile && typeof proxyId === "string" && proxyNode !== undefined) {
+				return executorAction.run(
+					() => send({ type: "switch_executor_node", executorId: id, nodeTag: proxyNode }),
+					180000,
+				);
+			}
+			return executorAction.run(
+				() => send({ type: "set_executor_proxy", executorId: id, proxyId, proxyNode }),
+				180000,
+			);
+		},
+		[executorAction, executors, send],
 	);
 
 	const recreateProject = useCallback(
@@ -2461,7 +2541,11 @@ export function App() {
 				break;
 			case "projects":
 				send({ type: "list_projects" });
+				send({ type: "list_executors" });
 				send({ type: "list_sessions" });
+				break;
+			case "executors":
+				send({ type: "list_executors" });
 				break;
 			case "proxies":
 				// The page's own view, not the environment report: opening it must not
@@ -3384,6 +3468,7 @@ export function App() {
 						<ProjectGate
 							projects={projects}
 							proxyConfig={proxyView}
+							executors={executors}
 							busy={streaming}
 							onCreate={addProject}
 							onSwitch={(id) => send({ type: "switch_project", id })}
@@ -3753,12 +3838,27 @@ export function App() {
 							activeProject={snapshot?.project ?? null}
 							busy={streaming}
 							proxyConfig={proxyView}
+							executors={executors}
 							onCreate={addProject}
 							onRecreate={recreateProject}
 							onRemove={removeProject}
 							onStop={stopProject}
 							onStart={startProject}
 							onSaveProxy={saveProjectProxy}
+							onSetExecutor={setProjectExecutor}
+						/>
+					) : page === "executors" ? (
+						<ExecutorsPage
+							executors={executors}
+							proxyConfig={proxyView}
+							connected={connected}
+							onCreate={addExecutor}
+							onRename={renameExecutor}
+							onRemove={removeExecutor}
+							onStop={stopExecutor}
+							onStart={startExecutor}
+							onRecreate={recreateExecutor}
+							onSaveProxy={saveExecutorProxy}
 						/>
 					) : page === "proxies" ? (
 						<ProxyPage
