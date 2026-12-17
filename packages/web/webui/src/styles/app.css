@@ -448,6 +448,14 @@ body {
 	z-index: 2;
 }
 
+/* A fixed-end body cell sits one step above plain cells so it can cover the
+   columns it overlaps. The header's fixed cells have to sit above the body's
+   fixed cells too, otherwise the right-hand action column paints through the
+   sticky header while the table scrolls vertically. */
+:is(.ui-page__body, .settings-page__content) .ant-table-thead > tr > th:is(.ant-table-cell-fix-start, .ant-table-cell-fix-end) {
+	z-index: calc(var(--z-offset-reverse, 0) + 4);
+}
+
 :is(.ui-page__body, .settings-page__content) .ant-table-pagination {
 	flex: none;
 	margin-block: 8px 0 !important;
