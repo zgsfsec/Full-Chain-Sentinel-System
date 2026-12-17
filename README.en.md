@@ -29,7 +29,7 @@ Include **"全链哨兵"** in your greeting when joining.
 
 ### 1. Download and start
 
-Install and start Docker. Download the archive for your operating system and architecture from [Releases](https://github.com/zgsfsec/Full-Chain-Sentinel-System/releases).
+Install and start Docker when using container executors; the built-in local executor does not need a Docker image. Download the archive for your operating system and architecture from [Releases](https://github.com/zgsfsec/Full-Chain-Sentinel-System/releases).
 
 Linux x64 example:
 
@@ -46,7 +46,7 @@ On Windows, extract `sentinel-web-windows-x64.zip` and run `.\sentinel-web.exe` 
 
 Open the **complete entry URL** printed at startup. Create an account, accept the authorized-use statement, prepare the tool image under Settings → Environment, and add an endpoint and assign the main model under Settings → Models. Then create a project.
 
-New projects have a work container and a persistent gateway. Switching proxies does not recreate the work container.
+When creating a project, choose a container executor (a work container and persistent gateway; switching proxies does not recreate the work container) or the built-in **Local** executor. The local executor runs directly as the user running the pi service with the host shell and installed tools, shared by all local projects. It has no sandbox or rollback, does not restrict files or commands to the project directory, and has no proxy, traffic audit, MITM, container security monitoring, or container start/stop. Creating a local project or switching between executor kinds asks for risk confirmation first.
 
 Under Settings → Security, enable **Block private network connections** for the current project; it defaults off. This restricts container access to private networks, the host, other containers, and cloud metadata, with IP/CIDR, protocol, and port exceptions. Existing containers need an explicit rebuild to reduce privileges; `/work` survives, other installations do not. macOS, Linux, and Windows require Linux containers. See [security boundaries](docs/security.en.md).
 
@@ -82,7 +82,7 @@ Stream replies, reasoning, and tool activity; use conversation branches, files, 
 
 ### 3. Projects and proxies
 
-Projects isolate workspaces, containers, conversations, and findings. New projects use a Kali work container and persistent gateway. Manage SOCKS5/HTTP, subscriptions, WireGuard, and OpenVPN profiles and switch project exits at runtime.
+Projects isolate workspaces, conversations, and findings. New projects can use a Kali work container and persistent gateway or the built-in local executor directly on the host. Manage SOCKS5/HTTP, subscriptions, WireGuard, and OpenVPN profiles and switch container project exits at runtime.
 
 <details>
 <summary>View screenshots</summary>

@@ -29,7 +29,7 @@
 
 ### 1. 下载并启动
 
-先安装并启动 Docker，再从 [Releases](https://github.com/zgsfsec/Full-Chain-Sentinel-System/releases) 选择与你的系统和架构匹配的压缩包。
+使用容器执行器时先安装并启动 Docker；内置本机执行器不需要 Docker 镜像。从 [Releases](https://github.com/zgsfsec/Full-Chain-Sentinel-System/releases) 选择与你的系统和架构匹配的压缩包。
 
 Linux x64 示例：
 
@@ -46,7 +46,7 @@ Windows 解压 `sentinel-web-windows-x64.zip` 后，在 PowerShell 运行 `.\sen
 
 打开启动日志中的**完整入口地址**，设置账号密码并确认授权声明。在「设置 → 环境」准备工具镜像，在「设置 → 模型」添加端点并分配主模型，然后创建项目。
 
-新项目包含工作容器与常驻网关，切换代理无需重建工作容器。
+新建项目时可选择容器执行器（工作容器与常驻网关，切换代理无需重建工作容器）或内置「本机」执行器。本机执行器以运行 pi 服务的系统用户身份直接使用宿主 Shell 与已安装工具，所有本地项目共用；没有沙箱和回滚，文件和命令不受项目目录限制，代理、流量审计、MITM、容器安全监控与容器启停等容器能力不可用。创建本机项目和跨执行器类型切换前会要求确认风险。
 
 可在「设置 → 安全」为当前项目开启「禁止内网连接」，默认关闭。开启后限制容器访问内网、宿主机、其他容器和云元数据地址，可按 IP/CIDR、协议和端口添加例外。旧容器需显式重建以收紧权限，`/work` 保留，其余安装会清除；macOS、Linux、Windows 均要求 Linux 容器。详见[安全边界](docs/security.md)。
 
@@ -82,7 +82,7 @@ Windows 解压 `sentinel-web-windows-x64.zip` 后，在 PowerShell 运行 `.\sen
 
 ### 3. 项目与代理
 
-项目隔离工作目录、容器、会话与漏洞记录。新项目使用 Kali 工作容器和常驻网关；代理页管理 SOCKS5/HTTP、订阅、WireGuard 与 OpenVPN，运行中的项目可切换出口。
+项目隔离工作目录、会话与漏洞记录。新项目可以使用 Kali 工作容器和常驻网关，也可以使用内置本机执行器直接运行在宿主上；代理页管理 SOCKS5/HTTP、订阅、WireGuard 与 OpenVPN，运行中的容器项目可切换出口。
 
 <details>
 <summary>查看界面截图</summary>

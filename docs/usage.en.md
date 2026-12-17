@@ -31,6 +31,11 @@ The platform covers Web, mini-program, and app testing. These clients run in dif
 ## Usage
 
 Create a project before using the console; otherwise it cannot be used.
+
+A project can use a container executor or the built-in **Local** executor. The local executor runs in the host shell as the user running the pi service and is shared by all local projects. It has no sandbox or rollback, and files and commands are not restricted to the project directory. Exit-IP checks remain available: the console sends the HTTPS request directly without curl or Docker. Proxy, traffic audit, MITM, WebFuzz, container network and security monitoring, container start/stop/rebuild, vulnerability PoC, code monitoring, and Android/iOS are unavailable. Creating a local project or switching executor kinds asks for risk confirmation. See [security boundaries](security.en.md#section-2).
+
+A container executor mounts only the project directories linked to it. Projects sharing that executor can read each other's data under `/work`; directories of projects not linked to it are not visible in its container. Linking, unlinking, or switching a project refreshes the affected executor containers, recreating running containers to apply the new mounts.
+
 ![Projects and container management](../images/screenshots/projects.png)
 
 ![Create a project](../images/screenshots/project-create.png)
