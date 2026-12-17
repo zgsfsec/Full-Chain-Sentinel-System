@@ -1,10 +1,11 @@
-import { Badge, Empty, Typography } from "antd";
-import { memo, useEffect, useMemo, useRef } from "react";
+import { Badge, Empty, Space, Typography } from "antd";
+import { memo, useEffect, useId, useMemo, useRef, useState } from "react";
 import { commanderEntries } from "../commander-process.ts";
 import { t } from "../i18n.ts";
 import { formatMs, toolSummary } from "../subagent-process.ts";
-import type { SentinelEngine, SentinelProjectInfo, SentinelSubagentEvent } from "../types.ts";
+import type { SentinelEngine, SentinelProjectInfo, SentinelSubagentEvent, SentinelTeamGoal } from "../types.ts";
 import { CommanderComposer } from "./EngineCommanderComposer.tsx";
+import { TeamGoalDrawer, TeamGoalPill } from "./EngineTeamGoal.tsx";
 import { MarkdownText } from "./MessageView.tsx";
 
 const { Text } = Typography;
@@ -29,6 +30,9 @@ interface CommanderFeedProps {
 	onSend: (message: unknown) => void;
 	active?: boolean;
 	readOnly?: boolean;
+	/** The coordinator-only Goal of a generic Swarm team; absent everywhere else. */
+	goal?: SentinelTeamGoal | null;
+	roundLimit?: number;
 }
 
 export const CommanderFeed = memo(function CommanderFeed({
@@ -39,10 +43,36 @@ export const CommanderFeed = memo(function CommanderFeed({
 	onSend,
 	active = true,
 	readOnly = false,
+	goal = null,
+	roundLimit = 0,
 }: CommanderFeedProps) {
 	const feed = useRef<HTMLDivElement>(null);
 	const follow = useRef(true);
 	const entries = useMemo(() => commanderEntries(events), [events]);
+	const [goalOpen, setGoalOpen] = useState(false);
+	const goalDrawerId = useId();
+	const goalPillRef = useRef<HTMLButtonElement>(null);
+	const goalCloseRef = useRef<HTMLButtonElement>(null);
+	useEffect(() => {
+		if (!goal && goalOpen) setGoalOpen(false);
+	}, [goal, goalOpen]);
+	useEffect(() => {
+		if (!goalOpen) return;
+		const onKeyDown = (event: KeyboardEvent) => {
+			if (event.key === "Escape") setGoalOpen(false);
+		};
+		window.addEventListener("keydown", onKeyDown);
+		return () => window.removeEventListener("keydown", onKeyDown);
+	}, [goalOpen]);
+	useEffect(() => {
+		if (!goalOpen) return;
+		const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+		goalCloseRef.current?.focus();
+		return () => {
+			if (previous?.isConnected && previous !== document.body) previous.focus();
+			else if (goalPillRef.current?.isConnected) goalPillRef.current.focus();
+		};
+	}, [goalOpen]);
 	useEffect(() => {
 		if (active && feed.current && follow.current) feed.current.scrollTop = feed.current.scrollHeight;
 	}, [entries, active]);
@@ -63,10 +93,22 @@ export const CommanderFeed = memo(function CommanderFeed({
 		<section className="engine-commander" aria-label={t("协调者")}>
 			<div className="engine-workspace__panel-head">
 				<Text strong>{readOnly ? t("历史指挥官记录") : t("协调者")}</Text>
-				<Badge
-					status={status === "running" ? "processing" : status === "completed" ? "success" : "default"}
-					text={STATUS_LABELS[status]}
-				/>
+				<Space size={8} align="center" wrap className="engine-team-goal__head-tools">
+					<Badge
+						status={status === "running" ? "processing" : status === "completed" ? "success" : "default"}
+						text={STATUS_LABELS[status]}
+					/>
+					{!readOnly && goal ? (
+						<TeamGoalPill
+							goal={goal}
+							roundLimit={roundLimit}
+							open={goalOpen}
+							drawerId={goalDrawerId}
+							onToggle={() => setGoalOpen((open) => !open)}
+							buttonRef={goalPillRef}
+						/>
+					) : null}
+				</Space>
 			</div>
 			<div
 				ref={feed}
@@ -205,6 +247,16 @@ export const CommanderFeed = memo(function CommanderFeed({
 					}}
 				/>
 			)}
+			{!readOnly && goal ? (
+				<TeamGoalDrawer
+					goal={goal}
+					roundLimit={roundLimit}
+					open={goalOpen}
+					drawerId={goalDrawerId}
+					onClose={() => setGoalOpen(false)}
+					closeButtonRef={goalCloseRef}
+				/>
+			) : null}
 		</section>
 	);
 }, sameCommanderFeedProps);
@@ -218,6 +270,8 @@ function sameCommanderFeedProps(previous: CommanderFeedProps, next: CommanderFee
 		previous.project === next.project &&
 		previous.events === next.events &&
 		previous.onSend === next.onSend &&
-		previous.readOnly === next.readOnly
+		previous.readOnly === next.readOnly &&
+		previous.goal === next.goal &&
+		previous.roundLimit === next.roundLimit
 	);
 }
