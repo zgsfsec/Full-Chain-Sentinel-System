@@ -59,6 +59,21 @@ test("the table is 项目 / 会话 / 漏洞 / 操作 with the counts from the se
 	expect(html).toContain(">12</span>");
 });
 
+test("the executor has its own column with the shared project count", () => {
+	const html = render([
+		project({
+			id: "p1",
+			name: "共享项目",
+			executorId: "executor-1",
+			executorName: "客户内网执行器",
+			executorProjectCount: 3,
+		}),
+	]);
+	expect(html).toContain("执行器");
+	const cells = row(html, "共享项目").split("<td").slice(1);
+	expect(cells[1]).toContain("客户内网执行器 · 3");
+});
+
 test("project traffic audit defaults to off and reflects saved state", () => {
 	const off = render([project()]);
 	expect(off).toContain("流量审计");

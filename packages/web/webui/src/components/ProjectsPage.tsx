@@ -254,25 +254,34 @@ export function ProjectsPage({
 							{t("当前")}
 						</Tag>
 					) : null}
-					{project.executorName ? (
-						<Tooltip
-							title={
-								shared(project)
-									? t("执行器「{name}」：与另外 {count} 个项目共享容器、代理与 /work 根目录", {
-											name: project.executorName,
-											count: (project.executorProjectCount ?? 1) - 1,
-										})
-									: t("执行器「{name}」", { name: project.executorName })
-							}
-						>
-							<Tag icon={<ApartmentOutlined />} variant="filled" color={shared(project) ? "purple" : undefined}>
-								{project.executorName}
-								{shared(project) ? ` · ${project.executorProjectCount}` : ""}
-							</Tag>
-						</Tooltip>
-					) : null}
 				</Space>
 			),
+		},
+		{
+			title: t("执行器"),
+			key: "executor",
+			width: 160,
+			ellipsis: { showTitle: true },
+			render: (_, project) =>
+				project.executorName ? (
+					<Tooltip
+						title={
+							shared(project)
+								? t("执行器「{name}」：与另外 {count} 个项目共享容器、代理与 /work 根目录", {
+										name: project.executorName,
+										count: (project.executorProjectCount ?? 1) - 1,
+									})
+								: t("执行器「{name}」", { name: project.executorName })
+						}
+					>
+						<Tag icon={<ApartmentOutlined />} variant="filled" color={shared(project) ? "purple" : undefined}>
+							{project.executorName}
+							{shared(project) ? ` · ${project.executorProjectCount}` : ""}
+						</Tag>
+					</Tooltip>
+				) : (
+					<Text type="secondary">—</Text>
+				),
 		},
 		{
 			title: t("容器名"),
@@ -558,7 +567,7 @@ export function ProjectsPage({
 				search={false}
 				options={false}
 				pagination={false}
-				scroll={{ x: 1000 }}
+				scroll={{ x: 1160 }}
 				toolbar={{
 					title: (
 						<Space size={6}>
