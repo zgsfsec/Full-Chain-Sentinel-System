@@ -35,6 +35,7 @@ import { ProjectProxyFields } from "./ProjectProxyFields.tsx";
 const { Text } = Typography;
 
 function stateLabel(executor: SentinelExecutorInfo): string {
+	if (executor.kind === "local") return t("本机");
 	if (executor.state === "running") return t("运行中");
 	if (executor.state === "stopped") return executor.manualStop ? t("已停止（手动）") : t("已停止");
 	return t("无容器");
@@ -47,6 +48,7 @@ function stateStatus(executor: SentinelExecutorInfo): "success" | "default" | "w
 }
 
 function stateHint(executor: SentinelExecutorInfo): string {
+	if (executor.kind === "local") return t("本机执行器直接使用宿主环境，没有容器");
 	if (executor.state === "running") return t("执行器容器正在运行：停止后需要用「启动」重新启动");
 	if (executor.state === "stopped") {
 		return executor.manualStop
@@ -213,9 +215,13 @@ export function ExecutorsPage({
 					<Tooltip title={stateHint(executor)}>
 						<Badge status={stateStatus(executor)} />
 					</Tooltip>
-					<Text className="table-mono" title={`${executor.container} · ${stateLabel(executor)}`}>
-						{shortContainer(executor.container)}
-					</Text>
+					{executor.kind === "local" ? (
+						<Text>{t("本机")}</Text>
+					) : (
+						<Text className="table-mono" title={`${executor.container} · ${stateLabel(executor)}`}>
+							{shortContainer(executor.container)}
+						</Text>
+					)}
 				</Space>
 			),
 		},
@@ -272,6 +278,7 @@ export function ExecutorsPage({
 				<ProjectEgressIp
 					key={`${executor.id}:${executor.egressIp?.testedAt ?? 0}`}
 					executorId={executor.id}
+					memoryOnly={executor.kind === "local"}
 					connected={connected && executor.state === "running"}
 				/>
 			),
@@ -283,6 +290,9 @@ export function ExecutorsPage({
 			fixed: "right",
 			align: "right",
 			render: (_, executor) => {
+				if (executor.kind === "local") {
+					return <Text type="secondary">{t("内置")}</Text>;
+				}
 				const running = executor.state === "running";
 				const locked = executor.projectCount > 0;
 				return (
@@ -362,14 +372,15 @@ export function ExecutorsPage({
 		},
 	];
 
-	const runningCount = list.filter((executor) => executor.state === "running").length;
-	const sharedCount = list.filter((executor) => executor.projectCount > 1).length;
+	const containerExecutors = list.filter((executor) => executor.kind !== "local");
+	const runningCount = containerExecutors.filter((executor) => executor.state === "running").length;
+	const sharedCount = containerExecutors.filter((executor) => executor.projectCount > 1).length;
 
 	return (
 		<Page
 			title={t("执行器")}
 			description={t(
-				"执行器是一套 Docker 环境（工作容器 + 网关）；多个项目可以关联同一个执行器，按 /work/<hash> 共享容器。",
+				"容器执行器是一套 Docker 环境（工作容器 + 网关），多个项目可以关联同一个执行器共享容器；内置本机执行器让所有本地项目以宿主用户身份直接运行，无需 Docker 镜像。",
 			)}
 			extra={
 				<Button type="primary" icon={<PlusOutlined />} onClick={() => setCreateOpen(true)}>
@@ -432,12 +443,12 @@ export function ExecutorsPage({
 
 			<div className="project-hints">
 				<Text type="secondary">
-					{t("同一执行器下的项目共享已安装工具、/tmp、进程表和 localhost 端口；各自的工作目录挂在")}{" "}
+					{t("同一容器执行器下的项目共享已安装工具、/tmp、进程表和 localhost 端口；各自的工作目录挂在")}{" "}
 					<code>/work/&lt;hash&gt;</code>
-					{t(" 下。")}
+					{t(" 下。本机执行器为所有本地项目共用，直接使用宿主 Shell 与已安装工具，无沙箱、无回滚，且不受项目目录限制。")}
 				</Text>
 				<Text type="secondary">
-					{t("代理、出网安全、流量审计、MITM 与容器安全监控都在执行器级别生效；删除执行器前需要先解绑项目。")}
+					{t("代理、出网安全、流量审计、MITM 与容器安全监控只在容器执行器上生效；本机执行器不支持这些能力，也没有容器启停或重建。删除执行器前需要先解绑项目。")}
 				</Text>
 			</div>
 

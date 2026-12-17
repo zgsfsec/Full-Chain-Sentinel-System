@@ -383,6 +383,114 @@ export function EnvironmentPanel({
 		return <Text type="secondary">{t("正在检查 Docker 环境…")}</Text>;
 	}
 
+	if (report.items.some((entry) => entry.id === "local-shell")) {
+		const warnings = report.items.filter((entry) => entry.status === "warn");
+		const okCount = report.items.filter((entry) => entry.status === "ok").length;
+		const failCount = report.items.filter((entry) => entry.status === "fail").length;
+		const skipCount = report.items.filter((entry) => entry.status === "skipped").length;
+		return (
+			<>
+				<SettingsBar
+					meta={
+						<>
+							<Tag color={report.ok ? "green" : "red"} variant="filled" className="envhub-verdict">
+								{report.ok ? t("环境可用") : t("环境不可用")}
+							</Tag>
+							<span className="settings-bar__meta">
+								{t("检查于")} {new Date(report.at).toLocaleString("zh-CN")} · {report.url}
+							</span>
+						</>
+					}
+					extra={
+						<>
+							{copyNote ? <Text type="secondary">{copyNote}</Text> : null}
+							<Button
+								icon={<CopyOutlined aria-hidden="true" />}
+								onClick={() => void copyDiagnostics()}
+								title={t("复制全部检查项，便于排障")}
+							>
+								{t("复制诊断")}
+							</Button>
+							<Button
+								icon={<ReloadOutlined aria-hidden="true" />}
+								onClick={refresh}
+								loading={checking}
+								title={t("重新检查")}
+							>
+								{t("复检")}
+							</Button>
+						</>
+					}
+				/>
+				<Alert
+					type={report.ok ? "success" : "error"}
+					showIcon
+					className="ui-page__alert"
+					title={
+						report.ok
+							? t("本机环境可用：命令以运行 pi 服务的系统用户身份在宿主 Shell 中执行。")
+							: t("本机环境检查未通过，请按下方检查项修复后复检。")
+					}
+					description={t("本机执行器不需要 Docker，也没有沙箱或回滚；文件和命令不受项目目录限制。")}
+				/>
+				{delayedReport === report ? (
+					<Alert
+						type="info"
+						showIcon
+						title={t("环境检查耗时较长，当前仍显示上次结果。请稍后复检，并确认服务连接正常。")}
+					/>
+				) : null}
+				<SettingsSection
+					className="settings-panel"
+					title={t("本机检查结果")}
+					description={t("通过 {ok} · 警告 {warn} · 失败 {fail} · 跳过 {skip}", {
+						ok: okCount,
+						warn: warnings.length,
+						fail: failCount,
+						skip: skipCount,
+					})}
+				>
+					{grouped(report.items).map(({ group, items }) => (
+						<section className="envhub-check-group" key={group}>
+							<Text strong className="envhub-check-group__title">
+								{t(group)}
+							</Text>
+							<div className="envhub-list">
+								{items.map((item) => (
+									<div key={item.id} className={`envhub-row status-${item.status}`}>
+										<Tag color={STATUS_COLORS[item.status]} variant="filled" className="envhub-row__status">
+											{STATUS_LABEL[item.status]}
+										</Tag>
+										<div className="envhub-row__body">
+											<Space size={6} wrap>
+												<Text strong>{item.label}</Text>
+												{item.blocking ? (
+													<Tag color="red" variant="filled">
+														{t("阻断")}
+													</Tag>
+												) : null}
+											</Space>
+											<Text type="secondary">{item.detail}</Text>
+											{item.hint ? <Text type="warning">{item.hint}</Text> : null}
+										</div>
+									</div>
+								))}
+							</div>
+						</section>
+					))}
+				</SettingsSection>
+				{warnings.length > 0 ? (
+					<SettingsNote>{t("警告项不影响运行，但可能让工具变慢或缺少能力，建议一并处理。")}</SettingsNote>
+				) : null}
+				{fallback ? (
+					<SettingsSection className="settings-panel" title={t("诊断信息（手动复制）")}>
+						<Input.TextArea className="envhub-diag" readOnly value={fallback} rows={12} />
+					</SettingsSection>
+				) : null}
+			</>
+		);
+	}
+
 	const { dockerReady } = environmentSetup(report);
 	const warnings = report.items.filter((entry) => entry.status === "warn");
 	const okCount = report.items.filter((entry) => entry.status === "ok").length;

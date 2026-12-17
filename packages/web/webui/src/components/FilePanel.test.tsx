@@ -72,3 +72,37 @@ test("ready and failed archives show their outcome", () => {
 	expect(failed).toContain("打包失败");
 	expect(failed).toContain("tar: boom");
 });
+
+test("a local file panel uses host paths for breadcrumbs and does not force /work", () => {
+	const html = renderToStaticMarkup(
+		<FilePanel
+			{...base}
+			local
+			state={{ ...base.state, path: "C:\\Users\\operator\\project" }}
+			archive={null}
+		/>,
+	);
+	expect(html).toContain("C:\\");
+	expect(html).toContain("operator");
+	expect(html).toContain("project");
+	expect(html).not.toContain(">/work<");
+});
+
+test("a container file panel shows its real /work/<hash> directory and treats it as the root", () => {
+	const html = renderToStaticMarkup(
+		<FilePanel
+			{...base}
+			containerRoot="/work/abcd1234"
+			state={{
+				...base.state,
+				path: "/work/abcd1234",
+				entries: [{ name: "sub", path: "/work/abcd1234/sub", type: "dir" as const, size: 0, mtime: 0 }],
+			}}
+			archive={null}
+		/>,
+	);
+	expect(html).toContain(">work<");
+	expect(html).toContain(">abcd1234<");
+	// Parent navigation is disabled at the project's real container root.
+	expect(html).toMatch(/<button[^>]*disabled=""[^>]*>.*?上级/s);
+});

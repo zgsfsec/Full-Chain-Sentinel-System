@@ -142,6 +142,23 @@ export const SETTINGS_CHILDREN: MenuEntry[] = [
 	{ page: "settings.hosts", label: t("系统 hosts"), icon: FileTextOutlined },
 ];
 
+/** Pages whose controls only exist for container executors. */
+export const LOCAL_DISABLED_PAGES = new Set<SentinelPageId>([
+	"mitm",
+	"webfuzz",
+	"pocs",
+	"codeintel",
+	"droid",
+	"ios",
+	"egress",
+	"traffic",
+	"container-security",
+	"proxies",
+	"settings.pocs",
+	"settings.network-tools",
+	"settings.hosts",
+]);
+
 /** Reveal the selected page, including settings and pinned plugin pages. */
 export function navigationOpenKeys(page: SentinelPageId): string[] {
 	if (page.startsWith("settings.")) return ["系统", "settings"];

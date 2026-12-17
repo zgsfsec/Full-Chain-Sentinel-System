@@ -1,5 +1,11 @@
 import { expect, test } from "vitest";
-import { accordionOpenKeys, NAV_GROUPS, navigationOpenKeys, SETTINGS_CHILDREN } from "./navigation.tsx";
+import {
+	accordionOpenKeys,
+	LOCAL_DISABLED_PAGES,
+	NAV_GROUPS,
+	navigationOpenKeys,
+	SETTINGS_CHILDREN,
+} from "./navigation.tsx";
 
 test("each page reveals its group when navigation happens outside the menu", () => {
 	for (const group of NAV_GROUPS) {
@@ -31,4 +37,10 @@ test("the playbook library sits with the tools and opens that group, not setting
 	expect(tools?.items.map((entry) => entry.page)).toContain("playbooks");
 	// Not a settings child: opening it reveals that group alone.
 	expect(navigationOpenKeys("playbooks")).toEqual(["资产与工具"]);
+});
+
+test("the local executor disables project-scoped container and code monitoring pages", () => {
+	expect(LOCAL_DISABLED_PAGES.has("codeintel")).toBe(true);
+	expect(LOCAL_DISABLED_PAGES.has("pocs")).toBe(true);
+	expect(LOCAL_DISABLED_PAGES.has("proxies")).toBe(true);
 });

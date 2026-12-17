@@ -18,11 +18,16 @@ export function ProjectExecutorField({
 	onChange: (value: string) => void;
 }) {
 	const list = Array.isArray(executors) ? executors : [];
+	const local = list.find((executor) => executor.id === value)?.kind === "local";
 	return (
 		<>
 			<Form.Item
 				label={t("执行器")}
-				extra={t("关联已有执行器会与其中的项目共享容器、代理与出网策略；保持独立则随项目自动创建专属执行器。")}
+				extra={
+					local
+						? t("本机执行器为所有本地项目共用，各项目仍使用独立工作目录；无需 Docker 镜像。")
+						: t("关联已有执行器会与其中的项目共享容器、代理与出网策略；保持独立则随项目自动创建专属执行器。")
+				}
 			>
 				<Select<string>
 					aria-label={t("执行器")}
@@ -39,11 +44,19 @@ export function ProjectExecutorField({
 					onChange={onChange}
 				/>
 			</Form.Item>
-			{value !== NEW_EXECUTOR ? (
+			{local ? (
+				<Alert
+					type="warning"
+					showIcon
+					title={t(
+						"本机执行器以运行 pi 服务的系统用户身份在宿主直接执行命令，使用宿主 Shell 与已安装工具。没有沙箱和回滚，且不受项目目录限制。代理、流量审计、MITM、容器安全监控及容器启停不可用；出口 IP 由控制台直接请求检测。",
+					)}
+				/>
+			) : value !== NEW_EXECUTOR ? (
 				<Alert
 					type="info"
 					showIcon
-					title={t("代理、出口 IP、流量审计、MITM 与容器安全监控跟随所选执行器，创建后仍可在项目列表切换执行器。")}
+					title={t("代理、流量审计、MITM 与容器安全监控跟随所选执行器，创建后仍可在项目列表切换执行器。")}
 				/>
 			) : null}
 		</>

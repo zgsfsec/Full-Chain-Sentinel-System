@@ -1,16 +1,16 @@
 /**
- * The operator's terminal: a real shell in the selected project's container.
+ * The operator's terminal: a real shell in the selected project's container or, for a
+ * local executor, on the host.
  *
  * It is the one panel that is not a view of the agent's work — nothing typed here is
  * gated, audited or sent to the model. That is the point: it is where an operator runs
  * the interactive half of an engagement (`nc -lvnp`, `top`, `ssh -t`) without spending
  * context or waiting for an approval.
  *
- * The pty is created inside the container by util-linux `script` (see
- * `packages/web/src/terminal.ts`), so the browser side is a plain xterm. Two
- * consequences are visible here and stated in the UI: the pty size is fixed when the
- * shell starts (`script` cannot resize it afterwards), and the shell outlives this
- * panel — closing it leaves the shell running, reopening replays the scrollback.
+ * A container pty is created by util-linux `script`; host shells use a pty where
+ * available and fall back to a line-edited shell without one. Either way the
+ * browser side is a plain xterm, the shell outlives this panel, and closing the
+ * panel leaves the shell running.
  */
 
 import { FitAddon } from "@xterm/addon-fit";
@@ -45,6 +45,7 @@ export function terminalFont(): string {
 export function TerminalPanel({
 	projectId,
 	projectName,
+	local = false,
 	onOpen,
 	onInput,
 	onClose,
@@ -52,6 +53,7 @@ export function TerminalPanel({
 }: {
 	projectId: string;
 	projectName: string;
+	local?: boolean;
 	onOpen: (projectId: string, cols: number, rows: number) => void;
 	onInput: (projectId: string, data: string) => void;
 	/** Ends the shell on the server. */
@@ -151,7 +153,7 @@ export function TerminalPanel({
 
 	const running = phase === "running";
 	const subtitle = session
-		? `${session.projectName} · ${session.container} · ${
+		? `${session.projectName} · ${session.container || t("本机")} · ${
 				session.status === "running" ? t("运行中") : t("已退出")
 			}`
 		: `${projectName} · ${t("未打开")}`;
@@ -189,9 +191,13 @@ export function TerminalPanel({
 					/>
 				) : null}
 				<Text type="secondary" className="terminal-hint">
-					{t(
-						"这个终端直接敲在项目容器里，不过审批、不进会话记录。窗口大小在打开时确定，全屏程序（top 等）要退出重进才对齐；关掉面板不会结束里面的进程。",
-					)}
+					{local
+						? t(
+								"这个终端直接运行宿主 Shell，不过审批、不进会话记录。宿主没有可用伪终端时会降级为逐行模式，全屏程序可能不可用；关掉面板不会结束里面的进程。",
+							)
+						: t(
+								"这个终端直接敲在项目容器里，不过审批、不进会话记录。窗口大小在打开时确定，全屏程序（top 等）要退出重进才对齐；关掉面板不会结束里面的进程。",
+							)}
 				</Text>
 			</div>
 		</Overlay>

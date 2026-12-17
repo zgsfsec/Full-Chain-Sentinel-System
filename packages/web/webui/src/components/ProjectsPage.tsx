@@ -1,15 +1,10 @@
 /**
  * The projects page.
  *
- * A project owns a work directory and the container that runs its tools, so
- * this is the console's root resource: creating, switching, stopping and
- * deleting them happens here, and every other page acts on the active one.
- *
- * Container and data are separate decisions: a container can be stopped or
- * thrown away while the project, its files and its records stay, and only the
- * data deletion takes those with it. The table is therefore about state, not
- * navigation: the primary button is always the action that applies to the
- * container's current state.
+ * A project owns a work directory, its records and its link to an executor.
+ * Creating, switching, renaming and deleting projects happens here; the
+ * executor owns the container, including its start, stop, rebuild and proxy.
+ * Container controls therefore live on the executors page only.
  */
 
 import {
@@ -18,10 +13,7 @@ import {
 	EditOutlined,
 	EllipsisOutlined,
 	GlobalOutlined,
-	PlayCircleOutlined,
 	PlusOutlined,
-	ReloadOutlined,
-	StopOutlined,
 } from "@ant-design/icons";
 import { ProTable } from "@ant-design/pro-components";
 import type { ProColumns } from "@ant-design/pro-components";
@@ -32,9 +24,9 @@ import { getLanguage, t } from "../i18n.ts";
 import { renameProject } from "../project-rename.ts";
 import type { SentinelExecutorInfo, SentinelProjectInfo, SentinelProxyConfigView } from "../types.ts";
 import { Page } from "../ui/Page.tsx";
-import { deleteConfirmMatches, PROJECT_REMOVE_OPTIONS } from "./ProjectDeleteDialog.tsx";
+import { deleteConfirmMatches } from "./ProjectDeleteDialog.tsx";
 import { NEW_EXECUTOR, ProjectExecutorField } from "./ProjectExecutorField.tsx";
-import { ProjectProxyDialog, type ProjectProxyChoice, projectProxyId, projectProxyNode } from "./ProjectProxyDialog.tsx";
+import { type ProjectProxyChoice, projectProxyId, projectProxyNode } from "./ProjectProxyDialog.tsx";
 import { ProjectProxyFields } from "./ProjectProxyFields.tsx";
 
 const { Text } = Typography;
@@ -52,13 +44,13 @@ function stateStatus(project: SentinelProjectInfo): "success" | "default" | "war
 }
 
 function stateHint(project: SentinelProjectInfo): string {
-	if (project.state === "running") return t("容器正在运行：停止后需要用「启动容器」重新启动");
+	if (project.state === "running") return t("容器正在运行；停止、启动与重建请在「执行器」页操作");
 	if (project.state === "stopped") {
 		return project.manualStop
-			? t("容器已被手动停止：进入该项目前需要点「启动容器」")
-			: t("容器已停止：点「启动容器」即可重新启动，容器里的安装内容都还在");
+			? t("容器已手动停止；请到「执行器」页停止或启动")
+			: t("容器已停止；请到「执行器」页启动或重建");
 	}
-	return t("容器不存在：点「启动容器」会按当前设置重新创建");
+	return t("容器尚未创建；请到「执行器」页启动或重建");
 }
 
 /**
@@ -77,11 +69,7 @@ export function ProjectsPage({
 	proxyConfig,
 	executors = [],
 	onCreate,
-	onRecreate,
 	onRemove,
-	onStop,
-	onStart,
-	onSaveProxy,
 	onSetExecutor,
 }: {
 	projects: SentinelProjectInfo[];
@@ -93,11 +81,8 @@ export function ProjectsPage({
 	/** Available executors, for linking a project at creation or later. */
 	executors?: SentinelExecutorInfo[];
 	onCreate: (name: string, proxyId?: string | null, proxyNode?: string, executorId?: string) => Promise<string | null>;
-	onRecreate: (id: string) => Promise<string | null>;
-	onRemove: (id: string, confirmName: string, scope: "container" | "data") => Promise<string | null>;
-	onStop: (id: string) => Promise<string | null>;
-	onStart: (id: string) => Promise<string | null>;
-	onSaveProxy: (id: string, proxyId: string | null | undefined, proxyNode?: string) => Promise<string | null>;
+	/** Delete project data only; containers are managed on the executors page. */
+	onRemove: (id: string, confirmName: string) => Promise<string | null>;
 	onSetExecutor?: (projectId: string, executorId: string) => Promise<string | null>;
 }) {
 	const { message, modal } = App.useApp();
@@ -110,9 +95,7 @@ export function ProjectsPage({
 	const [createProxy, setCreateProxy] = useState<ProjectProxyChoice>({ kind: "inherit" });
 	const [createExecutor, setCreateExecutor] = useState<string>(NEW_EXECUTOR);
 	const [confirmName, setConfirmName] = useState("");
-	const [scope, setScope] = useState<"container" | "data">("container");
 	const [deleteFor, setDeleteFor] = useState<SentinelProjectInfo | null>(null);
-	const [proxyFor, setProxyFor] = useState<SentinelProjectInfo | null>(null);
 	const [executorFor, setExecutorFor] = useState<SentinelProjectInfo | null>(null);
 	const [executorTarget, setExecutorTarget] = useState("");
 	const [renameFor, setRenameFor] = useState<SentinelProjectInfo | null>(null);
@@ -121,9 +104,14 @@ export function ProjectsPage({
 	const [renaming, setRenaming] = useState(false);
 	const renameTitle = getLanguage() === "en" ? "Rename project" : "修改项目名称";
 
+	const local = (project: SentinelProjectInfo): boolean => project.executorKind === "local";
+	const executorKind = (id: string): "container" | "local" =>
+		id === "local"
+			? "local"
+			: (Array.isArray(executors) ? executors : []).find((executor) => executor.id === id)?.kind ?? "container";
+
 	/** A project shares its container, proxy and audit scope with other projects on the same executor. */
-	const shared = (project: SentinelProjectInfo): boolean => (project.executorProjectCount ?? 0) > 1;
-	const sharedHint = t("该项目使用共享执行器，请在「执行器」页操作整个执行器");
+	const shared = (project: SentinelProjectInfo): boolean => !local(project) && (project.executorProjectCount ?? 0) > 1;
 
 	const confirmRename = async () => {
 		if (!renameFor || renaming) return;
@@ -143,12 +131,7 @@ export function ProjectsPage({
 		message.success(getLanguage() === "en" ? "Project renamed" : "项目名称已修改");
 	};
 
-	/**
-	 * Whether a project's container actions have to wait. A run owns the container
-	 * of the project it works in: stopping or replacing that one fails the run,
-	 * and the server refuses a stop. The run reaches nothing in other projects,
-	 * so their rows stay available while it streams.
-	 */
+	/** Project mutations wait while an action or a run in this project owns its records. */
 	const locked = (project: SentinelProjectInfo): boolean => actionBusy || (busy && project.id === activeProject?.id);
 
 	const run = async (work: () => Promise<string | null>): Promise<boolean> => {
@@ -163,11 +146,7 @@ export function ProjectsPage({
 		return true;
 	};
 
-	const create = async () => {
-		const name = createForm.getFieldValue("name")?.trim();
-		if (!name) return;
-		if (actionBusy) return;
-		const linkedExecutor = createExecutor === NEW_EXECUTOR ? undefined : createExecutor;
+	const createProject = async (name: string, linkedExecutor: string | undefined): Promise<void> => {
 		const ok = await run(() =>
 			onCreate(
 				name,
@@ -185,7 +164,26 @@ export function ProjectsPage({
 		}
 	};
 
-	const start = (project: SentinelProjectInfo) => void run(() => onStart(project.id));
+	const create = async () => {
+		const name = createForm.getFieldValue("name")?.trim();
+		if (!name) return;
+		if (actionBusy) return;
+		const linkedExecutor = createExecutor === NEW_EXECUTOR ? undefined : createExecutor;
+		if (executorKind(linkedExecutor ?? "") === "local") {
+			modal.confirm({
+				title: t("使用本机执行器创建项目？"),
+				content: t(
+					"本机执行器以运行 pi 服务的系统用户身份在宿主直接执行命令，使用宿主 Shell 与已安装工具。没有沙箱和回滚，且不受项目目录限制。代理、流量审计、MITM、容器安全监控及容器启停不可用；出口 IP 由控制台直接请求检测。",
+				),
+				okText: t("确认创建"),
+				cancelText: t("取消"),
+				onOk: () => createProject(name, linkedExecutor),
+			});
+			return;
+		}
+		await createProject(name, linkedExecutor);
+	};
+
 	const saveTrafficAudit = async (project: SentinelProjectInfo, enabled: boolean): Promise<string | null> => {
 		try {
 			const response = await fetch("/api/projects/traffic-audit", {
@@ -199,38 +197,14 @@ export function ProjectsPage({
 		} catch (cause) { return cause instanceof Error ? cause.message : String(cause); }
 	};
 
-	const stop = (project: SentinelProjectInfo) => {
-		modal.confirm({
-			title: t("停止 {name} 的容器？", { name: project.name }),
-			content: t("停止后，进入该项目前需要点「启动容器」。项目文件、会话和漏洞记录都会保留。"),
-			okText: t("停止容器"),
-			okButtonProps: { danger: true },
-			cancelText: t("取消"),
-			onOk: () => run(() => onStop(project.id)),
-		});
-	};
-
-	const recreate = (project: SentinelProjectInfo) => {
-		modal.confirm({
-			title: t("重建 {name} 的容器？", { name: project.name }),
-			content: t(
-				"会按当前设置（网络模式、代理等）重新创建容器。项目文件挂载在宿主机上，不受影响；容器里手动安装的东西会丢失。",
-			),
-			okText: t("重建容器"),
-			cancelText: t("取消"),
-			onOk: () => run(() => onRecreate(project.id)),
-		});
-	};
-
 	const openDelete = (project: SentinelProjectInfo) => {
 		setConfirmName("");
-		setScope(shared(project) ? "data" : "container");
 		setDeleteFor(project);
 	};
 
 	const confirmDelete = async () => {
 		if (!deleteFor) return;
-		const ok = await run(() => onRemove(deleteFor.id, confirmName, scope));
+		const ok = await run(() => onRemove(deleteFor.id, confirmName));
 		if (ok) {
 			setDeleteFor(null);
 			message.success(t("项目已删除"));
@@ -266,7 +240,9 @@ export function ProjectsPage({
 				project.executorName ? (
 					<Tooltip
 						title={
-							shared(project)
+							local(project)
+								? t("本机执行器：以运行 pi 服务的系统用户身份在宿主直接执行，所有本机项目共用")
+								: shared(project)
 								? t("执行器「{name}」：与另外 {count} 个项目共享容器、代理与 /work 根目录", {
 										name: project.executorName,
 										count: (project.executorProjectCount ?? 1) - 1,
@@ -274,7 +250,7 @@ export function ProjectsPage({
 								: t("执行器「{name}」", { name: project.executorName })
 						}
 					>
-						<Tag icon={<ApartmentOutlined />} variant="filled" color={shared(project) ? "purple" : undefined}>
+						<Tag icon={<ApartmentOutlined />} variant="filled" color={local(project) ? "green" : shared(project) ? "purple" : undefined}>
 							{project.executorName}
 							{shared(project) ? ` · ${project.executorProjectCount}` : ""}
 						</Tag>
@@ -290,10 +266,12 @@ export function ProjectsPage({
 			width: 200,
 			render: (_, project) => (
 				<Space size={6} className="project-container">
-					<Tooltip title={stateHint(project)}>
+					<Tooltip title={local(project) ? t("本机执行器直接使用宿主环境，没有容器") : stateHint(project)}>
 						<Badge status={stateStatus(project)} />
 					</Tooltip>
-					{project.container ? (
+					{local(project) ? (
+						<Text>{t("本机")}</Text>
+					) : project.container ? (
 						<Text className="table-mono" title={`${project.container} · ${stateLabel(project)}`}>
 							{shortContainer(project.container)}
 						</Text>
@@ -332,9 +310,10 @@ export function ProjectsPage({
 			title: getLanguage() === "en" ? "Traffic audit" : "流量审计",
 			key: "trafficAudit",
 			width: 100,
-			render: (_, project) => <Switch checked={project.trafficAudit === true} disabled={locked(project)}
+			render: (_, project) => <Switch checked={project.trafficAudit === true} disabled={local(project) || locked(project)}
 				aria-label={`${project.name} ${getLanguage() === "en" ? "traffic audit" : "流量审计"}`}
 				checkedChildren={getLanguage() === "en" ? "On" : "开"} unCheckedChildren={getLanguage() === "en" ? "Off" : "关"}
+				title={local(project) ? t("本机执行器不支持流量审计") : undefined}
 				onChange={(enabled) => void run(() => saveTrafficAudit(project, enabled))} />,
 		},
 		{
@@ -371,7 +350,9 @@ export function ProjectsPage({
 						title={
 							<>
 								<div>
-									{getLanguage() === "en"
+									{local(project)
+										? t("估算项目文件、会话与其他项目数据的占用，结果缓存 30 秒。")
+										: getLanguage() === "en"
 										? "Estimated usage: project files, sessions, captures, gateway files and container writable layers. Shared images, shared databases and Docker logs are excluded. Cached for 30 seconds."
 										: "估算项目文件、会话、抓包、网关文件及容器可写层的占用；不含共享镜像、公共数据库及 Docker 日志。结果缓存 30 秒。"}
 								</div>
@@ -395,123 +376,72 @@ export function ProjectsPage({
 			width: 128,
 			fixed: "right",
 			align: "right",
-			render: (_, project) => {
-				const running = project.state === "running";
-				const isShared = shared(project);
-				return (
-					<Space size={4} wrap={false}>
-						{running ? (
-							<Button
-								size="small"
-								type="text"
-								icon={<StopOutlined />}
-								disabled={locked(project) || isShared}
-								title={isShared ? sharedHint : stateHint(project)}
-								onClick={() => {
-									if (!isShared) stop(project);
-								}}
-							>
-								{t("停止")}
-							</Button>
-						) : (
-							// Starting a container disturbs no run, not even the streaming project's own.
-							<Button
-								size="small"
-								type="text"
-								icon={<PlayCircleOutlined />}
-								disabled={actionBusy || isShared}
-								title={isShared ? sharedHint : stateHint(project)}
-								onClick={() => {
-									if (!isShared) start(project);
-								}}
-							>
-								{t("启动")}
-							</Button>
-						)}
-						<Dropdown
-							trigger={["click"]}
-							placement="bottomRight"
-							disabled={locked(project)}
-							menu={{
-								items: [
-									{
-										key: "rename",
-										label: getLanguage() === "en" ? "Rename" : "修改名称",
-										icon: <EditOutlined />,
-										disabled: renaming,
-										onClick: () => {
-											setRenameFor(project);
-											setRenameName(project.name);
-											setRenameError(null);
+			render: (_, project) => (
+				<Dropdown
+					trigger={["click"]}
+					placement="bottomRight"
+					disabled={locked(project)}
+					menu={{
+						items: [
+							{
+								key: "rename",
+								label: getLanguage() === "en" ? "Rename" : "修改名称",
+								icon: <EditOutlined />,
+								disabled: renaming,
+								onClick: () => {
+									setRenameFor(project);
+									setRenameName(project.name);
+									setRenameError(null);
+								},
+							},
+							...(onSetExecutor && project.executorId
+								? [
+										{
+											key: "executor",
+											label: t("切换执行器"),
+											icon: <ApartmentOutlined />,
+											onClick: () => {
+												setExecutorFor(project);
+												setExecutorTarget(project.executorId ?? "");
+											},
 										},
-									},
-									{
-										key: "recreate",
-										label: isShared ? t("重建容器（请在执行器页操作）") : t("重建容器"),
-										icon: <ReloadOutlined />,
-										disabled: isShared,
-										onClick: () => {
-											if (!isShared) recreate(project);
-										},
-									},
-									{
-										key: "proxy",
-										label: isShared ? t("代理设置（请在执行器页操作）") : t("代理设置"),
-										icon: <GlobalOutlined />,
-										disabled: isShared,
-										onClick: () => {
-											if (!isShared) setProxyFor(project);
-										},
-									},
-									...(onSetExecutor && project.executorId
-										? [
-												{
-													key: "executor",
-													label: t("切换执行器"),
-													icon: <ApartmentOutlined />,
-													onClick: () => {
-														setExecutorFor(project);
-														setExecutorTarget(project.executorId ?? "");
-													},
-												},
-											]
-										: []),
-									{ type: "divider" },
-									{
-										key: "delete",
-										label: t("删除项目"),
-										icon: <DeleteOutlined />,
-										danger: true,
-										onClick: () => openDelete(project),
-									},
-								],
-							}}
-						>
-							<Button
-								size="small"
-								type="text"
-								icon={<EllipsisOutlined />}
-								disabled={locked(project)}
-								aria-label={t("{name} 的更多操作", { name: project.name })}
-								aria-haspopup="menu"
-								title={t("更多操作")}
-							/>
-						</Dropdown>
-					</Space>
-				);
-			},
+									]
+								: []),
+							{ type: "divider" as const },
+							{
+								key: "delete",
+								label: t("删除项目"),
+								icon: <DeleteOutlined />,
+								danger: true,
+								onClick: () => openDelete(project),
+							},
+						],
+					}}
+				>
+					<Button
+						size="small"
+						type="text"
+						icon={<EllipsisOutlined />}
+						disabled={locked(project)}
+						aria-label={t("{name} 的更多操作", { name: project.name })}
+						aria-haspopup="menu"
+						title={t("更多操作")}
+					/>
+				</Dropdown>
+			),
 		},
 	];
 
-	const runningCount = list.filter((project) => project.state === "running").length;
-	const stoppedCount = list.length - runningCount;
+	const containerProjects = list.filter((project) => !local(project));
+	const runningCount = containerProjects.filter((project) => project.state === "running").length;
+	const stoppedCount = containerProjects.length - runningCount;
 	const sessionTotal = list.reduce((sum, project) => sum + (project.sessionCount ?? 0), 0);
 	const vulnTotal = list.reduce((sum, project) => sum + (project.vulnCount ?? 0), 0);
 
 	return (
 		<Page
 			title={t("项目")}
-			description={t("每个项目拥有独立工作目录；可关联执行器共享容器环境，会话、漏洞和文件按项目隔离。")}
+			description={t("每个项目拥有独立工作目录；可使用容器执行器共享容器环境，或使用本机执行器在宿主环境直接运行。会话、漏洞和文件按项目隔离。")}
 			extra={
 				<Button
 					type="primary"
@@ -581,7 +511,7 @@ export function ProjectsPage({
 					emptyText: (
 						<div className="project-empty">
 							<Text strong>{t("还没有项目")}</Text>
-							<Text type="secondary">{t("新建一个项目后，容器与工作目录才会就绪")}</Text>
+							<Text type="secondary">{t("新建一个项目后，工作目录才会就绪")}</Text>
 						</div>
 					),
 				}}
@@ -589,12 +519,11 @@ export function ProjectsPage({
 
 			<div className="project-hints">
 				<Text type="secondary">
-					{t("项目工作目录在执行器容器内的")} <code>/work/&lt;hash&gt;</code>
-					{t(" 下，bash 与「文件」页看到的逻辑路径是")} <code>/work</code>
-					{t("。")}
+					{t("容器项目的工作目录挂载到容器内的")} <code>/work/&lt;hash&gt;</code>
+					{t("（bash 与「文件」页看到 /work）；本机项目直接使用宿主工作目录，可访问宿主绝对路径，不受项目目录限制。")}
 				</Text>
 				<Text type="secondary">
-					{t("共享执行器的项目请在「执行器」页停止、启动、重建或设置代理；删除项目不可恢复。")}
+					{t("容器启动、停止、重建与代理设置统一在「执行器」页管理；本机执行器没有容器启停、代理与流量审计。删除项目只移除项目数据，不可恢复。")}
 				</Text>
 			</div>
 
@@ -660,8 +589,8 @@ export function ProjectsPage({
 			<Modal
 				title={t("删除项目")}
 				open={deleteFor !== null}
-				okText={scope === "data" ? t("删除项目数据") : t("仅删除容器")}
-				okButtonProps={{ danger: scope === "data", disabled: !deleteFor || !deleteConfirmMatches(confirmName, deleteFor.name) }}
+				okText={t("删除项目数据")}
+				okButtonProps={{ danger: true, disabled: !deleteFor || !deleteConfirmMatches(confirmName, deleteFor.name) }}
 				cancelText={t("取消")}
 				confirmLoading={actionBusy}
 				onOk={() => void confirmDelete()}
@@ -686,47 +615,9 @@ export function ProjectsPage({
 							onChange={(event) => setConfirmName(event.target.value)}
 							placeholder={deleteFor.name}
 						/>
-						<Radio.Group value={scope} onChange={(event) => setScope(event.target.value as "container" | "data")}>
-							<Space orientation="vertical">
-								{PROJECT_REMOVE_OPTIONS.map((option) => {
-									const blocked = option.scope === "container" && shared(deleteFor);
-									return (
-										<Radio key={option.scope} value={option.scope} disabled={blocked}>
-											{option.label}
-											{blocked ? (
-												<Text type="secondary" className="ui-hint">
-													{" "}
-													{t("（共享执行器，请在「执行器」页删除容器）")}
-												</Text>
-											) : null}
-											{option.danger ? (
-												<Text type="danger" className="ui-hint">
-													{" "}
-													{t("连同工作目录、会话与漏洞记录")}
-												</Text>
-											) : null}
-										</Radio>
-									);
-								})}
-							</Space>
-						</Radio.Group>
 					</div>
 				) : null}
 			</Modal>
-
-			{proxyFor ? (
-				<ProjectProxyDialog
-					project={proxyFor}
-					config={proxyConfig}
-					busy={actionBusy}
-					onCancel={() => setProxyFor(null)}
-					onConfirm={(proxyId, proxyNode) => {
-						const project = proxyFor;
-						setProxyFor(null);
-						if (project) void run(() => onSaveProxy(project.id, proxyId, proxyNode));
-					}}
-				/>
-			) : null}
 
 			<Modal
 				title={t("切换执行器")}
@@ -742,6 +633,29 @@ export function ProjectsPage({
 					const project = executorFor;
 					const target = executorTarget;
 					if (!project || !target || !onSetExecutor) return;
+					const targetKind = executorKind(target);
+					const currentKind = project.executorKind ?? "container";
+					if (targetKind !== currentKind) {
+						modal.confirm({
+							title: targetKind === "local" ? t("切换到本机执行器？") : t("切换离开本机执行器？"),
+							content:
+								targetKind === "local"
+									? t(
+											"切换后项目将以运行 pi 服务的系统用户身份在宿主直接执行命令，使用宿主 Shell 与已安装工具，无沙箱、无回滚，且不受项目目录限制。代理、流量审计、MITM、容器安全监控与容器启停不可用；出口 IP 仍可由控制台直接请求检测。切换后当前项目会退出，需要重新进入。",
+										)
+									: t(
+											"切换后项目将改由容器执行，恢复容器隔离与代理、流量审计等能力。项目工作目录和会话不移动。切换后当前项目会退出，需要重新进入。",
+										),
+							okText: t("确认切换"),
+							okButtonProps: { danger: targetKind === "local" },
+							cancelText: t("取消"),
+							onOk: () => {
+								setExecutorFor(null);
+								return run(() => onSetExecutor(project.id, target));
+							},
+						});
+						return;
+					}
 					setExecutorFor(null);
 					void run(() => onSetExecutor(project.id, target));
 				}}
@@ -757,12 +671,22 @@ export function ProjectsPage({
 								"切换只改变项目关联的执行器，不移动项目工作目录与会话。切换后当前项目会退出，需要重新进入。",
 							)}
 						/>
+						{executorKind(executorTarget) === "local" || executorFor.executorKind === "local" ? (
+							<Alert
+								type="warning"
+								showIcon
+							title={t(
+								"本机执行器以运行 pi 服务的系统用户身份在宿主直接执行，使用宿主 Shell 与已安装工具。无沙箱、无回滚，且不受项目目录限制。代理、流量审计、MITM、容器安全监控与容器启停不可用；出口 IP 由控制台直接请求检测。",
+							)}
+							/>
+						) : null}
 						<Radio.Group value={executorTarget} onChange={(event) => setExecutorTarget(String(event.target.value))}>
 							<Space orientation="vertical" size={8} style={{ width: "100%" }}>
 								{executors.map((executor) => (
 									<Radio key={executor.id} value={executor.id} disabled={executor.id === executorFor.executorId}>
 										<Space size={8} wrap>
 											<Text strong>{executor.name}</Text>
+											<Text type="secondary">{executor.kind === "local" ? t("宿主环境") : t("容器")}</Text>
 											<Text type="secondary">
 												{t("{count} 个项目", { count: executor.projectCount })}
 											</Text>

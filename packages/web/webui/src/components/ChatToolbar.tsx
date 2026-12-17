@@ -303,7 +303,7 @@ export function ChatToolbar({
 								{ type: "divider" },
 								{
 									key: "files", icon: <FileOutlined />, label: t("文件"),
-									title: t("浏览容器工作目录 /work（可编辑、上传、下载）"),
+									title: t("浏览项目文件（可编辑、上传、下载）"),
 									onClick: onToggleFiles,
 								},
 								{

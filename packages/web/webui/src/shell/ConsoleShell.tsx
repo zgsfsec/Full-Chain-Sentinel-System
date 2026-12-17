@@ -55,6 +55,7 @@ import { PageBoundary } from "../components/PageBoundary.tsx";
 import {
 	NAV_GROUPS,
 	SETTINGS_CHILDREN,
+	LOCAL_DISABLED_PAGES,
 	accordionOpenKeys,
 	navLabel,
 	navigationOpenKeys,
@@ -92,13 +93,15 @@ export interface ConsoleShellProps {
 	children: ReactNode;
 }
 
-function entryToItem(entry: MenuEntry, badge: ReactNode): NonNullable<MenuProps["items"]>[number] {
+function entryToItem(entry: MenuEntry, badge: ReactNode, disabled = false): NonNullable<MenuProps["items"]>[number] {
 	const Icon = entry.icon;
+	const label = disabled ? `${entry.label} · ${t("本机不可用")}` : entry.label;
 	return {
 		key: entry.page,
 		icon: <Icon />,
-		title: entry.label,
-		label: navLabel(entry.label, badge),
+		title: label,
+		label: navLabel(label, badge),
+		disabled,
 	};
 }
 
@@ -130,6 +133,7 @@ export function ConsoleShell({
 	const update = useVersionCheck();
 	const hasConversations = page === "chat" && sessionPanel !== undefined;
 	const showConversations = hasConversations && !globalNavigation;
+	const localProject = activeProject?.executorKind === "local";
 	const railCollapsed = !compact && collapsed;
 	const [menuOpenKeys, setMenuOpenKeys] = useState(() => navigationOpenKeys(page));
 	const [popupOpenKeys, setPopupOpenKeys] = useState<string[]>([]);
@@ -189,9 +193,15 @@ export function ConsoleShell({
 								title: t("设置"),
 								label: navLabel(t("设置"), badgeFor(entry)),
 								popupClassName: "console-navigation-popup",
-								children: SETTINGS_CHILDREN.map((child) => entryToItem(child, null)),
+								children: SETTINGS_CHILDREN.map((child) =>
+									entryToItem(child, null, localProject && LOCAL_DISABLED_PAGES.has(child.page)),
+								),
 							}
-						: entryToItem(entry, badgeFor(entry)),
+						: entryToItem(
+								entry,
+								badgeFor(entry),
+								localProject && LOCAL_DISABLED_PAGES.has(entry.page),
+							),
 				),
 				...(group.group === "资产与工具"
 					? pluginPages.map((plugin): NonNullable<MenuProps["items"]>[number] => ({

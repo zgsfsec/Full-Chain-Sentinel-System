@@ -12,10 +12,12 @@ const tx = (zh: string, en: string) => (getLanguage() === "en" ? en : zh);
 export function ProjectEgressIp({
 	projectId,
 	executorId,
+	memoryOnly = false,
 	connected,
 }: {
 	projectId?: string;
 	executorId?: string;
+	memoryOnly?: boolean;
 	connected: boolean;
 }) {
 	const [result, setResult] = useState<EgressResult | null>(null);
@@ -27,7 +29,11 @@ export function ProjectEgressIp({
 		? `/api/projects/egress-ip?executorId=${encodeURIComponent(executorId)}`
 		: `/api/projects/egress-ip?projectId=${encodeURIComponent(projectId ?? "")}`;
 	const url = subject;
-	const scopeLabel = executorId ? tx("按执行器保存", "Saved per executor") : tx("按项目保存", "Saved per project");
+	const scopeLabel = memoryOnly
+		? tx("重启控制台后清除", "Cleared when the console restarts")
+		: executorId
+			? tx("按执行器保存", "Saved per executor")
+			: tx("按项目保存", "Saved per project");
 
 	useEffect(() => {
 		const controller = new AbortController();

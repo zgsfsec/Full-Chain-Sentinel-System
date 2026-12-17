@@ -13,6 +13,7 @@ import {
 	Typography,
 } from "antd";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { atPathRoot, childPath, fileName, filePathCrumbs, parentPath } from "../file-paths.ts";
 import { getLanguage, t } from "../i18n.ts";
 import { formatSize } from "../transcript.ts";
 import type { SentinelFileEntry, SentinelFilePreview } from "../types.ts";
@@ -35,7 +36,7 @@ export interface FolderArchiveState {
 	error?: string;
 }
 
-/** Bytes of the container work directory the panel is currently showing. */
+/** Directory the panel is currently showing: a container path or a host path. */
 export interface FilePanelState {
 	path: string;
 	entries: SentinelFileEntry[];
@@ -57,7 +58,7 @@ export function saveDownload(path: string, base64: string, mimeType: string): vo
 	const url = URL.createObjectURL(new Blob([bytes], { type: mimeType }));
 	const anchor = document.createElement("a");
 	anchor.href = url;
-	anchor.download = path.split("/").pop() ?? "download";
+	anchor.download = fileName(path) || "download";
 	document.body.appendChild(anchor);
 	anchor.click();
 	anchor.remove();
@@ -77,20 +78,10 @@ function readAsBase64(file: File): Promise<string> {
 	});
 }
 
-function parentOf(path: string): string {
-	if (path === "/work" || !path.startsWith("/work/")) return "/work";
-	const trimmed = path.replace(/\/+$/, "");
-	const index = trimmed.lastIndexOf("/");
-	return index <= 0 ? "/work" : trimmed.slice(0, index);
-}
-
-function baseName(path: string): string {
-	const trimmed = path.replace(/\/+$/, "");
-	return trimmed.slice(trimmed.lastIndexOf("/") + 1);
-}
-
 export function FilePanel({
 	state,
+	local = false,
+	containerRoot,
 	onOpen,
 	onPreview,
 	onSave,
@@ -104,6 +95,10 @@ export function FilePanel({
 	onCancelArchive,
 }: {
 	state: FilePanelState;
+	/** Host paths are unrestricted; container paths stay below /work. */
+	local?: boolean;
+	/** Physical project directory inside the executor container, e.g. `/work/<hash>`. */
+	containerRoot?: string;
 	onOpen: (path: string) => void;
 	onPreview: (path: string) => void;
 	onSave: (path: string, text: string) => void;
@@ -125,6 +120,7 @@ export function FilePanel({
 	const uploadRef = useRef<HTMLInputElement | null>(null);
 	const archiveBusy =
 		archive?.status === "starting" || archive?.status === "running" || archive?.status === "cancelling";
+	const pathMode = local ? "local" : "container";
 
 	// Leaving the directory (or reloading it) abandons an in-progress edit buffer.
 	useEffect(() => {
@@ -139,16 +135,10 @@ export function FilePanel({
 	const isEditing = previewIsText && editing === preview.path;
 	const dirty = isEditing && draft !== (preview.text ?? "");
 
-	const crumbs = useMemo(() => {
-		const parts = state.path.split("/").filter(Boolean);
-		const trail: { label: string; path: string }[] = [{ label: "work", path: "/work" }];
-		let acc = "";
-		for (const part of parts) {
-			acc += `/${part}`;
-			if (acc !== "/work") trail.push({ label: part, path: acc });
-		}
-		return trail;
-	}, [state.path]);
+	const crumbs = useMemo(
+		() => filePathCrumbs(state.path, pathMode, containerRoot),
+		[state.path, pathMode, containerRoot],
+	);
 
 	const startUpload = async (files: FileList | null) => {
 		if (!files || files.length === 0) return;
@@ -156,7 +146,7 @@ export function FilePanel({
 		try {
 			for (const file of Array.from(files)) {
 				const data = await readAsBase64(file);
-				onUpload(`${state.path}/${file.name}`, data);
+				onUpload(childPath(state.path, file.name), data);
 			}
 		} catch (error) {
 			setUploadError(error instanceof Error ? error.message : String(error));
@@ -172,8 +162,8 @@ export function FilePanel({
 					<Button
 						size="small"
 						icon={<ParentDirIcon />}
-						disabled={state.path === "/work"}
-						onClick={() => onOpen(parentOf(state.path))}
+						disabled={atPathRoot(state.path, pathMode, containerRoot)}
+						onClick={() => onOpen(parentPath(state.path, pathMode, containerRoot))}
 					>
 						{t("上级")}
 					</Button>
@@ -273,7 +263,7 @@ export function FilePanel({
 							onKeyDown={(event) => {
 								if (event.key === "Escape") setNewDir(null);
 								if (event.key === "Enter" && newDir.trim()) {
-									onMkdir(`${state.path}/${newDir.trim()}`);
+									onMkdir(childPath(state.path, newDir.trim()));
 									setNewDir(null);
 								}
 							}}
@@ -282,7 +272,7 @@ export function FilePanel({
 							type="primary"
 							disabled={!newDir.trim()}
 							onClick={() => {
-								onMkdir(`${state.path}/${newDir.trim()}`);
+								onMkdir(childPath(state.path, newDir.trim()));
 								setNewDir(null);
 							}}
 						>
@@ -310,7 +300,7 @@ export function FilePanel({
 										onKeyDown={(event) => {
 											if (event.key === "Escape") setRenaming(null);
 											if (event.key === "Enter" && renameValue.trim()) {
-												onRename(entry.path, `${state.path}/${renameValue.trim()}`);
+												onRename(entry.path, childPath(state.path, renameValue.trim()));
 												setRenaming(null);
 											}
 										}}
@@ -319,7 +309,7 @@ export function FilePanel({
 										type="primary"
 										disabled={!renameValue.trim()}
 										onClick={() => {
-											onRename(entry.path, `${state.path}/${renameValue.trim()}`);
+											onRename(entry.path, childPath(state.path, renameValue.trim()));
 											setRenaming(null);
 										}}
 									>
@@ -391,7 +381,7 @@ export function FilePanel({
 					<div className="filepanel__preview">
 						<Space size={8} wrap className="filepanel__previewhead">
 							<Text strong className="filepanel__previewname" title={preview.path}>
-								{baseName(preview.path)}
+								{fileName(preview.path)}
 							</Text>
 							<Text type="secondary">
 								{preview.kind === "binary" ? t("二进制") : preview.kind === "image" ? t("图片") : t("文本")} ·{" "}
