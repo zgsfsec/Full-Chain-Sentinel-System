@@ -153,5 +153,63 @@ test("rebinding to the current executor keeps the project active and moving remo
 	const listed = (await waitFor(
 		(message) => message.type === "executors" && message.executors.some((entry) => entry.id === sharedExecutorId),
 	)) as { executors: SentinelExecutorInfo[] };
-	expect(listed.executors.map((entry) => entry.id)).toEqual([sharedExecutorId]);
+	expect(listed.executors.map((entry) => entry.id)).toEqual(["local", sharedExecutorId]);
+	expect(listed.executors[0]).toMatchObject({ kind: "local", container: "", state: "running" });
+});
+
+test("a local project lists host files, checks the host environment and refuses container-only actions", async () => {
+	incoming.length = 0;
+	ws?.send(JSON.stringify({ type: "add_project", name: "local-demo", executorId: "local" }));
+	const created = (await waitFor(
+		(message) => message.type === "projects" && message.projects.some((row) => row.name === "local-demo"),
+	)) as { projects: SentinelProjectInfo[] };
+	const project = created.projects.find((row) => row.name === "local-demo");
+	if (!project) throw new Error("本机项目未创建");
+	expect(project).toMatchObject({ executorId: "local", executorKind: "local", executorName: "本机", container: "" });
+
+	ws?.send(JSON.stringify({ type: "switch_project", id: project.id }));
+	await waitFor((message) => message.type === "projects" && message.activeProjectId === project.id);
+	const environment = await waitFor(
+		(message) => message.type === "environment" && message.report.items.some((item) => item.id === "local-shell"),
+	);
+	expect(environment.type).toBe("environment");
+
+	ws?.send(JSON.stringify({ type: "list_files", path: "." }));
+	const files = (await waitFor((message) => message.type === "files")) as { path: string };
+	expect(files.path).toBe(project.cwd);
+	ws?.send(JSON.stringify({ type: "write_file", path: "local-note.txt", text: "host file" }));
+	const written = (await waitFor((message) => message.type === "file_result")) as {
+		ok: boolean;
+		path: string;
+	};
+	expect(written).toMatchObject({ ok: true });
+	ws?.send(JSON.stringify({ type: "read_file", path: "local-note.txt" }));
+	const preview = await waitFor((message) => message.type === "file_preview");
+	expect(preview.type === "file_preview" ? preview.preview.path : "").toBe(join(project.cwd, "local-note.txt"));
+	expect(preview.type === "file_preview" ? preview.preview.text : "").toBe("host file");
+
+	for (const message of [
+		{ type: "build_image" },
+		{ type: "list_pocs" },
+		{ type: "list_code_monitors" },
+		{ type: "stop_project", id: project.id },
+	]) {
+		ws?.send(JSON.stringify(message));
+		const error = await waitFor((reply) => reply.type === "error");
+		expect(error.type === "error" ? error.message : "").toBe("本机执行器不支持此操作");
+	}
+
+	incoming.length = 0;
+	ws?.send(JSON.stringify({ type: "terminal_open", projectId: project.id, cols: 80, rows: 24 }));
+	const opened = await waitFor((message) => message.type === "terminal_state");
+	expect(opened.type === "terminal_state" ? opened.outcome : "").toBe("opened");
+	ws?.send(JSON.stringify({ type: "terminal_input", projectId: project.id, data: "echo LOCAL_TERM_OK\nexit\n" }));
+	let terminalText = "";
+	while ((terminalText.match(/LOCAL_TERM_OK/g) ?? []).length < 2) {
+		const output = await waitFor((message) => message.type === "terminal_output", 5000);
+		if (output.type === "terminal_output") terminalText += output.data;
+	}
+	expect(terminalText).toContain("LOCAL_TERM_OK");
+	ws?.send(JSON.stringify({ type: "terminal_close", projectId: project.id }));
+	await waitFor((message) => message.type === "terminal_state" && message.outcome === "closed");
 });

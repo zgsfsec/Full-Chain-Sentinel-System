@@ -796,3 +796,42 @@ export async function checkEnvironment(options: EnvCheckOptions): Promise<Sentin
 		proxies,
 	};
 }
+
+/**
+ * Local executor check: only the host state is relevant. Docker, images and
+ * containers must not make a local project unusable.
+ */
+export async function checkLocalEnvironment(options: EnvCheckOptions): Promise<SentinelEnvReport> {
+	const shell = process.env.SHELL || "/bin/sh";
+	const shellResult = await runCommand(shell, ["-c", "exit 0"], 5000);
+	const items: SentinelEnvItem[] = [
+		shellResult.code === 0
+			? passed("local-shell", GROUP_RUNTIME, t("宿主 Shell"), shell, true)
+			: failed(
+					"local-shell",
+					GROUP_RUNTIME,
+					t("宿主 Shell"),
+					t("{path}：{error}", { path: shell, error: shellResult.stderr || t("不可执行") }),
+					t("修正 SHELL 指向一个可执行的 Shell"),
+				),
+		checkProjectsDir(),
+		checkAgentDir(options.agentDir),
+		await checkDisk(),
+		checkModelConfig(options.agentDir),
+	];
+	return {
+		at: new Date().toISOString(),
+		ok: items.every((entry) => !entry.blocking || entry.status === "ok"),
+		items,
+		url: options.url,
+		sources: options.agentDir ? readSources(options.agentDir) : { ...EMPTY_SOURCES },
+		containerNetwork: options.agentDir ? readContainerNetwork(options.agentDir) : DEFAULT_CONTAINER_NETWORK,
+		proxies: {
+			proxies: [],
+			defaultId: null,
+			image: DEFAULT_SINGBOX_IMAGE,
+			imagePresent: false,
+			testUrl: DEFAULT_TEST_URL,
+		},
+	};
+}

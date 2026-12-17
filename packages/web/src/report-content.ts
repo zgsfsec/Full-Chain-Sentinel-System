@@ -1,6 +1,6 @@
 /** Parse image references once, snapshot project files, and build portable downloads. */
 import { randomUUID } from "node:crypto";
-import { posix } from "node:path";
+import { dirname, posix, resolve } from "node:path";
 import { crc32 } from "node:zlib";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { toContainerWorkPath } from "./files.ts";
@@ -98,6 +98,8 @@ export async function submitReport(options: {
 	container?: string;
 	/** Project directory inside the container (/work/<hash>, or /work for legacy). */
 	containerRoot?: string;
+	/** The project runs directly on the host, so report paths are host paths. */
+	local?: boolean;
 	/** The template the report is written against, frozen when reports were enabled; an HTML one also names the fields the agent reports. */
 	template?: AnyReportTemplateSnapshot | null;
 	fields?: unknown;
@@ -129,6 +131,7 @@ export async function submitReport(options: {
 						options.container,
 						MAX_MARKDOWN_BYTES,
 						options.containerRoot,
+						options.local,
 					)
 				).toString("utf8")
 			: (options.markdown ?? "");
@@ -143,7 +146,13 @@ export async function submitReport(options: {
 			);
 	}
 	const documentPath = options.path ? toContainerWorkPath(options.path, options.workDir) : undefined;
-	const base = documentPath ? posix.dirname(documentPath) : "/work";
+	const base = options.local
+		? options.path
+			? dirname(resolve(options.workDir, options.path))
+			: options.workDir
+		: documentPath
+			? posix.dirname(documentPath)
+			: "/work";
 	const sources = [...new Set(imageReferences(markdown).map((image) => image.source))];
 	if (sources.length > MAX_IMAGES) throw new Error(`每份报告最多包含 ${MAX_IMAGES} 张图片。`);
 	const images: ArchivedReportImage[] = [];
@@ -155,7 +164,11 @@ export async function submitReport(options: {
 			data = Buffer.from(inline[1], "base64");
 		} else {
 			if (/^[a-z][a-z0-9+.-]*:/i.test(source) || source.startsWith("//")) {
-				throw new Error(`请先把图片保存到项目工作目录，再使用本地路径引用：${source.slice(0, 200)}`);
+				throw new Error(
+					options.local
+						? `请先把图片保存到本地文件（宿主绝对路径或项目工作目录下的相对路径），再使用本地路径引用：${source.slice(0, 200)}`
+						: `请先把图片保存到项目工作目录，再使用本地路径引用：${source.slice(0, 200)}`,
+				);
 			}
 			let path: string;
 			try {
@@ -163,7 +176,7 @@ export async function submitReport(options: {
 			} catch {
 				throw new Error(`图片路径编码无效：${source}`);
 			}
-			const imagePath = path.startsWith("/") ? path : posix.join(base, path);
+			const imagePath = options.local ? resolve(base, path) : path.startsWith("/") ? path : posix.join(base, path);
 			try {
 				data = await readProjectFile(
 					imagePath,
@@ -171,6 +184,7 @@ export async function submitReport(options: {
 					options.container,
 					MAX_IMAGE_BYTES,
 					options.containerRoot,
+					options.local,
 				);
 			} catch (error) {
 				throw new Error(`报告图片归档失败（${source}）：${error instanceof Error ? error.message : String(error)}`);
@@ -198,6 +212,7 @@ export async function submitReport(options: {
 		workDir: options.workDir,
 		container: options.container,
 		containerRoot: options.containerRoot,
+		local: options.local,
 		paths: options.attachments,
 		reservedBytes: total,
 	});

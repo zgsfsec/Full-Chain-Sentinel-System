@@ -58,6 +58,7 @@ export const server = {
 			{
 				id: "id-1",
 				name: "示例文本",
+				kind: "container",
 				container: "sentinel-project-1",
 				state: "running",
 				manualStop: false,

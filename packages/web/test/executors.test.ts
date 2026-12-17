@@ -36,7 +36,14 @@ import {
 import { writeNetworkSecurity } from "../src/network-security.ts";
 import { handleNetworkToolsApi } from "../src/network-tools-api.ts";
 import { createProjectNetwork } from "../src/project-network.ts";
-import { listProjects, migrateProjectsToExecutors, removeProject, setProjectExecutor } from "../src/projects.ts";
+import {
+	addProject,
+	listOwnerTargets,
+	listProjects,
+	migrateProjectsToExecutors,
+	removeProject,
+	setProjectExecutor,
+} from "../src/projects.ts";
 import { projectProxyConfigPath, saveProxy } from "../src/proxy.ts";
 import { switchProjectNode } from "../src/proxy-switch.ts";
 import { buildReportBundle } from "../src/report-bundle.ts";
@@ -93,6 +100,26 @@ function zipFiles(zip: Buffer): Map<string, Buffer> {
 	return files;
 }
 
+test("the built-in local executor creates a project work directory without Docker", async () => {
+	const root = tempRoot("sentinel-local-project-");
+	const agentDir = join(root, "agent");
+	mkdirSync(agentDir, { recursive: true });
+	vi.stubEnv("SENTINEL_PROJECTS_DIR", join(root, "projects"));
+	const created = await addProject(agentDir, { name: "Local project", executorId: "local" });
+	expect(created.error).toBeUndefined();
+	expect(created.project).toMatchObject({
+		name: "Local project",
+		executorId: "local",
+		executorKind: "local",
+		executorName: "本机",
+		container: "",
+	});
+	expect(existsSync(created.project!.workDir)).toBe(true);
+	expect(created.project?.workDir.startsWith(join(root, "projects"))).toBe(true);
+	expect(listOwnerTargets(agentDir)).toEqual([]);
+	expect((await removeProject(agentDir, created.project!.id, "container")).error).toBe("本机执行器不支持此操作");
+});
+
 test("migrates legacy projects into auto executors, moving work and session directories", async () => {
 	const root = tempRoot("sentinel-executor-migration-");
 	const agentDir = join(root, "agent");
@@ -148,8 +175,8 @@ test("migrates legacy projects into auto executors, moving work and session dire
 	expect(await migrateProjectsToExecutors(agentDir)).toEqual({ migrated: 5 });
 
 	const executors = listExecutors(agentDir);
-	expect(executors.map((entry) => entry.id).sort()).toEqual(["p1", "p2", "p3", "p4", "p5"]);
-	expect(executors.every((entry) => entry.auto === true)).toBe(true);
+	expect(executors.map((entry) => entry.id).sort()).toEqual(["local", "p1", "p2", "p3", "p4", "p5"]);
+	expect(executors.filter((entry) => entry.id !== "local").every((entry) => entry.auto === true)).toBe(true);
 	expect(findExecutor(agentDir, "p1")).toMatchObject({
 		name: "Alpha",
 		gateway: true,
@@ -499,7 +526,7 @@ test("removing executors and projects clears their hosts entries while shared ex
 	const soloEntry = { ip: "10.0.0.1", host: "solo.example" };
 	saveProjectHostEntries(agentDir, soloId, [soloEntry]);
 	expect((await removeExecutor(agentDir, soloId)).removed?.id).toBe(soloId);
-	expect(listExecutors(agentDir)).toEqual([]);
+	expect(listExecutors(agentDir).map((entry) => entry.id)).toEqual(["local"]);
 	expect(readProjectHostEntries(agentDir, soloId)).toEqual([]);
 
 	const legacyId = "legacy-project-1";

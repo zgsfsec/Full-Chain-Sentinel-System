@@ -12,7 +12,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test } from "vitest";
 import { writeContainerNetwork } from "../src/container-network.ts";
-import { projectsRoot } from "../src/docker.ts";
 import { addProject, listProjects, recreateProject } from "../src/projects.ts";
 import { installFakeDocker } from "./fake-docker.ts";
 
@@ -68,7 +67,9 @@ test("rebuilding replaces the gateway pair in dependency order and keeps the pro
 	expect(runWork).toBeGreaterThan(runGateway);
 	expect(lines[runGateway]).toContain("NET_ADMIN");
 	expect(lines[runWork]).not.toContain("NET_ADMIN");
-	expect(lines[runWork]).toContain(`-v ${projectsRoot()}:/work`);
+	const mountRoot = join(agentDir, "executor-work", project.executorId ?? project.id);
+	expect(lines[runWork]).toContain(`-v ${mountRoot}:/work`);
+	expect(lines[runWork]).toContain(`-v ${project.workDir}:/work/${project.workDirName}`);
 });
 
 test("an unknown project fails before docker is invoked", async () => {

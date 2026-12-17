@@ -102,7 +102,7 @@ function handlersFor(mode: SentinelMode): {
 		},
 	};
 	createToolGateExtension({ gatekeeper: gatekeeper as never, agentDir, context })(pi as never);
-	createToolAuditExtension({ store, agentDir, context })(pi as never);
+	createToolAuditExtension({ store, agentDir, context, networkSecurity: true })(pi as never);
 	if (!audit || !gate) throw new Error("the tool_call handlers were not registered");
 	return { audit, gate };
 }

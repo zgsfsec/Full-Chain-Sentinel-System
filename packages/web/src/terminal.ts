@@ -1,5 +1,6 @@
 /**
- * The operator's terminals: one persistent shell per project container.
+ * The operator's terminals: one persistent shell per project, in its container
+ * or directly on the host for a local executor.
  *
  * It is a real pty, because much of what a shell is used for during an engagement is
  * interactive — `nc -lvnp`, `top`, `ssh -t`, meterpreter — and a line-based
@@ -14,11 +15,13 @@
  * Nothing here is audited or gated: it is the operator's own shell, not a tool call.
  */
 
-import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
+import { type ChildProcessWithoutNullStreams, spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { TextDecoder } from "node:util";
+import { getShellConfig } from "@earendil-works/pi-coding-agent";
 import { recordConsoleExec, runDocker } from "./docker.ts";
 import { getServerLanguage, t } from "./i18n.ts";
+import type { SentinelExecutorKind } from "./protocol.ts";
 
 /** Scrollback kept for a panel that was closed and reopened. */
 const BUFFER_LIMIT = 256 * 1024;
@@ -62,7 +65,16 @@ export interface TerminalDeps {
 		terminalId?: string,
 		workdir?: string,
 	): ChildProcessWithoutNullStreams;
+	/** Starts the shell on the host; injectable for the same reason as start. */
+	startLocal?(workdir: string, cols: number, rows: number, terminalId?: string): LocalShellProcess;
 	now(): number;
+}
+
+export interface LocalShellProcess extends ChildProcessWithoutNullStreams {
+	/** True when the host shell is attached without a pty and needs local echo/line editing. */
+	localLineMode?: boolean;
+	/** The pipe shell is its own process group, so closing also ends running commands. */
+	localProcessGroup?: boolean;
 }
 
 export interface Terminal {
@@ -72,6 +84,9 @@ export interface Terminal {
 		container: string;
 		/** Project directory inside the container; defaults to /work. */
 		containerRoot?: string;
+		executorKind?: SentinelExecutorKind;
+		/** Project directory on the host, for a local terminal. */
+		workDir?: string;
 		cols: number;
 		rows: number;
 	}): Promise<TerminalOpenResult>;
@@ -90,6 +105,13 @@ interface Live {
 	length: number;
 	/** Project directory the shell opens in; tied to the session like the container. */
 	containerRoot: string;
+	/** The host shell has no pty: echo and edit input in the console instead. */
+	lineMode: boolean;
+	pending: string;
+	history: string[];
+	historyIndex: number;
+	escape: string;
+	lineStart: boolean;
 }
 
 function clamp(value: number, low: number, high: number, fallback: number): number {
@@ -139,6 +161,108 @@ function spawnShell(
 	);
 }
 
+function ptyAvailable(kind: "script" | "expect"): boolean {
+	// macOS has /bin/sh but no /bin/true, so probe with a POSIX shell builtin.
+	const command = kind === "script" ? "true" : "spawn -noecho /bin/sh -c true\nexpect eof";
+	const args = kind === "script" ? ["-qfc", command, "/dev/null"] : ["-c", command];
+	const probe = spawnSync(kind === "script" ? "script" : "expect", args, {
+		encoding: "utf8",
+		timeout: 3000,
+		windowsHide: true,
+	});
+	return probe.status === 0 && !probe.error && !String(probe.stderr ?? "").trim();
+}
+
+let cachedLocalShellMode: "script" | "expect" | "pipe" | undefined;
+
+function localShellMode(): "script" | "expect" | "pipe" {
+	if (cachedLocalShellMode) return cachedLocalShellMode;
+	if (process.platform === "linux" && ptyAvailable("script")) cachedLocalShellMode = "script";
+	else if (process.platform === "darwin" && ptyAvailable("expect")) cachedLocalShellMode = "expect";
+	else cachedLocalShellMode = "pipe";
+	return cachedLocalShellMode;
+}
+
+function withLocalMode(
+	child: ChildProcessWithoutNullStreams,
+	lineMode: boolean,
+	localProcessGroup = false,
+): LocalShellProcess {
+	return Object.assign(child, { localLineMode: lineMode, localProcessGroup });
+}
+
+function localShellExecutable(): string {
+	if (process.platform === "win32") {
+		try {
+			return getShellConfig().shell;
+		} catch {
+			return process.env.ComSpec ?? "cmd.exe";
+		}
+	}
+	return process.env.SHELL || "/bin/sh";
+}
+
+function spawnLocalPipe(workdir: string, cols: number, rows: number, terminalId?: string): LocalShellProcess {
+	const windows = process.platform === "win32";
+	const shell = localShellExecutable();
+	const env = {
+		...process.env,
+		TERM: "xterm-256color",
+		COLUMNS: String(cols),
+		LINES: String(rows),
+		...(terminalId ? { SENTINEL_TERMINAL_ID: terminalId } : {}),
+	};
+	const child = spawn(shell, [], {
+		cwd: workdir,
+		env,
+		stdio: ["pipe", "pipe", "pipe"],
+		windowsHide: true,
+		detached: !windows,
+	});
+	return withLocalMode(child, true, !windows);
+}
+
+function spawnLocalShell(workdir: string, cols: number, rows: number, terminalId?: string): LocalShellProcess {
+	const mode = localShellMode();
+	if (mode === "pipe") return spawnLocalPipe(workdir, cols, rows, terminalId);
+	const env = {
+		...process.env,
+		TERM: "xterm-256color",
+		...(terminalId ? { SENTINEL_TERMINAL_ID: terminalId } : {}),
+	};
+	const shell = localShellExecutable();
+	if (mode === "expect") {
+		const script = [
+			`set rows ${rows}`,
+			`set cols ${cols}`,
+			"set timeout 0",
+			"spawn -noecho $env(SENTINEL_LOCAL_SHELL)",
+			"stty rows $rows columns $cols",
+			"interact",
+		].join("\n");
+		return withLocalMode(
+			spawn("expect", ["-c", script], {
+				cwd: workdir,
+				env: { ...env, SENTINEL_LOCAL_SHELL: shell },
+				stdio: ["pipe", "pipe", "pipe"],
+				windowsHide: true,
+			}),
+			false,
+		);
+	}
+	const quoted = `'${shell.replaceAll("'", "'\\''")}'`;
+	const command = `stty rows ${rows} cols ${cols}; exec ${quoted}`;
+	return withLocalMode(
+		spawn("script", ["-qfc", command, "/dev/null"], {
+			cwd: workdir,
+			env,
+			stdio: ["pipe", "pipe", "pipe"],
+			windowsHide: true,
+		}),
+		false,
+	);
+}
+
 /**
  * Whether a container can take a `docker exec`: a paused one cannot, even while
  * Docker reports it as Running. Shared with the POC run, which execs the same way.
@@ -155,11 +279,13 @@ export async function containerState(container: string): Promise<"running" | "pa
 const defaultDeps: TerminalDeps = {
 	containerState,
 	start: spawnShell,
+	startLocal: spawnLocalShell,
 	now: () => Date.now(),
 };
 
 export function createTerminal(hooks: TerminalHooks, deps: TerminalDeps = defaultDeps): Terminal {
 	const live = new Map<string, Live>();
+	const startLocal = deps.startLocal ?? spawnLocalShell;
 
 	const replay = (entry: Live): string => entry.chunks.join("");
 
@@ -181,6 +307,15 @@ export function createTerminal(hooks: TerminalHooks, deps: TerminalDeps = defaul
 		// and would otherwise print "process exited" over the reset screen.
 		entry.session.status = "exited";
 		entry.child.stdin.end();
+		const local = entry.child as LocalShellProcess;
+		if (entry.lineMode && local.localProcessGroup && local.pid) {
+			try {
+				process.kill(-local.pid, "SIGTERM");
+				return;
+			} catch {
+				// The process group has already ended; fall back to the shell handle.
+			}
+		}
 		entry.child.kill("SIGTERM");
 	};
 
@@ -189,14 +324,21 @@ export function createTerminal(hooks: TerminalHooks, deps: TerminalDeps = defaul
 		projectName: string;
 		container: string;
 		containerRoot?: string;
+		executorKind?: SentinelExecutorKind;
+		workDir?: string;
 		cols: number;
 		rows: number;
 	}): Live => {
 		const terminalId = randomUUID();
-		const containerRoot = input.containerRoot ?? "/work";
-		// A shell the operator opened has no end to report: what they start in it is theirs to keep.
-		recordConsoleExec({ type: "start", container: input.container, kind: "terminal", id: terminalId });
-		const child = deps.start(input.container, input.cols, input.rows, terminalId, containerRoot);
+		const local = input.executorKind === "local";
+		const containerRoot = local ? (input.workDir ?? "") : (input.containerRoot ?? "/work");
+		if (!local) {
+			// A shell the operator opened has no end to report: what they start in it is theirs to keep.
+			recordConsoleExec({ type: "start", container: input.container, kind: "terminal", id: terminalId });
+		}
+		const child = local
+			? startLocal(containerRoot, input.cols, input.rows, terminalId)
+			: deps.start(input.container, input.cols, input.rows, terminalId, containerRoot);
 		const entry: Live = {
 			session: {
 				status: "running",
@@ -215,6 +357,12 @@ export function createTerminal(hooks: TerminalHooks, deps: TerminalDeps = defaul
 			decoder: new TextDecoder("utf-8"),
 			chunks: [],
 			length: 0,
+			lineMode: local && (child as LocalShellProcess).localLineMode === true,
+			pending: "",
+			history: [],
+			historyIndex: 0,
+			escape: "",
+			lineStart: false,
 		};
 		const onData = (chunk: Buffer): void => {
 			const text = entry.decoder.decode(chunk, { stream: true });
@@ -239,24 +387,142 @@ export function createTerminal(hooks: TerminalHooks, deps: TerminalDeps = defaul
 			entry.session.code = code;
 			if (!deliberate) hooks.onExit(entry.session.projectId, code);
 		});
+		if (entry.lineMode) {
+			const intro = `\x1b[2m${containerRoot}\x1b[0m\r\n$ `;
+			append(entry, intro);
+			hooks.onOutput(entry.session.projectId, intro);
+		}
 		return entry;
+	};
+
+	/** Echo and edit input locally when the host shell is a plain pipe. */
+	const writeLineMode = (entry: Live, data: string): void => {
+		let output = "";
+		const emit = (text: string): void => {
+			if (!text) return;
+			output += text;
+		};
+		const setLine = (line: string): void => {
+			entry.pending = line;
+			entry.lineStart = false;
+			emit(`\r\x1b[K$ ${line}`);
+		};
+		const handleEscape = (sequence: string): void => {
+			if (sequence === "\x1b[A") {
+				if (entry.historyIndex > 0) {
+					entry.historyIndex -= 1;
+					setLine(entry.history[entry.historyIndex] ?? "");
+				}
+				return;
+			}
+			if (sequence === "\x1b[B") {
+				if (entry.historyIndex < entry.history.length) {
+					entry.historyIndex += 1;
+					setLine(entry.history[entry.historyIndex] ?? "");
+				}
+				return;
+			}
+			if (sequence === "\x1b[C" || sequence === "\x1b[D") return;
+		};
+		for (let index = 0; index < data.length; index += 1) {
+			const char = data[index] ?? "";
+			if (entry.escape) {
+				entry.escape += char;
+				if (/[A-Za-z~]$/.test(entry.escape)) {
+					const sequence = entry.escape;
+					entry.escape = "";
+					handleEscape(sequence);
+				}
+				continue;
+			}
+			if (char === "\x1b") {
+				entry.escape = char;
+				continue;
+			}
+			if (char === "\r" || char === "\n") {
+				if (char === "\r" && data[index + 1] === "\n") index += 1;
+				const line = entry.pending;
+				if (line.trim()) {
+					if (entry.history[entry.history.length - 1] !== line) entry.history.push(line);
+					if (entry.history.length > 200) entry.history.shift();
+				}
+				entry.historyIndex = entry.history.length;
+				entry.pending = "";
+				emit("\r\n");
+				entry.child.stdin.write(`${line}\n`);
+				entry.lineStart = true;
+				continue;
+			}
+			if (char === "\x7f" || char === "\b") {
+				const chars = Array.from(entry.pending);
+				if (chars.length > 0) {
+					chars.pop();
+					entry.pending = chars.join("");
+					emit("\b \b");
+				}
+				continue;
+			}
+			if (char === "\x03") {
+				emit("^C\r\n");
+				if (entry.pending) {
+					entry.pending = "";
+				} else {
+					const local = entry.child as LocalShellProcess;
+					if (entry.lineMode && local.localProcessGroup && local.pid) {
+						try {
+							process.kill(-local.pid, "SIGINT");
+						} catch {
+							// The command already finished.
+						}
+					} else {
+						entry.child.kill("SIGINT");
+					}
+				}
+				entry.lineStart = true;
+				continue;
+			}
+			if (char === "\t") {
+				if (entry.lineStart) {
+					entry.lineStart = false;
+					emit("$ ");
+				}
+				entry.pending += "\t";
+				emit("\t");
+				continue;
+			}
+			if (char >= " ") {
+				if (entry.lineStart) {
+					entry.lineStart = false;
+					emit("$ ");
+				}
+				entry.pending += char;
+				emit(char);
+			}
+		}
+		if (!output) return;
+		append(entry, output);
+		hooks.onOutput(entry.session.projectId, output);
 	};
 
 	return {
 		async open(input) {
 			const cols = clamp(input.cols, 20, 500, DEFAULT_COLS);
 			const rows = clamp(input.rows, 5, 200, DEFAULT_ROWS);
-			const state = await deps.containerState(input.container);
-			if (state === "paused") return { outcome: "failed", error: pausedContainerError(input.container) };
-			if (state !== "running") {
-				return { outcome: "failed", error: t("项目容器未运行：{container}", { container: input.container }) };
+			const local = input.executorKind === "local";
+			if (local && !input.workDir) return { outcome: "failed", error: t("项目工作目录不可用，终端不可用") };
+			if (!local) {
+				const state = await deps.containerState(input.container);
+				if (state === "paused") return { outcome: "failed", error: pausedContainerError(input.container) };
+				if (state !== "running") {
+					return { outcome: "failed", error: t("项目容器未运行：{container}", { container: input.container }) };
+				}
 			}
 
 			const existing = live.get(input.projectId);
 			if (
 				existing?.session.status === "running" &&
 				existing.session.container === input.container &&
-				existing.containerRoot === (input.containerRoot ?? "/work")
+				existing.containerRoot === (local ? (input.workDir ?? "") : (input.containerRoot ?? "/work"))
 			) {
 				return { outcome: "opened", session: existing.session, replay: replay(existing) };
 			}
@@ -273,6 +539,10 @@ export function createTerminal(hooks: TerminalHooks, deps: TerminalDeps = defaul
 		write(projectId, data) {
 			const entry = live.get(projectId);
 			if (!entry || entry.session.status !== "running" || entry.child.stdin.destroyed) return;
+			if (entry.lineMode) {
+				writeLineMode(entry, data);
+				return;
+			}
 			entry.child.stdin.write(data);
 		},
 

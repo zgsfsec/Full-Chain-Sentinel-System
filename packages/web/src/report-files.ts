@@ -11,14 +11,22 @@ export async function readProjectFile(
 	container: string | undefined,
 	maxBytes: number,
 	containerRoot?: string,
+	local = false,
 ): Promise<Buffer> {
-	const containerPath = toContainerWorkPath(input, workDir);
-	if (!containerPath || containerPath === "/work") throw new Error(`文件路径不在项目工作目录内：${input}`);
-	const root = await realpath(workDir);
-	const path = await realpath(resolve(root, containerPath.slice("/work/".length)));
-	const rel = relative(root, path);
-	if (rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel))
-		throw new Error(`文件路径不在项目工作目录内：${input}`);
+	let path: string;
+	let rel = "";
+	if (local) {
+		if (!input.trim()) throw new Error(`文件路径为空：${input}`);
+		path = await realpath(resolve(workDir, input));
+	} else {
+		const containerPath = toContainerWorkPath(input, workDir);
+		if (!containerPath || containerPath === "/work") throw new Error(`文件路径不在项目工作目录内：${input}`);
+		const root = await realpath(workDir);
+		path = await realpath(resolve(root, containerPath.slice("/work/".length)));
+		rel = relative(root, path);
+		if (rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel))
+			throw new Error(`文件路径不在项目工作目录内：${input}`);
+	}
 	try {
 		const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
 		try {
@@ -39,7 +47,8 @@ export async function readProjectFile(
 		}
 	} catch (error) {
 		// Container-created files can be root-owned on a native Linux host.
-		if (!container || !(error instanceof Error) || !("code" in error) || error.code !== "EACCES") throw error;
+		if (local || !container || !(error instanceof Error) || !("code" in error) || error.code !== "EACCES")
+			throw error;
 		const downloaded = await downloadFile(container, `/work/${rel.split(sep).join("/")}`, undefined, containerRoot);
 		if (downloaded.size > maxBytes) throw new Error(`文件超过 ${maxBytes / 1024 / 1024} MB 上限：${input}`);
 		return Buffer.from(downloaded.data, "base64");

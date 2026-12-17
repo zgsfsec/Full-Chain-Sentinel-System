@@ -1175,7 +1175,7 @@ paths:
     get:
       tags: [项目]
       summary: 项目或执行器最近一次测得的出口 IP
-      description: "`projectId` 与 `executorId` 二选一：传项目 ID 时返回其执行器的出口 IP，传执行器 ID 时直接返回该执行器的出口 IP。"
+      description: "`projectId` 与 `executorId` 二选一：传项目 ID 时返回其执行器的出口 IP，传执行器 ID 时直接返回该执行器的出口 IP。容器执行器的结果随执行器持久化；内置本机执行器的结果仅在进程内存中共享，重启控制台后清空。"
       parameters:
         - name: projectId
           in: query
@@ -1196,7 +1196,7 @@ paths:
     post:
       tags: [项目]
       summary: 测试项目或执行器的出口 IP
-      description: 用项目所属执行器或指定执行器的出口真实访问一次外部服务。
+      description: 用项目所属执行器或指定执行器的出口真实访问一次外部服务。容器执行器在容器内用 curl 请求；内置本机执行器由控制台进程直接向 `https://ping0.cc/geo` 发起 HTTPS 请求，不经过 curl 或 Docker，所有本地项目共享最近一次成功结果，结果只在内存中保存。
       parameters:
         - name: projectId
           in: query

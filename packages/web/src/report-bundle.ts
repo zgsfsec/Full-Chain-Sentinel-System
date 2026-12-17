@@ -21,6 +21,7 @@ export async function buildReportBundle(store: ReportStore, report: ReportDetail
 			markdown: report.markdown,
 			workDir: project?.workDir,
 			container: project?.container,
+			local: project?.executorKind === "local",
 			...(project ? { containerRoot: projectContainerRoot(project) } : {}),
 			reservedBytes:
 				Buffer.byteLength(report.markdown) + report.images.reduce((total, image) => total + image.size, 0),

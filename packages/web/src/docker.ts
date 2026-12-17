@@ -210,9 +210,9 @@ export function repoRoot(): string {
 }
 
 /**
- * Root directory holding every project's work directory. Executor containers
- * mount this root at /work, and each project owns one short-hash subdirectory
- * of it, so any project can join an existing executor without a new mount.
+ * Root directory holding every project's work directory. Each project owns one
+ * short-hash subdirectory; an executor container mounts only the subdirectories
+ * of projects linked to it under its private /work root.
  * `SENTINEL_PROJECTS_DIR` relocates the root; tests point it at a temp directory
  * so project creation never touches the operator's real projects.
  */
@@ -222,7 +222,7 @@ export function projectsRoot(): string {
 
 /**
  * Short directory name (8 hex characters, extended only on a collision) that
- * identifies a project's work directory inside every executor's /work.
+ * identifies a project's work directory inside its executor's /work.
  */
 export function workDirNameFor(seed: string, taken: Iterable<string> = []): string {
 	const used = new Set(taken);
@@ -316,6 +316,11 @@ export function spawnInContainer(
 	return child;
 }
 
+export interface ContainerBindMount {
+	source: string;
+	destination: string;
+}
+
 /**
  * Create the project container: detached, mounted, and joined to the network the
  * operator picked on the environment page (host by default, so listeners inside it
@@ -339,6 +344,7 @@ export async function createContainer(
 	 */
 	resolvConfPath?: string,
 	secured: boolean | "allowlist" = false,
+	extraMounts: ContainerBindMount[] = [],
 ): Promise<{ ok: boolean; error?: string }> {
 	if (secured && !sidecar) return { ok: false, error: "禁止内网连接需要隔离网关" };
 	const mounts = ["-v", `${workDir}:/work`];
@@ -353,6 +359,9 @@ export async function createContainer(
 	// POSIX-only. On Windows /work still carries the work root.
 	if (process.platform !== "win32" && workDir !== "/work") {
 		mounts.push("-v", `${workDir}:${workDir}`);
+	}
+	for (const mount of extraMounts) {
+		mounts.push("-v", `${mount.source}:${mount.destination}`);
 	}
 	const result = await runDocker([
 		"run",
@@ -445,13 +454,22 @@ export async function ensureContainer(
 	sidecar?: string,
 	resolvConfPath?: string,
 	secured: boolean | "allowlist" = false,
+	extraMounts: ContainerBindMount[] = [],
 ): Promise<{ ok: boolean; created: boolean; error?: string }> {
 	const state = await runDocker(["inspect", "-f", "{{.State.Running}}", containerName], { timeoutMs: 15000 });
 	if (state.code !== 0) {
 		if (!(await hasImage())) {
 			return { ok: false, created: false, error: t("工具镜像尚未构建，请先构建镜像后再启动容器") };
 		}
-		const created = await createContainer(containerName, workDir, network, sidecar, resolvConfPath, secured);
+		const created = await createContainer(
+			containerName,
+			workDir,
+			network,
+			sidecar,
+			resolvConfPath,
+			secured,
+			extraMounts,
+		);
 		return { ok: created.ok, created: true, error: created.error };
 	}
 	if (state.stdout.trim() === "true") {
@@ -545,8 +563,8 @@ export function containerPathFor(logical: string, containerRoot = "/work"): stri
 
 /**
  * Map a host-side working directory to its path inside the executor container.
- * The shared work root is mounted at /work and the project owns the directory
- * `containerRoot` below it (default /work for legacy/test projects). Anything
+ * The project owns the directory `containerRoot` below the executor's /work
+ * mount (default /work for legacy/test projects). Anything
  * under the host work directory maps to containerRoot/<relative>; anything else
  * falls back to containerRoot. Never pass the host path through as-is: a
  * container without the same-path convenience mount may still contain a stale

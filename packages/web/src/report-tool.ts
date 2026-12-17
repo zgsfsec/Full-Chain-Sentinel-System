@@ -12,22 +12,28 @@ export function createReportTool(options: {
 	container?: string;
 	/** Project directory inside the container (/work/<hash>, or /work for legacy). */
 	containerRoot?: string;
+	/** The project runs directly on the host, so report paths are host paths. */
+	local?: boolean;
 	/** The template frozen on the conversation's branch; an HTML one also names the fields `fields` may hold. */
 	template: () => AnyReportTemplateSnapshot | null | undefined;
 }): ToolDefinition {
+	const local = options.local === true;
 	return defineTool({
 		name: "report_submit",
 		label: "Submit report",
 		defaultActive: false,
-		description:
-			"Archive the completed report with local images, linked files, and the associated session/task vulnerability evidence for ZIP download. The report is written in Markdown: a whole document for a Markdown report, or the chapters and fields the template names for an HTML report, which the console lays out as a web page. Provide either markdown (relative files use /work) or path (relative files use the Markdown file's directory). Use attachments for additional scripts, raw requests/responses and evidence files. Accepts only project-local paths. Does not terminate the task.",
+		description: local
+			? "Archive the completed report with local images, linked files, and the associated session/task vulnerability evidence for ZIP download. The report is written in Markdown: a whole document for a Markdown report, or the chapters and fields the template names for an HTML report, which the console lays out as a web page. Provide either markdown (relative files use the project work directory) or path (relative files use the Markdown file's directory). Use attachments for additional scripts, raw requests/responses and evidence files. This is the local executor: paths are host paths and are not restricted to the project directory. Does not terminate the task."
+			: "Archive the completed report with local images, linked files, and the associated session/task vulnerability evidence for ZIP download. The report is written in Markdown: a whole document for a Markdown report, or the chapters and fields the template names for an HTML report, which the console lays out as a web page. Provide either markdown (relative files use /work) or path (relative files use the Markdown file's directory). Use attachments for additional scripts, raw requests/responses and evidence files. Accepts only project-local paths. Does not terminate the task.",
 		promptSnippet: "Submit the completed task's Markdown report and images to the project's report center",
 		promptGuidelines: [
 			"Before ending a substantive assessment or autonomous goal, proactively submit a Markdown report with report_submit. Ordinary questions and short explanations do not need reports; do not submit a report for every intermediate round.",
 			"When the system prompt lists report fields, pass them in fields by field name: fill a required one from what you actually know, and leave an optional one out rather than guess. A required field that is missing refuses the report.",
 			"Report the actual scope, methods, evidence, outcomes, vulnerability hub references, limitations and recommendations. Zero confirmed findings is a valid outcome; never invent evidence or convert unfinished work into a success.",
 			"Submit validated findings to the vulnerability hub first. Then submit the final report before goal_complete or the final answer. Report submission does not itself end a goal or task.",
-			"Use standard Markdown image syntax for evidence images. Local files and base64 data images are archived. Download remote images into the project first; do not include external image URLs. Correct missing images and retry if submission fails.",
+			local
+				? "Use standard Markdown image syntax for evidence images. Local files and base64 data images are archived. Download remote images to local files first; do not include external image URLs. Correct missing images and retry if submission fails."
+				: "Use standard Markdown image syntax for evidence images. Local files and base64 data images are archived. Download remote images into the project first; do not include external image URLs. Correct missing images and retry if submission fails.",
 			"Save raw requests and responses verbatim and include reproduction scripts as local Markdown links or attachments. Associated vulnerability hub packets, command outputs and evidence files are collected automatically. Missing attachments are listed in manifest.json; never invent missing responses.",
 		],
 		parameters: Type.Object({
@@ -45,15 +51,17 @@ export function createReportTool(options: {
 			path: Type.Optional(
 				Type.String({
 					minLength: 1,
-					description:
-						"Existing Markdown file in this project's work directory, e.g. /work/reports/final.md. Exclusive with markdown.",
+					description: local
+						? "Existing Markdown file on the host, e.g. /home/operator/reports/final.md or reports/final.md relative to the project work directory. Exclusive with markdown."
+						: "Existing Markdown file in this project's work directory, e.g. /work/reports/final.md. Exclusive with markdown.",
 				}),
 			),
 			attachments: Type.Optional(
 				Type.Array(Type.String({ minLength: 1 }), {
 					maxItems: 256,
-					description:
-						"Additional project-local evidence/script/request/response files to snapshot in the report ZIP. Relative paths follow the Markdown file's directory, or /work when using markdown.",
+					description: local
+						? "Additional evidence/script/request/response files to snapshot in the report ZIP. Relative paths follow the Markdown file's directory, or the project work directory when using markdown. Host paths outside the project are accepted."
+						: "Additional project-local evidence/script/request/response files to snapshot in the report ZIP. Relative paths follow the Markdown file's directory, or /work when using markdown.",
 				}),
 			),
 			fields: Type.Optional(
@@ -76,6 +84,7 @@ export function createReportTool(options: {
 					workDir: options.workDir,
 					container: options.container,
 					containerRoot: options.containerRoot,
+					local: options.local,
 					provenance,
 					key: `${provenance.sessionId ?? "session"}:${toolCallId}`,
 					...params,

@@ -15,6 +15,7 @@ beforeEach(() => {
 		id: "p1",
 		name: "原项目",
 		container: "sentinel-p1",
+		executorKind: "container",
 		workDir: join(root, "projects", "原项目"),
 		createdAt: "2026-01-01T00:00:00Z",
 		manualStop: true,

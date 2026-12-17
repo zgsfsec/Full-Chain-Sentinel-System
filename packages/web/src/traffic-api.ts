@@ -10,7 +10,12 @@ export async function handleTrafficApi(
 	request: IncomingMessage,
 	response: ServerResponse,
 	center: TrafficCenter | undefined,
-	context: { project: () => { id: string } | null; authorized: () => boolean; changed?: () => Promise<void> },
+	context: {
+		project: () => { id: string } | null;
+		projectKind?: (id: string) => "container" | "local";
+		authorized: () => boolean;
+		changed?: () => Promise<void>;
+	},
 ): Promise<void> {
 	response.setHeader("cache-control", "no-store");
 	response.setHeader("x-content-type-options", "nosniff");
@@ -51,6 +56,9 @@ export async function handleTrafficApi(
 		const id = request.method === "POST" ? body.projectId : url.searchParams.get("projectId");
 		if (typeof id !== "string" || !id) throw new MitmError("当前项目已变更，请刷新页面。", 409);
 		assertAccess();
+		if (context.projectKind?.(id) === "local") {
+			throw new MitmError("本机执行器不支持流量审计。", 400);
+		}
 		if (projectAudit) {
 			if (request.method !== "POST") throw new MitmError("接口不存在或请求方法错误。", 404);
 			if (typeof body.enabled !== "boolean") throw new MitmError("记录开关应为布尔值。");

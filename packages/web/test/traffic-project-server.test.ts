@@ -62,6 +62,22 @@ test("project audit switches broadcast shared settings without starting stopped 
 			);
 			expect(readTrafficConfig(root, "audit").enabled).toBe(enabled);
 		}
+		messages.length = 0;
+		ws.send(JSON.stringify({ type: "add_project", name: "local-audit", executorId: "local" }));
+		await vi.waitFor(() => expect(messages.some((message) => message.type === "projects")).toBe(true));
+		const projects = messages.find((message) => message.type === "projects");
+		const local =
+			projects?.type === "projects"
+				? projects.projects.find((project) => project.name === "local-audit")
+				: undefined;
+		if (!local) throw new Error("本机项目未创建");
+		const refused = await fetch(`${server.url}/api/projects/traffic-audit`, {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ projectId: local.id, enabled: true }),
+		});
+		expect(refused.status).toBe(400);
+		expect(await refused.json()).toEqual({ error: "本机执行器不支持流量审计。" });
 	} finally {
 		ws.close();
 		server.close();

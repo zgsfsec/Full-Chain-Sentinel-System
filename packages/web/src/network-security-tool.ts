@@ -7,6 +7,9 @@ import { readNetworkChanges, writeNetworkChanges } from "./network-security-stor
 import type { NetworkSecurityChange, NetworkSecurityRule } from "./network-security-types.ts";
 import { listProjects, resolveOwnerTarget, updateProjectNetworkSecurity } from "./projects.ts";
 
+/** Tools that only make sense for a container's egress policy. */
+export const NETWORK_SECURITY_TOOL_NAMES: readonly string[] = ["network_allowlist_read", "network_allowlist_add"];
+
 /** Add-only: the agent cannot disable protection, select auto approval or enable the private group. */
 export function requestNetworkRule(
 	agentDir: string,

@@ -2,10 +2,10 @@
  * Project registry. A project owns a host-side work directory, sessions,
  * approvals and records; tool execution happens in the executor it links to.
  *
- * The work directory is one short-hash subdirectory of the shared work root
- * (`~/.sentinel/projects/<hash>`), mounted as `/work/<hash>` in every executor
- * container that mounts the root at `/work`. That keeps project data owned by
- * the project while any executor can run any project without a new mount.
+ * The work directory is one short-hash subdirectory of the shared projects root
+ * (`~/.sentinel/projects/<hash>`), mounted as `/work/<hash>` only in containers
+ * of executors linked to the project. That keeps project data owned by the
+ * project while isolating it from executors that do not link it.
  *
  * Records written before executors existed keep their legacy fields and are
  * treated as their own single container environment until the startup
@@ -43,9 +43,12 @@ import {
 	ensureExecutorReady,
 	executorProjectCount,
 	findExecutor,
+	isLocalExecutor,
+	LOCAL_EXECUTOR_ID,
 	listExecutors,
 	readExecutorRecords,
 	recordExecutorEgressIp,
+	recordLocalExecutorEgressIp,
 	recreateExecutor,
 	refreshExecutorGateways,
 	removeExecutor,
@@ -55,6 +58,7 @@ import {
 	setExecutorProxy,
 	startExecutor,
 	stopExecutor,
+	syncExecutorWorkMounts,
 	writeExecutorRecords,
 } from "./executors.ts";
 import { ensureGateway, projectGatewayDir, withGatewayLock } from "./gateway.ts";
@@ -70,7 +74,7 @@ import {
 } from "./network-security.ts";
 import type { NetworkSecurityStatus } from "./network-security-types.ts";
 import type { ProjectEgressIp } from "./project-egress-types.ts";
-import type { SentinelProxySettings } from "./protocol.ts";
+import type { SentinelExecutorKind, SentinelProxySettings } from "./protocol.ts";
 import {
 	AUTO_NODE_TAG,
 	projectOpenVpnAuthPath,
@@ -122,6 +126,8 @@ export interface SentinelProject extends SentinelProjectRecord {
 	/** Docker container running the toolbox image (resolved from the executor). */
 	container: string;
 	executorName?: string;
+	/** Whether this project runs in a container or directly on the host. */
+	executorKind?: SentinelExecutorKind;
 }
 
 interface ProjectsFile {
@@ -180,9 +186,21 @@ function toRecord(record: SentinelProjectRecord): SentinelProjectRecord {
 }
 
 function hydrateProject(record: SentinelProjectRecord, executors: Map<string, SentinelExecutor>): SentinelProject {
-	const project: SentinelProject = { ...record, container: record.container ?? "" };
+	const project: SentinelProject = { ...record, container: record.container ?? "", executorKind: "container" };
 	if (!record.executorId) return project;
 	const executor = executors.get(record.executorId);
+	if (record.executorId === LOCAL_EXECUTOR_ID || (executor && isLocalExecutor(executor))) {
+		project.container = "";
+		project.executorName = executor?.name ?? t("本机");
+		project.executorKind = "local";
+		delete project.egressIp;
+		delete project.manualStop;
+		delete project.proxyId;
+		delete project.proxyNode;
+		delete project.gateway;
+		if (executor?.egressIp !== undefined) project.egressIp = executor.egressIp;
+		return project;
+	}
 	project.container = containerNameFor(record.executorId);
 	delete project.egressIp;
 	delete project.manualStop;
@@ -231,6 +249,7 @@ export function projectOwnerId(project: { id: string; executorId?: string }): st
 export interface OwnerTarget {
 	id: string;
 	name: string;
+	kind: SentinelExecutorKind;
 	container: string;
 	workDir: string;
 	gateway?: boolean;
@@ -250,6 +269,7 @@ function ownerTargetFromProject(agentDir: string, project: SentinelProject, all:
 	return {
 		id,
 		name: owner.name,
+		kind: owner.kind,
 		container: owner.container,
 		workDir: project.workDir,
 		sidecarName: singboxContainerNameFor(id),
@@ -262,20 +282,23 @@ function ownerTargetFromProject(agentDir: string, project: SentinelProject, all:
 	};
 }
 
-/** Every executable environment: executors (with or without projects) plus legacy project containers. */
+/** Every container-backed environment: executors (with or without projects) plus legacy project containers. */
 export function listOwnerTargets(agentDir: string): OwnerTarget[] {
 	const projects = listProjects(agentDir).projects;
 	const targets = new Map<string, OwnerTarget>();
 	for (const project of projects) {
+		if (project.executorKind === "local") continue;
 		const id = projectOwnerId(project);
 		if (targets.has(id)) continue;
 		targets.set(id, ownerTargetFromProject(agentDir, project, projects));
 	}
 	for (const executor of listExecutors(agentDir)) {
+		if (executor.kind === "local") continue;
 		if (targets.has(executor.id)) continue;
 		targets.set(executor.id, {
 			id: executor.id,
 			name: executor.name,
+			kind: executor.kind,
 			container: executor.container,
 			workDir: "",
 			sidecarName: singboxContainerNameFor(executor.id),
@@ -300,6 +323,7 @@ export function resolveOwnerTarget(agentDir: string, id: string): OwnerTarget | 
 	return {
 		id: executor.id,
 		name: executor.name,
+		kind: executor.kind,
 		container: executor.container,
 		workDir: "",
 		sidecarName: singboxContainerNameFor(executor.id),
@@ -327,6 +351,7 @@ export function projectOwner(agentDir: string, project: SentinelProject): Sentin
 			name: project.executorName ?? project.name,
 			createdAt: project.createdAt,
 			container: project.container || containerNameFor(project.executorId),
+			kind: project.executorKind ?? (project.executorId === LOCAL_EXECUTOR_ID ? "local" : "container"),
 			proxyId: project.proxyId,
 			proxyNode: project.proxyNode,
 			gateway: project.gateway,
@@ -339,6 +364,7 @@ export function projectOwner(agentDir: string, project: SentinelProject): Sentin
 		name: project.name,
 		createdAt: project.createdAt,
 		container: project.container,
+		kind: project.executorKind ?? "container",
 		proxyId: project.proxyId,
 		proxyNode: project.proxyNode,
 		gateway: project.gateway,
@@ -458,6 +484,10 @@ export function renameProject(
 export function recordProjectEgressIp(agentDir: string, id: string, result: ProjectEgressIp): void {
 	const project = projectById(agentDir, id);
 	if (!project) throw new Error(t("项目不存在"));
+	if (project.executorKind === "local" || project.executorId === LOCAL_EXECUTOR_ID) {
+		recordLocalExecutorEgressIp(agentDir, result);
+		return;
+	}
 	if (project.executorId) {
 		recordExecutorEgressIp(agentDir, project.executorId, result);
 		return;
@@ -467,6 +497,10 @@ export function recordProjectEgressIp(agentDir: string, id: string, result: Proj
 
 /** Record an exit measured from an environment, addressed by owner id or legacy project id. */
 export function recordOwnerEgressIp(agentDir: string, ownerId: string, result: ProjectEgressIp): void {
+	if (ownerId === LOCAL_EXECUTOR_ID) {
+		recordLocalExecutorEgressIp(agentDir, result);
+		return;
+	}
 	if (findExecutor(agentDir, ownerId)) {
 		recordExecutorEgressIp(agentDir, ownerId, result);
 		return;
@@ -486,6 +520,7 @@ export function projectProxySettings(
 	agentDir: string,
 	project: { executorId?: string; proxyId?: string | null; proxyNode?: string },
 ): SentinelProxySettings | null {
+	if (project.executorId === LOCAL_EXECUTOR_ID) return null;
 	const source = project.executorId ? (findExecutor(agentDir, project.executorId) ?? project) : project;
 	const settings = resolveProjectProxy(agentDir, source.proxyId);
 	if (!settings || settings.mode !== "subscription" || !source.proxyNode) return settings;
@@ -496,6 +531,7 @@ export function projectProxySettings(
 
 /** The sidecar container name of a project's executor, whether or not one exists yet. */
 export function projectSidecarName(project: { id: string; executorId?: string }): string {
+	if (project.executorId === LOCAL_EXECUTOR_ID) return "";
 	return singboxContainerNameFor(projectOwnerId(project));
 }
 
@@ -638,25 +674,10 @@ export async function addProject(
 	if (raw.projects.some((project) => project.name === name)) {
 		return { error: t("已存在同名项目") };
 	}
-	if (!(await hasImage())) {
+	if (input.executorId !== LOCAL_EXECUTOR_ID && !(await hasImage())) {
 		return { error: t("工具镜像尚未构建，请先构建镜像后再创建项目") };
 	}
 	const id = randomUUID();
-	let executor: SentinelExecutor | undefined;
-	if (input.executorId) {
-		executor = findExecutor(agentDir, input.executorId);
-		if (!executor) return { error: t("执行器不存在") };
-	} else {
-		const created = await addExecutor(agentDir, {
-			id,
-			name,
-			auto: true,
-			proxyId: input.proxyId,
-			proxyNode: input.proxyNode,
-		});
-		if (created.error || !created.executor) return { error: created.error ?? t("执行器创建失败") };
-		executor = created.executor;
-	}
 	const taken = new Set(
 		listProjects(agentDir)
 			.projects.map((project) => project.workDirName)
@@ -664,6 +685,28 @@ export async function addProject(
 	);
 	const dirName = workDirNameFor(id, taken as Set<string>);
 	const workDir = projectWorkDirFor(dirName);
+	let executor: SentinelExecutor | undefined;
+	if (input.executorId) {
+		executor = findExecutor(agentDir, input.executorId);
+		if (!executor) return { error: t("执行器不存在") };
+		if (executor.kind === "local") mkdirSync(workDir, { recursive: true, mode: 0o700 });
+		else mkdirSync(workDir, { recursive: true });
+	} else {
+		mkdirSync(workDir, { recursive: true });
+		const created = await addExecutor(
+			agentDir,
+			{
+				id,
+				name,
+				auto: true,
+				proxyId: input.proxyId,
+				proxyNode: input.proxyNode,
+			},
+			{ workDir, workDirName: dirName },
+		);
+		if (created.error || !created.executor) return { error: created.error ?? t("执行器创建失败") };
+		executor = created.executor;
+	}
 	const record: SentinelProjectRecord = {
 		id,
 		name,
@@ -675,6 +718,15 @@ export async function addProject(
 	const latest = readRawProjects(agentDir);
 	latest.projects.push(record);
 	writeRawProjects(agentDir, latest);
+	if (input.executorId && executor.kind !== "local") {
+		const synced = await syncExecutorWorkMounts(agentDir, executor.id);
+		if (!synced.ok) {
+			const rollback = readRawProjects(agentDir);
+			rollback.projects = rollback.projects.filter((project) => project.id !== id);
+			writeRawProjects(agentDir, rollback);
+			return { error: synced.error };
+		}
+	}
 	return { project: projectById(agentDir, id) };
 }
 
@@ -685,6 +737,7 @@ export async function recreateProject(
 ): Promise<{ project?: SentinelProject; error?: string }> {
 	const project = projectById(agentDir, id);
 	if (!project) return { error: t("项目不存在") };
+	if (project.executorKind === "local") return { error: t("本机执行器不支持此操作") };
 	if (project.executorId) {
 		const count = executorProjectCount(agentDir, project.executorId);
 		if (count > 1) return { error: t("该项目使用共享执行器，请在「执行器」页重建整个执行器") };
@@ -762,6 +815,10 @@ export async function removeProject(
 ): Promise<{ removed?: SentinelProject; error?: string }> {
 	const project = projectById(agentDir, id);
 	if (!project) return { error: t("项目不存在") };
+	if (project.executorKind === "local") {
+		if (scope === "container") return { error: t("本机执行器不支持此操作") };
+		return removeProjectWithExecutor(agentDir, id, project);
+	}
 	if (project.executorId) {
 		const count = executorProjectCount(agentDir, project.executorId);
 		if (scope === "container") {
@@ -785,12 +842,30 @@ async function removeProjectWithExecutor(
 	const raw = readRawProjects(agentDir);
 	const index = raw.projects.findIndex((entry) => entry.id === id);
 	if (index < 0) return { error: t("项目不存在") };
+	const removedRecord = raw.projects[index];
+	const previousLastActive = raw.lastActiveProjectId;
 	raw.projects.splice(index, 1);
 	if (raw.lastActiveProjectId === id) delete raw.lastActiveProjectId;
 	writeRawProjects(agentDir, raw);
 	const executor = findExecutor(agentDir, executorId);
 	if (executor?.auto && executorProjectCount(agentDir, executorId) === 0) {
-		await removeExecutor(agentDir, executorId);
+		const removed = await removeExecutor(agentDir, executorId);
+		if (removed.error) {
+			const rollback = readRawProjects(agentDir);
+			if (removedRecord) rollback.projects.splice(index, 0, removedRecord);
+			if (previousLastActive !== undefined) rollback.lastActiveProjectId = previousLastActive;
+			writeRawProjects(agentDir, rollback);
+			return { error: removed.error };
+		}
+	} else if (executor && executor.kind !== "local") {
+		const synced = await syncExecutorWorkMounts(agentDir, executorId);
+		if (!synced.ok) {
+			const rollback = readRawProjects(agentDir);
+			if (removedRecord) rollback.projects.splice(index, 0, removedRecord);
+			if (previousLastActive !== undefined) rollback.lastActiveProjectId = previousLastActive;
+			writeRawProjects(agentDir, rollback);
+			return { error: synced.error };
+		}
 	}
 	return { removed: project };
 }
@@ -845,6 +920,7 @@ export function setProjectProxy(
 ): { project?: SentinelProject; error?: string } {
 	const project = projectById(agentDir, id);
 	if (!project) return { error: t("项目不存在") };
+	if (project.executorKind === "local") return { error: t("本机执行器不支持此操作") };
 	if (project.executorId) {
 		const saved = setExecutorProxy(agentDir, project.executorId, proxyId, proxyNode);
 		if (saved.error) return { error: saved.error };
@@ -951,10 +1027,42 @@ export async function setProjectExecutor(
 	if (!record) return { error: t("项目不存在") };
 	record.executorId = executorId;
 	writeRawProjects(agentDir, raw);
+	const target = findExecutor(agentDir, executorId);
+	if (target && target.kind !== "local") {
+		const synced = await syncExecutorWorkMounts(agentDir, executorId);
+		if (!synced.ok) {
+			const rollback = readRawProjects(agentDir);
+			const current = rollback.projects.find((entry) => entry.id === projectId);
+			if (current) {
+				if (previousExecutorId) current.executorId = previousExecutorId;
+				else delete current.executorId;
+			}
+			writeRawProjects(agentDir, rollback);
+			return { error: synced.error };
+		}
+	}
 	if (previousExecutorId) {
 		const previous = findExecutor(agentDir, previousExecutorId);
 		if (previous?.auto && executorProjectCount(agentDir, previousExecutorId) === 0) {
-			await removeExecutor(agentDir, previousExecutorId);
+			const removed = await removeExecutor(agentDir, previousExecutorId);
+			if (removed.error) {
+				const rollback = readRawProjects(agentDir);
+				const current = rollback.projects.find((entry) => entry.id === projectId);
+				if (current) current.executorId = previousExecutorId;
+				writeRawProjects(agentDir, rollback);
+				await syncExecutorWorkMounts(agentDir, executorId);
+				return { error: removed.error };
+			}
+		} else if (previous && previous.kind !== "local") {
+			const synced = await syncExecutorWorkMounts(agentDir, previousExecutorId);
+			if (!synced.ok) {
+				const rollback = readRawProjects(agentDir);
+				const current = rollback.projects.find((entry) => entry.id === projectId);
+				if (current) current.executorId = previousExecutorId;
+				writeRawProjects(agentDir, rollback);
+				if (target && target.kind !== "local") await syncExecutorWorkMounts(agentDir, executorId);
+				return { error: synced.error };
+			}
 		}
 	}
 	return { project: projectById(agentDir, projectId) };
@@ -988,6 +1096,7 @@ export type ProjectRemoveScope = "container" | "data";
  */
 export async function ensureProjectReady(project: SentinelProject, agentDir: string): Promise<boolean> {
 	const current = projectById(agentDir, project.id) ?? project;
+	if (current.executorKind === "local") return true;
 	if (current.manualStop) return false;
 	if (current.executorId) return ensureExecutorReady(agentDir, current.executorId);
 	return withGatewayLock(`${agentDir}:${current.id}`, async () => {
@@ -1004,6 +1113,7 @@ export async function stopProject(
 ): Promise<{ project?: SentinelProject; error?: string }> {
 	const project = projectById(agentDir, id);
 	if (!project) return { error: t("项目不存在") };
+	if (project.executorKind === "local") return { error: t("本机执行器不支持此操作") };
 	if (project.executorId) {
 		if (executorProjectCount(agentDir, project.executorId) > 1) {
 			return { error: t("该项目使用共享执行器，请在「执行器」页停止整个执行器") };
@@ -1042,6 +1152,7 @@ export async function startProject(
 ): Promise<{ project?: SentinelProject; created?: boolean; error?: string }> {
 	const project = projectById(agentDir, id);
 	if (!project) return { error: t("项目不存在") };
+	if (project.executorKind === "local") return { error: t("本机执行器不支持此操作") };
 	if (project.executorId) {
 		if (executorProjectCount(agentDir, project.executorId) > 1) {
 			return { error: t("该项目使用共享执行器，请在「执行器」页启动整个执行器") };
@@ -1113,7 +1224,7 @@ function rewriteSessionCwd(directory: string, from: string, to: string): void {
  * Turn every pre-executor project into its own dedicated executor: move its
  * work directory to a short-hash name under the shared root, move its session
  * directory along with it and rewrite each session header's cwd, then replace
- * the old container so the next start mounts the shared work root.
+ * the old container so the next start uses the per-project mount layout.
  */
 export async function migrateProjectsToExecutors(agentDir: string): Promise<{ migrated: number }> {
 	const raw = readRawProjects(agentDir);
@@ -1175,7 +1286,7 @@ export async function migrateProjectsToExecutors(agentDir: string): Promise<{ mi
 	if (executorsChanged) writeExecutorRecords(agentDir, executorsFile);
 	writeRawProjects(agentDir, raw);
 	// Old project containers mounted the project directory directly at /work;
-	// removing them makes the next start recreate them with the shared work root.
+	// removing them makes the next start recreate them with per-project mounts.
 	for (const container of oldContainers) {
 		const removed = await removeContainer(container).catch((error: unknown) => ({
 			ok: false,

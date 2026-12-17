@@ -1,22 +1,23 @@
 /**
  * Asynchronous tar.gz archives of one folder in the project work directory.
  *
- * The archive is built by the project container (`docker exec tar`), because it
- * runs as root and can read files a host user cannot. Its stdout is piped into a
- * private temp file on the console host, so a multi-gigabyte folder never enters
- * Node's heap and the event loop stays free. The file is then streamed over an
- * authenticated HTTP route and deleted when the download finishes or after a
- * fixed retention window.
+ * Container projects archive through `docker exec tar`; local executor projects
+ * archive on the host as the service user. The archive is written to a private
+ * temp file, so a multi-gigabyte folder never enters Node's heap and the event
+ * loop stays free. The file is then streamed over an authenticated HTTP route
+ * and deleted when the download finishes or after a fixed retention window.
  *
  * tar without `-h` stores symlinks as links instead of following them. That is
  * the security boundary: a link in /work that points at /etc/passwd must not
  * pull that file into an archive the operator downloads.
  */
 
+import type { ChildProcessByStdio } from "node:child_process";
+import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { createWriteStream, mkdirSync, readdirSync, rmSync, statSync, unlinkSync } from "node:fs";
-import { join, posix } from "node:path";
-import { Transform } from "node:stream";
+import { basename, dirname, isAbsolute, join, posix, relative, resolve, sep } from "node:path";
+import { type Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { spawnInContainer } from "./docker.ts";
 import { WORK_ROOT } from "./files.ts";
@@ -27,7 +28,9 @@ export interface FolderArchiveSource {
 	container: string;
 	/** Project directory inside the container (/work/<hash>, or /work for legacy). */
 	containerRoot?: string;
-	/** Normalized logical path, /work or below it. */
+	/** Project work directory on the host, set for a local executor project. */
+	hostWorkDir?: string;
+	/** Container path `/work` (or below it), or a host path for a local executor. */
 	path: string;
 	/** Used only for the root archive's filename. */
 	projectName: string;
@@ -114,7 +117,36 @@ async function runContainerTar(
 	const relative = source.path === WORK_ROOT ? "." : source.path.slice(WORK_ROOT.length + 1);
 	const root = (source.containerRoot ?? "/work").replace(/\/+$/, "") || "/work";
 	const child = spawnInContainer(source.container, 'exec tar -cz -C "$2" -- "$1"', [relative, root]);
-	const output = createWriteStream(source.filePath, { flags: "wx", mode: 0o600 });
+	return await collectTar(child, source.filePath, onBytes, signal);
+}
+
+/**
+ * Local archive: tar runs on the host with the same user as the console. That
+ * user can already read through the local file API, and the archive is written
+ * directly rather than through Docker.
+ */
+async function runLocalTar(
+	source: FolderArchiveSource & { filePath: string },
+	onBytes: (bytes: number) => void,
+	signal: AbortSignal,
+): Promise<{ code: number; stderr: string }> {
+	if (signal.aborted) return { code: 130, stderr: "" };
+	const root = resolve(source.hostWorkDir ?? "");
+	const target = resolve(source.path);
+	const rel = relative(root, target);
+	const inside = rel === "" || (!isAbsolute(rel) && rel !== ".." && !rel.startsWith(`..${sep}`));
+	const args = inside ? ["-cz", "-C", root, "--", rel || "."] : ["-cz", "-C", dirname(target), "--", basename(target)];
+	const child = spawn("tar", args, { stdio: ["ignore", "pipe", "pipe"] });
+	return await collectTar(child, source.filePath, onBytes, signal);
+}
+
+async function collectTar(
+	child: ChildProcessByStdio<null, Readable, Readable>,
+	filePath: string,
+	onBytes: (bytes: number) => void,
+	signal: AbortSignal,
+): Promise<{ code: number; stderr: string }> {
+	const output = createWriteStream(filePath, { flags: "wx", mode: 0o600 });
 	let bytes = 0;
 	let stderr = "";
 	let streamError: Error | undefined;
@@ -171,13 +203,13 @@ export class FolderArchiveManager {
 	private readonly controllers = new Map<string, AbortController>();
 	private readonly dir: string;
 	private readonly ttlMs: number;
-	private readonly runner: FolderArchiveRunner;
+	private readonly runner?: FolderArchiveRunner;
 	private disposed = false;
 
 	constructor(options: FolderArchiveManagerOptions) {
 		this.dir = options.dir;
 		this.ttlMs = options.ttlMs ?? DEFAULT_TTL_MS;
-		this.runner = options.runner ?? runContainerTar;
+		this.runner = options.runner;
 		mkdirSync(this.dir, { recursive: true, mode: 0o700 });
 		// A previous process may have crashed with archives still on disk. They
 		// are unaddressable now (the job map lived in memory), so remove them.
@@ -194,10 +226,11 @@ export class FolderArchiveManager {
 
 	create(source: FolderArchiveSource, callbacks: FolderArchiveCallbacks = {}): FolderArchiveJob {
 		const id = randomUUID();
+		const namePath = source.hostWorkDir && source.path === source.hostWorkDir ? WORK_ROOT : source.path;
 		const job: FolderArchiveJob = {
 			id,
 			path: source.path,
-			filename: folderArchiveName(source.path, source.projectName),
+			filename: folderArchiveName(namePath, source.projectName),
 			filePath: join(this.dir, `${id}.tar.gz`),
 			bytes: 0,
 			size: 0,
@@ -291,7 +324,8 @@ export class FolderArchiveManager {
 		};
 		let result: { code: number; stderr: string };
 		try {
-			result = await this.runner(source, onBytes, controller.signal);
+			const runner = this.runner ?? (source.hostWorkDir ? runLocalTar : runContainerTar);
+			result = await runner(source, onBytes, controller.signal);
 		} catch (error) {
 			result = { code: 2, stderr: error instanceof Error ? error.message : String(error) };
 		}

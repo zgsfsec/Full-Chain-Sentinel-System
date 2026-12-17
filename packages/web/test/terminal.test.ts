@@ -132,6 +132,68 @@ test("a stopped container is reported in words, and no shell is started", async 
 	expect(starts).toHaveLength(0);
 });
 
+test("a local terminal runs on the host with the project work directory and no container state check", async () => {
+	const starts: Array<{ workdir: string; cols: number; rows: number }> = [];
+	const shell = fakeShell();
+	const containerState = vi.fn(async () => "running" as const);
+	const { terminal } = harness({
+		containerState,
+		startLocal: (workdir, cols, rows) => {
+			starts.push({ workdir, cols, rows });
+			return shell as unknown as ReturnType<NonNullable<TerminalDeps["startLocal"]>>;
+		},
+	});
+	const opened = await terminal.open({
+		projectId: "local-project",
+		projectName: "Local",
+		container: "",
+		executorKind: "local",
+		workDir: "/tmp/local-project",
+		cols: 100,
+		rows: 30,
+	});
+	expect(opened.outcome).toBe("opened");
+	expect(opened.outcome === "opened" ? opened.session.container : "container").toBe("");
+	expect(starts).toEqual([{ workdir: "/tmp/local-project", cols: 100, rows: 30 }]);
+	expect(containerState).not.toHaveBeenCalled();
+	terminal.dispose();
+
+	const unavailable = createTerminal({ onOutput: vi.fn(), onExit: vi.fn() });
+	const failed = await unavailable.open({
+		projectId: "missing-workdir",
+		projectName: "Missing",
+		container: "",
+		executorKind: "local",
+		cols: 100,
+		rows: 30,
+	});
+	expect(failed).toEqual({ outcome: "failed", error: "项目工作目录不可用，终端不可用" });
+	unavailable.dispose();
+});
+
+test("a pipe-backed local shell echoes, edits and submits input", async () => {
+	const shell = Object.assign(fakeShell(), { localLineMode: true });
+	const { terminal, output } = harness({
+		startLocal: () => shell as unknown as ReturnType<NonNullable<TerminalDeps["startLocal"]>>,
+	});
+	await terminal.open({
+		projectId: "local-pipe",
+		projectName: "Local",
+		container: "",
+		executorKind: "local",
+		workDir: "/tmp/local-pipe",
+		cols: 80,
+		rows: 24,
+	});
+	terminal.write("local-pipe", "echox\x7f OK\r");
+	expect(output.join("")).toContain("\b \b OK\r\n");
+	expect(shell.stdin.read()?.toString()).toBe("echo OK\n");
+	terminal.write("local-pipe", "draft\x03next\n");
+	expect(output.join("")).toContain("draft");
+	expect(shell.stdin.read()?.toString()).toBe("next\n");
+	terminal.dispose();
+});
+
 test("a paused container is rejected before docker exec and is never automatically unpaused", async () => {
 	const run = vi.spyOn(docker, "runDocker").mockResolvedValue({ code: 0, stdout: "true true\n", stderr: "" });
 	const terminal = createTerminal({ onOutput: vi.fn(), onExit: vi.fn() });

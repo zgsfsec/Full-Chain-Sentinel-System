@@ -14,7 +14,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test } from "vitest";
-import { deleteProjectWorkDir, projectsRoot } from "../src/docker.ts";
+import { deleteProjectWorkDir } from "../src/docker.ts";
 import { engineHasWorkInFlight } from "../src/engine.ts";
 import {
 	addProject,
@@ -130,7 +130,9 @@ test("starting clears the stop and recreates a container that is gone", async ()
 	expect(recreated.created).toBe(true);
 	const run = calls(logPath).findLast((line) => line.startsWith("run "));
 	expect(run).toContain(`--name ${project.container}`);
-	expect(run).toContain(`-v ${projectsRoot()}:/work`);
+	const mountRoot = join(agentDir, "executor-work", project.executorId ?? project.id);
+	expect(run).toContain(`-v ${mountRoot}:/work`);
+	expect(run).toContain(`-v ${project.workDir}:/work/${project.workDirName}`);
 });
 
 test("removing only the container keeps the project, its files and its data", async () => {

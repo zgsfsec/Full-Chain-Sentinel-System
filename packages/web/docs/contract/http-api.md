@@ -78,6 +78,14 @@ Cookie 的值是入口串的 HMAC-SHA256，不是入口串本身。服务端不�
 | `/assets/swagger-ui-*` | 不要 | 不要 | 不要 |
 | `/api/intelligence/v1/ingest`、`/api/ios/upload/*` | 不要 | 不要 | 不要，调用方不是浏览器，用各自的令牌 |
 
+## 本机执行器
+
+当前项目使用内置本机执行器时，以下容器专用 HTTP 路由回 `400`「本机执行器不支持此操作」：`/api/mitm/*`、`/api/container-security/*`、`/api/projects/network-security`、`/api/network-tools/*`。这些拒绝发生在路由读取正文或启动任何 Docker 命令之前。
+
+`/api/projects/egress-ip` 对内置本机执行器可用：GET 返回上次成功结果，POST 由控制台进程直接向 `https://ping0.cc/geo` 发起 HTTPS 请求（不调用 curl、不启动 Docker），解析 IP 与位置。结果按内置执行器保存在进程内存中，所有本地项目共用，控制台重启后清空，不写入 `projects.json` 或 `executors.json`。网络失败、响应过大、状态非成功或内容不完整时回 `502`「公网 IP 测试失败，请检查本机网络后重试。」并保留上一次成功结果。容器执行器仍由项目容器内的 curl 请求同一地址。
+
+`POST /api/projects/traffic-audit`、`/api/traffic` 与 `/api/traffic/*` 的目标项目是本机项目时回 `400`「本机执行器不支持流量审计。」；即使当前项目是容器项目，也不能按 `projectId` 修改本机项目的流量审计。`POST /api/code-monitors/project` 的 `projectId` 指向本机项目时回 `400`「本机执行器不支持此操作」。本机项目的文件、终端、报告和会话接口照常可用，路径规则见 [websocket/files-terminal.md](websocket/files-terminal.md)。
+
 ## 项目容器网络隔离
 
 `GET /api/projects/network-security?projectId=…` 读取当前项目配置及实际状态，附 `requests`（待审批申请和最近变更）。增加 `changesOnly=1` 时仅返回 `{projectId, requests}`，供设置页每 3 秒刷新申请，不执行 Docker 状态检查。
