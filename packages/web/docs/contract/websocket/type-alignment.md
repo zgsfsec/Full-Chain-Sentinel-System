@@ -14,7 +14,7 @@
 | 方向 | 种类 | 结构一致的 | 有差异的 |
 | --- | --- | --- | --- |
 | 上行（浏览器 → 服务端） | 227 | 227 | 0 |
-| 下行（服务端 → 浏览器） | 119 | 108 | 11 |
+| 下行（服务端 → 浏览器） | 119 | 107 | 12 |
 
 差异不是靠人眼看出来的。`packages/web/webui/src/protocol-alignment.ts` 让编译器比较两份里的每一种消息：一种消息在两边的定义如果不能互相赋值，就算有差异。有差异的消息必须列在那个文件的「已接受」名单里，并且在本文档里有一行，否则 `npm run check` 失败。
 
@@ -33,7 +33,7 @@
 
 | 消息 | 差异 | 新后端怎么发 |
 | --- | --- | --- |
-| `vuln`、`vulns`、`asset` | 服务端的漏洞记录（`SentinelVulnerability`、`SentinelVulnSummary`，在 `packages/web/src/protocol.ts`）要求有 `platform`、`appPackage`、`appVersion` 三个字段，浏览器副本没有这三个字段。`asset` 的差异来自它内嵌的漏洞列表 | 三个字段都发 |
+| `vuln`、`vulns`、`asset`、`engine_board` | 服务端的漏洞记录（`SentinelVulnerability`、`SentinelVulnSummary`，在 `packages/web/src/protocol.ts`）要求有 `platform`、`appPackage`、`appVersion` 三个字段，浏览器副本没有这三个字段。`asset` 和 `engine_board` 的差异来自它们内嵌的漏洞列表 | 三个字段都发 |
 | `stats` | 服务端发 SDK 的完整 `SessionStats` 再加 `cumulative`；浏览器副本只声明了 `tokens`、`cost`、`cumulative`。多出来的字段是 `sessionFile`、`sessionId`、`userMessages`、`assistantMessages`、`toolCalls`、`toolResults`、`totalMessages`、`contextUsage`。另外 `cumulative` 在服务端是必填，在浏览器副本里是可选 | 按服务端发全部字段，`cumulative` 必发。前端只读其中一部分 |
 | `tree` | 服务端的节点类型是 SDK 的 `SessionTreeNode`，有 `labelTimestamp` 字段，`entry` 是精确的联合类型；浏览器副本的 `SessionTreeNodeView` 没有 `labelTimestamp`，`entry` 被放宽成 `type` 为任意字符串 | 按 SDK 的 `SessionTreeNode` 发，带 `labelTimestamp` 和完整的 `entry` |
 | `droid_state` | 浏览器副本多声明了一个 `certPin: string \| null`，服务端在 `droid_state` 里不发它 | 不发。`certPin` 只出现在 `ios_state` 里，前端也只在 iOS 页读它 |

@@ -11,7 +11,7 @@ import { ApprovalQueue } from "./components/ApprovalQueue.tsx";
 import { JUDGE_LOAD_TEST_SIZE } from "./components/model-ui.tsx";
 import { AuthGate } from "./components/AuthGate.tsx";
 import { ConsoleShell } from "./shell/ConsoleShell.tsx";
-import type { PluginNavEntry } from "./shell/navigation.tsx";
+import { LOCAL_DISABLED_PAGES, type PluginNavEntry } from "./shell/navigation.tsx";
 import { ConsentGate } from "./components/ConsentGate.tsx";
 import { PageBoundary } from "./components/PageBoundary.tsx";
 import { BranchModal } from "./components/BranchModal.tsx";
@@ -23,6 +23,7 @@ import { IosPage } from "./components/IosPage.tsx";
 import { EnginePage } from "./components/EnginePage.tsx";
 import { EnvironmentPanel } from "./components/EnvironmentPanel.tsx";
 import { FilePanel, type FilePanelState, type FolderArchiveState, saveDownload } from "./components/FilePanel.tsx";
+import { containerFileApiPath, containerFileUiPath, fileName } from "./file-paths.ts";
 import { TerminalPanel } from "./components/TerminalPanel.tsx";
 import { publishTerminal } from "./terminal-bus.ts";
 import { GateAuditPage } from "./components/GateAuditPage.tsx";
@@ -274,6 +275,12 @@ function goalMarkerElapsed(messages: unknown[], marker: AgentMessageView): numbe
 	return undefined;
 }
 
+function containerRootOf(
+	project: { executorKind?: string; containerRoot?: string } | null | undefined,
+): string | undefined {
+	return project && project.executorKind !== "local" ? project.containerRoot : undefined;
+}
+
 function toolCommandOf(message: AgentMessageView, commands: Map<string, string>): string | undefined {
 	return message.role === "toolResult" ? commands.get(message.toolCallId) : undefined;
 }
@@ -439,6 +446,7 @@ export function App() {
 	// The page's own messages arrive before the environment check they trigger, so
 	// whichever landed last is what the 代理 page shows.
 	const proxyView = proxyConfig ?? envReport?.proxies ?? EMPTY_PROXY_CONFIG;
+	const envReportLocal = envReport?.items.some((entry) => entry.id === "local-shell") ?? false;
 	/** A `docker pull` of the sing-box image is in flight. */
 	const [pullingSingboxImage, setPullingSingboxImage] = useState(false);
 	const [proxyPullLog, setProxyPullLog] = useState<string[]>([]);
@@ -452,6 +460,14 @@ export function App() {
 	const [fileEntries, setFileEntries] = useState<SentinelFileEntry[]>([]);
 	const [filePreview, setFilePreview] = useState<SentinelFilePreview | null>(null);
 	const [fileBusy, setFileBusy] = useState(false);
+	const fileLocal = snapshot?.project?.executorKind === "local";
+	const fileContainerRoot = containerRootOf(snapshot?.project);
+	const fileRoot = fileLocal
+		? snapshot?.project?.cwd ?? "/work"
+		: snapshot?.project?.containerRoot ?? "/work";
+	useEffect(() => {
+		if (fileLocal && LOCAL_DISABLED_PAGES.has(page)) setPage("dashboard");
+	}, [fileLocal, page]);
 	/** The async folder archive shown in the file panel; survives closing the panel. */
 	const [folderArchive, setFolderArchive] = useState<FolderArchiveState | null>(null);
 	const folderArchiveRef = useRef<FolderArchiveState | null>(null);
@@ -774,7 +790,10 @@ export function App() {
 		setFileBusy(true);
 		setFilePreview(null);
 		previewPathRef.current = null;
-		connectionRef.current?.send({ type: "list_files", path });
+		connectionRef.current?.send({
+			type: "list_files",
+			path: containerFileApiPath(path, containerRootOf(snapshotRef.current?.project)),
+		});
 	}, []);
 
 	useEffect(() => {
@@ -791,7 +810,10 @@ export function App() {
 			) {
 				return;
 			}
-			const name = path === "/work" ? "work" : (path.split("/").filter(Boolean).pop() ?? "work");
+			const project = snapshotRef.current?.project;
+			const displayRoot =
+				project?.executorKind === "local" ? (project.cwd ?? "/work") : (project?.containerRoot ?? "/work");
+			const name = path === "/work" || path === displayRoot ? "work" : fileName(path) || "work";
 			const next: FolderArchiveState = {
 				id: "",
 				path,
@@ -803,7 +825,10 @@ export function App() {
 			// start a second job before React has rendered the first state change.
 			folderArchiveRef.current = next;
 			setFolderArchive(next);
-			connectionRef.current?.send({ type: "download_folder", path });
+			connectionRef.current?.send({
+				type: "download_folder",
+				path: containerFileApiPath(path, containerRootOf(project)),
+			});
 		},
 		[],
 	);
@@ -1299,6 +1324,8 @@ export function App() {
 									posts: [message.post],
 									deliveries: [],
 									locks: [],
+									vulns: [],
+									assets: [],
 								},
 							};
 						}
@@ -1412,12 +1439,20 @@ export function App() {
 					// Executor lifecycle actions report success through the broadcast.
 					executorAction.succeeded();
 					break;
-				case "files":
-					filePathRef.current = message.path;
-					setFilePath(message.path);
-					setFileEntries(message.entries);
+				case "files": {
+					const root = containerRootOf(snapshotRef.current?.project);
+					const path = containerFileUiPath(message.path, root);
+					filePathRef.current = path;
+					setFilePath(path);
+					setFileEntries(
+						message.entries.map((entry) => ({
+							...entry,
+							path: containerFileUiPath(entry.path, root),
+						})),
+					);
 					setFileBusy(false);
 					break;
+				}
 				case "file_preview":
 					// A preview requested by the hub's evidence list must not overwrite
 					// the file panel's own preview pane.
@@ -1426,12 +1461,23 @@ export function App() {
 						setVulnPreview(message.preview);
 						break;
 					}
-					previewPathRef.current = message.preview.path;
-					setFilePreview(message.preview);
+					{
+						const root = containerRootOf(snapshotRef.current?.project);
+						const preview = {
+							...message.preview,
+							path: containerFileUiPath(message.preview.path, root),
+						};
+						previewPathRef.current = preview.path;
+						setFilePreview(preview);
+					}
 					setFileBusy(false);
 					break;
 				case "file_download":
-					saveDownload(message.path, message.data, message.mimeType);
+					saveDownload(
+						containerFileUiPath(message.path, containerRootOf(snapshotRef.current?.project)),
+						message.data,
+						message.mimeType,
+					);
 					setFileBusy(false);
 					break;
 				case "file_result":
@@ -1445,17 +1491,26 @@ export function App() {
 					} else if (message.action === "保存" || message.action === "上传") {
 						// Re-read so the pane shows what was actually written.
 						if (previewPathRef.current) {
-							connectionRef.current?.send({ type: "read_file", path: previewPathRef.current });
+							connectionRef.current?.send({
+								type: "read_file",
+								path: containerFileApiPath(
+									previewPathRef.current,
+									containerRootOf(snapshotRef.current?.project),
+								),
+							});
 						}
 					}
 					// Any mutation changes the listing; re-read it and refresh the snapshot.
-					connectionRef.current?.send({ type: "list_files", path: filePathRef.current });
+					connectionRef.current?.send({
+						type: "list_files",
+						path: containerFileApiPath(filePathRef.current, containerRootOf(snapshotRef.current?.project)),
+					});
 					connectionRef.current?.send({ type: "get_state" });
 					break;
 				case "folder_archive_started":
 					setFolderArchive({
 						id: message.id,
-						path: message.path,
+						path: containerFileUiPath(message.path, containerRootOf(snapshotRef.current?.project)),
 						filename: message.filename,
 						bytes: 0,
 						status: "running",
@@ -2069,7 +2124,6 @@ export function App() {
 					"get_stats",
 					"list_projects",
 					"list_executors",
-					"list_code_monitors",
 					"get_state",
 					"get_gatekeeper_config",
 					"get_model_library",
@@ -2222,46 +2276,10 @@ export function App() {
 		[executorAction, executors, send],
 	);
 
-	const recreateProject = useCallback(
-		(id: string): Promise<string | null> => projectAction.run(() => send({ type: "recreate_project", id })),
-		[projectAction, send],
-	);
-
 	const removeProject = useCallback(
 		(id: string, confirmName: string, scope: "container" | "data"): Promise<string | null> =>
 			projectAction.run(() => send({ type: "remove_project", id, confirmName, scope })),
 		[projectAction, send],
-	);
-
-	const stopProject = useCallback(
-		(id: string): Promise<string | null> => projectAction.run(() => send({ type: "stop_project", id })),
-		[projectAction, send],
-	);
-
-	const startProject = useCallback(
-		(id: string): Promise<string | null> => projectAction.run(() => send({ type: "start_project", id })),
-		[projectAction, send],
-	);
-
-	/**
-	 * Store a project's proxy choice, switching the running sidecar when only the
-	 * node changed.
-	 *
-	 * A different profile means a different configuration and therefore a new
-	 * sidecar, which the project only gets on a rebuild; the same profile with a
-	 * different node is a `PUT` to the sidecar's control port, so it takes effect
-	 * without touching the container.
-	 */
-	const saveProjectProxy = useCallback(
-		(id: string, proxyId: string | null | undefined, proxyNode?: string): Promise<string | null> => {
-			const project = projects.find((entry) => entry.id === id);
-			const sameProfile = project !== undefined && project.proxyId === proxyId;
-			if (sameProfile && typeof proxyId === "string" && proxyNode !== undefined) {
-				return projectAction.run(() => send({ type: "switch_project_node", projectId: id, nodeTag: proxyNode }));
-			}
-			return projectAction.run(() => send({ type: "set_project_proxy", projectId: id, proxyId, proxyNode }));
-		},
-		[projectAction, projects, send],
 	);
 
 	/** The proxy page's own actions all answer with the whole config. */
@@ -2329,16 +2347,16 @@ export function App() {
 		if (el && transcriptFollowRef.current) el.scrollTop = el.scrollHeight;
 	});
 
-	// A different project means a different container: drop anything cached from
-	// the previous one and re-read the work directory when the files page is up.
+	// A different project means a different directory: container projects start
+	// at /work, a local project at its host working directory.
 	useEffect(() => {
-		setFilePath("/work");
-		filePathRef.current = "/work";
+		setFilePath(fileRoot);
+		filePathRef.current = fileRoot;
 		setFileEntries([]);
 		setFilePreview(null);
 		setSubagentTranscripts({});
-		if (filesOpen) loadFiles("/work");
-	}, [snapshot?.project?.id, filesOpen, loadFiles]);
+		if (filesOpen) loadFiles(fileRoot);
+	}, [snapshot?.project?.id, fileRoot, filesOpen, loadFiles]);
 
 	// Opening the file browser always re-lists the directory it is showing.
 	useEffect(() => {
@@ -2418,6 +2436,7 @@ export function App() {
 
 	const openPage = useCallback(
 		(next: SentinelPageId) => {
+			if (fileLocal && LOCAL_DISABLED_PAGES.has(next)) return;
 			setEngineEntryId(null);
 			setPage(next);
 			if (next.startsWith("plugin:")) {
@@ -2430,7 +2449,7 @@ export function App() {
 				connectionRef.current?.send({ type: "supervisor_audit", page: 1 });
 			}
 		},
-		[openPluginPage, supervisorRequest],
+		[fileLocal, openPluginPage, supervisorRequest],
 	);
 
 	const showSupervisorWindow = useCallback(() => {
@@ -2713,10 +2732,10 @@ export function App() {
 	 * populated database.
 	 */
 	useEffect(() => {
-		if (page !== "codeintel" || !connected) return;
+		if (page !== "codeintel" || !connected || snapshot?.project?.executorKind === "local") return;
 		send({ type: "list_code_monitors" });
 		send({ type: "get_code_monitor_import" });
-	}, [page, connected, snapshot?.project?.id, send]);
+	}, [page, connected, snapshot?.project?.id, snapshot?.project?.executorKind, send]);
 
 	/** The plugin center is host state with no push, so opening it reads the page. */
 	useEffect(() => {
@@ -3206,6 +3225,24 @@ export function App() {
 		[openAsset, vulnDetailRequest],
 	);
 
+	/** Cross-navigation: a canvas finding card opens the hub detail. */
+	const openVulnFromEngine = useCallback(
+		(id: string) => {
+			setPage("vulns");
+			openVuln(id);
+		},
+		[openVuln],
+	);
+
+	/** Cross-navigation: a canvas asset card opens the inventory detail. */
+	const openAssetFromEngine = useCallback(
+		(id: string) => {
+			setPage("assets");
+			openAsset(id);
+		},
+		[openAsset],
+	);
+
 	/** Preview an evidence file. It lives in the project's container, not the host. */
 	const previewVulnFile = useCallback(
 		(path: string) => {
@@ -3253,7 +3290,9 @@ export function App() {
 	const goalDisabledReason = needsProject
 		? t("请先创建或选择一个项目")
 		: envReport && !envReport.ok
-			? t("Docker 环境不可用，无法启动目标")
+			? envReportLocal
+				? t("本机环境不可用，无法启动目标")
+				: t("Docker 环境不可用，无法启动目标")
 			: mode === "review"
 				? t("审批模式下不能启动持续目标：命令要等人放行，请先切换模式")
 				: streaming
@@ -3400,12 +3439,20 @@ export function App() {
 							type="error"
 							showIcon
 							className="console-banner"
-							title={t("Docker 环境不可用，对话已锁定：{reason}。", {
-								reason:
-									envReport.items.find((entry) => entry.blocking && entry.status !== "ok")?.label ??
-									t("环境检查未通过"),
-							})}
-							description={t("构建镜像后才能开始对话。")}
+							title={
+								envReportLocal
+									? t("本机环境不可用，对话已锁定：{reason}。", {
+											reason:
+												envReport.items.find((entry) => entry.blocking && entry.status !== "ok")?.label ??
+												t("环境检查未通过"),
+										})
+									: t("Docker 环境不可用，对话已锁定：{reason}。", {
+											reason:
+												envReport.items.find((entry) => entry.blocking && entry.status !== "ok")?.label ??
+												t("环境检查未通过"),
+										})
+							}
+							description={envReportLocal ? t("修复本机环境后才能开始对话。") : t("构建镜像后才能开始对话。")}
 							action={
 								<Button size="small" type="link" onClick={() => setPage("settings.environment")}>
 									{t("设置 → 环境")}
@@ -3744,16 +3791,24 @@ export function App() {
 									sessionId={snapshot?.activeSessionId ?? null}
 									blockedReason={
 										envReport && !envReport.ok
-											? t("Docker 环境不可用：{reason}。请到「设置 → 环境」修复。", {
-													reason:
-														envReport.items.find((entry) => entry.blocking && entry.status !== "ok")
-															?.label ?? t("环境检查未通过"),
-												})
+											? envReportLocal
+												? t("本机环境不可用：{reason}。请到「设置 → 环境」修复。", {
+														reason:
+															envReport.items.find((entry) => entry.blocking && entry.status !== "ok")
+																?.label ?? t("环境检查未通过"),
+													})
+												: t("Docker 环境不可用：{reason}。请到「设置 → 环境」修复。", {
+														reason:
+															envReport.items.find((entry) => entry.blocking && entry.status !== "ok")
+																?.label ?? t("环境检查未通过"),
+													})
 											: envReport
 												? snapshot?.compacting
 													? t("正在压缩上下文，压缩完成后可继续发送；也可在工具栏点「中止压缩」放弃这次压缩")
 													: null
-												: t("正在检查 Docker 环境…")
+												: envReportLocal
+													? t("正在检查本机环境…")
+													: t("正在检查 Docker 环境…")
 									}
 									notifyRun={notifyRun ?? notifyAvailable}
 									onToggleNotifyRun={() => setNotifyRun(!(notifyRun ?? notifyAvailable))}
@@ -3840,11 +3895,7 @@ export function App() {
 							proxyConfig={proxyView}
 							executors={executors}
 							onCreate={addProject}
-							onRecreate={recreateProject}
-							onRemove={removeProject}
-							onStop={stopProject}
-							onStart={startProject}
-							onSaveProxy={saveProjectProxy}
+							onRemove={(id, confirmName) => removeProject(id, confirmName, "data")}
 							onSetExecutor={setProjectExecutor}
 						/>
 					) : page === "executors" ? (
@@ -4174,6 +4225,8 @@ export function App() {
 								openPage("chat");
 							}}
 							onOpenCommanderEvents={(engineId) => send({ type: "engine_commander_events", id: engineId })}
+							onOpenVuln={openVulnFromEngine}
+							onOpenAsset={openAssetFromEngine}
 							hasProject={snapshot?.project !== null && snapshot?.project !== undefined}
 							judgeAvailable={modelLibrary?.resolved.judge != null}
 						/>
@@ -4764,7 +4817,17 @@ export function App() {
 			{filesOpen ? (
 				<Overlay
 					title={t("文件")}
-					subtitle={t("{project} · 容器工作目录 /work", { project: snapshot?.project?.name ?? t("未选择项目") })}
+					subtitle={
+						fileLocal
+							? t("{project} · 宿主目录 {path}", {
+									project: snapshot?.project?.name ?? t("未选择项目"),
+									path: fileRoot,
+								})
+							: t("{project} · 容器工作目录 {path}", {
+									project: snapshot?.project?.name ?? t("未选择项目"),
+									path: fileRoot,
+								})
+					}
 					onClose={() => setFilesOpen(false)}
 					actions={
 						<span className="ws-kv">
@@ -4777,34 +4840,40 @@ export function App() {
 				>
 					<FilePanel
 						state={{ path: filePath, entries: fileEntries, preview: filePreview, busy: fileBusy }}
+						local={fileLocal}
+						containerRoot={fileContainerRoot}
 						onOpen={loadFiles}
 						onPreview={(path) => {
 							setFileBusy(true);
-							send({ type: "read_file", path });
+							send({ type: "read_file", path: containerFileApiPath(path, fileContainerRoot) });
 						}}
 						onSave={(path, text) => {
 							setFileBusy(true);
-							send({ type: "write_file", path, text });
+							send({ type: "write_file", path: containerFileApiPath(path, fileContainerRoot), text });
 						}}
 						onUpload={(path, data) => {
 							setFileBusy(true);
-							send({ type: "upload_file", path, data });
+							send({ type: "upload_file", path: containerFileApiPath(path, fileContainerRoot), data });
 						}}
 						onDelete={(path) => {
 							setFileBusy(true);
-							send({ type: "delete_path", path });
+							send({ type: "delete_path", path: containerFileApiPath(path, fileContainerRoot) });
 						}}
 						onRename={(from, to) => {
 							setFileBusy(true);
-							send({ type: "rename_path", from, to });
+							send({
+								type: "rename_path",
+								from: containerFileApiPath(from, fileContainerRoot),
+								to: containerFileApiPath(to, fileContainerRoot),
+							});
 						}}
 						onMkdir={(path) => {
 							setFileBusy(true);
-							send({ type: "make_directory", path });
+							send({ type: "make_directory", path: containerFileApiPath(path, fileContainerRoot) });
 						}}
 						onDownload={(path) => {
 							setFileBusy(true);
-							send({ type: "download_file", path });
+							send({ type: "download_file", path: containerFileApiPath(path, fileContainerRoot) });
 						}}
 						archive={folderArchive}
 						onDownloadFolder={requestFolderArchive}
@@ -4817,6 +4886,7 @@ export function App() {
 					key={snapshot?.project?.id ?? "none"}
 					projectId={snapshot?.project?.id ?? ""}
 					projectName={snapshot?.project?.name ?? t("未选择项目")}
+					local={fileLocal}
 					onOpen={(projectId, cols, rows) => send({ type: "terminal_open", projectId, cols, rows })}
 					onInput={(projectId, data) => send({ type: "terminal_input", projectId, data })}
 					onClose={(projectId) => send({ type: "terminal_close", projectId })}

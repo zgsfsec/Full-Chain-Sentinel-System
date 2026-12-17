@@ -367,6 +367,32 @@ test("remark substring filters compose, paginate and escape SQL wildcards", () =
 	expect(page.hasMore).toBe(false);
 });
 
+test("listByEngine keeps the run's own assets and those its members touched, with who touched them", () => {
+	const assets = freshStore();
+	const memberSource = "工程成员「@recon」";
+	const otherMember = "工程成员「@audit」";
+	const own = report({ ip: "10.0.0.61" }, { engineId: "e1", taskId: "m-recon", source: memberSource });
+	const shared = report({ url: "https://example.com/login" }, { engineId: "e0", taskId: "m-old", source: "主代理" });
+	const unrelated = report({ ip: "10.0.0.62" }, { engineId: "e2", taskId: "m-x", source: "主代理" });
+	const untouched = report({ ip: "10.0.0.63" }, { engineId: "e0", taskId: "m-old", source: "主代理" });
+	store?.appendEntry(shared.id, { author: "agent", source: memberSource, outcome: "suspicious", text: "疑似注入" });
+	store?.appendEntry(shared.id, { author: "agent", source: otherMember, outcome: "note", text: "另一名成员的记录" });
+	store?.appendEntry(unrelated.id, { author: "agent", source: memberSource, outcome: "clean", text: "别的工程" });
+	const found = assets.listByEngine("p1", "e1", [memberSource, otherMember]);
+	const byId = new Map(found.map((item) => [item.asset.id, [...item.touchedBy].sort()]));
+	// The asset this run reported is in via its engine; the shared one via its timeline.
+	expect([...byId.keys()].sort()).toEqual([own.id, shared.id, unrelated.id].sort());
+	expect(byId.get(own.id)).toEqual([]);
+	expect(byId.get(shared.id)).toEqual([memberSource, otherMember].sort());
+	// An entry written by this member on an asset first reported elsewhere still counts.
+	expect(byId.get(unrelated.id)).toEqual([memberSource]);
+	// An asset with no tie to the run stays out.
+	expect(byId.has(untouched.id)).toBe(false);
+	expect(assets.listByEngine("other", "e1", [memberSource])).toEqual([]);
+	// Without member sources only the run's own records are listed.
+	expect(assets.listByEngine("p1", "e1", []).map((item) => item.asset.id)).toEqual([own.id]);
+});
+
 test("migrates an existing inventory and persists remarks across reopen", () => {
 	freshStore();
 	const asset = note(report({ ip: "10.0.0.48" }), "clean");

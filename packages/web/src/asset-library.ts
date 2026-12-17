@@ -1048,6 +1048,47 @@ export class AssetLibraryStore {
 		};
 	}
 
+	/**
+	 * Assets of one project attributed to an engineering run: those the run
+	 * first reported, plus those a record source tied to one of that run's
+	 * members wrote to. Each item carries the summaries of the matching record
+	 * sources so the caller can map them back to member ids.
+	 */
+	listByEngine(
+		projectId: string,
+		engineId: string,
+		memberSources: readonly string[],
+	): Array<{ asset: SentinelAssetSummary; touchedBy: string[] }> {
+		const sources = [...new Set(memberSources.map((source) => source.trim()).filter(Boolean))];
+		const params: SqliteValue[] = [projectId, engineId];
+		let where = "project_id = ? AND engine_id = ?";
+		if (sources.length > 0) {
+			where = `project_id = ? AND (engine_id = ? OR id IN (SELECT asset_id FROM asset_library_entries WHERE source IN (${placeholders(sources.length)})))`;
+			params.push(...sources);
+		}
+		const rows = this.db
+			.prepare(`SELECT * FROM asset_library WHERE ${where} ORDER BY last_seen_at DESC, number DESC`)
+			.all(...params) as unknown as AssetRow[];
+		if (rows.length === 0) return [];
+		const touched = new Map<string, string[]>();
+		if (sources.length > 0) {
+			const ids = rows.map((row) => row.id);
+			const entryRows = this.db
+				.prepare(
+					`SELECT DISTINCT asset_id, source FROM asset_library_entries
+					 WHERE asset_id IN (${placeholders(ids.length)}) AND source IN (${placeholders(sources.length)})`,
+				)
+				.all(...ids, ...sources) as unknown as Array<{ asset_id: string; source: string | null }>;
+			for (const entry of entryRows) {
+				if (!entry.source) continue;
+				const list = touched.get(entry.asset_id) ?? [];
+				if (!list.includes(entry.source)) list.push(entry.source);
+				touched.set(entry.asset_id, list);
+			}
+		}
+		return rows.map((row) => ({ asset: rowToSummary(row), touchedBy: touched.get(row.id) ?? [] }));
+	}
+
 	stats(projectId: string): SentinelAssetStats {
 		const stats = emptyAssetStats();
 		const kindRows = this.db

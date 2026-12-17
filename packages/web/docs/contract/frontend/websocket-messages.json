@@ -1572,7 +1572,7 @@
 			},
 			"get_environment": {
 				"domain": "environment",
-				"description": "取最近的 Docker 环境检查报告；还没有检查过就先检查一次。",
+				"description": "取当前项目执行器类型的最近检查报告；还没有检查过就先检查一次。容器项目检查 Docker，本机项目检查宿主环境。",
 				"fields": "无",
 				"replies": [
 					"environment"
@@ -1588,7 +1588,7 @@
 			},
 			"check_environment": {
 				"domain": "environment",
-				"description": "立即重新做一次 Docker 环境检查，并把报告广播给所有控制台。",
+				"description": "立即重新做一次当前项目执行器类型的环境检查，并把报告广播给所有控制台。",
 				"fields": "无",
 				"replies": [],
 				"broadcasts": [
@@ -1604,7 +1604,7 @@
 			},
 			"build_image": {
 				"domain": "environment",
-				"description": "构建工具镜像，日志实时广播。可以同时保存构建源。",
+				"description": "构建工具镜像，日志实时广播。可以同时保存构建源。当前项目在本机执行器上时拒绝，返回 `本机执行器不支持此操作`。",
 				"fields": "`sources`（可选）：SentinelSources",
 				"replies": [
 					"error",
@@ -1616,7 +1616,7 @@
 					"image_build_result",
 					"environment"
 				],
-				"failures": "`镜像构建已在进行中`、`未配置配置目录，无法保存构建源`、`二进制内没有内置 Dockerfile，无法构建工具镜像`",
+				"failures": "`本机执行器不支持此操作`、`镜像构建已在进行中`、`未配置配置目录，无法保存构建源`、`二进制内没有内置 Dockerfile，无法构建工具镜像`",
 				"schema": {
 					"$ref": "#/$defs/Ws.client.build_image"
 				},
@@ -1647,7 +1647,7 @@
 			},
 			"set_sources": {
 				"domain": "environment",
-				"description": "保存镜像的构建源（基础镜像与软件源）。只做记录，重建镜像时才生效。",
+				"description": "保存镜像的构建源（基础镜像与软件源）。只做记录，重建镜像时才生效。当前项目在本机执行器上时拒绝。",
 				"fields": "`sources`：SentinelSources",
 				"replies": [
 					"error",
@@ -1656,7 +1656,7 @@
 				"broadcasts": [
 					"environment"
 				],
-				"failures": "`未配置配置目录，无法保存构建源`",
+				"failures": "`本机执行器不支持此操作`、`未配置配置目录，无法保存构建源`",
 				"schema": {
 					"$ref": "#/$defs/Ws.client.set_sources"
 				},
@@ -1673,7 +1673,7 @@
 			},
 			"set_container_network": {
 				"domain": "environment",
-				"description": "设置新建的容器使用哪种网络。只影响之后创建的容器。",
+				"description": "设置新建的容器使用哪种网络。只影响之后创建的容器。当前项目在本机执行器上时拒绝。",
 				"fields": "`network`：SentinelContainerNetwork",
 				"replies": [
 					"error",
@@ -1682,7 +1682,7 @@
 				"broadcasts": [
 					"environment"
 				],
-				"failures": "`未配置配置目录，无法保存容器网络`",
+				"failures": "`本机执行器不支持此操作`、`未配置配置目录，无法保存容器网络`",
 				"schema": {
 					"$ref": "#/$defs/Ws.client.set_container_network"
 				},
@@ -1993,7 +1993,7 @@
 			},
 			"add_executor": {
 				"domain": "executors",
-				"description": "新建一个执行器：按当前网络模式和代理设置创建容器与网关，不关联任何项目。",
+				"description": "新建一个容器执行器：按当前网络模式和代理设置创建容器与网关，不关联任何项目。",
 				"fields": "`name`：string；`proxyId`（可选）：string | null；`proxyNode`（可选）：string",
 				"replies": [
 					"error"
@@ -2163,7 +2163,7 @@
 			},
 			"set_project_executor": {
 				"domain": "executors",
-				"description": "把一个项目切换到另一个执行器。不移动项目工作目录和会话；切换后当前项目会退出，需要重新进入。项目已经绑定到目标执行器时不做改动，也不会让当前项目退出。项目还有运行中的工程或会话时拒绝切换。",
+				"description": "把一个项目切换到另一个执行器，可以是容器执行器或内置本机执行器。不移动项目工作目录和会话；切换后当前项目会退出，需要重新进入。项目已经绑定到目标执行器时不做改动，也不会让当前项目退出。项目还有运行中的工程或会话时拒绝切换。切换会刷新目标执行器和原容器执行器的项目挂载：目标执行器加入该项目目录，原执行器移除它，运行中的容器被重建；刷新失败时回滚项目绑定。浏览器在创建本机项目和跨执行器类型切换前先弹出风险确认：本机环境没有沙箱、回滚或目录限制。",
 				"fields": "`projectId`：string；`executorId`：string",
 				"replies": [
 					"error"
@@ -2173,7 +2173,7 @@
 					"projects",
 					"snapshot"
 				],
-				"failures": "`内部错误：agentDir 未初始化`、`项目不存在`、`执行器不存在`、`该项目还有正在运行的内容（{engines} 个工程、{sessions} 个会话）：请先暂停工程或等它结束，再切换执行器`",
+				"failures": "`内部错误：agentDir 未初始化`、`项目不存在`、`执行器不存在`、`该项目还有正在运行的内容（{engines} 个工程、{sessions} 个会话）：请先暂停工程或等它结束，再切换执行器`、`容器删除失败：{error}`、`代理容器删除失败：{error}`、`工具镜像尚未构建，请先构建镜像后再重建容器`、`容器重建失败：{error}`",
 				"schema": {
 					"$ref": "#/$defs/Ws.client.set_project_executor"
 				},
@@ -2201,7 +2201,7 @@
 			},
 			"add_project": {
 				"domain": "projects",
-				"description": "新建一个项目：一个工作目录，并关联已有执行器（`executorId`）或随项目创建一个独立执行器。项目工作目录位于共享项目根下的短 hash 子目录，容器内路径为 `/work/<hash>`。",
+				"description": "新建一个项目：一个工作目录，并关联已有执行器（`executorId`）或随项目创建一个独立容器执行器。`executorId` 为 `local` 时使用内置本机执行器，不创建容器或代理；项目工作目录仍是共享项目根下的短 hash 子目录，容器项目在容器内看到 `/work/<hash>`，本机项目直接看到宿主绝对路径。关联已有容器执行器时会只把该执行器的关联项目目录挂进其 `/work/<hash>`，并重建运行中的容器以加入新项目；容器不存在时不立即创建，刷新失败则回滚项目注册并返回错误。浏览器创建本机项目前先弹风险确认。",
 				"fields": "`name`：string；`proxyId`（可选）：string | null；`proxyNode`（可选）：string；`executorId`（可选）：string",
 				"replies": [
 					"error"
@@ -2247,7 +2247,7 @@
 			},
 			"stop_project": {
 				"domain": "projects",
-				"description": "停止项目的容器。",
+				"description": "停止容器项目的容器。本机项目没有容器，拒绝该操作。",
 				"fields": "`id`：string",
 				"replies": [
 					"error"
@@ -2268,7 +2268,7 @@
 			},
 			"start_project": {
 				"domain": "projects",
-				"description": "启动项目的容器。",
+				"description": "启动容器项目的容器。本机项目没有容器，拒绝该操作。",
 				"fields": "`id`：string",
 				"replies": [
 					"error"
@@ -2289,7 +2289,7 @@
 			},
 			"recreate_project": {
 				"domain": "projects",
-				"description": "重建项目的容器：换掉容器，保留项目和工作目录。",
+				"description": "重建容器项目的容器：换掉容器，保留项目和工作目录。本机项目没有容器，拒绝该操作。",
 				"fields": "`id`：string",
 				"replies": [
 					"error"
@@ -2310,7 +2310,7 @@
 			},
 			"switch_project": {
 				"domain": "projects",
-				"description": "切换当前项目。",
+				"description": "切换当前项目。本机项目不启动容器；切换后环境检查改为本机检查（Shell、项目目录、配置目录、磁盘和模型配置）。",
 				"fields": "`id`：string",
 				"replies": [
 					"error"
@@ -2473,7 +2473,7 @@
 			},
 			"download_folder": {
 				"domain": "files-terminal",
-				"description": "把一个文件夹打成 tar.gz 供下载。打包在后台进行，结果通过一组消息陆续回来。压缩包本身不经过 WebSocket：浏览器收到 `folder_archive_ready` 后，立刻用 `id` 请求 `GET /api/folder-archives/{id}`。这条 HTTP 路由见 [openapi.yaml](../openapi.yaml)。",
+				"description": "把一个文件夹打成 tar.gz 供下载。打包在后台进行，结果通过一组消息陆续回来。压缩包本身不经过 WebSocket：浏览器收到 `folder_archive_ready` 后，立刻用 `id` 请求 `GET /api/folder-archives/{id}`。这条 HTTP 路由见 [openapi.yaml](../openapi.yaml)。容器项目在容器内打包；本机项目在宿主上打包，允许项目目录以外的绝对路径。本机项目打包整个工作目录时压缩包根名是 `work`，否则是目标目录名。",
 				"fields": "`path` 必填，要打包的目录。`/work` 表示整个工作目录",
 				"replies": [
 					"folder_archive_started",
@@ -2511,7 +2511,7 @@
 			},
 			"terminal_open": {
 				"domain": "files-terminal",
-				"description": "打开当前项目的终端，也就是在这个项目的容器里启动一个 shell。终端面板每次打开都发这条消息。",
+				"description": "打开当前项目的终端：容器项目在这个项目的容器里启动一个 shell，本机项目在宿主工作目录中启动宿主 Shell。终端面板每次打开都发这条消息。",
 				"fields": "`projectId` 必填，当前项目的 `id`；`cols` 必填，面板量到的列数；`rows` 必填，面板量到的行数",
 				"replies": [
 					"terminal_state"
@@ -7320,7 +7320,7 @@
 			},
 			"environment": {
 				"domain": "environment",
-				"description": "Docker 环境检查报告，以及镜像是否正在构建、代理镜像是否正在拉取。",
+				"description": "当前项目执行器类型的环境检查报告，以及镜像是否正在构建、代理镜像是否正在拉取。容器报告检查 Docker；本机报告包含 `local-shell`、项目目录、配置目录、磁盘和模型配置，`proxies` 为空，`imagePresent` 为 false，报告通过也不需要镜像。",
 				"fields": "`report`：SentinelEnvReport；`building`：boolean；`proxyPull`（可选）：{ pulling: boolean; log: string[] }",
 				"sentWhen": "回复 `get_environment` 时，只发给发出消息的连接；处理 `check_environment` 时广播；由 `broadcastEnvironment` 发送",
 				"schema": {
@@ -7761,7 +7761,7 @@
 			},
 			"executors": {
 				"domain": "executors",
-				"description": "执行器列表，每个执行器带容器状态、关联项目、代理与出口 IP，以及 `auto`、`manualStop`、`gateway` 等标记。",
+				"description": "执行器列表，每个执行器带类型（`kind` 为 `container` 或 `local`）、容器状态、关联项目、代理与出口 IP，以及 `auto`、`manualStop`、`gateway` 等标记。内置本机执行器的 `id` 为 `local`、`name` 为「本机」、`kind` 为 `local`、`container` 为空字符串、`state` 为 `running`；它的 `projectCount` 统计所有本地项目，没有代理或容器操作。本机出口 IP 可记录控制台直接探测的成功结果，只在内存中按执行器共享。",
 				"fields": "`executors`：SentinelExecutorInfo[]；`error`（可选）：string",
 				"sentWhen": "连接建立时发给新连接；由 `broadcastExecutors` 在 `list_executors`（只回请求方）、`add_executor`、`rename_executor`、`remove_executor`、`stop_executor`、`start_executor`、`recreate_executor`、`set_executor_proxy`、`switch_executor_node`、`set_project_executor`、`add_project`、`remove_project`、`stop_project`、`start_project`、`recreate_project` 及代理变更后发送",
 				"schema": {
@@ -7773,6 +7773,7 @@
 						{
 							"id": "id-1",
 							"name": "示例文本",
+							"kind": "container",
 							"container": "sentinel-project-1",
 							"state": "running",
 							"manualStop": false,
@@ -7811,7 +7812,7 @@
 			},
 			"projects": {
 				"domain": "projects",
-				"description": "项目列表，每个项目带容器状态、统计和代理信息，以及当前项目。`trafficAudit` 表示流量审计开关，默认关闭；通过 `POST /api/projects/traffic-audit` 或当前项目流量设置修改，两处共享配置并广播此列表，不切换当前项目。",
+				"description": "项目列表，每个项目带容器状态、统计、代理信息和执行器类型，以及当前项目。`executorKind` 为 `local` 时没有容器，`state` 固定为 `running`，存储统计不查询容器可写层，`trafficAudit` 固定关闭且流量审计接口拒绝修改。`trafficAudit` 在容器项目默认关闭；通过 `POST /api/projects/traffic-audit` 或当前项目流量设置修改，两处共享配置并广播此列表，不切换当前项目。",
 				"fields": "`projects`：SentinelProjectInfo[]；`activeProjectId`：string | null",
 				"sentWhen": "连接建立时发给新连接；由 `broadcastProjects` 发送",
 				"schema": {
@@ -7832,6 +7833,10 @@
 								"measuredAt": 1763973000000
 							},
 							"container": "sentinel-project-1",
+							"executorId": "executor-1",
+							"executorKind": "container",
+							"executorName": "示例执行器",
+							"executorProjectCount": 2,
 							"sessionCount": 2,
 							"state": "missing",
 							"manualStop": false,
@@ -10733,7 +10738,7 @@
 			},
 			"engine_board": {
 				"domain": "engine",
-				"description": "一个工程的黑板全文：`posts` 是消息，`deliveries` 是每条消息对各接收成员的投递状态（`pending` 待处理、`delivered` 已送达正在处理、`acked` 已处理、`skipped` 已作废），`locks` 是当前的独占资源锁及其持有成员。",
+				"description": "一个工程的黑板全文：`posts` 是消息，`deliveries` 是每条消息对各接收成员的投递状态（`pending` 待处理、`delivered` 已送达正在处理、`acked` 已处理、`skipped` 已作废），`locks` 是当前的独占资源锁及其持有成员，`vulns` 是本工程成员提交到漏洞中枢的漏洞（不含回收站中的记录），`assets` 是本工程成员上报或测试过的资产，每项的 `memberIds` 是归属成员（首次上报的成员，以及时间线条目来源指向的成员）。",
 				"fields": "`board`：SentinelSwarmBoardSnapshot",
 				"sentWhen": "回复 `engine_board` 时，只发给发出消息的连接",
 				"schema": {
@@ -10797,6 +10802,73 @@
 								"ownerName": "web1",
 								"assignmentId": "assign-1",
 								"acquiredAt": 1763973000000
+							}
+						],
+						"vulns": [
+							{
+								"number": 1,
+								"description": "登录接口路径穿越，可读取任意文件",
+								"status": "confirmed",
+								"source": "工程成员「@web1」",
+								"id": "vuln-1",
+								"label": "E2E-PROJECT-0001",
+								"projectId": "project-1",
+								"projectName": "示例工程",
+								"sessionId": "session-1",
+								"engineId": "id-1",
+								"taskId": "member-2",
+								"assetId": "asset-1",
+								"assetLabel": "E2E-PROJECT-A0001",
+								"title": "登录接口路径穿越",
+								"severity": "high",
+								"cvss": 7.5,
+								"cvssVector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N",
+								"target": "https://example.com/login",
+								"category": "路径穿越",
+								"platform": "web",
+								"createdAt": "2026-11-24T08:30:00.000Z",
+								"updatedAt": "2026-11-24T08:30:00.000Z",
+								"review": {
+									"state": "done",
+									"severity": "high",
+									"cvss": 7.5,
+									"verdict": "solid",
+									"at": 1763973000000
+								},
+								"severityMismatch": false
+							}
+						],
+						"assets": [
+							{
+								"asset": {
+									"id": "asset-1",
+									"label": "E2E-PROJECT-A0001",
+									"number": 1,
+									"projectId": "project-1",
+									"projectName": "示例工程",
+									"kind": "url",
+									"name": "https://example.com/login",
+									"host": "example.com",
+									"url": "https://example.com/login",
+									"title": "登录页",
+									"tags": [
+										"login"
+									],
+									"status": "tested",
+									"source": "工程成员「@web1」",
+									"engineId": "id-1",
+									"taskId": "member-2",
+									"testCount": 2,
+									"lastOutcome": "vulnerable",
+									"lastTestedAt": "2026-11-24T08:35:00.000Z",
+									"firstSeenAt": "2026-11-24T08:30:00.000Z",
+									"lastSeenAt": "2026-11-24T08:35:00.000Z",
+									"createdAt": "2026-11-24T08:30:00.000Z",
+									"updatedAt": "2026-11-24T08:35:00.000Z"
+								},
+								"memberIds": [
+									"member-2"
+								]
 							}
 						]
 					}
@@ -13632,6 +13704,13 @@
 				"executorId": {
 					"type": "string",
 					"description": "Executor (Docker environment) linked to this project."
+				},
+				"executorKind": {
+					"description": "How the linked executor runs commands; older payloads omit it.",
+					"enum": [
+						"local",
+						"container"
+					]
 				},
 				"executorName": {
 					"type": "string",
@@ -22418,7 +22497,7 @@
 		},
 		"SentinelExecutorInfo": {
 			"type": "object",
-			"description": "One executor: a Docker environment (work container + gateway sidecar) that one or more projects share. Its container, proxy, egress policy and audit runtimes live at the executor level.",
+			"description": "One executor: either a Docker environment (work container + gateway sidecar) shared by one or more projects, or the built-in host executor. The local executor has no container, proxy, gateway, or security monitoring.",
 			"properties": {
 				"auto": {
 					"type": "boolean",
@@ -22428,7 +22507,7 @@
 					"type": "string"
 				},
 				"egressIp": {
-					"description": "Last successful exit-IP probe of the executor container.",
+					"description": "Last successful exit-IP probe of the executor; the local result lives in console memory.",
 					"anyOf": [
 						{
 							"$ref": "#/$defs/ProjectEgressIp"
@@ -22444,6 +22523,9 @@
 				},
 				"id": {
 					"type": "string"
+				},
+				"kind": {
+					"$ref": "#/$defs/SentinelExecutorKind"
 				},
 				"manualStop": {
 					"type": "boolean",
@@ -22496,6 +22578,7 @@
 			"required": [
 				"id",
 				"name",
+				"kind",
 				"container",
 				"state",
 				"manualStop",
@@ -22521,6 +22604,13 @@
 			"required": [
 				"ip",
 				"testedAt"
+			]
+		},
+		"SentinelExecutorKind": {
+			"description": "How a project's tools run: in a Docker container or directly on this host.",
+			"enum": [
+				"local",
+				"container"
 			]
 		},
 		"Ws.server.executor_proxy_saved": {
@@ -22936,7 +23026,7 @@
 		},
 		"SentinelFileEntry": {
 			"type": "object",
-			"description": "One directory entry in the container work directory.",
+			"description": "One directory entry in the project work directory.",
 			"properties": {
 				"type": {
 					"enum": [
@@ -22953,7 +23043,7 @@
 				},
 				"path": {
 					"type": "string",
-					"description": "Absolute path inside the container."
+					"description": "Absolute path in the project's file namespace (`/work/...`)."
 				},
 				"size": {
 					"type": "number"
@@ -23209,7 +23299,7 @@
 		},
 		"SentinelTerminalSession": {
 			"type": "object",
-			"description": "The operator's shell in a project container. Each project keeps its shell alive when that project's panel closes.",
+			"description": "The operator's shell in a project (a container or the host). Each project keeps its shell alive when that project's panel closes.",
 			"properties": {
 				"code": {
 					"type": [
@@ -23222,7 +23312,8 @@
 					"type": "number"
 				},
 				"container": {
-					"type": "string"
+					"type": "string",
+					"description": "Empty for a local executor terminal."
 				},
 				"projectId": {
 					"type": "string"
@@ -32112,6 +32203,13 @@
 			"type": "object",
 			"description": "Full blackboard state loaded when opening a Swarm engineering run.",
 			"properties": {
+				"assets": {
+					"type": "array",
+					"description": "Assets this run's members reported or tested, with their member attribution.",
+					"items": {
+						"$ref": "#/$defs/SentinelSwarmAssetOutput"
+					}
+				},
 				"deliveries": {
 					"type": "array",
 					"items": {
@@ -32132,13 +32230,42 @@
 					"items": {
 						"$ref": "#/$defs/SentinelSwarmPost"
 					}
+				},
+				"vulns": {
+					"type": "array",
+					"description": "Findings this run's members submitted to the vulnerability hub; recycled records are excluded.",
+					"items": {
+						"$ref": "#/$defs/SentinelVulnSummary"
+					}
 				}
 			},
 			"required": [
 				"engineId",
 				"posts",
 				"deliveries",
-				"locks"
+				"locks",
+				"vulns",
+				"assets"
+			]
+		},
+		"SentinelSwarmAssetOutput": {
+			"type": "object",
+			"description": "One asset a Swarm run's members reported or tested, with the members it is credited to.",
+			"properties": {
+				"asset": {
+					"$ref": "#/$defs/SentinelAssetSummary"
+				},
+				"memberIds": {
+					"type": "array",
+					"description": "Member ids: the reporter when this run first reported it, plus members whose timeline records name them.",
+					"items": {
+						"type": "string"
+					}
+				}
+			},
+			"required": [
+				"asset",
+				"memberIds"
 			]
 		},
 		"SentinelSwarmDelivery": {

@@ -5,6 +5,7 @@
 
 import { expect, test } from "vitest";
 import {
+	assetCardId,
 	buildSwarmCanvas,
 	buildSwarmCanvasLanes,
 	fitSwarmCanvas,
@@ -14,11 +15,30 @@ import {
 	layoutSwarmCanvas,
 	memberCardId,
 	offsetSwarmCanvasLayout,
+	OUTPUT_ZONE,
 	WORK_ZONE,
 	zoomedSwarmCanvas,
 } from "./swarm-canvas.ts";
 import { artifactTone } from "./swarm-labels.ts";
-import { ARTIFACT_V1, ARTIFACT_V2, ASSIGNMENT, AUDIT, BOARD, COORDINATOR, member, OBJECTS, post, RECON, REVIEW_V1, REVIEW_V2, TEAM } from "./swarm-fixtures.ts";
+import {
+	ARTIFACT_V1,
+	ARTIFACT_V2,
+	ASSET,
+	ASSETS,
+	ASSIGNMENT,
+	AUDIT,
+	BOARD,
+	COORDINATOR,
+	member,
+	OBJECTS,
+	post,
+	RECON,
+	REVIEW_V1,
+	REVIEW_V2,
+	TEAM,
+	VULN,
+	VULNS,
+} from "./swarm-fixtures.ts";
 
 const build = (board = BOARD) => buildSwarmCanvas(TEAM, board, [ASSIGNMENT], [ARTIFACT_V1, ARTIFACT_V2], [REVIEW_V1, REVIEW_V2]);
 const LIVE = (): boolean => true;
@@ -409,4 +429,128 @@ test("a derived assignment draws a derive line from its source artifact or revie
 	expect(model.cards.find((card) => card.id === "assignment:assign-1")?.text).toContain("test");
 	expect(model.cards.find((card) => card.id === "artifact:art-1")?.text).toContain("finding");
 	expect(model.cards.find((card) => card.id === "artifact:art-1")?.text).toContain("10.0.0.5");
+});
+
+test("a finding and an asset become cards joined to their member, the citing artifact and each other", () => {
+	const cited = {
+		...ARTIFACT_V2,
+		evidenceRefs: [
+			{ kind: "vuln" as const, ref: VULN.id, label: VULN.label },
+			{ kind: "asset" as const, ref: ASSET.label, label: "登录页资产" },
+		],
+	};
+	const model = buildSwarmCanvas(
+		TEAM,
+		BOARD,
+		[ASSIGNMENT],
+		[ARTIFACT_V1, cited],
+		[REVIEW_V1, REVIEW_V2],
+		OBJECTS,
+		VULNS,
+		ASSETS,
+	);
+	const vuln = model.cards.find((card) => card.id === `vuln:${VULN.id}`);
+	const asset = model.cards.find((card) => card.id === `asset:${ASSET.id}`);
+	// The board sequence comes from the record's timestamp: the five-second asset
+	// sits at post #5, the six-second finding at post #6; both belong to @recon.
+	expect(vuln).toMatchObject({ kind: "vuln", laneId: RECON.id, seq: 6, memberIds: [RECON.id] });
+	expect(asset).toMatchObject({ kind: "asset", laneId: RECON.id, seq: 5, memberIds: [RECON.id] });
+	expect(model.edges.filter((edge) => edge.kind === "author" && (edge.to.startsWith("vuln:") || edge.to.startsWith("asset:")))).toEqual([
+		{
+			id: `author:vuln:${VULN.id}:${RECON.id}`,
+			kind: "author",
+			from: memberCardId(RECON.id),
+			to: `vuln:${VULN.id}`,
+			seq: 6,
+			postSeq: null,
+			verdict: null,
+			role: "executor",
+		},
+		{
+			id: `author:asset:${ASSET.id}:${RECON.id}`,
+			kind: "author",
+			from: memberCardId(RECON.id),
+			to: `asset:${ASSET.id}`,
+			seq: 5,
+			postSeq: null,
+			verdict: null,
+			role: "executor",
+		},
+	]);
+	// The artifact's evidence references draw lines to the matching records by id or label.
+	expect(model.edges.filter((edge) => edge.kind === "evidence")).toEqual([
+		{
+			id: `evidence:artifact:art-2:vuln:${VULN.id}`,
+			kind: "evidence",
+			from: "artifact:art-2",
+			to: `vuln:${VULN.id}`,
+			seq: 6,
+			postSeq: 6,
+			verdict: null,
+		},
+		{
+			id: `evidence:artifact:art-2:asset:${ASSET.id}`,
+			kind: "evidence",
+			from: "artifact:art-2",
+			to: `asset:${ASSET.id}`,
+			seq: 6,
+			postSeq: 6,
+			verdict: null,
+		},
+	]);
+	// The finding's assetId links its card to the asset card.
+	expect(model.edges.filter((edge) => edge.kind === "asset")).toEqual([
+		{
+			id: `link:vuln:${VULN.id}:asset:${ASSET.id}`,
+			kind: "asset",
+			from: `vuln:${VULN.id}`,
+			to: `asset:${ASSET.id}`,
+			seq: 6,
+			postSeq: null,
+			verdict: null,
+		},
+	]);
+	// A finding or asset that names nothing on the canvas stays a card without edges.
+	const solitary = buildSwarmCanvas(TEAM, BOARD, [], [], [], [], [{ ...VULN, taskId: "m-gone", assetId: undefined }], []);
+	expect(solitary.cards.find((card) => card.id === `vuln:${VULN.id}`)).toMatchObject({ laneId: "", memberIds: [] });
+	expect(solitary.edges.some((edge) => edge.to === `vuln:${VULN.id}` || edge.from === `vuln:${VULN.id}`)).toBe(false);
+});
+
+test("the outputs zone sits after the workflow and hides findings and assets behind the replay cursor", () => {
+	const model = buildSwarmCanvas(
+		TEAM,
+		BOARD,
+		[ASSIGNMENT],
+		[ARTIFACT_V1, ARTIFACT_V2],
+		[REVIEW_V1, REVIEW_V2],
+		OBJECTS,
+		VULNS,
+		ASSETS,
+	);
+	const layout = layoutSwarmCanvas(model, {}, LIVE);
+	const zone = layout.zones.find((item) => item.id === OUTPUT_ZONE);
+	expect(zone).toMatchObject({ kind: "outputs" });
+	expect(layout.zones.map((item) => item.id).slice(0, 2)).toEqual([WORK_ZONE, OUTPUT_ZONE]);
+	expect(layout.nodes[`vuln:${VULN.id}`]).toBeDefined();
+	expect(layout.nodes[assetCardId(ASSET.id)]).toBeDefined();
+	// Cards never overlap with the outputs block on the board.
+	const nodes = Object.values(layout.nodes);
+	for (const [index, card] of nodes.entries()) {
+		for (const other of nodes.slice(index + 1)) {
+			const apart =
+				card.x + card.w <= other.x ||
+				other.x + other.w <= card.x ||
+				card.y + card.h <= other.y ||
+				other.y + other.h <= card.y;
+			expect(apart, `${card.id} overlaps ${other.id}`).toBe(true);
+		}
+	}
+	// Replay hides the outputs zone until the first record is on the board.
+	const earlier = layoutSwarmCanvas(model, {}, (card) => card === null || card <= 4);
+	expect(earlier.zones.some((item) => item.id === OUTPUT_ZONE)).toBe(false);
+	expect(earlier.nodes[`vuln:${VULN.id}`]).toBeUndefined();
+	const at5 = layoutSwarmCanvas(model, {}, (card) => card === null || card <= 5);
+	expect(at5.nodes[assetCardId(ASSET.id)]).toBeDefined();
+	expect(at5.nodes[`vuln:${VULN.id}`]).toBeUndefined();
+	expect(at5.paths.map((path) => path.id)).toContain(`author:asset:${ASSET.id}:${RECON.id}`);
 });

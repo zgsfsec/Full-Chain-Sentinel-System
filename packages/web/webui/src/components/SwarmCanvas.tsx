@@ -71,13 +71,22 @@ import {
 	type SwarmCanvasSize,
 } from "../swarm-canvas.ts";
 import { markdownPreview } from "../swarm-text.ts";
-import type {
-	SentinelSwarmArtifact,
-	SentinelSwarmAssignment,
-	SentinelSwarmMember,
-	SentinelSwarmObject,
-	SentinelSwarmPost,
-	SentinelSwarmReview,
+import {
+	SENTINEL_ASSET_KIND_LABELS,
+	SENTINEL_ASSET_OUTCOME_LABELS,
+	SENTINEL_ASSET_STATE_LABELS,
+	SENTINEL_VULN_SEVERITY_LABELS,
+	SENTINEL_VULN_STATUS_LABELS,
+	type SentinelAssetSummary,
+	type SentinelSwarmArtifact,
+	type SentinelSwarmAssetOutput,
+	type SentinelSwarmAssignment,
+	type SentinelSwarmMember,
+	type SentinelSwarmObject,
+	type SentinelSwarmPost,
+	type SentinelSwarmReview,
+	type SentinelVulnSeverity,
+	type SentinelVulnSummary,
 } from "../types.ts";
 import { SwarmMarkdown } from "./SwarmMarkdown.tsx";
 import "./swarm-canvas.css";
@@ -95,7 +104,13 @@ export interface SwarmCanvasProps {
 	assignments: readonly SentinelSwarmAssignment[];
 	artifacts: readonly SentinelSwarmArtifact[];
 	reviews: readonly SentinelSwarmReview[];
+	/** Findings this run's members submitted to the vulnerability hub. */
+	vulns?: readonly SentinelVulnSummary[];
+	/** Assets this run's members reported or tested, with their member attribution. */
+	assets?: readonly SentinelSwarmAssetOutput[];
 	onJumpToPost(seq: number): void;
+	onOpenVuln?(vulnId: string): void;
+	onOpenAsset?(assetId: string): void;
 	onOpenAssignment(assignmentId: string, artifactId?: string | null): void;
 	onInspectEvents(member: SentinelSwarmMember): void;
 	onOpenSession(member: SentinelSwarmMember): void;
@@ -171,6 +186,16 @@ const EDGE_TONES = [
 const NO_OFFSET: Offset = { dx: 0, dy: 0 };
 const NO_SIZES: Record<string, SwarmCanvasSize | undefined> = {};
 const NO_OBJECTS: readonly SentinelSwarmObject[] = [];
+const NO_VULNS: readonly SentinelVulnSummary[] = [];
+const NO_ASSETS: readonly SentinelSwarmAssetOutput[] = [];
+/** Tag colours per finding level; the hub's severity column uses the same map. */
+const SEVERITY_COLORS: Record<SentinelVulnSeverity, string> = {
+	critical: "red",
+	high: "volcano",
+	medium: "gold",
+	low: "blue",
+	info: "default",
+};
 const useIsomorphicLayoutEffect = typeof window === "undefined" ? useEffect : useLayoutEffect;
 
 const KIND_FILTERS: Array<{ value: "all" | SwarmCanvasCardKind; label: string }> = [
@@ -179,6 +204,8 @@ const KIND_FILTERS: Array<{ value: "all" | SwarmCanvasCardKind; label: string }>
 	{ value: "assignment", label: "分工" },
 	{ value: "artifact", label: "成果" },
 	{ value: "review", label: "复核" },
+	{ value: "vuln", label: "漏洞" },
+	{ value: "asset", label: "资产" },
 ];
 const ROLE_FILTERS = [
 	{ value: "all", label: "全部角色" },
@@ -225,9 +252,22 @@ function isWorkOf(card: SwarmCanvasCard, memberId: string): boolean {
 			return card.artifact.authorMemberId === memberId;
 		case "review":
 			return card.review.verifierMemberId === memberId;
+		case "vuln":
+		case "asset":
+			return card.memberIds.includes(memberId);
 		case "member":
 			return false;
 	}
+}
+
+/** The clock time of a record whose timestamp is an ISO string. */
+function recordClock(value: string | undefined): string {
+	const at = value ? Date.parse(value) : Number.NaN;
+	return Number.isFinite(at) ? postClock(at) : "";
+}
+
+function sameMemberIds(left: readonly string[], right: readonly string[]): boolean {
+	return left === right || (left.length === right.length && left.every((id, index) => id === right[index]));
 }
 
 export const SwarmCanvas = memo(
@@ -239,7 +279,11 @@ export const SwarmCanvas = memo(
 		assignments,
 		artifacts,
 		reviews,
+		vulns = NO_VULNS,
+		assets = NO_ASSETS,
 		onJumpToPost,
+		onOpenVuln,
+		onOpenAsset,
 		onOpenAssignment,
 		onInspectEvents,
 		onOpenSession,
@@ -279,8 +323,8 @@ export const SwarmCanvas = memo(
 		engineIdRef.current = engineId;
 
 		const model = useMemo(
-			() => buildSwarmCanvas(members, posts, assignments, artifacts, reviews, objects),
-			[members, posts, assignments, artifacts, reviews, objects],
+			() => buildSwarmCanvas(members, posts, assignments, artifacts, reviews, objects, vulns, assets),
+			[members, posts, assignments, artifacts, reviews, objects, vulns, assets],
 		);
 		const objectById = useMemo(() => new Map(objects.map((object) => [object.id, object])), [objects]);
 		/** The object label an artifact inherits from the assignment it belongs to. */
@@ -992,9 +1036,9 @@ export const SwarmCanvas = memo(
 							className={`swarm-canvas__zone is-${zone.kind}${zone.role ? ` role-${zone.role}` : ""}`}
 							data-zone={zone.id}
 							x={zone.x - 10}
-							y={zone.kind === "work" ? zone.y - 6 : zone.y + 8}
+							y={zone.kind === "lane" ? zone.y + 8 : zone.y - 6}
 							width={zone.w + 20}
-							height={zone.kind === "work" ? zone.h + 18 : zone.h}
+							height={zone.kind === "lane" ? zone.h : zone.h + 18}
 							rx={12}
 						/>
 					))}
@@ -1051,6 +1095,13 @@ export const SwarmCanvas = memo(
 										</div>
 									))}
 								</Fragment>
+							);
+						}
+						if (zone.kind === "outputs") {
+							return (
+								<div key={`zone-${zone.id}`} className="swarm-canvas__zone-label" style={{ top: zone.y, left: zone.x }}>
+									{t("协作产出")}
+								</div>
 							);
 						}
 						const lane = model.lanes.find((item) => item.id === zone.id);
@@ -1111,12 +1162,14 @@ export const SwarmCanvas = memo(
 		const count = (kind: SwarmCanvasCardKind): number => model.cards.filter((card) => card.kind === kind).length;
 		const working = members.filter((member) => member.status === "working").length;
 		const livePosts = model.cards.filter((card) => card.kind === "post").length;
-		const stats = t("成员 {members} · 消息 {posts} · 分工 {assignments} · 成果 {artifacts} · 复核 {reviews}", {
+		const stats = t("成员 {members} · 消息 {posts} · 分工 {assignments} · 成果 {artifacts} · 复核 {reviews} · 漏洞 {vulns} · 资产 {assets}", {
 			members: members.length,
 			posts: livePosts,
 			assignments: count("assignment"),
 			artifacts: count("artifact"),
 			reviews: count("review"),
+			vulns: count("vuln"),
+			assets: count("asset"),
 		});
 
 		return (
@@ -1330,10 +1383,15 @@ export const SwarmCanvas = memo(
 							card={selectedCard}
 							posts={posts}
 							objects={objects}
+							members={members}
 							assignments={assignments}
 							artifacts={artifacts}
 							reviews={reviews}
+							vulns={vulns}
+							assets={assets}
 							onJumpToPost={onJumpToPost}
+							onOpenVuln={onOpenVuln}
+							onOpenAsset={onOpenAsset}
 							onOpenAssignment={onOpenAssignment}
 							onInspectEvents={onInspectEvents}
 							onOpenSession={onOpenSession}
@@ -1366,7 +1424,11 @@ function sameSwarmCanvasProps(previous: SwarmCanvasProps, next: SwarmCanvasProps
 		previous.assignments === next.assignments &&
 		previous.artifacts === next.artifacts &&
 		previous.reviews === next.reviews &&
+		previous.vulns === next.vulns &&
+		previous.assets === next.assets &&
 		previous.onJumpToPost === next.onJumpToPost &&
+		previous.onOpenVuln === next.onOpenVuln &&
+		previous.onOpenAsset === next.onOpenAsset &&
 		previous.onOpenAssignment === next.onOpenAssignment &&
 		previous.onInspectEvents === next.onInspectEvents &&
 		previous.onOpenSession === next.onOpenSession &&
@@ -1384,7 +1446,10 @@ function edgeTone(path: Pick<SwarmCanvasPath, "kind" | "verdict" | "role">): str
 		case "rework":
 			return "rework";
 		case "derive":
+		case "asset":
 			return "derive";
+		case "evidence":
+			return "flow";
 		case "author":
 			return `role-${path.role ?? "system"}`;
 		case "mention":
@@ -1639,6 +1704,62 @@ const CanvasCard = memo(function CanvasCard({ card, node, offset, stats, objectL
 				</article>
 			);
 		}
+		case "vuln": {
+			const { vuln } = card;
+			return (
+				<article className={`swarm-cc swarm-cc--vuln sev-${vuln.severity}`} style={style} {...handlers}>
+					<header className="swarm-cc__head">
+						<span className="swarm-cc__badge">{t("漏洞")}</span>
+						<Tag bordered={false} color={SEVERITY_COLORS[vuln.severity]}>
+							{SENTINEL_VULN_SEVERITY_LABELS[vuln.severity]}
+						</Tag>
+						<time className="swarm-cc__time">{recordClock(vuln.createdAt)}</time>
+					</header>
+					<div className="swarm-cc__title" title={vuln.title}>
+						{vuln.title}
+					</div>
+					<div className="swarm-cc__detail" title={`${vuln.label} · ${vuln.target}`}>
+						{vuln.label} · {vuln.target}
+					</div>
+					<footer className="swarm-cc__foot">
+						<span>{SENTINEL_VULN_STATUS_LABELS[vuln.status]}</span>
+						{vuln.source && <span>{vuln.source}</span>}
+					</footer>
+				</article>
+			);
+		}
+		case "asset": {
+			const { asset } = card;
+			const tone =
+				asset.status === "tested"
+					? "success"
+					: asset.status === "testing"
+						? "processing"
+						: asset.status === "out_of_scope"
+							? "default"
+							: "warning";
+			return (
+				<article className={`swarm-cc swarm-cc--asset tone-${tone}`} style={style} {...handlers}>
+					<header className="swarm-cc__head">
+						<span className="swarm-cc__badge">{t("资产")}</span>
+						<Tag bordered={false}>{SENTINEL_ASSET_KIND_LABELS[asset.kind]}</Tag>
+						<Tag bordered={false}>{SENTINEL_ASSET_STATE_LABELS[asset.status]}</Tag>
+						<time className="swarm-cc__time">{recordClock(asset.firstSeenAt || asset.createdAt)}</time>
+					</header>
+					<div className="swarm-cc__title" title={asset.title || asset.name}>
+						{asset.title || asset.name}
+					</div>
+					<div className="swarm-cc__detail" title={`${asset.label} · ${asset.host}`}>
+						{asset.label} · {asset.host}
+					</div>
+					<footer className="swarm-cc__foot">
+						{asset.lastOutcome && <span>{SENTINEL_ASSET_OUTCOME_LABELS[asset.lastOutcome]}</span>}
+						{asset.source && <span>{asset.source}</span>}
+						<span>{t("{count} 次测试", { count: asset.testCount })}</span>
+					</footer>
+				</article>
+			);
+		}
 	}
 }, sameCanvasCardProps);
 
@@ -1670,6 +1791,10 @@ function sameCanvasCardProps(previous: CanvasCardProps, next: CanvasCardProps): 
 			return next.card.kind === "artifact" && previous.card.artifact === next.card.artifact;
 		case "review":
 			return next.card.kind === "review" && previous.card.review === next.card.review;
+		case "vuln":
+			return next.card.kind === "vuln" && previous.card.vuln === next.card.vuln && sameMemberIds(previous.card.memberIds, next.card.memberIds);
+		case "asset":
+			return next.card.kind === "asset" && previous.card.asset === next.card.asset && sameMemberIds(previous.card.memberIds, next.card.memberIds);
 	}
 }
 
@@ -1693,6 +1818,18 @@ function InspectorTitle({ card }: { card: SwarmCanvasCard }) {
 			return <span>{t("成果 v{version}", { version: card.artifact.version })}</span>;
 		case "review":
 			return <span>{t("复核")} · {reviewVerdictLabel(card.review.verdict)}</span>;
+		case "vuln":
+			return (
+				<span>
+					{t("漏洞")} · {card.vuln.label}
+				</span>
+			);
+		case "asset":
+			return (
+				<span>
+					{t("资产")} · {card.asset.label}
+				</span>
+			);
 	}
 }
 
@@ -1720,29 +1857,51 @@ interface InspectorActions {
 	onInspectEvents(member: SentinelSwarmMember): void;
 	onOpenSession(member: SentinelSwarmMember): void;
 	onTalkToCoordinator(): void;
+	onOpenVuln?(vulnId: string): void;
+	onOpenAsset?(assetId: string): void;
 }
 
 function InspectorBody({
 	card,
 	posts,
 	objects,
+	members,
 	assignments,
 	artifacts,
 	reviews,
+	vulns,
+	assets,
 	onJumpToPost,
 	onOpenAssignment,
 	onInspectEvents,
 	onOpenSession,
 	onTalkToCoordinator,
+	onOpenVuln,
+	onOpenAsset,
 }: InspectorActions & {
 	card: SwarmCanvasCard;
 	posts: readonly SentinelSwarmPost[];
 	objects: readonly SentinelSwarmObject[];
+	members: readonly SentinelSwarmMember[];
 	assignments: readonly SentinelSwarmAssignment[];
 	artifacts: readonly SentinelSwarmArtifact[];
 	reviews: readonly SentinelSwarmReview[];
+	vulns: readonly SentinelVulnSummary[];
+	assets: readonly SentinelSwarmAssetOutput[];
 }) {
 	const stamp = (at: number): string => new Date(at).toLocaleString();
+	const stampIso = (value: string | undefined): string => {
+		const at = value ? Date.parse(value) : Number.NaN;
+		return Number.isFinite(at) ? stamp(at) : (value ?? "—");
+	};
+	const memberNames = (memberIds: readonly string[]): string => {
+		const names = memberIds.flatMap((id) => {
+			const member = members.find((item) => item.id === id);
+			return member ? [`@${member.name}`] : [];
+		});
+		return names.length > 0 ? names.join(" ") : "—";
+	};
+	const assetSummary = (asset: SentinelAssetSummary): string => `${asset.label} · ${asset.host}`;
 	switch (card.kind) {
 		case "member": {
 			const { member } = card;
@@ -1998,6 +2157,132 @@ function InspectorBody({
 				</div>
 			);
 		}
+		case "vuln": {
+			const { vuln } = card;
+			const linkedAsset = vuln.assetId ? assets.find((output) => output.asset.id === vuln.assetId) : undefined;
+			return (
+				<div className="swarm-inspector">
+					<div className="swarm-inspector__tags">
+						<Tag color={SEVERITY_COLORS[vuln.severity]}>{SENTINEL_VULN_SEVERITY_LABELS[vuln.severity]}</Tag>
+						<Tag bordered={false}>{SENTINEL_VULN_STATUS_LABELS[vuln.status]}</Tag>
+						{vuln.category && <Tag bordered={false}>{vuln.category}</Tag>}
+						<Text type="secondary">{stampIso(vuln.createdAt)}</Text>
+					</div>
+					<dl className="swarm-inspector__facts">
+						<dt>{t("编号")}</dt>
+						<dd>{vuln.label}</dd>
+						<dt>{t("标题")}</dt>
+						<dd>{vuln.title}</dd>
+						<dt>{t("目标")}</dt>
+						<dd>{vuln.target}</dd>
+						<dt>{t("CVSS")}</dt>
+						<dd>{vuln.cvss.toFixed(1)}</dd>
+						<dt>{t("来源")}</dt>
+						<dd>{vuln.source}</dd>
+						<dt>{t("归属成员")}</dt>
+						<dd>{memberNames(card.memberIds)}</dd>
+						<dt>{t("更新时间")}</dt>
+						<dd>{stampIso(vuln.updatedAt)}</dd>
+					</dl>
+					{linkedAsset && (
+						<section className="swarm-inspector__section">
+							<Text strong>{t("关联资产")}</Text>
+							<div className="swarm-inspector__chips">
+								<Tag
+									className={onOpenAsset ? "is-clickable" : undefined}
+									onClick={onOpenAsset ? () => onOpenAsset(linkedAsset.asset.id) : undefined}
+								>
+									{assetSummary(linkedAsset.asset)}
+								</Tag>
+							</div>
+						</section>
+					)}
+					{vuln.description && (
+						<section className="swarm-inspector__section">
+							<Text strong>{t("描述")}</Text>
+							<SwarmMarkdown text={vuln.description} />
+						</section>
+					)}
+					{onOpenVuln && (
+						<div className="swarm-inspector__actions">
+							<Button type="primary" onClick={() => onOpenVuln(vuln.id)}>
+								{t("查看漏洞详情")}
+							</Button>
+						</div>
+					)}
+				</div>
+			);
+		}
+		case "asset": {
+			const { asset } = card;
+			const linkedVulns = vulns.filter((vuln) => vuln.assetId === asset.id);
+			return (
+				<div className="swarm-inspector">
+					<div className="swarm-inspector__tags">
+						<Tag bordered={false}>{SENTINEL_ASSET_KIND_LABELS[asset.kind]}</Tag>
+						<Tag bordered={false}>{SENTINEL_ASSET_STATE_LABELS[asset.status]}</Tag>
+						{asset.lastOutcome && <Tag bordered={false}>{SENTINEL_ASSET_OUTCOME_LABELS[asset.lastOutcome]}</Tag>}
+						<Text type="secondary">{stampIso(asset.firstSeenAt || asset.createdAt)}</Text>
+					</div>
+					<dl className="swarm-inspector__facts">
+						<dt>{t("编号")}</dt>
+						<dd>{asset.label}</dd>
+						<dt>{t("名称")}</dt>
+						<dd>{asset.name}</dd>
+						<dt>{t("主机")}</dt>
+						<dd>{asset.host}</dd>
+						{asset.title && (
+							<>
+								<dt>{t("标题")}</dt>
+								<dd>{asset.title}</dd>
+							</>
+						)}
+						{asset.tags.length > 0 && (
+							<>
+								<dt>{t("标签")}</dt>
+								<dd>{asset.tags.join("、")}</dd>
+							</>
+						)}
+						<dt>{t("来源")}</dt>
+						<dd>{asset.source}</dd>
+						<dt>{t("归属成员")}</dt>
+						<dd>{memberNames(card.memberIds)}</dd>
+						<dt>{t("测试次数")}</dt>
+						<dd>{t("{count} 次", { count: asset.testCount })}</dd>
+						{asset.lastTestedAt && (
+							<>
+								<dt>{t("最近测试")}</dt>
+								<dd>{stampIso(asset.lastTestedAt)}</dd>
+							</>
+						)}
+					</dl>
+					{linkedVulns.length > 0 && (
+						<section className="swarm-inspector__section">
+							<Text strong>{t("关联漏洞")}</Text>
+							<div className="swarm-inspector__chips">
+								{linkedVulns.map((vuln) => (
+									<Tag
+										key={vuln.id}
+										className={onOpenVuln ? "is-clickable" : undefined}
+										color={SEVERITY_COLORS[vuln.severity]}
+										onClick={onOpenVuln ? () => onOpenVuln(vuln.id) : undefined}
+									>
+										{vuln.label} · {vuln.title}
+									</Tag>
+								))}
+							</div>
+						</section>
+					)}
+					{onOpenAsset && (
+						<div className="swarm-inspector__actions">
+							<Button type="primary" onClick={() => onOpenAsset(asset.id)}>
+								{t("查看资产详情")}
+							</Button>
+						</div>
+					)}
+				</div>
+			);
+		}
 	}
 }
 
@@ -2015,7 +2300,11 @@ function PathInspector({ path, posts, onJumpToPost }: { path: SwarmCanvasPath; p
 						? t("复核：{verdict}", { verdict: reviewVerdictLabel(path.verdict ?? "approved") })
 						: path.kind === "derive"
 							? t("派生：从这份成果或复核派生了新分工")
-							: t("返工：复核没有通过，随后提交了新版本");
+							: path.kind === "evidence"
+								? t("证据：成果引用了这个漏洞或资产")
+								: path.kind === "asset"
+									? t("关联：这条漏洞记录挂在资产上")
+									: t("返工：复核没有通过，随后提交了新版本");
 	return (
 		<div className="swarm-inspector">
 			<Text type="secondary">{what}</Text>
@@ -2028,9 +2317,9 @@ function PathInspector({ path, posts, onJumpToPost }: { path: SwarmCanvasPath; p
 						</Button>
 					</div>
 				</>
-			) : (
+			) : path.postSeq !== null ? (
 				<Text type="secondary">{t("对应的帖子不在当前的黑板快照里。")}</Text>
-			)}
+			) : null}
 		</div>
 	);
 }

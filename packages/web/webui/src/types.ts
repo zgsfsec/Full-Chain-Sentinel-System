@@ -149,6 +149,7 @@ export interface SentinelTerminalSession {
 	status: "running" | "exited";
 	projectId: string;
 	projectName: string;
+	/** Empty for a local executor terminal. */
 	container: string;
 	cols: number;
 	rows: number;
@@ -465,6 +466,7 @@ export interface SentinelApprovalRule {
 export interface SentinelExecutorInfo {
 	id: string;
 	name: string;
+	kind: "container" | "local";
 	container: string;
 	state: "running" | "stopped" | "missing";
 	/** Created together with its only project; removed with it. */
@@ -498,6 +500,8 @@ export interface SentinelProjectInfo {
 	containerRoot?: string;
 	/** Executor (Docker environment) linked to this project. */
 	executorId?: string;
+	/** Built-in host executor for shared local projects. */
+	executorKind?: "container" | "local";
 	/** Executor display name, for the project row. */
 	executorName?: string;
 	/** How many projects share the linked executor. */
@@ -3707,11 +3711,22 @@ export interface SentinelSwarmResourceLock {
 	acquiredAt: number;
 }
 
+/** One asset a Swarm run's members reported or tested, with the members it is credited to. */
+export interface SentinelSwarmAssetOutput {
+	asset: SentinelAssetSummary;
+	/** Member ids: the reporter when this run first reported it, plus members whose timeline records name them. */
+	memberIds: string[];
+}
+
 export interface SentinelSwarmBoardSnapshot {
 	engineId: string;
 	posts: SentinelSwarmPost[];
 	deliveries: SentinelSwarmDelivery[];
 	locks: SentinelSwarmResourceLock[];
+	/** Findings this run's members submitted to the vulnerability hub; recycled records are excluded. */
+	vulns: SentinelVulnSummary[];
+	/** Assets this run's members reported or tested, with their member attribution. */
+	assets: SentinelSwarmAssetOutput[];
 }
 
 /**

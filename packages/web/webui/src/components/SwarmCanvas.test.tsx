@@ -1,11 +1,22 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test } from "vitest";
-import { ARTIFACT_V1, ARTIFACT_V2, ASSIGNMENT, AUDIT, BOARD, COORDINATOR, member, OBJECTS, post, RECON, REVIEW_V1, REVIEW_V2, TEAM } from "../swarm-fixtures.ts";
+import { ARTIFACT_V1, ARTIFACT_V2, ASSETS, ASSIGNMENT, AUDIT, BOARD, COORDINATOR, member, OBJECTS, post, RECON, REVIEW_V1, REVIEW_V2, TEAM, VULN, VULNS } from "../swarm-fixtures.ts";
 import { SwarmCanvas } from "./SwarmCanvas.tsx";
 
 const noop = (): void => {};
 
-function render(options: { members?: typeof TEAM; objects?: typeof OBJECTS; posts?: typeof BOARD; assignments?: typeof ASSIGNMENT[]; artifacts?: typeof ARTIFACT_V1[]; reviews?: typeof REVIEW_V1[] } = {}): string {
+function render(
+	options: {
+		members?: typeof TEAM;
+		objects?: typeof OBJECTS;
+		posts?: typeof BOARD;
+		assignments?: typeof ASSIGNMENT[];
+		artifacts?: typeof ARTIFACT_V1[];
+		reviews?: typeof REVIEW_V1[];
+		vulns?: typeof VULNS;
+		assets?: typeof ASSETS;
+	} = {},
+): string {
 	return renderToStaticMarkup(
 		<SwarmCanvas
 			members={options.members ?? TEAM}
@@ -14,6 +25,8 @@ function render(options: { members?: typeof TEAM; objects?: typeof OBJECTS; post
 			assignments={options.assignments ?? [ASSIGNMENT]}
 			artifacts={options.artifacts ?? [ARTIFACT_V1, ARTIFACT_V2]}
 			reviews={options.reviews ?? [REVIEW_V1, REVIEW_V2]}
+			vulns={options.vulns}
+			assets={options.assets}
 			onJumpToPost={noop}
 			onOpenAssignment={noop}
 			onInspectEvents={noop}
@@ -189,6 +202,29 @@ test("a post is signed with its member's handle, or with the role when the opera
 	const html = render();
 	// Post cards in board order: #1 by the coordinator, #3 by @recon, #8 the operator, #9 the system.
 	expect(texts(html, "swarm-cc__author")).toEqual(["@coordinator", "@recon", "操作员", "系统"]);
+});
+
+test("a run's findings and assets are cards in the outputs zone, with member, evidence and asset lines", () => {
+	const cited = {
+		...ARTIFACT_V2,
+		evidenceRefs: [
+			{ kind: "vuln" as const, ref: VULN.id, label: VULN.label },
+			{ kind: "asset" as const, ref: ASSETS[0].asset.label, label: "登录页资产" },
+		],
+	};
+	const html = render({ artifacts: [ARTIFACT_V1, cited], vulns: VULNS, assets: ASSETS });
+	expect(html.match(/class="swarm-cc /g)).toHaveLength(14);
+	expect(html).toContain("swarm-cc swarm-cc--vuln sev-high");
+	expect(html).toContain("swarm-cc swarm-cc--asset tone-success");
+	expect(html).toContain("协作产出");
+	expect(html).toContain("登录接口路径穿越");
+	expect(html).toContain("登录页");
+	expect(html).toContain("swarm-canvas__zone is-outputs");
+	expect(html).toContain("swarm-edge--evidence tone-flow");
+	expect(html).toContain("swarm-edge--asset tone-derive");
+	// The run's output counts are part of the board figures.
+	expect(html).toContain("漏洞 1");
+	expect(html).toContain("资产 1");
 });
 
 test("the minimap's window stops at the edge of the board; with no viewport there is none", () => {

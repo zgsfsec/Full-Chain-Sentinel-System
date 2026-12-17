@@ -20,6 +20,11 @@
 	--sw-edge-err: #c23b2e;
 	--sw-edge-rework: #8a6eb8;
 	--sw-edge-derive: #3b7dd8;
+	--sw-sev-critical: #c23b2e;
+	--sw-sev-high: #d4380d;
+	--sw-sev-medium: #d48806;
+	--sw-sev-low: #1677ff;
+	--sw-sev-info: #8c8c8c;
 	--sw-card-shadow: 2px 2px 0 rgb(26 28 30 / 10%);
 	--sw-card-shadow-hover: 4px 4px 0 rgb(26 28 30 / 16%);
 	--sw-card-shadow-drag: 6px 7px 0 rgb(26 28 30 / 22%);
@@ -46,6 +51,11 @@
 	--sw-edge-err: #c2635c;
 	--sw-edge-rework: #9d7fc7;
 	--sw-edge-derive: #7aa7ff;
+	--sw-sev-critical: #e06055;
+	--sw-sev-high: #fa8c4f;
+	--sw-sev-medium: #e0ac3e;
+	--sw-sev-low: #6b9cf0;
+	--sw-sev-info: #a6a6a6;
 	--sw-card-shadow: 2px 2px 0 rgb(0 0 0 / 35%);
 	--sw-card-shadow-hover: 4px 4px 0 rgb(0 0 0 / 45%);
 	--sw-card-shadow-drag: 6px 7px 0 rgb(0 0 0 / 55%);
@@ -98,6 +108,12 @@
 
 .swarm-canvas__zone.is-work {
 	fill: var(--ant-color-fill-tertiary);
+	fill-opacity: 0.55;
+	stroke-dasharray: 4 5;
+}
+
+.swarm-canvas__zone.is-outputs {
+	fill: var(--ant-color-fill-quaternary);
 	fill-opacity: 0.55;
 	stroke-dasharray: 4 5;
 }
@@ -589,6 +605,34 @@
 	--role: var(--ant-color-error);
 }
 
+.swarm-cc.tone-processing {
+	--role: var(--ant-color-primary);
+}
+
+.swarm-cc.tone-default {
+	--role: var(--ant-color-border);
+}
+
+.swarm-cc--vuln.sev-critical {
+	--role: var(--sw-sev-critical);
+}
+
+.swarm-cc--vuln.sev-high {
+	--role: var(--sw-sev-high);
+}
+
+.swarm-cc--vuln.sev-medium {
+	--role: var(--sw-sev-medium);
+}
+
+.swarm-cc--vuln.sev-low {
+	--role: var(--sw-sev-low);
+}
+
+.swarm-cc--vuln.sev-info {
+	--role: var(--sw-sev-info);
+}
+
 .swarm-cc__mention {
 	padding: 0 5px;
 	font-size: 10.5px;
@@ -780,6 +824,16 @@
 .swarm-canvas__minimap-card.is-artifact,
 .swarm-canvas__minimap-card.is-review {
 	fill: var(--ant-color-success-border);
+}
+
+.swarm-canvas__minimap-card.is-vuln {
+	fill: var(--sw-sev-critical);
+	fill-opacity: 0.7;
+}
+
+.swarm-canvas__minimap-card.is-asset {
+	fill: var(--ant-color-primary-border);
+	fill-opacity: 0.7;
 }
 
 /* The window onto the board is a tint, so the cards under it stay visible. */

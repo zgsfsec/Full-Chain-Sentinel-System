@@ -68,7 +68,7 @@ function workspace(run: SentinelEngine, events: SentinelSubagentEvent[] = CONVER
 			presets={[]}
 			onSend={noop}
 			onError={noop}
-			boards={{ [run.id]: { engineId: run.id, posts: BOARD, deliveries: [], locks: [] } }}
+			boards={{ [run.id]: { engineId: run.id, posts: BOARD, deliveries: [], locks: [], vulns: [], assets: [] } }}
 			commanderEvents={{ [run.id]: events }}
 			memberEvents={{}}
 			taskEvents={{}}
@@ -149,7 +149,7 @@ test("a team shows its final conclusion and has no add-targets control", () => {
 	expect(html).toContain("蜂群");
 });
 
-test("a team Goal shows its status, objective, budget, criteria and progress in the workspace", () => {
+test("a team Goal lives in the coordinator tab, with a header pill that opens a details drawer", () => {
 	const goal: SentinelTeamGoal = {
 		id: "goal-1",
 		objective: "整理仓库接口文档并补齐鉴权说明",
@@ -161,21 +161,44 @@ test("a team Goal shows its status, objective, budget, criteria and progress in 
 		createdAt: 1,
 		updatedAt: 2,
 	};
-	const html = workspace(engine({ kind: "team", brief: "整理接口文档", goal }));
-	expect(html).toContain("Goal · 进行中");
-	expect(html).toContain("整理仓库接口文档并补齐鉴权说明");
-	expect(html).toContain("自动续跑");
-	expect(html).toMatch(/1\s*\/\s*10/);
-	expect(html).toContain("验收标准");
-	expect(html).toContain("已完成 1 · 待办 1");
-	expect(html).toContain("查看 Goal 详情");
+	const team = engine({ kind: "team", brief: "整理接口文档", goal });
+	// The Goal no longer sits above the tabs: other tabs do not show it at all.
+	const canvas = workspace(team, CONVERSATION, "canvas");
+	expect(canvas).not.toContain("Goal · 进行中");
+	expect(canvas).not.toContain("整理仓库接口文档并补齐鉴权说明");
+	expect(canvas).not.toContain("engine-team-goal__pill");
+	// The coordinator tab puts the pill in its panel header and the drawer in the panel.
+	const html = workspace(team, CONVERSATION, "coordinator");
+	const pane = html.slice(html.lastIndexOf('role="tabpanel"'));
+	expect(pane).toContain("Goal · 进行中");
+	expect(pane).toContain("整理仓库接口文档并补齐鉴权说明");
+	expect(pane).toContain("自动续跑 1/10 轮");
+	expect(pane).toContain("验收标准 2");
+	expect(pane).toContain("engine-team-goal__pill");
+	expect(pane).toContain('aria-expanded="false"');
+	expect(pane).toContain('aria-controls="');
+	expect(pane).toContain('aria-haspopup="dialog"');
+	expect(pane).toContain('role="dialog"');
+	expect(pane).toContain('aria-hidden="true"');
+	expect(pane).toContain('inert=""');
+	expect(pane).toContain("已完成 1");
+	expect(pane).toContain("待办 1");
+	expect(pane).toContain("列出缺失的鉴权说明");
+	// The Goal pill and drawer content come after the tab panel starts.
+	expect(pane.indexOf("engine-team-goal__pill")).toBeGreaterThan(pane.indexOf("协调者"));
 
-	// An engagement or a team before the Goal exists shows no Goal strip.
-	const engagement = workspace(engine());
-	expect(engagement).not.toContain("查看 Goal 详情");
+	// An engagement and a team without a Goal show no pill, even on the coordinator tab.
+	const engagement = workspace(engine(), CONVERSATION, "coordinator");
+	expect(engagement).not.toContain("engine-team-goal__pill");
+	expect(engagement).not.toContain("role=\"dialog\"");
 	expect(engagement).not.toContain("Goal · ");
-	const teamWithoutGoal = workspace(engine({ kind: "team", brief: "整理接口文档", goal: null }));
-	expect(teamWithoutGoal).not.toContain("查看 Goal 详情");
+	const teamWithoutGoal = workspace(
+		engine({ kind: "team", brief: "整理接口文档", goal: null }),
+		CONVERSATION,
+		"coordinator",
+	);
+	expect(teamWithoutGoal).not.toContain("engine-team-goal__pill");
+	expect(teamWithoutGoal).not.toContain("role=\"dialog\"");
 });
 
 test("the Goal detail renders criteria, progress, completion evidence and blockers", () => {
@@ -214,6 +237,54 @@ test("the Goal detail renders criteria, progress, completion evidence and blocke
 	};
 	const blockedHtml = renderToStaticMarkup(<TeamGoalDetail goal={blocked} roundLimit={5} />);
 	expect(blockedHtml).toContain("上次暂停：轮数上限");
+	expect(blockedHtml).toContain("阻塞原因：缺少仓库访问权限");
+	expect(blockedHtml).toContain("403 Forbidden");
+});
+
+test("the Goal pill reflects completed and blocked states, with their evidence inside the drawer", () => {
+	const completed: SentinelTeamGoal = {
+		id: "goal-2",
+		objective: "整理接口文档",
+		criteria: ["列出缺失的鉴权说明"],
+		status: "completed",
+		roundsUsed: 2,
+		noProgressStreak: 0,
+		progress: { done: ["已整理"], todo: [], blockers: [] },
+		completion: {
+			summary: "全部整理完成",
+			evidence: ["/work/evidence/docs.md"],
+			criteria: [{ criterion: "列出缺失的鉴权说明", met: true, evidence: "/work/evidence/docs.md#auth" }],
+			at: 10,
+		},
+		createdAt: 1,
+		updatedAt: 10,
+	};
+	const completedHtml = workspace(
+		engine({ kind: "team", brief: "整理接口文档", goal: completed }),
+		CONVERSATION,
+		"coordinator",
+	);
+	expect(completedHtml).toContain("Goal · 已完成");
+	expect(completedHtml).toContain("engine-team-goal__pill is-completed");
+	expect(completedHtml).toContain("完成结论");
+	expect(completedHtml).toContain("全部整理完成");
+
+	const blocked: SentinelTeamGoal = {
+		...completed,
+		id: "goal-3",
+		status: "blocked",
+		pauseReason: "no-progress",
+		completion: undefined,
+		blocked: { reason: "缺少仓库访问权限", evidence: ["403 Forbidden"], at: 20 },
+	};
+	const blockedHtml = workspace(
+		engine({ kind: "team", brief: "整理接口文档", goal: blocked }),
+		CONVERSATION,
+		"coordinator",
+	);
+	expect(blockedHtml).toContain("Goal · 已阻塞");
+	expect(blockedHtml).toContain("engine-team-goal__pill is-blocked");
+	expect(blockedHtml).toContain("上次暂停：空转熔断");
 	expect(blockedHtml).toContain("阻塞原因：缺少仓库访问权限");
 	expect(blockedHtml).toContain("403 Forbidden");
 });

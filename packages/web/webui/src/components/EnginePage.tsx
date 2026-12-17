@@ -66,8 +66,6 @@ import type {
 	SentinelSubagentEvent,
 	SentinelSwarmBoardSnapshot,
 	SentinelSwarmMember,
-	SentinelTeamGoal,
-	SentinelTeamGoalPauseReason,
 } from "../types.ts";
 import { isRuleMode } from "../types.ts";
 import { Page } from "../ui/Page.tsx";
@@ -90,6 +88,8 @@ import { SwarmMembersView } from "./SwarmMembersView.tsx";
 import { TaskExecution } from "./TaskExecution.tsx";
 import "./doctrine-manager.css";
 import "./engine-workspace.css";
+
+export { TeamGoalDetail } from "./EngineTeamGoal.tsx";
 
 const { Text, Title } = Typography;
 
@@ -347,6 +347,8 @@ export interface EnginePageProps {
 	memberEvents: Record<string, SentinelSubagentEvent[]>;
 	taskEvents: Record<string, SentinelSubagentEvent[]>;
 	onOpenBoard: (engineId: string) => void;
+	onOpenVuln?: (vulnId: string) => void;
+	onOpenAsset?: (assetId: string) => void;
 	onOpenMemberEvents: (memberId: string) => void;
 	onOpenMemberSession: (memberId: string) => void;
 	onOpenTaskEvents: (taskId: string) => void;
@@ -688,9 +690,6 @@ export function EnginePage(props: EnginePageProps) {
 						/>
 					) : null}
 					{board.schedule ? <ScheduleStrip schedule={board.schedule} /> : null}
-					{board.kind === "team" && board.goal ? (
-						<TeamGoalStrip goal={board.goal} roundLimit={board.limits.roundLimit} />
-					) : null}
 					<EngineStats
 						key={board.id}
 						engine={board}
@@ -755,7 +754,11 @@ export function EnginePage(props: EnginePageProps) {
 												assignments={board.assignments}
 												artifacts={board.artifacts}
 												reviews={board.reviews}
+												vulns={boardSnapshot?.vulns}
+												assets={boardSnapshot?.assets}
 												onJumpToPost={jumpToPost}
+												onOpenVuln={props.onOpenVuln}
+												onOpenAsset={props.onOpenAsset}
 												onOpenAssignment={openAssignment}
 												onInspectEvents={inspectMember}
 												onOpenSession={openSession}
@@ -817,6 +820,8 @@ export function EnginePage(props: EnginePageProps) {
 												project={props.project?.id === board.projectId ? props.project : null}
 												events={props.commanderEvents[board.id] ?? []}
 												onSend={send}
+												goal={board.kind === "team" ? board.goal : null}
+												roundLimit={board.limits.roundLimit}
 											/>
 										),
 									},
@@ -1698,146 +1703,6 @@ function TaskModal(props: {
 
 			<TaskExecution key={task.id} events={props.events} status={task.status} />
 		</Modal>
-	);
-}
-
-function teamGoalStatusLabel(status: SentinelTeamGoal["status"]): string {
-	if (status === "active") return t("进行中");
-	if (status === "completed") return t("已完成");
-	return t("已阻塞");
-}
-
-function teamGoalPauseLabel(reason: SentinelTeamGoalPauseReason | undefined): string {
-	if (reason === "limit") return t("轮数上限");
-	if (reason === "no-progress") return t("空转熔断");
-	return "";
-}
-
-function TeamGoalList({ label, items }: { label: string; items: string[] }) {
-	if (items.length === 0) return null;
-	return (
-		<div className="engine-team-goal__section">
-			<Text strong>{label}</Text>
-			<ul className="engine-team-goal__list">
-				{items.map((item, index) => (
-					<li key={`${label}-${index}`}>{item}</li>
-				))}
-			</ul>
-		</div>
-	);
-}
-
-/** Full Goal details shown in the workspace popover: criteria, progress and evidence. */
-export function TeamGoalDetail({ goal, roundLimit }: { goal: SentinelTeamGoal; roundLimit: number }) {
-	return (
-		<div className="engine-team-goal__detail">
-			<div className="engine-team-goal__section">
-				<Text strong>{t("目标")}</Text>
-				<Text>{goal.objective}</Text>
-			</div>
-			<Space size={8} wrap>
-				<Text type="secondary">{t("自动续跑 {used}/{limit} 轮", { used: goal.roundsUsed, limit: roundLimit })}</Text>
-				<Text type="secondary">{t("连续空转 {count} 轮", { count: goal.noProgressStreak })}</Text>
-				{goal.pauseReason ? (
-					<Tag color="warning">{t("上次暂停：{reason}", { reason: teamGoalPauseLabel(goal.pauseReason) })}</Tag>
-				) : null}
-				<Text type="secondary">
-					{t("目标 ID")}：{goal.id}
-				</Text>
-			</Space>
-			<div className="engine-team-goal__section">
-				<Text strong>{t("验收标准")}</Text>
-				<ol className="engine-team-goal__list">
-					{goal.criteria.map((criterion, index) => (
-						<li key={`${index}-${criterion}`}>{criterion}</li>
-					))}
-				</ol>
-			</div>
-			<TeamGoalList label={t("已完成")} items={goal.progress.done} />
-			<TeamGoalList label={t("待办")} items={goal.progress.todo} />
-			<TeamGoalList label={t("阻塞")} items={goal.progress.blockers} />
-			{goal.completion ? (
-				<div className="engine-team-goal__section">
-					<Text strong>{t("完成结论")}</Text>
-					<Text>{goal.completion.summary}</Text>
-					{goal.completion.criteria.map((item, index) => (
-						<Text key={`${index}-${item.criterion}`} className="engine-team-goal__item">
-							{t("{state}：{criterion} —— {evidence}", {
-								state: item.met ? t("满足") : t("未满足"),
-								criterion: item.criterion,
-								evidence: item.evidence,
-							})}
-						</Text>
-					))}
-					<TeamGoalList label={t("完成证据")} items={goal.completion.evidence} />
-				</div>
-			) : null}
-			{goal.blocked ? (
-				<div className="engine-team-goal__section">
-					<Text strong type="danger">
-						{t("阻塞原因：{reason}", { reason: goal.blocked.reason })}
-					</Text>
-					<TeamGoalList label={t("阻塞证据")} items={goal.blocked.evidence} />
-				</div>
-			) : null}
-		</div>
-	);
-}
-
-/** A compact strip for the coordinator-only Goal of a team run. */
-export function TeamGoalStrip({ goal, roundLimit }: { goal: SentinelTeamGoal; roundLimit: number }) {
-	const [open, setOpen] = useState(false);
-	const color = goal.status === "active" ? "processing" : goal.status === "completed" ? "success" : "warning";
-	const progress = [
-		goal.progress.done.length > 0 ? `${t("已完成")} ${goal.progress.done.length}` : "",
-		goal.progress.todo.length > 0 ? `${t("待办")} ${goal.progress.todo.length}` : "",
-		goal.progress.blockers.length > 0 ? `${t("阻塞")} ${goal.progress.blockers.length}` : "",
-	]
-		.filter(Boolean)
-		.join(" · ");
-	return (
-		<div className={`engine-team-goal is-${goal.status}`}>
-			<Space size={8} wrap className="engine-team-goal__row">
-				<Tag color={color} variant="filled">
-					{`Goal · ${teamGoalStatusLabel(goal.status)}`}
-				</Tag>
-				<Text strong className="engine-team-goal__objective">
-					{goal.objective}
-				</Text>
-				<Text type="secondary">
-					{t("自动续跑")} {goal.roundsUsed}/{roundLimit}
-				</Text>
-				<Text type="secondary">
-					{t("验收标准")} {goal.criteria.length}
-				</Text>
-				{progress ? <Text type="secondary">{progress}</Text> : null}
-				{goal.pauseReason ? (
-					<Tag color="warning">{t("上次暂停：{reason}", { reason: teamGoalPauseLabel(goal.pauseReason) })}</Tag>
-				) : null}
-				<Popover
-					title={t("Goal 详情")}
-					trigger="click"
-					open={open}
-					onOpenChange={setOpen}
-					placement="bottomLeft"
-					content={<TeamGoalDetail goal={goal} roundLimit={roundLimit} />}
-				>
-					<Button size="small" type="link">
-						{t("查看 Goal 详情")}
-					</Button>
-				</Popover>
-			</Space>
-			{goal.status === "blocked" && goal.blocked ? (
-				<Text type="danger" className="engine-team-goal__note">
-					{t("阻塞原因：{reason}", { reason: goal.blocked.reason })}
-				</Text>
-			) : null}
-			{goal.completion ? (
-				<Text type="secondary" className="engine-team-goal__note">
-					{t("完成结论：{summary}", { summary: goal.completion.summary })}
-				</Text>
-			) : null}
-		</div>
 	);
 }
 

@@ -16,7 +16,7 @@
 | --- | --- |
 | 上行消息 | 21 种 |
 | 下行消息 | 10 种 |
-| 处理代码 | `packages/web/src/server.ts` 第 4935–4937、4938–4967、4968–4976、4977–4985、4986–4994、4995–5005、5006–5008、5009–5018、5019–5021、5022–5030、5031–5039、5040–5045、5046–5048、5049–5054、5055–5062、5063–5071、5072–5081、5082–5090、5091–5099、5100–5109、5110–5120行 |
+| 处理代码 | `packages/web/src/server.ts` 第 5059–5061、5062–5091、5092–5100、5101–5109、5110–5118、5119–5129、5130–5132、5133–5142、5143–5145、5146–5154、5155–5163、5164–5169、5170–5172、5173–5178、5179–5186、5187–5195、5196–5205、5206–5214、5215–5223、5224–5233、5234–5244行 |
 
 字段形状以 `packages/web/src/protocol.ts` 为准（浏览器视角在 `packages/web/webui/src/types.ts`）。通用约定见 [README](README.md)。「字段」一行给出字段名、类型和类型定义里的注释。
 
@@ -883,7 +883,7 @@
 
 ### `engine_board`
 
-一个工程的黑板全文：`posts` 是消息，`deliveries` 是每条消息对各接收成员的投递状态（`pending` 待处理、`delivered` 已送达正在处理、`acked` 已处理、`skipped` 已作废），`locks` 是当前的独占资源锁及其持有成员。
+一个工程的黑板全文：`posts` 是消息，`deliveries` 是每条消息对各接收成员的投递状态（`pending` 待处理、`delivered` 已送达正在处理、`acked` 已处理、`skipped` 已作废），`locks` 是当前的独占资源锁及其持有成员，`vulns` 是本工程成员提交到漏洞中枢的漏洞（不含回收站中的记录），`assets` 是本工程成员上报或测试过的资产，每项的 `memberIds` 是归属成员（首次上报的成员，以及时间线条目来源指向的成员）。
 
 | 项目 | 内容 |
 | --- | --- |
@@ -949,6 +949,73 @@
 				"ownerName": "web1",
 				"assignmentId": "assign-1",
 				"acquiredAt": 1763973000000
+			}
+		],
+		"vulns": [
+			{
+				"number": 1,
+				"description": "登录接口路径穿越，可读取任意文件",
+				"status": "confirmed",
+				"source": "工程成员「@web1」",
+				"id": "vuln-1",
+				"label": "E2E-PROJECT-0001",
+				"projectId": "project-1",
+				"projectName": "示例工程",
+				"sessionId": "session-1",
+				"engineId": "id-1",
+				"taskId": "member-2",
+				"assetId": "asset-1",
+				"assetLabel": "E2E-PROJECT-A0001",
+				"title": "登录接口路径穿越",
+				"severity": "high",
+				"cvss": 7.5,
+				"cvssVector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N",
+				"target": "https://example.com/login",
+				"category": "路径穿越",
+				"platform": "web",
+				"createdAt": "2026-11-24T08:30:00.000Z",
+				"updatedAt": "2026-11-24T08:30:00.000Z",
+				"review": {
+					"state": "done",
+					"severity": "high",
+					"cvss": 7.5,
+					"verdict": "solid",
+					"at": 1763973000000
+				},
+				"severityMismatch": false
+			}
+		],
+		"assets": [
+			{
+				"asset": {
+					"id": "asset-1",
+					"label": "E2E-PROJECT-A0001",
+					"number": 1,
+					"projectId": "project-1",
+					"projectName": "示例工程",
+					"kind": "url",
+					"name": "https://example.com/login",
+					"host": "example.com",
+					"url": "https://example.com/login",
+					"title": "登录页",
+					"tags": [
+						"login"
+					],
+					"status": "tested",
+					"source": "工程成员「@web1」",
+					"engineId": "id-1",
+					"taskId": "member-2",
+					"testCount": 2,
+					"lastOutcome": "vulnerable",
+					"lastTestedAt": "2026-11-24T08:35:00.000Z",
+					"firstSeenAt": "2026-11-24T08:30:00.000Z",
+					"lastSeenAt": "2026-11-24T08:35:00.000Z",
+					"createdAt": "2026-11-24T08:30:00.000Z",
+					"updatedAt": "2026-11-24T08:35:00.000Z"
+				},
+				"memberIds": [
+					"member-2"
+				]
 			}
 		]
 	}

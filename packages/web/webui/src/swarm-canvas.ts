@@ -4,23 +4,28 @@
  * board, so the same board always lays out the same way and the layout is
  * tested without a browser.
  *
- * The board reads as two kinds of blocks on one grid:
+ * The board reads as three kinds of blocks on one grid:
  * - the workflow zone: each assignment in a row of its own, then every version
  *   with its reviews to the right, like a small flow chart;
+ * - the outputs zone: findings submitted to the vulnerability hub and assets
+ *   reported or tested by this run's members, wrapping into a few columns;
  * - a block of messages per member, the member card first and its posts
  *   wrapping into a few columns so nobody becomes one long strip.
- * A line is always backed by a board post, so clicking it can jump to that
- * post in the feed.
+ * A line into an artifact or a post is backed by a board post, so clicking it
+ * can jump to that post in the feed.
  */
 
 import type {
+	SentinelAssetSummary,
 	SentinelSwarmArtifact,
+	SentinelSwarmAssetOutput,
 	SentinelSwarmAssignment,
 	SentinelSwarmMember,
 	SentinelSwarmObject,
 	SentinelSwarmPost,
 	SentinelSwarmReview,
 	SentinelSwarmReviewVerdict,
+	SentinelVulnSummary,
 } from "./types.ts";
 
 /** The operator and the system post without being members; each gets its own lane. */
@@ -28,13 +33,17 @@ export const OPERATOR_LANE = "operator";
 export const SYSTEM_LANE = "system";
 /** The workflow zone is not a member lane, but carries a label and its column captions. */
 export const WORK_ZONE = "work";
+/** The outputs zone holds the run's findings and assets. */
+export const OUTPUT_ZONE = "outputs";
 
 export type SwarmCanvasCard =
 	| { id: string; kind: "member"; laneId: string; seq: null; member: SentinelSwarmMember; text: string }
 	| { id: string; kind: "post"; laneId: string; seq: number; post: SentinelSwarmPost; text: string }
 	| { id: string; kind: "assignment"; laneId: string; seq: number; assignment: SentinelSwarmAssignment; text: string }
 	| { id: string; kind: "artifact"; laneId: string; seq: number; artifact: SentinelSwarmArtifact; text: string }
-	| { id: string; kind: "review"; laneId: string; seq: number; review: SentinelSwarmReview; text: string };
+	| { id: string; kind: "review"; laneId: string; seq: number; review: SentinelSwarmReview; text: string }
+	| { id: string; kind: "vuln"; laneId: string; seq: number; vuln: SentinelVulnSummary; memberIds: readonly string[]; text: string }
+	| { id: string; kind: "asset"; laneId: string; seq: number; asset: SentinelAssetSummary; memberIds: readonly string[]; text: string };
 
 export type SwarmCanvasCardKind = SwarmCanvasCard["kind"];
 
@@ -42,10 +51,12 @@ export type SwarmCanvasCardKind = SwarmCanvasCard["kind"];
  * `artifact`: an assignment produced it. `review`: a version was reviewed.
  * `rework`: a failed review led to the next version. `derive`: an artifact or
  * review was the source of a derived assignment. `author`: a member owns or
- * wrote the card (an assignment, an artifact, a review, or a post shown in
- * another member's block, like a brief). `mention`: a post names a member.
+ * wrote the card (an assignment, an artifact, a review, a finding, an asset,
+ * or a post shown in another member's block, like a brief). `mention`: a post
+ * names a member. `evidence`: an artifact cited a finding or asset.
+ * `asset`: a finding is linked to an inventory asset.
  */
-export type SwarmCanvasEdgeKind = "artifact" | "review" | "rework" | "derive" | "author" | "mention";
+export type SwarmCanvasEdgeKind = "artifact" | "review" | "rework" | "derive" | "author" | "mention" | "evidence" | "asset";
 
 export interface SwarmCanvasEdge {
 	id: string;
@@ -79,6 +90,22 @@ export interface SwarmCanvasModel {
 
 export const memberCardId = (memberId: string): string => `member:${memberId}`;
 export const postCardId = (seq: number): string => `post:${seq}`;
+export const vulnCardId = (vulnId: string): string => `vuln:${vulnId}`;
+export const assetCardId = (assetId: string): string => `asset:${assetId}`;
+
+/** The board sequence a record belongs at: the latest post written by its timestamp. */
+function boardSeqAt(posts: readonly SentinelSwarmPost[], timestamp: number): number {
+	if (!Number.isFinite(timestamp)) return 0;
+	let seq = 0;
+	for (const post of posts) {
+		if (post.createdAt <= timestamp && post.seq > seq) seq = post.seq;
+	}
+	return seq;
+}
+
+function recordTime(value: string | undefined): number {
+	return typeof value === "string" ? Date.parse(value) : Number.NaN;
+}
 
 function roleOrder(role: SwarmCanvasLaneRole): number {
 	switch (role) {
@@ -137,6 +164,8 @@ export function buildSwarmCanvas(
 	artifacts: readonly SentinelSwarmArtifact[],
 	reviews: readonly SentinelSwarmReview[],
 	objects: readonly SentinelSwarmObject[] = [],
+	vulns: readonly SentinelVulnSummary[] = [],
+	assets: readonly SentinelSwarmAssetOutput[] = [],
 ): SwarmCanvasModel {
 	const lanes = buildSwarmCanvasLanes(members, posts);
 	const objectById = new Map(objects.map((object) => [object.id, object]));
@@ -207,6 +236,50 @@ export function buildSwarmCanvas(
 			text: canvasSearchText(review.summary, review.verifierName),
 		});
 	}
+	const memberOnCanvas = new Set(members.map((member) => member.id));
+	for (const vuln of vulns) {
+		const memberIds = vuln.taskId && memberOnCanvas.has(vuln.taskId) ? [vuln.taskId] : [];
+		cards.push({
+			id: vulnCardId(vuln.id),
+			kind: "vuln",
+			laneId: memberIds[0] ?? "",
+			seq: boardSeqAt(posts, recordTime(vuln.createdAt)),
+			vuln,
+			memberIds,
+			text: canvasSearchText(
+				vuln.label,
+				vuln.title,
+				vuln.target,
+				vuln.category,
+				vuln.severity,
+				vuln.status,
+				vuln.source,
+			),
+		});
+	}
+	for (const output of assets) {
+		const { asset } = output;
+		const memberIds = [...new Set(output.memberIds)].filter((memberId) => memberOnCanvas.has(memberId));
+		cards.push({
+			id: assetCardId(asset.id),
+			kind: "asset",
+			laneId: memberIds[0] ?? "",
+			seq: boardSeqAt(posts, recordTime(asset.firstSeenAt || asset.createdAt)),
+			asset,
+			memberIds,
+			text: canvasSearchText(
+				asset.label,
+				asset.name,
+				asset.host,
+				asset.title,
+				asset.kind,
+				asset.status,
+				asset.lastOutcome,
+				asset.source,
+				...asset.tags,
+			),
+		});
+	}
 	for (const post of posts) {
 		if (represented.has(post.id)) continue;
 		cards.push({
@@ -220,8 +293,11 @@ export function buildSwarmCanvas(
 	}
 	const cardIds = new Set(cards.map((card) => card.id));
 	const edges: SwarmCanvasEdge[] = [];
+	const edgeIds = new Set<string>();
 	const add = (edge: SwarmCanvasEdge): void => {
-		if (cardIds.has(edge.from) && cardIds.has(edge.to)) edges.push(edge);
+		if (!cardIds.has(edge.from) || !cardIds.has(edge.to) || edgeIds.has(edge.id)) return;
+		edgeIds.add(edge.id);
+		edges.push(edge);
 	};
 	const seqAndPost = (postId: string | undefined): { seq: number; postSeq: number | null } => {
 		const post = posts.find((item) => item.id === postId);
@@ -303,13 +379,14 @@ export function buildSwarmCanvas(
 	const addAuthor = (memberId: string, card: SwarmCanvasCard): void => {
 		const role = memberRoles.get(memberId);
 		if (!role) return;
+		const output = card.kind === "vuln" || card.kind === "asset";
 		add({
-			id: `author:${card.id}`,
+			id: output ? `author:${card.id}:${memberId}` : `author:${card.id}`,
 			kind: "author",
 			from: memberCardId(memberId),
 			to: card.id,
 			seq: card.seq ?? 0,
-			postSeq: card.seq,
+			postSeq: output ? null : card.seq,
 			verdict: null,
 			role,
 		});
@@ -318,9 +395,68 @@ export function buildSwarmCanvas(
 		if (card.kind === "assignment") addAuthor(card.assignment.ownerMemberId, card);
 		else if (card.kind === "artifact") addAuthor(card.artifact.authorMemberId, card);
 		else if (card.kind === "review") addAuthor(card.review.verifierMemberId, card);
-		else if (card.kind === "post" && card.post.authorMemberId && card.laneId !== card.post.authorMemberId) {
+		else if (card.kind === "vuln" || card.kind === "asset") {
+			for (const memberId of card.memberIds) addAuthor(memberId, card);
+		} else if (card.kind === "post" && card.post.authorMemberId && card.laneId !== card.post.authorMemberId) {
 			addAuthor(card.post.authorMemberId, card);
 		}
+	}
+	// Artifacts → the findings and assets their evidence references name. The
+	// references are typed by the model, so matching is by id or label and a
+	// reference that names no record on the canvas draws nothing.
+	const vulnCardByRef = new Map<string, string>();
+	for (const vuln of vulns) {
+		const cardId = vulnCardId(vuln.id);
+		if (!cardIds.has(cardId)) continue;
+		for (const text of [vuln.id, vuln.label]) {
+			const key = text.trim().toLowerCase();
+			if (key && !vulnCardByRef.has(key)) vulnCardByRef.set(key, cardId);
+		}
+	}
+	const assetCardByRef = new Map<string, string>();
+	for (const output of assets) {
+		const cardId = assetCardId(output.asset.id);
+		if (!cardIds.has(cardId)) continue;
+		for (const text of [output.asset.id, output.asset.label, output.asset.name, output.asset.host]) {
+			const key = text.trim().toLowerCase();
+			if (key && !assetCardByRef.has(key)) assetCardByRef.set(key, cardId);
+		}
+	}
+	for (const artifact of artifacts) {
+		const from = `artifact:${artifact.id}`;
+		if (!cardIds.has(from)) continue;
+		const post = posts.find((item) => item.artifactId === artifact.id);
+		for (const ref of artifact.evidenceRefs) {
+			const key = ref.ref.trim().toLowerCase();
+			if (!key) continue;
+			const target = ref.kind === "vuln" ? vulnCardByRef.get(key) : ref.kind === "asset" ? assetCardByRef.get(key) : undefined;
+			if (!target) continue;
+			add({
+				id: `evidence:${from}:${target}`,
+				kind: "evidence",
+				from,
+				to: target,
+				seq: post?.seq ?? 0,
+				postSeq: post?.seq ?? null,
+				verdict: null,
+			});
+		}
+	}
+	// A finding linked to an inventory asset points at the asset's card.
+	for (const vuln of vulns) {
+		if (!vuln.assetId) continue;
+		const from = vulnCardId(vuln.id);
+		const to = assetCardId(vuln.assetId);
+		if (!cardIds.has(from) || !cardIds.has(to)) continue;
+		add({
+			id: `link:${from}:${to}`,
+			kind: "asset",
+			from,
+			to,
+			seq: boardSeqAt(posts, recordTime(vuln.createdAt)),
+			postSeq: null,
+			verdict: null,
+		});
 	}
 	// Posts → the members they name.
 	for (const card of cards) {
@@ -353,6 +489,8 @@ const ROW_HEIGHT: Record<SwarmCanvasCardKind, number> = {
 	assignment: 114,
 	artifact: 112,
 	review: 112,
+	vuln: 112,
+	asset: 112,
 };
 /** The strip over a block holding its label. */
 const ZONE_HEAD = 26;
@@ -389,11 +527,11 @@ export interface SwarmCanvasColumnHead {
 	y: number;
 }
 
-/** A block on the board: the workflow zone, or one member's card and messages. */
+/** A block on the board: the workflow zone, the outputs zone, or one member's card and messages. */
 export interface SwarmCanvasZone {
 	id: string;
-	kind: "work" | "lane";
-	/** The role of the member a lane block belongs to; null for the workflow zone. */
+	kind: "work" | "outputs" | "lane";
+	/** The role of the member a lane block belongs to; null for the workflow and outputs zones. */
 	role: SwarmCanvasLaneRole | null;
 	x: number;
 	y: number;
@@ -453,7 +591,7 @@ interface LocalCard {
 
 interface BlockSpec {
 	id: string;
-	kind: "work" | "lane";
+	kind: "work" | "outputs" | "lane";
 	cols: number;
 	width: number;
 	height: number;
@@ -600,6 +738,37 @@ function buildLaneBlock(laneId: string, cards: SwarmCanvasCard[], heightOf: Heig
 	};
 }
 
+/** The outputs zone: findings first, then assets, wrapping into rows like a member block. */
+function buildOutputsBlock(cards: SwarmCanvasCard[], heightOf: HeightOf, maxRows: number): BlockSpec {
+	const ordered = cards.slice().sort((a, b) => {
+		const kind = (card: SwarmCanvasCard) => (card.kind === "vuln" ? 0 : 1);
+		return kind(a) - kind(b) || (a.seq ?? 0) - (b.seq ?? 0) || a.id.localeCompare(b.id);
+	});
+	const total = ordered.length;
+	const cols = total <= 1 ? 1 : Math.min(MAX_BLOCK_COLS, Math.max(2, Math.ceil(total / maxRows)));
+	const local = new Map<string, LocalCard>();
+	let cursor = ZONE_HEAD;
+	for (let start = 0; start < total; start += cols) {
+		const row = ordered.slice(start, start + cols);
+		let rowHeight = 0;
+		for (const [offset, card] of row.entries()) {
+			const h = heightOf(card);
+			local.set(card.id, { x: offset * COLUMN_STEP, y: cursor, h });
+			rowHeight = Math.max(rowHeight, h);
+		}
+		cursor += rowHeight + ROW_GAP;
+	}
+	return {
+		id: OUTPUT_ZONE,
+		kind: "outputs",
+		cols,
+		width: cols * COLUMN_STEP - (COLUMN_STEP - CARD_WIDTH),
+		height: cursor - ROW_GAP,
+		local,
+		columns: [],
+	};
+}
+
 interface Placement {
 	block: BlockSpec;
 	col: number;
@@ -640,10 +809,11 @@ function packBlocks(blocks: BlockSpec[], columns: number): { placements: Placeme
  * is on the canvas (the replay cursor); member cards are always shown. `sizes`
  * are the measured heights of cards; a card not measured yet gets its default.
  *
- * The workflow zone comes first, then one block per lane in role order. The
- * grid width and the wrap width of the lane blocks are tried over a small set
- * of choices, and the one that shows the whole board largest in a typical
- * canvas wins, so a board is never one long column or one long row.
+ * The workflow zone comes first, then the outputs zone when there are findings
+ * or assets, then one block per lane in role order. The grid width and the wrap
+ * width of the blocks are tried over a small set of choices, and the one that
+ * shows the whole board largest in a typical canvas wins, so a board is never
+ * one long column or one long row.
  */
 export function layoutSwarmCanvas(
 	model: SwarmCanvasModel,
@@ -654,6 +824,7 @@ export function layoutSwarmCanvas(
 	const workCards = model.cards.filter(
 		(card) => (card.kind === "assignment" || card.kind === "artifact" || card.kind === "review") && visible(card.seq),
 	);
+	const outputCards = model.cards.filter((card) => (card.kind === "vuln" || card.kind === "asset") && visible(card.seq));
 	const messageCards = model.cards.filter((card) => (card.kind === "member" || card.kind === "post") && visible(card.seq));
 	const byLane = new Map<string, SwarmCanvasCard[]>();
 	for (const card of messageCards) {
@@ -670,7 +841,11 @@ export function layoutSwarmCanvas(
 
 	let best: { scale: number; placements: Placement[]; usedCols: number; bottom: number } | null = null;
 	for (const maxRows of BLOCK_ROWS) {
-		const blocks = [...fixed, ...laneIds.map((id) => buildLaneBlock(id, byLane.get(id) ?? [], heightOf, maxRows))];
+		const blocks = [
+			...fixed,
+			...(outputCards.length > 0 ? [buildOutputsBlock(outputCards, heightOf, maxRows)] : []),
+			...laneIds.map((id) => buildLaneBlock(id, byLane.get(id) ?? [], heightOf, maxRows)),
+		];
 		if (blocks.length === 0) continue;
 		const minCols = Math.max(...blocks.map((block) => block.cols));
 		const totalCols = blocks.reduce((sum, block) => sum + block.cols, 0);

@@ -4,13 +4,16 @@
  */
 
 import type {
+	SentinelAssetSummary,
 	SentinelSwarmArtifact,
 	SentinelSwarmAssignment,
+	SentinelSwarmAssetOutput,
 	SentinelSwarmMember,
 	SentinelSwarmMention,
 	SentinelSwarmObject,
 	SentinelSwarmPost,
 	SentinelSwarmReview,
+	SentinelVulnSummary,
 } from "./types.ts";
 
 export function member(over: Partial<SentinelSwarmMember>): SentinelSwarmMember {
@@ -175,6 +178,60 @@ const byAudit = { authorMemberId: AUDIT.id, authorName: AUDIT.name, authorRole: 
 const notOperator = { authorMemberId: null };
 
 /** Nine posts: a brief, an assignment, a message, two artifacts, two reviews, an operator request, a system notice. */
+export const VULN: SentinelVulnSummary = {
+	id: "vuln-1",
+	label: "E1-PROJECT-0001",
+	number: 1,
+	projectId: "project-1",
+	projectName: "示例项目",
+	engineId: "e1",
+	taskId: RECON.id,
+	assetId: "asset-1",
+	assetLabel: "E1-PROJECT-A0001",
+	source: "工程成员「@recon」",
+	title: "登录接口路径穿越",
+	severity: "high",
+	cvss: 7.5,
+	cvssVector: "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N",
+	status: "confirmed",
+	target: "https://example.com/login",
+	category: "路径穿越",
+	description: "登录接口可以读取任意文件",
+	createdAt: "2026-12-14T01:00:06.000Z",
+	updatedAt: "2026-12-14T01:00:06.000Z",
+	review: { state: "done", at: 1765674000000 },
+	severityMismatch: false,
+};
+
+export const ASSET: SentinelAssetSummary = {
+	id: "asset-1",
+	label: "E1-PROJECT-A0001",
+	number: 1,
+	projectId: "project-1",
+	projectName: "示例项目",
+	kind: "url",
+	name: "https://example.com/login",
+	host: "example.com",
+	url: "https://example.com/login",
+	title: "登录页",
+	tags: ["login"],
+	status: "tested",
+	source: "工程成员「@recon」",
+	engineId: "e1",
+	taskId: RECON.id,
+	testCount: 2,
+	lastOutcome: "vulnerable",
+	lastTestedAt: "2026-12-14T01:00:07.000Z",
+	firstSeenAt: "2026-12-14T01:00:05.000Z",
+	lastSeenAt: "2026-12-14T01:00:07.000Z",
+	createdAt: "2026-12-14T01:00:05.000Z",
+	updatedAt: "2026-12-14T01:00:07.000Z",
+};
+
+export const VULNS: SentinelVulnSummary[] = [VULN];
+
+export const ASSETS: SentinelSwarmAssetOutput[] = [{ asset: ASSET, memberIds: [RECON.id] }];
+
 export const BOARD: SentinelSwarmPost[] = [
 	post(1, { kind: "brief", mentions: [mention("@recon", RECON.id)], body: "【成员入队 · 执行者】@recon" }),
 	post(2, {

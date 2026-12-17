@@ -64,6 +64,7 @@ import type {
 	SentinelNotifyStatus,
 	SentinelPreset,
 	SentinelProjectInfo,
+	SentinelSwarmAssetOutput,
 	SentinelSwarmAssignment,
 	SentinelSwarmAuthorRole,
 	SentinelSwarmBoardSnapshot,
@@ -72,6 +73,7 @@ import type {
 	SentinelSwarmPost,
 	SentinelSwarmPostKind,
 	SentinelTeamGoal,
+	SentinelVulnSummary,
 } from "./protocol.ts";
 import { reportTemplatePrompt, resolveReportTemplate } from "./report-templates.ts";
 import type { AnyReportTemplateSnapshot } from "./report-types.ts";
@@ -195,6 +197,8 @@ export interface EngineHooks {
 	credentialStore?(): CredentialStore;
 	modelingReadPort?(projectId: string): ModelingReadPort;
 	coordinatorVulnTools?(engine: SentinelEngine): ToolDefinition[];
+	/** Findings and assets a Swarm run's members produced, for the collaboration canvas. */
+	engineOutputs?(engine: SentinelEngine): { vulns: SentinelVulnSummary[]; assets: SentinelSwarmAssetOutput[] };
 	onNotifyStatus?(status: SentinelNotifyStatus): void;
 	archiveReport?(
 		engine: SentinelEngine,
@@ -342,11 +346,15 @@ export class EngineManager {
 	}
 
 	boardSnapshot(engineId: string): SentinelSwarmBoardSnapshot {
+		const engine = this.store.getEngine(engineId);
+		const outputs = engine ? this.hooks.engineOutputs?.(engine) : undefined;
 		return {
 			engineId,
 			posts: this.store.listPosts(engineId, { limit: 1000 }),
 			deliveries: this.store.listEngineDeliveries(engineId),
 			locks: this.store.listResourceLocks(engineId),
+			vulns: outputs?.vulns ?? [],
+			assets: outputs?.assets ?? [],
 		};
 	}
 
@@ -1700,7 +1708,13 @@ export class EngineManager {
 						: memberRole === "verifier"
 							? VERIFIER_APPEND_PROMPT
 							: EXECUTOR_APPEND_PROMPT,
-					...(latestMember.workspace ? [`隔离工作目录：/work/members/${latestMember.workspace}`] : []),
+					...(latestMember.workspace
+						? [
+								project.executorKind === "local"
+									? `隔离工作目录：${project.cwd}/members/${latestMember.workspace}`
+									: `隔离工作目录：/work/members/${latestMember.workspace}`,
+							]
+						: []),
 					...(submission ? [submissionBrief(project, latestEngine.id, submission)] : []),
 				].join("\n\n"),
 				presetId: latestMember.presetId,
@@ -1710,6 +1724,7 @@ export class EngineManager {
 					name: project.name,
 					container: project.container ?? "",
 					cwd: project.cwd,
+					executorKind: project.executorKind ?? "container",
 					...(project.containerRoot ? { containerRoot: project.containerRoot } : {}),
 				},
 				gateMode: latestEngine.gateMode,
@@ -3354,6 +3369,7 @@ export class EngineManager {
 			name: project.name,
 			cwd: project.workDir,
 			container: project.container,
+			executorKind: project.executorKind ?? "container",
 			...(containerRoot !== "/work" ? { containerRoot } : {}),
 		};
 	}

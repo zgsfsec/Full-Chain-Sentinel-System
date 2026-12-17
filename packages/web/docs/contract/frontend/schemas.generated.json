@@ -11565,7 +11565,7 @@
 		},
 		"SentinelExecutorInfo": {
 			"type": "object",
-			"description": "One executor: a Docker environment (work container + gateway sidecar) that one or more projects share. Its container, proxy, egress policy and audit runtimes live at the executor level.",
+			"description": "One executor: either a Docker environment (work container + gateway sidecar) shared by one or more projects, or the built-in host executor. The local executor has no container, proxy, gateway, or security monitoring.",
 			"properties": {
 				"auto": {
 					"type": "boolean",
@@ -11575,7 +11575,7 @@
 					"type": "string"
 				},
 				"egressIp": {
-					"description": "Last successful exit-IP probe of the executor container.",
+					"description": "Last successful exit-IP probe of the executor; the local result lives in console memory.",
 					"anyOf": [
 						{
 							"$ref": "#/$defs/ProjectEgressIp"
@@ -11591,6 +11591,9 @@
 				},
 				"id": {
 					"type": "string"
+				},
+				"kind": {
+					"$ref": "#/$defs/SentinelExecutorKind"
 				},
 				"manualStop": {
 					"type": "boolean",
@@ -11643,6 +11646,7 @@
 			"required": [
 				"id",
 				"name",
+				"kind",
 				"container",
 				"state",
 				"manualStop",
@@ -11650,9 +11654,16 @@
 				"projectNames"
 			]
 		},
+		"SentinelExecutorKind": {
+			"description": "How a project's tools run: in a Docker container or directly on this host.",
+			"enum": [
+				"local",
+				"container"
+			]
+		},
 		"SentinelFileEntry": {
 			"type": "object",
-			"description": "One directory entry in the container work directory.",
+			"description": "One directory entry in the project work directory.",
 			"properties": {
 				"type": {
 					"enum": [
@@ -11669,7 +11680,7 @@
 				},
 				"path": {
 					"type": "string",
-					"description": "Absolute path inside the container."
+					"description": "Absolute path in the project's file namespace (`/work/...`)."
 				},
 				"size": {
 					"type": "number"
@@ -14962,6 +14973,13 @@
 					"type": "string",
 					"description": "Executor (Docker environment) linked to this project."
 				},
+				"executorKind": {
+					"description": "How the linked executor runs commands; older payloads omit it.",
+					"enum": [
+						"local",
+						"container"
+					]
+				},
 				"executorName": {
 					"type": "string",
 					"description": "Executor display name, for the project row."
@@ -17061,6 +17079,26 @@
 				"superseded"
 			]
 		},
+		"SentinelSwarmAssetOutput": {
+			"type": "object",
+			"description": "One asset a Swarm run's members reported or tested, with the members it is credited to.",
+			"properties": {
+				"asset": {
+					"$ref": "#/$defs/SentinelAssetSummary"
+				},
+				"memberIds": {
+					"type": "array",
+					"description": "Member ids: the reporter when this run first reported it, plus members whose timeline records name them.",
+					"items": {
+						"type": "string"
+					}
+				}
+			},
+			"required": [
+				"asset",
+				"memberIds"
+			]
+		},
 		"SentinelSwarmAssignment": {
 			"type": "object",
 			"description": "Public work assignment issued by the coordinator.",
@@ -17217,6 +17255,13 @@
 			"type": "object",
 			"description": "Full blackboard state loaded when opening a Swarm engineering run.",
 			"properties": {
+				"assets": {
+					"type": "array",
+					"description": "Assets this run's members reported or tested, with their member attribution.",
+					"items": {
+						"$ref": "#/$defs/SentinelSwarmAssetOutput"
+					}
+				},
 				"deliveries": {
 					"type": "array",
 					"items": {
@@ -17237,13 +17282,22 @@
 					"items": {
 						"$ref": "#/$defs/SentinelSwarmPost"
 					}
+				},
+				"vulns": {
+					"type": "array",
+					"description": "Findings this run's members submitted to the vulnerability hub; recycled records are excluded.",
+					"items": {
+						"$ref": "#/$defs/SentinelVulnSummary"
+					}
 				}
 			},
 			"required": [
 				"engineId",
 				"posts",
 				"deliveries",
-				"locks"
+				"locks",
+				"vulns",
+				"assets"
 			]
 		},
 		"SentinelSwarmDelivery": {
@@ -17970,7 +18024,7 @@
 		},
 		"SentinelTerminalSession": {
 			"type": "object",
-			"description": "The operator's shell in a project container. Each project keeps its shell alive when that project's panel closes.",
+			"description": "The operator's shell in a project (a container or the host). Each project keeps its shell alive when that project's panel closes.",
 			"properties": {
 				"code": {
 					"type": [
@@ -17983,7 +18037,8 @@
 					"type": "number"
 				},
 				"container": {
-					"type": "string"
+					"type": "string",
+					"description": "Empty for a local executor terminal."
 				},
 				"projectId": {
 					"type": "string"
@@ -29086,7 +29141,7 @@
 		}
 	},
 	"typesSource": {
-		"hash": "ea95131634f899649287cb772e21cae5a41f93e664d92f66592aae3a24d66de7",
+		"hash": "e3dbc717f33c5d6adbad27a4eac4a62a2ec558beab9258127ea797bc733769d9",
 		"files": [
 			"packages/agent/src/agent-loop.ts",
 			"packages/agent/src/agent.ts",
@@ -29709,6 +29764,7 @@
 			"packages/web/src/ios-tool.ts",
 			"packages/web/src/ios-uploads.ts",
 			"packages/web/src/ios.ts",
+			"packages/web/src/local-files.ts",
 			"packages/web/src/macho.ts",
 			"packages/web/src/managed-path.ts",
 			"packages/web/src/mcp-config.ts",

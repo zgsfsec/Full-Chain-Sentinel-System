@@ -705,14 +705,18 @@ export interface SentinelCommandRuleTestResult {
 	hits: SentinelCommandRuleHit[];
 }
 
+/** How a project's tools run: in a Docker container or directly on this host. */
+export type SentinelExecutorKind = "container" | "local";
+
 /**
- * One executor: a Docker environment (work container + gateway sidecar) that
- * one or more projects share. Its container, proxy, egress policy and audit
- * runtimes live at the executor level.
+ * One executor: either a Docker environment (work container + gateway sidecar)
+ * shared by one or more projects, or the built-in host executor. The local
+ * executor has no container, proxy, gateway, or security monitoring.
  */
 export interface SentinelExecutorInfo {
 	id: string;
 	name: string;
+	kind: SentinelExecutorKind;
 	container: string;
 	state: "running" | "stopped" | "missing";
 	/** Created together with its only project; removed with it. */
@@ -730,7 +734,7 @@ export interface SentinelExecutorInfo {
 	proxyName?: string | null;
 	proxyNode?: string;
 	proxyNodeName?: string | null;
-	/** Last successful exit-IP probe of the executor container. */
+	/** Last successful exit-IP probe of the executor; the local result lives in console memory. */
 	egressIp?: ProjectEgressIp | null;
 }
 
@@ -747,6 +751,8 @@ export interface SentinelProjectInfo {
 	containerRoot?: string;
 	/** Executor (Docker environment) linked to this project. */
 	executorId?: string;
+	/** How the linked executor runs commands; older payloads omit it. */
+	executorKind?: SentinelExecutorKind;
 	/** Executor display name, for the project row. */
 	executorName?: string;
 	/** How many projects share the linked executor. */
@@ -781,10 +787,10 @@ export interface SentinelProjectInfo {
 	proxyNodeName?: string | null;
 }
 
-/** One directory entry in the container work directory. */
+/** One directory entry in the project work directory. */
 export interface SentinelFileEntry {
 	name: string;
-	/** Absolute path inside the container. */
+	/** Absolute path in the project's file namespace (`/work/...`). */
 	path: string;
 	type: "dir" | "file";
 	size: number;
@@ -806,7 +812,7 @@ export interface SentinelFilePreview {
 }
 
 /**
- * The operator's shell in a project container.
+ * The operator's shell in a project (a container or the host).
  *
  * Each project keeps its shell alive when that project's panel closes.
  */
@@ -814,6 +820,7 @@ export interface SentinelTerminalSession {
 	status: "running" | "exited";
 	projectId: string;
 	projectName: string;
+	/** Empty for a local executor terminal. */
 	container: string;
 	cols: number;
 	rows: number;
@@ -2066,12 +2073,23 @@ export interface SentinelSwarmResourceLock {
 	acquiredAt: number;
 }
 
+/** One asset a Swarm run's members reported or tested, with the members it is credited to. */
+export interface SentinelSwarmAssetOutput {
+	asset: SentinelAssetSummary;
+	/** Member ids: the reporter when this run first reported it, plus members whose timeline records name them. */
+	memberIds: string[];
+}
+
 /** Full blackboard state loaded when opening a Swarm engineering run. */
 export interface SentinelSwarmBoardSnapshot {
 	engineId: string;
 	posts: SentinelSwarmPost[];
 	deliveries: SentinelSwarmDelivery[];
 	locks: SentinelSwarmResourceLock[];
+	/** Findings this run's members submitted to the vulnerability hub; recycled records are excluded. */
+	vulns: SentinelVulnSummary[];
+	/** Assets this run's members reported or tested, with their member attribution. */
+	assets: SentinelSwarmAssetOutput[];
 }
 
 /**

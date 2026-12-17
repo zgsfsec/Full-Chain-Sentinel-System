@@ -43,6 +43,8 @@ const ACCEPTED_SERVER_DRIFT = [
 	"vuln",
 	"vulns",
 	"asset",
+	// The board snapshot embeds the server's vulnerability summaries, which carry those extra fields.
+	"engine_board",
 	// The server type says Date; on the wire it is an ISO string, as the browser copy says.
 	"sessions",
 	// The server types snapshot.messages as unknown[]; the browser copy has the real shape.

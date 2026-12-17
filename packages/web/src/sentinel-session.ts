@@ -21,6 +21,7 @@ import {
 	createEditTool,
 	createFindTool,
 	createGrepTool,
+	createLocalBashOperations,
 	createLoopGuardExtension,
 	createLsTool,
 	createMcpExtension,
@@ -152,6 +153,15 @@ import { createIosDecryptTools, IOS_DECRYPT_TOOL_NAMES } from "./ios-decrypt-too
 import { createIosFridaTools, IOS_FRIDA_TOOL_NAMES } from "./ios-frida-tool.ts";
 import type { IosGateway } from "./ios-gateway.ts";
 import { createIosTools, IOS_TOOL_NAMES, type IosToolContext } from "./ios-tool.ts";
+import {
+	localDeletePath,
+	localDownloadFile,
+	localListFiles,
+	localMakeDirectory,
+	localReadFilePreview,
+	localRenamePath,
+	localWriteFile,
+} from "./local-files.ts";
 import { isInsideDirectory } from "./managed-path.ts";
 import {
 	loadSentinelMcpConfig,
@@ -167,7 +177,7 @@ import {
 	saveMcpServer as writeMcpServer,
 } from "./mcp-config.ts";
 import { MitmCenter } from "./mitm.ts";
-import { createMitmTools } from "./mitm-tool.ts";
+import { createMitmTools, MITM_TOOL_NAMES } from "./mitm-tool.ts";
 import { modelsJsonPath, readProviderModelConfig } from "./model-config.ts";
 import { listBuiltinChannelModels, listBuiltinChannels, matchBuiltinModelDefaults } from "./model-defaults.ts";
 import {
@@ -194,6 +204,7 @@ import {
 	modelingToolLoadout,
 	readModelingRun,
 } from "./modeling.ts";
+import { NETWORK_SECURITY_TOOL_NAMES } from "./network-security-tool.ts";
 import {
 	buildGoalNotification,
 	buildRunNotification,
@@ -271,6 +282,7 @@ import type {
 	SentinelEngine,
 	SentinelEngineCapabilities,
 	SentinelEngineGateMode,
+	SentinelExecutorKind,
 	SentinelFileEntry,
 	SentinelFilePreview,
 	SentinelForkPoint,
@@ -332,12 +344,14 @@ import type {
 	SentinelSupervisorStrategyEntry,
 	SentinelSupervisorStrategyRef,
 	SentinelSupervisorView,
+	SentinelSwarmAssetOutput,
 	SentinelTestResult,
 	SentinelToolInfo,
 	SentinelVulnerability,
 	SentinelVulnFilters,
 	SentinelVulnPage,
 	SentinelVulnStats,
+	SentinelVulnSummary,
 	SentinelVulnUpdate,
 	SentinelWebSearchConfigView,
 	SentinelWebSearchKeyInput,
@@ -493,11 +507,13 @@ interface ManagedSession {
 	projectName: string | null;
 	/** Executor/legacy owner key of the environment this session runs in. */
 	ownerId: string | null;
-	/** Container executing this session's tools, captured with the project. */
+	/** Container executing this session's tools; empty for the local executor. */
 	container: string;
+	/** Built-in local execution runs on the host; container execution uses Docker. */
+	executorKind: SentinelExecutorKind;
 	/** Host work directory of this session, not the active project's. */
 	cwd: string;
-	/** Project directory inside the executor container (/work/<hash>, or /work for legacy). */
+	/** Project work directory inside the container; empty for the local executor. */
 	containerRoot: string;
 	/** This session's command mode: its own override, or the console default. */
 	modeOf: () => SentinelMode;
@@ -606,7 +622,14 @@ export interface MemberSessionOptions {
 	/** What the run's members may mount, fixed when the engine was created. */
 	capabilities?: SentinelEngineCapabilities;
 	/** The engine's project, which may differ from the viewed one. */
-	project: { id: string; name: string; container: string; cwd: string; containerRoot?: string };
+	project: {
+		id: string;
+		name: string;
+		container: string;
+		executorKind?: SentinelExecutorKind;
+		cwd: string;
+		containerRoot?: string;
+	};
 	/** Extra system-prompt text: the member's Swarm role instructions. */
 	appendPrompt: string;
 	/** Preset agent id for this member; null means the default agent. */
@@ -639,6 +662,7 @@ export interface MemberSessionOptions {
 interface BashGateContext {
 	label: () => string;
 	modeOf: () => SentinelMode;
+	executorKind: SentinelExecutorKind;
 	/** Host side of the /work mount, so the judge is shown the container path. */
 	hostWorkDir: string;
 	/** Project directory inside the container (/work/<hash>, or /work for legacy). */
@@ -705,6 +729,7 @@ export class SentinelRuntime {
 	private activeProjectName: string | undefined;
 	private activeContainer: string | undefined;
 	private activeContainerRoot = "/work";
+	private activeExecutorKind: SentinelExecutorKind = "container";
 	private readonly agentDir: string;
 	private sessionDir: string;
 	private readonly hooks: SentinelRuntimeHooks;
@@ -759,7 +784,14 @@ export class SentinelRuntime {
 	constructor(options: {
 		cwd: string;
 		agentDir?: string;
-		activeProject?: { id: string; name: string; container?: string; cwd?: string; containerRoot?: string };
+		activeProject?: {
+			id: string;
+			name: string;
+			container?: string;
+			executorKind?: SentinelExecutorKind;
+			cwd?: string;
+			containerRoot?: string;
+		};
 		hooks: SentinelRuntimeHooks;
 	}) {
 		this.cwd = options.cwd;
@@ -767,6 +799,7 @@ export class SentinelRuntime {
 		this.activeProjectName = options.activeProject?.name;
 		this.activeContainer = options.activeProject?.container;
 		this.activeContainerRoot = options.activeProject?.containerRoot ?? "/work";
+		this.activeExecutorKind = options.activeProject?.executorKind ?? "container";
 		if (options.activeProject) {
 			this.cwd = options.activeProject.cwd ?? this.cwd;
 		}
@@ -838,13 +871,14 @@ export class SentinelRuntime {
 	/** Project checks must not construct or clone the conversation transcript. */
 	get currentProject(): SentinelStateSnapshot["project"] {
 		if (!this.activeProjectId) return null;
-		const root = this.activeContainerRoot || "/work";
+		const root = this.activeExecutorKind === "local" ? "" : this.activeContainerRoot || "/work";
 		return {
 			id: this.activeProjectId,
 			name: this.activeProjectName ?? "",
 			cwd: this.cwd,
-			container: this.activeContainer ?? null,
-			...(root !== "/work" ? { containerRoot: root } : {}),
+			container: this.activeExecutorKind === "local" ? null : (this.activeContainer ?? null),
+			executorKind: this.activeExecutorKind,
+			...(root && root !== "/work" ? { containerRoot: root } : {}),
 		};
 	}
 
@@ -890,10 +924,18 @@ export class SentinelRuntime {
 		id: string;
 		name: string;
 		container?: string;
+		executorKind?: SentinelExecutorKind;
 		cwd: string;
 		containerRoot?: string;
 	}): Promise<void> {
-		await this.applyProject(project.id, project.name, project.cwd, project.container, project.containerRoot);
+		await this.applyProject(
+			project.id,
+			project.name,
+			project.cwd,
+			project.container,
+			project.executorKind,
+			project.containerRoot,
+		);
 	}
 
 	/** Renaming must not switch projects or replace a live conversation. */
@@ -914,6 +956,7 @@ export class SentinelRuntime {
 		name: string | undefined,
 		cwd: string,
 		container: string | undefined,
+		executorKind: SentinelExecutorKind | undefined,
 		containerRoot?: string,
 	): Promise<void> {
 		this.cwd = cwd;
@@ -921,6 +964,7 @@ export class SentinelRuntime {
 		this.activeProjectName = name;
 		this.activeContainer = container;
 		this.activeContainerRoot = containerRoot ?? "/work";
+		this.activeExecutorKind = executorKind ?? "container";
 		this.sessionDir = getDefaultSessionDir(this.cwd, this.agentDir);
 		this.activeKey = await this.createSessionInto(SessionManager.create(this.cwd, this.sessionDir || undefined));
 		this.evictReleasedTaskSessions();
@@ -948,6 +992,7 @@ export class SentinelRuntime {
 		appendSystemPrompt?: string[],
 		pluginPermissions: SentinelPluginPermissionMap = {},
 		gate?: ToolGateContext,
+		networkSecurity = true,
 	): Promise<{ resourceLoader: DefaultResourceLoader; settingsManager: SettingsManager }> {
 		// A disabled extension is not even loaded: without MCP there are no
 		// servers to connect, and codemode/tool_search never register. The
@@ -969,7 +1014,12 @@ export class SentinelRuntime {
 		// Not gated on MCP — it covers read, edit, write and codemode too.
 		if (gate) {
 			extensionFactories.push(
-				createToolAuditExtension({ store: this.gateStore, agentDir: this.agentDir, context: gate }),
+				createToolAuditExtension({
+					store: this.gateStore,
+					agentDir: this.agentDir,
+					context: gate,
+					networkSecurity,
+				}),
 			);
 		}
 		// Loop hygiene is not permission-gated: it only aborts degenerate output
@@ -1012,19 +1062,26 @@ export class SentinelRuntime {
 	}
 
 	private async createSessionInto(manager: SessionManager, task?: MemberSessionOptions): Promise<string> {
-		// Every tool call runs in a project container; there is no host backend.
+		// Container projects run tools inside their Docker container; local
+		// projects run them on the host as the service user.
 		// A Swarm member runs in the engine's project (which may not be the one
 		// on screen) and its bash follows the engine's own choice: `auto` runs
 		// straight through, while `ai` / rule modes apply unattended gating.
 		const cwd = manager.getCwd();
-		const container = task ? task.project.container : this.requireContainer();
-		const project = task ? { id: task.project.id, name: task.project.name } : this.projectOfWorkDir(cwd);
 		const record = this.projectRecordOfWorkDir(cwd);
-		const containerRoot = task
-			? (task.project.containerRoot ?? (record ? projectContainerRoot(record) : "/work"))
-			: record
-				? projectContainerRoot(record)
-				: this.activeContainerRoot;
+		const executorKind: SentinelExecutorKind = task
+			? (task.project.executorKind ?? "container")
+			: (record?.executorKind ?? this.activeExecutorKind);
+		const local = executorKind === "local";
+		const container = task ? task.project.container : local ? "" : this.requireContainer();
+		const project = task ? { id: task.project.id, name: task.project.name } : this.projectOfWorkDir(cwd);
+		const containerRoot = local
+			? ""
+			: task
+				? (task.project.containerRoot ?? (record ? projectContainerRoot(record) : "/work"))
+				: record
+					? projectContainerRoot(record)
+					: this.activeContainerRoot;
 		const ownerId = record ? projectOwnerId(record) : (project?.id ?? null);
 		await this.ensureModelRuntime();
 
@@ -1050,6 +1107,7 @@ export class SentinelRuntime {
 			projectName: project?.name ?? null,
 			ownerId,
 			container,
+			executorKind,
 			cwd,
 			containerRoot,
 			// A console session follows its own override or the console-wide default;
@@ -1089,17 +1147,17 @@ export class SentinelRuntime {
 			modeOf: managed.modeOf,
 			hostWorkDir: cwd,
 			containerRoot,
+			executorKind,
 			projectId: managed.projectId,
 			projectName: managed.projectName,
 			sessionId: () => manager.getSessionId(),
 			unattended: task !== undefined,
 		};
 		const sourceLabel = task ? () => memberSourceLabel(task.taskTitle) : () => this.sessionLabel(managed);
-		const bash = this.createGatedBash(
-			manager.getCwd(),
-			dockerBashOperations(container, { hostWorkDir: manager.getCwd(), containerRoot }),
-			{ ...gateContext, label: sourceLabel },
-		);
+		const bashOperations = local
+			? createLocalBashOperations()
+			: dockerBashOperations(container, { hostWorkDir: manager.getCwd(), containerRoot });
+		const bash = this.createGatedBash(manager.getCwd(), bashOperations, { ...gateContext, label: sourceLabel });
 
 		const permissionsConfig = readPermissionsConfig(this.agentDir);
 		const permissions = permissionsConfig.main;
@@ -1124,6 +1182,7 @@ export class SentinelRuntime {
 				...gateContext,
 				label: sourceLabel,
 			},
+			executorKind === "container",
 		);
 
 		// `baseToolsOverride` replaces the whole base tool set, so the default coding
@@ -1159,10 +1218,33 @@ export class SentinelRuntime {
 		// Web search follows the same rule: the switch plus a usable pool key is
 		// what puts web_search/web_extract in the tool list at all.
 		const webSearchOn = permissions.web_search && usablePoolKeys(this.agentDir).length > 0;
-		const mitmContext = {
-			center: new MitmCenter(this.agentDir, () => listOwnerTargets(this.agentDir)),
-			projectId: managed.ownerId ?? managed.projectId,
-		};
+		const mitmContext = local
+			? undefined
+			: {
+					center: new MitmCenter(this.agentDir, () => listOwnerTargets(this.agentDir)),
+					projectId: managed.ownerId ?? managed.projectId,
+				};
+		// These tools are backed by container networking, container policy,
+		// emulated devices, or container-scoped agents. The host executor does
+		// not mount them at all, and names them in excludeTools so tool lookup
+		// cannot bring them back.
+		const localDisabledTools = local
+			? [
+					...DROID_TOOL_NAMES,
+					...IOS_TOOL_NAMES,
+					...FRIDA_TOOL_NAMES,
+					...IOS_FRIDA_TOOL_NAMES,
+					...IOS_CAPTURE_TOOL_NAMES,
+					...IOS_DECRYPT_TOOL_NAMES,
+					...REPLAY_TOOL_NAMES,
+					...MITM_TOOL_NAMES,
+					...DROID_CAPTURE_TOOL_NAMES,
+					...HTTP_EVIDENCE_TOOL_NAMES,
+					...NETWORK_SECURITY_TOOL_NAMES,
+					"poc_search",
+					"poc_read",
+				]
+			: [];
 		const customTools: ToolDefinition[] = [
 			// An engineering task writes no report of its own: the commander's final
 			// report is the run's only one.
@@ -1175,6 +1257,7 @@ export class SentinelRuntime {
 							workDir: cwd,
 							container,
 							containerRoot,
+							local,
 							template: () => readSessionReportTemplate(manager.getBranch()),
 							provenance: () => {
 								if (!sessionProject) return undefined;
@@ -1227,10 +1310,10 @@ export class SentinelRuntime {
 			}),
 			// The POC library is read-only reference; the switch controls both of
 			// its tools, and sub-agents inherit it through the subset rule.
-			...(permissions.poc_read ? createPocTools({ store: this.pocs }) : []),
+			...(!local && permissions.poc_read ? createPocTools({ store: this.pocs }) : []),
 			...this.playbookTools,
 			// Main conversations and engineering members read only their fixed session project.
-			...(permissions.mitm_read ? createMitmTools(mitmContext) : []),
+			...(mitmContext && permissions.mitm_read ? createMitmTools(mitmContext) : []),
 			...(assetPlatforms.length > 0
 				? createAssetTools(
 						assetPlatforms,
@@ -1252,21 +1335,21 @@ export class SentinelRuntime {
 			// The Android toolset is opt-in per conversation; off means unmounted,
 			// which keeps an Android toolset out of a Web-pentest session's prompt.
 			// A worker mounts it only when its engine was created with that capability.
-			...(task && !managed.droidOn ? [] : createDroidTools(this.createDroidToolContext(managed))),
-			...(task && !managed.droidOn ? [] : createApkTools(this.createDroidToolContext(managed))),
+			...(!local ? (task && !managed.droidOn ? [] : createDroidTools(this.createDroidToolContext(managed))) : []),
+			...(!local ? (task && !managed.droidOn ? [] : createApkTools(this.createDroidToolContext(managed))) : []),
 			// The iOS toolset is opt-in per conversation, independent of Android.
-			...(task && !managed.iosOn ? [] : createIosTools(this.createIosToolContext(managed))),
+			...(!local ? (task && !managed.iosOn ? [] : createIosTools(this.createIosToolContext(managed))) : []),
 			...(!task || task.credentials?.scope === "project" || managed.credentialsOn
 				? createCredentialTools(managed.credentialAccess)
 				: []),
-			...(task && !managed.iosOn ? [] : createIosFridaTools(this.createIosToolContext(managed))),
-			...(task && !managed.iosOn ? [] : createIosCaptureTools(this.createIosToolContext(managed))),
-			...(task && !managed.iosOn ? [] : createIosDecryptTools(this.createIosToolContext(managed))),
-			...(task && !managed.droidOn ? [] : createFridaTools(this.createDroidToolContext(managed))),
+			...(!local ? (task && !managed.iosOn ? [] : createIosFridaTools(this.createIosToolContext(managed))) : []),
+			...(!local ? (task && !managed.iosOn ? [] : createIosCaptureTools(this.createIosToolContext(managed))) : []),
+			...(!local ? (task && !managed.iosOn ? [] : createIosDecryptTools(this.createIosToolContext(managed))) : []),
+			...(!local ? (task && !managed.droidOn ? [] : createFridaTools(this.createDroidToolContext(managed))) : []),
 			// Report screenshots and replay history follow the conversation's report
 			// switch; engineering workers do not receive these tools.
-			...(task ? [] : createReplayTools(this.createReplayToolContext(managed))),
-			...(task
+			...(!local && !task ? createReplayTools(this.createReplayToolContext(managed)) : []),
+			...(local || task
 				? []
 				: createCaptureTools({
 						gateway: () => this.droidGateway,
@@ -1293,11 +1376,10 @@ export class SentinelRuntime {
 							// A sub-agent inherits the parent session's gate: the same mode,
 							// the same project, the same audit attribution except the label.
 							createGatedBash: () =>
-								this.createGatedBash(
-									manager.getCwd(),
-									dockerBashOperations(container, { hostWorkDir: manager.getCwd(), containerRoot }),
-									{ ...gateContext, label: () => "子代理" },
-								),
+								this.createGatedBash(manager.getCwd(), bashOperations, {
+									...gateContext,
+									label: () => "子代理",
+								}),
 							createSessionContext: (appendSystemPrompt) =>
 								this.createSessionContext(
 									manager.getCwd(),
@@ -1309,6 +1391,7 @@ export class SentinelRuntime {
 									// The judge is told the call came from a sub-agent, the same
 									// label the bash gate uses for its commands.
 									{ ...gateContext, label: () => "子代理" },
+									executorKind === "container",
 								),
 							// A sub-agent reports under the parent session and project.
 							createVulnTools: (getSource) =>
@@ -1331,9 +1414,9 @@ export class SentinelRuntime {
 									getSource,
 								}),
 							extraTools: [
-								...(subagentPermissions.poc_read ? createPocTools({ store: this.pocs }) : []),
+								...(!local && subagentPermissions.poc_read ? createPocTools({ store: this.pocs }) : []),
 								...this.playbookTools,
-								...(subagentPermissions.mitm_read ? createMitmTools(mitmContext) : []),
+								...(mitmContext && subagentPermissions.mitm_read ? createMitmTools(mitmContext) : []),
 								// A sub-agent shares the parent session's query budget, so a
 								// fan-out cannot spend the operator's quota faster than the
 								// budget allows.
@@ -1370,6 +1453,7 @@ export class SentinelRuntime {
 					...excludeToolsFor(permissions).filter(
 						(name) => !retestIds || (name !== "vuln_list" && name !== "vuln_get"),
 					),
+					...localDisabledTools,
 					...(task ? ["spawn_agent"] : []),
 				]),
 			],
@@ -1437,7 +1521,11 @@ export class SentinelRuntime {
 			// Supervision follows an ordinary conversation on screen only; Swarm member sessions are never supervised.
 			const supervised = managed.key === this.activeKey && !managed.taskSession;
 			if (event.type === "tool_execution_start") {
-				if ((event.toolName === "write" || event.toolName === "edit") && (managed.ownerId ?? managed.projectId)) {
+				if (
+					managed.executorKind !== "local" &&
+					(event.toolName === "write" || event.toolName === "edit") &&
+					(managed.ownerId ?? managed.projectId)
+				) {
 					const path = (event.args as { path?: unknown } | undefined)?.path;
 					if (typeof path === "string") {
 						const logical = toContainerWorkPath(path, managed.cwd);
@@ -1746,7 +1834,10 @@ export class SentinelRuntime {
 		const gatedOps: BashOperations = {
 			exec: (command, commandCwd, options) => {
 				const mode = context.modeOf();
-				const workCwd = containerWorkPath(commandCwd, context.hostWorkDir, context.containerRoot);
+				const workCwd =
+					context.executorKind === "local"
+						? commandCwd
+						: containerWorkPath(commandCwd, context.hostWorkDir, context.containerRoot);
 				// The branches below are the only place a bash call can be let
 				// through without the judge, so they are also where 「自动审批」 gets
 				// its rows. The `ai` branch records inside `gatekeeper.guard`.
@@ -3290,6 +3381,7 @@ export class SentinelRuntime {
 	async setDroidEnabled(enabled: boolean): Promise<void> {
 		const active = this.active;
 		if (!active || active.taskSession) return;
+		if (active.executorKind === "local") throw new Error(t("本机执行器不支持此操作"));
 		if (active.droidOn === enabled) return;
 		active.droidOn = enabled;
 		active.manager.appendCustomEntry(SESSION_DROID_CUSTOM_TYPE, { enabled, at: Date.now() });
@@ -3417,6 +3509,7 @@ export class SentinelRuntime {
 	 * authority — the authority control is the command gate above.
 	 */
 	private applyDroidTools(managed: ManagedSession): void {
+		if (managed.executorKind === "local") return;
 		// A worker without the capability has no Android tools to mount.
 		if (managed.taskSession && !managed.droidOn) return;
 		const active = managed.session.getActiveToolNames();
@@ -3579,6 +3672,7 @@ export class SentinelRuntime {
 	async setIosEnabled(enabled: boolean): Promise<void> {
 		const active = this.active;
 		if (!active || active.taskSession) return;
+		if (active.executorKind === "local") throw new Error(t("本机执行器不支持此操作"));
 		if (active.iosOn === enabled) return;
 		active.iosOn = enabled;
 		active.manager.appendCustomEntry(SESSION_IOS_CUSTOM_TYPE, { enabled, at: Date.now() });
@@ -3754,7 +3848,7 @@ export class SentinelRuntime {
 	private applyReportTools(managed: ManagedSession): void {
 		const active = managed.session.getActiveToolNames();
 		// Task sessions declare none of these, so removing them there changes nothing.
-		const names = ["report_submit", ...REPLAY_TOOL_NAMES];
+		const names = managed.executorKind === "local" ? ["report_submit"] : ["report_submit", ...REPLAY_TOOL_NAMES];
 		const wanted = managed.reportsOn
 			? [...active, ...names.filter((name) => !active.includes(name))]
 			: active.filter((name) => !names.includes(name));
@@ -3793,6 +3887,7 @@ export class SentinelRuntime {
 
 	/** Mount the iOS toolset for this conversation. */
 	private applyIosTools(managed: ManagedSession): void {
+		if (managed.executorKind === "local") return;
 		// A worker without the capability has no iOS tools to mount.
 		if (managed.taskSession && !managed.iosOn) return;
 		const active = managed.session.getActiveToolNames();
@@ -4261,6 +4356,7 @@ export class SentinelRuntime {
 			this.activeProjectName = undefined;
 			this.activeContainer = undefined;
 			this.activeContainerRoot = "/work";
+			this.activeExecutorKind = "container";
 		}
 		this.hooks.onStateChange();
 	}
@@ -5506,7 +5602,12 @@ export class SentinelRuntime {
 		return this.active?.containerRoot ?? this.activeContainerRoot;
 	}
 
+	private activeExecutorKindValue(): SentinelExecutorKind {
+		return this.active?.executorKind ?? this.activeExecutorKind;
+	}
+
 	async listFiles(path: string): Promise<{ path: string; entries: SentinelFileEntry[] }> {
+		if (this.activeExecutorKindValue() === "local") return await localListFiles(this.cwd, path);
 		return await listFiles(this.cwd, path, {
 			container: this.requireContainer(),
 			containerRoot: this.activeContainerRootValue(),
@@ -5514,6 +5615,7 @@ export class SentinelRuntime {
 	}
 
 	async readFile(path: string): Promise<SentinelFilePreview> {
+		if (this.activeExecutorKindValue() === "local") return await localReadFilePreview(this.cwd, path);
 		// Evidence records written before submit-time normalization can still hold
 		// the host path; preview must resolve that to the same file's /work name.
 		const mapped = toContainerWorkPath(path, this.cwd) ?? path;
@@ -5521,6 +5623,8 @@ export class SentinelRuntime {
 	}
 
 	async writeFile(path: string, text: string): Promise<{ path: string; size: number }> {
+		if (this.activeExecutorKindValue() === "local")
+			return await localWriteFile(this.cwd, path, Buffer.from(text, "utf-8"));
 		return await writeFile(
 			this.requireContainer(),
 			path,
@@ -5531,6 +5635,8 @@ export class SentinelRuntime {
 	}
 
 	async uploadFile(path: string, base64: string): Promise<{ path: string; size: number }> {
+		if (this.activeExecutorKindValue() === "local")
+			return await localWriteFile(this.cwd, path, Buffer.from(base64, "base64"));
 		return await writeFile(
 			this.requireContainer(),
 			path,
@@ -5541,6 +5647,7 @@ export class SentinelRuntime {
 	}
 
 	async downloadFile(path: string): Promise<{ path: string; size: number; data: string }> {
+		if (this.activeExecutorKindValue() === "local") return await localDownloadFile(this.cwd, path);
 		return await downloadFile(this.requireContainer(), path, undefined, this.activeContainerRootValue());
 	}
 
@@ -5552,28 +5659,43 @@ export class SentinelRuntime {
 	async prepareFolderArchive(path: string): Promise<{
 		container: string;
 		containerRoot: string;
+		hostWorkDir: string;
 		path: string;
 		projectName: string;
 	}> {
+		if (this.activeExecutorKindValue() === "local") {
+			const listed = await localListFiles(this.cwd, path);
+			return {
+				container: "",
+				containerRoot: "",
+				hostWorkDir: this.cwd,
+				path: listed.path,
+				projectName: this.currentProject?.name ?? "work",
+			};
+		}
 		const container = this.requireContainer();
 		const containerRoot = this.activeContainerRootValue();
 		return {
 			container,
 			containerRoot,
+			hostWorkDir: "",
 			path: await requireDirectory(container, path, undefined, containerRoot),
 			projectName: this.currentProject?.name ?? "work",
 		};
 	}
 
 	async deletePath(path: string): Promise<void> {
+		if (this.activeExecutorKindValue() === "local") return await localDeletePath(this.cwd, path);
 		await deletePath(this.requireContainer(), path, undefined, this.activeContainerRootValue());
 	}
 
 	async renamePath(from: string, to: string): Promise<{ from: string; to: string }> {
+		if (this.activeExecutorKindValue() === "local") return await localRenamePath(this.cwd, from, to);
 		return await renamePath(this.requireContainer(), from, to, undefined, this.activeContainerRootValue());
 	}
 
 	async makeDirectory(path: string): Promise<{ path: string }> {
+		if (this.activeExecutorKindValue() === "local") return await localMakeDirectory(this.cwd, path);
 		return await makeDirectory(this.requireContainer(), path, undefined, this.activeContainerRootValue());
 	}
 
@@ -5763,6 +5885,36 @@ export class SentinelRuntime {
 		return {
 			...this.assetLibrary.list(projectId, filters, page, pageSize),
 			stats: this.assetLibrary.stats(projectId),
+		};
+	}
+
+	/**
+	 * What a Swarm run's members produced outside the board: findings they
+	 * submitted to the hub and assets they reported or tested. The canvas draws
+	 * both as cards; member ids tie each card to its member lane.
+	 */
+	swarmOutputs(engine: SentinelEngine): { vulns: SentinelVulnSummary[]; assets: SentinelSwarmAssetOutput[] } {
+		const projectId = engine.projectId;
+		const vulns = this.vulnerabilities.list(projectId, { engineId: engine.id });
+		const memberIds = new Set(engine.members.map((member) => member.id));
+		const memberIdBySource = new Map<string, string>();
+		for (const member of engine.members) {
+			memberIdBySource.set(memberSourceLabel(`@${member.name}`), member.id);
+		}
+		const assets = this.assetLibrary.listByEngine(projectId, engine.id, [...memberIdBySource.keys()]);
+		return {
+			vulns,
+			assets: assets.map(({ asset, touchedBy }) => {
+				const linked = new Set<string>();
+				// The reporter when this run first created the asset.
+				if (asset.engineId === engine.id && asset.taskId && memberIds.has(asset.taskId)) linked.add(asset.taskId);
+				// Members whose timeline records name them, including on assets that predate the run.
+				for (const source of touchedBy) {
+					const memberId = memberIdBySource.get(source);
+					if (memberId) linked.add(memberId);
+				}
+				return { asset, memberIds: [...linked] };
+			}),
 		};
 	}
 

@@ -520,14 +520,13 @@ export const EN_MESSAGES: Record<string, string> = {
 		"Packages installed with apt and the state of running processes are lost; ",
 	"停止容器后，该项目的工具调用与对话都无法进行，需要点「启动容器」才能继续；":
 		"While the container is stopped, tools and conversations for this project cannot run: start it to continue. ",
-	"容器不存在：点「启动容器」会按当前设置重新创建":
-		"There is no container: Start container recreates it from the current settings",
-	"容器已停止：点「启动容器」即可重新启动，容器里的安装内容都还在":
-		"The container is stopped: Start container runs it again with everything installed inside still there",
-	"容器已被手动停止：进入该项目前需要点「启动容器」":
-		"The container was stopped on purpose: start it before entering this project",
-	"容器正在运行：停止后需要用「启动容器」重新启动":
-		"The container is running: after stopping it, use Start container to run it again",
+	"容器尚未创建；请到「执行器」页启动或重建":
+		"The container does not exist yet; start or rebuild it on the Executors page",
+	"容器已停止；请到「执行器」页启动或重建": "The container is stopped; start or rebuild it on the Executors page",
+	"容器已手动停止；请到「执行器」页停止或启动":
+		"The container was stopped manually; use the Executors page to start or stop it",
+	"容器正在运行；停止、启动与重建请在「执行器」页操作":
+		"The container is running; stop, start, and rebuild it on the Executors page",
 	"停止容器以释放资源；容器与工作目录都保留":
 		"Stop the container to free resources; the container and the work directory are kept",
 	确认停止: "Stop it",
@@ -972,7 +971,7 @@ export const EN_MESSAGES: Record<string, string> = {
 	"{path}：{error}": "{path}: {error}",
 	"{platform} · {size} · 构建于 {created}": "{platform} · {size} · built {created}",
 	"{project} · {count} 个工程": "{project} · {count} engagements",
-	"{project} · 容器工作目录 /work": "{project} · container working directory /work",
+	"{project} · 容器工作目录 {path}": "{project} · container working directory {path}",
 	"{reason}。": "{reason}.",
 	"{reason}：{detail}": "{reason}: {detail}",
 	"{runs} 次 · {turns} 轮": "{runs} runs · {turns} turns",
@@ -1689,6 +1688,8 @@ export const EN_MESSAGES: Record<string, string> = {
 	"先选择项目，终端只连项目容器": "Select a project first; the terminal only connects to project containers",
 	"这个终端直接敲在项目容器里，不过审批、不进会话记录。窗口大小在打开时确定，全屏程序（top 等）要退出重进才对齐；关掉面板不会结束里面的进程。":
 		"This terminal types straight into the project container: no approval, nothing added to the session. Its size is fixed when it opens, so a full-screen program (top and friends) has to be restarted to match a resized panel; closing the panel does not end the process inside.",
+	"这个终端直接运行宿主 Shell，不过审批、不进会话记录。宿主没有可用伪终端时会降级为逐行模式，全屏程序可能不可用；关掉面板不会结束里面的进程。":
+		"This terminal runs the host shell directly without approval or session logging. When no host pty is available it falls back to line mode, where full-screen programs may not work. Closing the panel does not end processes inside.",
 	"子代理 {name} 输出": "Subagent {name} output",
 	子代理启动: "Subagent started",
 	"子代理启动：{task}": "Subagent started: {task}",
@@ -3015,7 +3016,7 @@ export const EN_MESSAGES: Record<string, string> = {
 	"测试消息已发送，请查看飞书群": "Test message sent; check the Feishu group",
 	测试监督模型: "Test supervisor model",
 	测试连接: "Test connection",
-	"浏览容器工作目录 /work（可编辑、上传、下载）": "Browse the container workdir /work (edit, upload, download)",
+	"浏览项目文件（可编辑、上传、下载）": "Browse project files (edit, upload, download)",
 	消息不能为空: "Message cannot be empty",
 	"添加 MCP 服务器": "Add MCP server",
 	添加并验证: "Add and verify",
@@ -4795,9 +4796,10 @@ export const EN_MESSAGES: Record<string, string> = {
 	黑板消息: "Board posts",
 	"工程成员「{name}」": 'Engagement member "{name}"',
 	协作画板: "Canvas",
+	协作产出: "Run outputs",
 	"消息 ({count})": "Posts ({count})",
-	"成员 {members} · 消息 {posts} · 分工 {assignments} · 成果 {artifacts} · 复核 {reviews}":
-		"Members {members} · Posts {posts} · Assignments {assignments} · Artifacts {artifacts} · Reviews {reviews}",
+	"成员 {members} · 消息 {posts} · 分工 {assignments} · 成果 {artifacts} · 复核 {reviews} · 漏洞 {vulns} · 资产 {assets}":
+		"Members {members} · Posts {posts} · Assignments {assignments} · Artifacts {artifacts} · Reviews {reviews} · Vulnerabilities {vulns} · Assets {assets}",
 	缩小: "Zoom out",
 	放大: "Zoom in",
 	适应画布: "Fit the board",
@@ -4852,6 +4854,16 @@ export const EN_MESSAGES: Record<string, string> = {
 	"返工：复核没有通过，随后提交了新版本": "Rework: the review did not pass, and a new version followed",
 	"在消息流中查看 #{seq}": "Show #{seq} in the feed",
 	"对应的帖子不在当前的黑板快照里。": "The post is not in the current board snapshot.",
+	"证据：成果引用了这个漏洞或资产": "Evidence: an artifact cited this finding or asset",
+	"关联：这条漏洞记录挂在资产上": "Link: this finding is attached to the asset",
+	描述: "Description",
+	更新时间: "Updated",
+	归属成员: "Members",
+	测试次数: "Tests",
+	"{count} 次": "{count}",
+	"{count} 次测试": "{count} tests",
+	查看漏洞详情: "Open vulnerability details",
+	查看资产详情: "Open asset details",
 	暂无: "None yet",
 	"成员入队：{name}": "Member joined: {name}",
 	发布分工: "Assignment posted",
@@ -4903,10 +4915,95 @@ export const EN_MESSAGES: Record<string, string> = {
 	"上次暂停：{reason}": "Last pause: {reason}",
 	"Goal 详情": "Goal details",
 	"查看 Goal 详情": "View Goal details",
+	"关闭 Goal 详情": "Close Goal details",
+	阻塞项: "Blocked items",
 	完成证据: "Completion evidence",
 	"完成结论：{summary}": "Completion conclusion: {summary}",
 	"阻塞原因：{reason}": "Blocker: {reason}",
 	阻塞证据: "Blocker evidence",
+	" 下。本机执行器为所有本地项目共用，直接使用宿主 Shell 与已安装工具，无沙箱、无回滚，且不受项目目录限制。":
+		" The local executor is shared by all local projects and runs directly with the host shell and installed tools, with no sandbox or rollback and no project-directory restriction.",
+	"{action}失败：权限不足": "{action} failed: permission denied",
+	"下载失败：不是普通文件": "Download failed: not a regular file",
+	"下载失败：文件超过 {max}MB 上限": "Download failed: file exceeds the {max} MB limit",
+	不可执行: "not executable",
+	"代理、出网安全、流量审计、MITM 与容器安全监控只在容器执行器上生效；本机执行器不支持这些能力，也没有容器启停或重建。删除执行器前需要先解绑项目。":
+		"Proxy, egress security, traffic audit, MITM, and container security monitoring apply only to container executors; the local executor does not support them and has no container start, stop, or rebuild. Unlink all projects before deleting an executor.",
+	代理设置: "Proxy settings",
+	"代理设置（请在执行器页操作）": "Proxy settings (configure on the Executors page)",
+	"估算项目文件、会话与其他项目数据的占用，结果缓存 30 秒。":
+		"Estimates project files, sessions, and other project data. Cached for 30 seconds.",
+	"使用本机执行器创建项目？": "Create the project with the local executor?",
+	"修复本机环境后才能开始对话。": "Fix the local environment before starting a conversation.",
+	"修正 SHELL 指向一个可执行的 Shell": "Point SHELL at an executable shell.",
+	"关联已有执行器会与其中的项目共享容器、代理与出网策略；保持独立则随项目自动创建专属执行器。":
+		"Linking an existing executor shares its container, proxy, and egress policy with its projects; keeping it independent creates a dedicated executor with the project.",
+	"切换到本机执行器？": "Switch to the local executor?",
+	"切换离开本机执行器？": "Switch away from the local executor?",
+	"删除失败：不允许操作项目根目录或文件系统根目录":
+		"Delete failed: the project root and filesystem root cannot be changed",
+	"同一容器执行器下的项目共享已安装工具、/tmp、进程表和 localhost 端口；各自的工作目录挂在":
+		"Projects on the same container executor share installed tools, /tmp, the process table, and localhost ports; each working directory is mounted under",
+	"容器启动、停止、重建与代理设置统一在「执行器」页管理；本机执行器没有容器启停、代理与流量审计。删除项目只移除项目数据，不可恢复。":
+		"Container lifecycle, rebuild, and proxy settings are managed on the Executors page; the local executor has no container lifecycle, proxy, or traffic audit. Deleting a project only removes its data and cannot be recovered.",
+	容器项目的工作目录挂载到容器内的: "A container project's working directory is mounted in the container at",
+	"宿主 Shell": "Host shell",
+	"{project} · 宿主目录 {path}": "{project} · Host directory {path}",
+	"新建一个项目后，工作目录才会就绪": "The working directory becomes ready after a project is created",
+	"新建目录失败：目标已存在": "Could not create the directory: the target already exists",
+	本机: "Local",
+	"公网 IP 测试失败，请检查本机网络后重试。": "Public IP test failed. Check the host network, then retry.",
+	"本机执行器以运行 pi 服务的系统用户身份在宿主直接执行命令，使用宿主 Shell 与已安装工具。没有沙箱和回滚，且不受项目目录限制。代理、流量审计、MITM、容器安全监控及容器启停不可用；出口 IP 由控制台直接请求检测。":
+		"The local executor runs commands directly on the host as the user running the pi service, using the host shell and installed tools. It has no sandbox or rollback, and files and commands are not restricted to the project directory. Proxy, traffic audit, MITM, container security monitoring, and container start/stop are unavailable; the console checks the exit IP directly.",
+	"代理、流量审计、MITM 与容器安全监控跟随所选执行器，创建后仍可在项目列表切换执行器。":
+		"Proxy, traffic audit, MITM, and container security monitoring follow the selected executor; the executor can still be switched from the project list after creation.",
+	"切换后项目将以运行 pi 服务的系统用户身份在宿主直接执行命令，使用宿主 Shell 与已安装工具，无沙箱、无回滚，且不受项目目录限制。代理、流量审计、MITM、容器安全监控与容器启停不可用；出口 IP 仍可由控制台直接请求检测。切换后当前项目会退出，需要重新进入。":
+		"After switching, the project runs commands directly on the host as the user running the pi service, using the host shell and installed tools. It has no sandbox or rollback, and files and commands are not restricted to the project directory. Proxy, traffic audit, MITM, container security monitoring, and container start/stop are unavailable; the console can still check the exit IP directly. The current project closes after switching and must be entered again.",
+	"本机执行器以运行 pi 服务的系统用户身份在宿主直接执行，使用宿主 Shell 与已安装工具。无沙箱、无回滚，且不受项目目录限制。代理、流量审计、MITM、容器安全监控与容器启停不可用；出口 IP 由控制台直接请求检测。":
+		"The local executor runs directly on the host as the user running the pi service, using the host shell and installed tools. It has no sandbox or rollback, and files and commands are not restricted to the project directory. Proxy, traffic audit, MITM, container security monitoring, and container start/stop are unavailable; the console checks the exit IP directly.",
+	本机执行器不支持此操作: "The local executor does not support this operation",
+	本机执行器不支持流量审计: "The local executor does not support traffic audit",
+	"本机执行器不需要 Docker，也没有沙箱或回滚；文件和命令不受项目目录限制。":
+		"The local executor does not need Docker. It has no sandbox or rollback; files and commands are not restricted to the project directory.",
+	"本机执行器为所有本地项目共用，各项目仍使用独立工作目录；无需 Docker 镜像。":
+		"The local executor is shared by all local projects, each with its own working directory. No Docker image is needed.",
+	"本机执行器是内置执行器，不能创建同名或同 id 的执行器":
+		"The local executor is built in; an executor cannot use its id or name",
+	"本机执行器直接使用宿主环境，没有容器":
+		"The local executor runs directly in the host environment and has no container",
+	"本机执行器：以运行 pi 服务的系统用户身份在宿主直接执行，所有本机项目共用":
+		"Local executor: runs directly on the host as the user running the pi service; shared by all local projects",
+	本机检查结果: "Local check results",
+	本机不可用: "Unavailable on the local executor",
+	"本机环境不可用，对话已锁定：{reason}。": "The local environment is unavailable and chat is locked: {reason}.",
+	"本机环境不可用，无法启动目标": "The local environment is unavailable; the goal cannot be started",
+	"本机环境不可用：{reason}。请到「设置 → 环境」修复。":
+		"The local environment is unavailable: {reason}. Fix it in Settings → Environment.",
+	"本机环境可用：命令以运行 pi 服务的系统用户身份在宿主 Shell 中执行。":
+		"The local environment is ready: commands run in the host shell as the user running the pi service.",
+	"本机环境检查未通过（{detail}）。请在「设置 → 环境」中修复后复检。":
+		"The local environment check failed ({detail}). Fix it in Settings → Environment, then check again.",
+	"本机环境检查未通过，请按下方检查项修复后复检。":
+		"The local environment check failed. Fix the items below, then check again.",
+	"构建镜像后才能开始对话。": "Build the image before starting a conversation.",
+	"正在检查本机环境…": "Checking the local environment…",
+	"每个项目拥有独立工作目录；可使用容器执行器共享容器环境，或使用本机执行器在宿主环境直接运行。会话、漏洞和文件按项目隔离。":
+		"Each project has its own working directory. Link projects to a container executor to share a container, or use the local executor to run directly on the host. Sessions, findings, and files stay isolated by project.",
+	"环境检查耗时较长，当前仍显示上次结果。请稍后复检，并确认服务连接正常。":
+		"The environment check is taking a long time; the previous result is still shown. Check again later and make sure the server is reachable.",
+	确认切换: "Confirm switch",
+	确认创建: "Create",
+	"读取文件失败：不是普通文件": "Read failed: not a regular file",
+	"重命名失败：不允许操作项目根目录或文件系统根目录":
+		"Rename failed: the project root and filesystem root cannot be changed",
+	"重命名失败：目标已存在": "Rename failed: the target already exists",
+	"重建容器（请在执行器页操作）": "Rebuild container (use the Executors page)",
+	"项目工作目录不可用，终端不可用": "The project working directory is unavailable; the terminal cannot start",
+	"（bash 与「文件」页看到 /work）；本机项目直接使用宿主工作目录，可访问宿主绝对路径，不受项目目录限制。":
+		" (bash and Files show /work); a local project uses the host working directory directly and can access any host absolute path, outside the project directory.",
+	"（共享执行器，请在「执行器」页删除容器）": "(shared executor; delete the container on the Executors page)",
+	"（本机执行器没有容器，只能删除项目数据）":
+		"(the local executor has no container; only project data can be deleted)",
 };
 
 export function translate(language: UiLanguage, source: string, vars?: Record<string, string | number>): string {
