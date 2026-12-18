@@ -25,9 +25,16 @@
 	--sw-sev-medium: #d48806;
 	--sw-sev-low: #1677ff;
 	--sw-sev-info: #8c8c8c;
-	--sw-card-shadow: 2px 2px 0 rgb(26 28 30 / 10%);
-	--sw-card-shadow-hover: 4px 4px 0 rgb(26 28 30 / 16%);
-	--sw-card-shadow-drag: 6px 7px 0 rgb(26 28 30 / 22%);
+	--sw-card-bg: rgb(255 255 255 / 96%);
+	--sw-card-border: rgb(15 23 42 / 8%);
+	--sw-card-shadow: 0 1px 3px rgb(15 23 42 / 5%), 0 6px 16px -6px rgb(15 23 42 / 8%);
+	--sw-card-shadow-hover: 0 12px 26px -8px rgb(15 23 42 / 14%), 0 2px 6px rgb(15 23 42 / 6%);
+	--sw-card-shadow-drag: 0 18px 36px -10px rgb(15 23 42 / 22%), 0 4px 12px rgb(15 23 42 / 8%);
+	--sw-float-bg: rgb(255 255 255 / 86%);
+	--sw-float-border: rgb(15 23 42 / 9%);
+	--sw-float-shadow: 0 8px 24px -6px rgb(15 23 42 / 10%);
+	--sw-zone-fill: rgb(255 255 255 / 62%);
+	--sw-zone-stroke: rgb(15 23 42 / 7%);
 	position: relative;
 	display: flex;
 	flex: 1;
@@ -36,29 +43,37 @@
 	min-height: 0;
 	overflow: hidden;
 	border: 1px solid var(--ant-color-border-secondary);
-	border-radius: 10px;
-	background: var(--ant-color-bg-layout);
+	border-radius: 12px;
+	background: #f8fafc;
 }
 
 :root[data-theme="dark"] .swarm-canvas {
 	--sw-role-coordinator: #b37feb;
-	--sw-role-executor: #85a5ff;
+	--sw-role-executor: #58a6ff;
 	--sw-role-verifier: #5cdbd3;
 	--sw-role-operator: #ffc53d;
-	--sw-edge-flow: #45a37a;
-	--sw-edge-ok: #45a37a;
-	--sw-edge-warn: #d4a94e;
-	--sw-edge-err: #c2635c;
-	--sw-edge-rework: #9d7fc7;
+	--sw-edge-flow: #3fb950;
+	--sw-edge-ok: #3fb950;
+	--sw-edge-warn: #d29922;
+	--sw-edge-err: #f85149;
+	--sw-edge-rework: #a371f7;
 	--sw-edge-derive: #7aa7ff;
-	--sw-sev-critical: #e06055;
+	--sw-sev-critical: #f85149;
 	--sw-sev-high: #fa8c4f;
 	--sw-sev-medium: #e0ac3e;
 	--sw-sev-low: #6b9cf0;
 	--sw-sev-info: #a6a6a6;
-	--sw-card-shadow: 2px 2px 0 rgb(0 0 0 / 35%);
-	--sw-card-shadow-hover: 4px 4px 0 rgb(0 0 0 / 45%);
-	--sw-card-shadow-drag: 6px 7px 0 rgb(0 0 0 / 55%);
+	--sw-card-bg: rgb(22 28 38 / 92%);
+	--sw-card-border: rgb(255 255 255 / 9%);
+	--sw-card-shadow: 0 4px 16px rgb(0 0 0 / 28%), inset 0 1px 0 rgb(255 255 255 / 5%);
+	--sw-card-shadow-hover: 0 14px 30px -8px rgb(0 0 0 / 48%), inset 0 1px 0 rgb(255 255 255 / 8%);
+	--sw-card-shadow-drag: 0 20px 42px -10px rgb(0 0 0 / 60%), inset 0 1px 0 rgb(255 255 255 / 10%);
+	--sw-float-bg: rgb(20 25 34 / 80%);
+	--sw-float-border: rgb(255 255 255 / 10%);
+	--sw-float-shadow: 0 10px 28px rgb(0 0 0 / 42%);
+	--sw-zone-fill: rgb(255 255 255 / 2%);
+	--sw-zone-stroke: rgb(255 255 255 / 6%);
+	background: #0b0f17;
 }
 
 .swarm-canvas--empty {
@@ -75,7 +90,11 @@
 	overflow: hidden;
 	touch-action: none;
 	cursor: grab;
-	background-image: radial-gradient(circle, var(--ant-color-fill-secondary) 1.5px, transparent 1.6px);
+	background-image: radial-gradient(circle, rgb(15 23 42 / 9%) 1px, transparent 1.1px);
+}
+
+:root[data-theme="dark"] .swarm-canvas__viewport {
+	background-image: radial-gradient(circle, rgb(255 255 255 / 8%) 1px, transparent 1.1px);
 }
 
 .swarm-canvas.is-dragging .swarm-canvas__viewport,
@@ -102,27 +121,25 @@
    lightly tinted frame in its role's colour, so the member card and its messages
    read as one unit even when zoomed out. */
 .swarm-canvas__zone {
-	stroke: var(--ant-color-border);
+	stroke: var(--sw-zone-stroke);
 	stroke-width: 1;
 }
 
 .swarm-canvas__zone.is-work {
-	fill: var(--ant-color-fill-tertiary);
-	fill-opacity: 0.55;
-	stroke-dasharray: 4 5;
+	fill: var(--sw-zone-fill);
+	fill-opacity: 1;
 }
 
 .swarm-canvas__zone.is-outputs {
-	fill: var(--ant-color-fill-quaternary);
-	fill-opacity: 0.55;
-	stroke-dasharray: 4 5;
+	fill: var(--sw-zone-fill);
+	fill-opacity: 1;
 }
 
 .swarm-canvas__zone.is-lane {
-	fill: var(--ant-color-fill-quaternary);
-	fill-opacity: 0.8;
-	stroke: var(--role, var(--ant-color-border));
-	stroke-opacity: 0.45;
+	fill: var(--sw-zone-fill);
+	fill-opacity: 0.9;
+	stroke: var(--role, var(--sw-zone-stroke));
+	stroke-opacity: 0.22;
 }
 
 .swarm-canvas__zone-label,
@@ -152,19 +169,20 @@
 	position: absolute;
 	display: inline-flex;
 	align-items: center;
+	gap: 6px;
 	box-sizing: border-box;
-	height: 20px;
-	padding: 0 8px 0 5px;
+	height: 22px;
+	padding: 0 9px;
 	font-size: 11px;
 	font-weight: 600;
-	line-height: 18px;
+	line-height: 20px;
 	color: var(--role, var(--ant-color-text-secondary));
 	white-space: nowrap;
-	background: var(--ant-color-bg-elevated);
-	border: 1px solid var(--ant-color-border);
-	border-left: 3px solid var(--role, var(--ant-color-border));
-	border-radius: 4px;
-	box-shadow: 1px 1px 0 rgb(26 28 30 / 8%);
+	background: var(--sw-float-bg);
+	border: 1px solid var(--sw-card-border);
+	border-radius: 999px;
+	box-shadow: 0 2px 8px rgb(0 0 0 / 8%);
+	backdrop-filter: blur(8px);
 	pointer-events: none;
 }
 
@@ -175,31 +193,24 @@
 }
 
 /* Mention lines cross blocks: on a small board they stay visible so the graph
-   reads as a graph, and on a busy one they wait until a card shows its own.
-   Their hit stroke must stop listening too, or the hidden lines would swallow
-   clicks and drags meant for the canvas. */
+   reads as a graph, and on a busy one they wait until a card shows its own. */
 .swarm-edge-group.is-mention:not(.is-lit):not(.is-shown) {
 	visibility: hidden;
-}
-
-.swarm-edge-group.is-offscreen .swarm-edge-hit,
-.swarm-edge-group.is-mention:not(.is-lit):not(.is-shown) .swarm-edge-hit {
-	pointer-events: none;
 }
 
 .swarm-edge {
 	fill: none;
 	stroke: var(--sw-edge-flow);
-	stroke-width: 1.6;
+	stroke-width: 1.75;
 	/* Lines keep their weight on screen when the board is zoomed out, so the
 	   graph still reads as a picture of arrows. */
 	vector-effect: non-scaling-stroke;
 	stroke-linecap: round;
-	opacity: 0.9;
+	opacity: 0.62;
 	pointer-events: none;
 	transition:
-		opacity 0.16s,
-		stroke-width 0.16s;
+		opacity 0.18s ease,
+		stroke-width 0.18s ease;
 }
 
 .swarm-edge.tone-flow {
@@ -232,13 +243,13 @@
 	stroke: var(--ant-color-text-tertiary);
 	stroke-dasharray: 4 4;
 	stroke-width: 1.3;
-	opacity: 0.65;
+	opacity: 0.28;
 }
 
 /* A member's own card or post: the line wears the member's role colour. */
 .swarm-edge--author {
-	stroke-width: 1.4;
-	opacity: 0.8;
+	stroke-width: 1.3;
+	opacity: 0.36;
 }
 
 .swarm-edge.tone-role-coordinator {
@@ -342,24 +353,10 @@
 	stroke-width: 2;
 }
 
-.swarm-edge-group.is-selected .swarm-edge {
-	opacity: 1;
-	stroke-width: 2.4;
-}
-
 @media (prefers-reduced-motion: reduce) {
 	.swarm-edge-dot {
 		display: none;
 	}
-}
-
-/* The visible line is thin; this transparent twin is what the pointer hits. */
-.swarm-edge-hit {
-	fill: none;
-	stroke: transparent;
-	stroke-width: 13;
-	pointer-events: stroke;
-	cursor: pointer;
 }
 
 /* ---------- Cards ---------- */
@@ -388,33 +385,46 @@
 	position: absolute;
 	display: flex;
 	flex-direction: column;
-	gap: 3px;
+	gap: 4px;
 	box-sizing: border-box;
-	padding: 7px 10px 7px 9px;
+	padding: 10px 12px 9px;
 	overflow: hidden;
 	font-size: 11.5px;
-	line-height: 1.4;
+	line-height: 1.45;
 	color: var(--ant-color-text);
-	background: var(--ant-color-bg-elevated);
-	border: 1px solid var(--ant-color-border);
-	border-left: 3px solid var(--role, var(--ant-color-border));
-	border-radius: 4px;
+	background: var(--sw-card-bg);
+	border: 1px solid var(--sw-card-border);
+	border-radius: 12px;
 	box-shadow: var(--sw-card-shadow);
 	cursor: grab;
 	user-select: none;
 	contain: layout style;
 	transition:
-		opacity 0.16s,
-		box-shadow 0.16s,
-		border-color 0.16s;
+		transform 0.18s cubic-bezier(0.2, 0.8, 0.2, 1),
+		opacity 0.18s ease,
+		box-shadow 0.18s ease,
+		border-color 0.18s ease;
+}
+
+.swarm-cc::before {
+	content: "";
+	position: absolute;
+	top: 0;
+	left: 14px;
+	right: 14px;
+	height: 2px;
+	border-radius: 0 0 2px 2px;
+	background: var(--role, var(--ant-color-border));
+	opacity: 0.88;
+	pointer-events: none;
 }
 
 .swarm-cc .ant-tag {
 	margin-inline-end: 0;
-	padding-inline: 4px;
+	padding-inline: 6px;
 	font-size: 10px;
-	line-height: 16px;
-	border-radius: 3px;
+	line-height: 17px;
+	border-radius: 999px;
 }
 
 .swarm-cc.is-offscreen {
@@ -422,7 +432,7 @@
 }
 
 .swarm-cc.is-dim {
-	opacity: 0.22;
+	opacity: 0.24;
 }
 
 .swarm-cc.is-dim:hover {
@@ -435,8 +445,9 @@
 
 .swarm-cc.is-selected {
 	z-index: 3;
+	border-color: var(--ant-color-primary);
 	box-shadow:
-		0 0 0 2px var(--ant-color-primary-border),
+		0 0 0 3px color-mix(in srgb, var(--ant-color-primary) 22%, transparent),
 		var(--sw-card-shadow-hover);
 }
 
@@ -449,12 +460,13 @@
 
 .swarm-cc:hover {
 	z-index: 2;
+	transform: translateY(-1px);
+	border-color: color-mix(in srgb, var(--role, var(--ant-color-primary)) 45%, transparent);
 	box-shadow: var(--sw-card-shadow-hover);
 }
 
 .swarm-cc--member {
-	padding-top: 6px;
-	border-left-width: 4px;
+	padding-top: 10px;
 }
 
 .swarm-cc.is-removed {
@@ -473,13 +485,13 @@
 .swarm-cc__avatar {
 	display: grid;
 	flex: none;
-	width: 20px;
-	height: 20px;
-	font-size: 10px;
+	width: 22px;
+	height: 22px;
+	font-size: 10.5px;
 	font-weight: 700;
 	color: #fff;
 	background: var(--role, var(--sw-role-system));
-	border-radius: 50%;
+	border-radius: 7px;
 	place-items: center;
 }
 
@@ -527,6 +539,8 @@
 	align-items: center;
 	gap: 2px 6px;
 	margin-top: auto;
+	padding-top: 5px;
+	border-top: 1px solid color-mix(in srgb, var(--ant-color-border-secondary) 55%, transparent);
 	overflow: hidden;
 	font-size: 10.5px;
 	color: var(--ant-color-text-tertiary);
@@ -646,6 +660,31 @@
 	color: var(--ant-color-text-tertiary);
 }
 
+.swarm-cc__usage {
+	margin-left: auto;
+	font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+	font-size: 10px;
+	color: var(--ant-color-text-tertiary);
+}
+
+.swarm-cc__delivery {
+	margin-left: auto;
+	padding: 0 6px;
+	font-size: 10px;
+	line-height: 16px;
+	border-radius: 999px;
+}
+
+.swarm-cc__delivery.is-pending {
+	color: var(--ant-color-warning);
+	background: var(--ant-color-warning-bg);
+}
+
+.swarm-cc__delivery.is-acked {
+	color: var(--ant-color-success);
+	background: var(--ant-color-success-bg);
+}
+
 /* ---------- Floating controls ---------- */
 
 .swarm-canvas__float {
@@ -654,11 +693,13 @@
 	display: flex;
 	align-items: center;
 	gap: 4px;
-	padding: 4px 6px;
-	background: var(--ant-color-bg-elevated);
-	border: 1px solid var(--ant-color-border-secondary);
-	border-radius: 8px;
-	box-shadow: var(--ant-box-shadow-secondary);
+	padding: 5px 8px;
+	background: var(--sw-float-bg);
+	border: 1px solid var(--sw-float-border);
+	border-radius: 999px;
+	box-shadow: var(--sw-float-shadow);
+	backdrop-filter: blur(14px);
+	-webkit-backdrop-filter: blur(14px);
 }
 
 .swarm-canvas__zoom {
@@ -700,14 +741,15 @@
 }
 
 .swarm-canvas__team {
-	top: 54px;
+	top: 56px;
 	right: 12px;
 	flex-direction: column;
 	align-items: stretch;
 	gap: 2px;
 	width: 320px;
 	max-height: calc(100% - 170px);
-	padding: 8px;
+	padding: 10px;
+	border-radius: 14px;
 	overflow: auto;
 }
 
@@ -797,10 +839,12 @@
 	right: 12px;
 	bottom: 12px;
 	z-index: 5;
-	background: var(--ant-color-bg-elevated);
-	border: 1px solid var(--ant-color-border-secondary);
-	border-radius: 8px;
-	box-shadow: var(--ant-box-shadow-secondary);
+	background: var(--sw-float-bg);
+	border: 1px solid var(--sw-float-border);
+	border-radius: 12px;
+	box-shadow: var(--sw-float-shadow);
+	backdrop-filter: blur(12px);
+	-webkit-backdrop-filter: blur(12px);
 	cursor: pointer;
 	overflow: hidden;
 }

@@ -748,12 +748,16 @@ export function EnginePage(props: EnginePageProps) {
 												key={board.id}
 												engineId={board.id}
 												active={workspaceTab === "canvas"}
+												goal={board.architecture === "swarm" ? board.goal : null}
+												roundLimit={board.limits.roundLimit}
 												members={board.members}
 												objects={board.objects}
 												posts={posts}
 												assignments={board.assignments}
 												artifacts={board.artifacts}
 												reviews={board.reviews}
+												locks={boardSnapshot?.locks}
+												deliveries={boardSnapshot?.deliveries}
 												vulns={boardSnapshot?.vulns}
 												assets={boardSnapshot?.assets}
 												onJumpToPost={jumpToPost}

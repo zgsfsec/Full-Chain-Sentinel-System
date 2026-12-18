@@ -140,7 +140,7 @@ type LiveSession = Awaited<ReturnType<typeof createAgentSession>>["session"];
 const GLOBAL_MEMBER_CONCURRENCY = 8;
 /** Quiet rounds in a row with no work in flight before pausing for the operator. */
 const MAX_QUIET_NUDGES = 3;
-/** Upper bound on members in one Swarm team. */
+/** Upper bound on active (non-removed) members in one Swarm team. */
 const MAX_MEMBERS_PER_ENGINE = 32;
 /** Recheck the clock at least this often, so sleep/clock changes cannot pin a stale timer. */
 const SCHEDULE_TIMER_MAX_MS = 60_000;
@@ -2369,8 +2369,9 @@ export class EngineManager {
 				if (sourceCheck.error) return { error: sourceCheck.error };
 
 				const members = this.store.listMembers(entry.engine.id);
-				if (members.length >= MAX_MEMBERS_PER_ENGINE) {
-					return { error: `成员数量已达上限（${MAX_MEMBERS_PER_ENGINE}）` };
+				const activeCount = members.filter((item) => item.status !== "removed").length;
+				if (activeCount >= MAX_MEMBERS_PER_ENGINE) {
+					return { error: `活跃成员数量已达上限（${MAX_MEMBERS_PER_ENGINE}），请先移除不再需要的成员` };
 				}
 				if (members.some((item) => item.handle === parsed.handle)) {
 					return { error: `成员名「${parsed.name}」已存在，请换一个不重名的成员标识` };
@@ -2447,9 +2448,10 @@ export class EngineManager {
 					return { error: "至少需要 brief 或 tasks 之一，否则新成员没有任何唤醒内容" };
 				}
 				const existing = this.store.listMembers(entry.engine.id);
-				if (existing.length + input.members.length > MAX_MEMBERS_PER_ENGINE) {
+				const activeCount = existing.filter((item) => item.status !== "removed").length;
+				if (activeCount + input.members.length > MAX_MEMBERS_PER_ENGINE) {
 					return {
-						error: `成员数量将超过上限（上限 ${MAX_MEMBERS_PER_ENGINE}，当前已有 ${existing.length}，本次新增 ${input.members.length}）`,
+						error: `活跃成员数量将超过上限（上限 ${MAX_MEMBERS_PER_ENGINE}，当前活跃 ${activeCount}，本次新增 ${input.members.length}）`,
 					};
 				}
 				const existingByHandle = new Map(existing.map((member) => [member.handle, member]));

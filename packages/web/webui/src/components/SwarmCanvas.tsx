@@ -81,13 +81,18 @@ import {
 	type SentinelSwarmArtifact,
 	type SentinelSwarmAssetOutput,
 	type SentinelSwarmAssignment,
+	type SentinelSwarmDelivery,
+	type SentinelSwarmDeliveryStatus,
 	type SentinelSwarmMember,
 	type SentinelSwarmObject,
 	type SentinelSwarmPost,
+	type SentinelSwarmResourceLock,
 	type SentinelSwarmReview,
+	type SentinelTeamGoal,
 	type SentinelVulnSeverity,
 	type SentinelVulnSummary,
 } from "../types.ts";
+import { TeamGoalDrawer, TeamGoalPill } from "./EngineTeamGoal.tsx";
 import { SwarmMarkdown } from "./SwarmMarkdown.tsx";
 import "./swarm-canvas.css";
 
@@ -98,12 +103,18 @@ export interface SwarmCanvasProps {
 	engineId?: string;
 	/** Whether the canvas tab is showing. A hidden canvas holds its last render. */
 	active?: boolean;
+	goal?: SentinelTeamGoal | null;
+	roundLimit?: number;
 	members: readonly SentinelSwarmMember[];
 	objects?: readonly SentinelSwarmObject[];
 	posts: readonly SentinelSwarmPost[];
 	assignments: readonly SentinelSwarmAssignment[];
 	artifacts: readonly SentinelSwarmArtifact[];
 	reviews: readonly SentinelSwarmReview[];
+	/** Active exclusive resource locks held by members or assignments. */
+	locks?: readonly SentinelSwarmResourceLock[];
+	/** Per-recipient notification delivery states for blackboard posts. */
+	deliveries?: readonly SentinelSwarmDelivery[];
 	/** Findings this run's members submitted to the vulnerability hub. */
 	vulns?: readonly SentinelVulnSummary[];
 	/** Assets this run's members reported or tested, with their member attribution. */
@@ -118,13 +129,12 @@ export interface SwarmCanvasProps {
 	onTalkToCoordinator(): void;
 }
 
-type Selection = { type: "card"; id: string } | { type: "path"; id: string };
+type Selection = { type: "card"; id: string };
 type Offset = { dx: number; dy: number };
-/** The DOM of one line attached to the card being dragged: its visible path, hit twin and moving dot. */
+/** The DOM of one line attached to the card being dragged: its visible path and moving dot. */
 interface LiveDragEdge {
 	path: SwarmCanvasPath;
 	line: SVGPathElement;
-	hit: SVGPathElement | null;
 	motion: SVGAnimationElement | null;
 }
 /** The member block of the card being dragged: its frame and label, and the cards that decide its bounds. */
@@ -186,8 +196,23 @@ const EDGE_TONES = [
 const NO_OFFSET: Offset = { dx: 0, dy: 0 };
 const NO_SIZES: Record<string, SwarmCanvasSize | undefined> = {};
 const NO_OBJECTS: readonly SentinelSwarmObject[] = [];
+const NO_LOCKS: readonly SentinelSwarmResourceLock[] = [];
+const NO_DELIVERIES: readonly SentinelSwarmDelivery[] = [];
 const NO_VULNS: readonly SentinelVulnSummary[] = [];
 const NO_ASSETS: readonly SentinelSwarmAssetOutput[] = [];
+const NO_POST_DELIVERIES: readonly SentinelSwarmDelivery[] = [];
+const DELIVERY_STATUS_LABELS: Record<SentinelSwarmDeliveryStatus, string> = {
+	pending: "待处理",
+	delivered: "已送达",
+	acked: "已消费",
+	skipped: "已跳过",
+};
+const DELIVERY_STATUS_COLORS: Record<SentinelSwarmDeliveryStatus, string> = {
+	pending: "warning",
+	delivered: "processing",
+	acked: "success",
+	skipped: "default",
+};
 /** Tag colours per finding level; the hub's severity column uses the same map. */
 const SEVERITY_COLORS: Record<SentinelVulnSeverity, string> = {
 	critical: "red",
@@ -273,12 +298,16 @@ function sameMemberIds(left: readonly string[], right: readonly string[]): boole
 export const SwarmCanvas = memo(
 	function SwarmCanvas({
 		engineId,
+		goal = null,
+		roundLimit = 0,
 		members,
 		objects = NO_OBJECTS,
 		posts,
 		assignments,
 		artifacts,
 		reviews,
+		locks = NO_LOCKS,
+		deliveries = NO_DELIVERIES,
 		vulns = NO_VULNS,
 		assets = NO_ASSETS,
 		onJumpToPost,
@@ -300,11 +329,16 @@ export const SwarmCanvas = memo(
 		const offsetsRef = useRef(offsets);
 		offsetsRef.current = offsets;
 		const [selected, setSelected] = useState<Selection | null>(null);
+		const [hoveredCardId, setHoveredCardId] = useState<string | null>(null);
 		/** The drawer with a card's details. A jump from the team panel or the search only selects and centres. */
 		const [inspectorOpen, setInspectorOpen] = useState(false);
 		const [query, setQuery] = useState("");
 		const [kindFilter, setKindFilter] = useState<"all" | SwarmCanvasCardKind>("all");
 		const [roleFilter, setRoleFilter] = useState("all");
+		const [objectFilter, setObjectFilter] = useState<string>("all");
+		const [goalOpen, setGoalOpen] = useState(false);
+		const goalPillRef = useRef<HTMLButtonElement>(null);
+		const goalCloseRef = useRef<HTMLButtonElement>(null);
 		const [cursor, setCursor] = useState<number | null>(null);
 		const [playing, setPlaying] = useState(false);
 		const [teamOpen, setTeamOpen] = useState(true);
@@ -335,6 +369,34 @@ export const SwarmCanvas = memo(
 			}
 			return labels;
 		}, [assignments, objectById]);
+		const locksByMember = useMemo(() => {
+			const map = new Map<string, SentinelSwarmResourceLock[]>();
+			for (const lock of locks) {
+				const list = map.get(lock.ownerMemberId) ?? [];
+				list.push(lock);
+				map.set(lock.ownerMemberId, list);
+			}
+			return map;
+		}, [locks]);
+		const locksByAssignment = useMemo(() => {
+			const map = new Map<string, SentinelSwarmResourceLock[]>();
+			for (const lock of locks) {
+				if (!lock.assignmentId) continue;
+				const list = map.get(lock.assignmentId) ?? [];
+				list.push(lock);
+				map.set(lock.assignmentId, list);
+			}
+			return map;
+		}, [locks]);
+		const deliveriesByPost = useMemo(() => {
+			const map = new Map<string, SentinelSwarmDelivery[]>();
+			for (const delivery of deliveries) {
+				const list = map.get(delivery.postId) ?? [];
+				list.push(delivery);
+				map.set(delivery.postId, list);
+			}
+			return map;
+		}, [deliveries]);
 		const modelRef = useRef(model);
 		modelRef.current = model;
 		const visible = useCallback((seq: number | null): boolean => seq === null || cursor === null || seq <= cursor, [cursor]);
@@ -765,7 +827,6 @@ export const SwarmCanvas = memo(
 							edges.push({
 								path,
 								line,
-								hit: group.querySelector<SVGPathElement>(".swarm-edge-hit"),
 								motion: group.querySelector<SVGAnimationElement>("animateMotion"),
 							});
 						}
@@ -847,7 +908,6 @@ export const SwarmCanvas = memo(
 				if (!from || !to) continue;
 				const d = routeSwarmCanvasEdge(from, to);
 				live.line.setAttribute("d", d);
-				live.hit?.setAttribute("d", d);
 				live.motion?.setAttribute("path", d);
 			}
 			if (current.zone) {
@@ -909,18 +969,30 @@ export const SwarmCanvas = memo(
 			return set;
 		}, [model, keyword]);
 		const filterKept = useMemo(() => {
+			const assignmentById = new Map(assignments.map((item) => [item.id, item]));
 			const set = new Set<string>();
 			for (const [id, card] of cardById) {
 				if (kindFilter !== "all" && card.kind !== kindFilter) continue;
 				if (roleFilter !== "all" && laneRole.get(card.laneId) !== roleFilter) continue;
+				if (objectFilter !== "all") {
+					const cardObj =
+						card.kind === "assignment"
+							? card.assignment.objectId
+							: card.kind === "artifact"
+								? assignmentById.get(card.artifact.assignmentId)?.objectId
+								: card.kind === "review"
+									? assignmentById.get(card.review.assignmentId)?.objectId
+									: null;
+					if (cardObj !== objectFilter) continue;
+				}
 				if (keyword && !matches.has(id)) continue;
 				set.add(id);
 			}
 			return set;
-		}, [cardById, laneRole, kindFilter, roleFilter, keyword, matches]);
-		const filtersActive = kindFilter !== "all" || roleFilter !== "all" || Boolean(keyword);
+		}, [cardById, laneRole, kindFilter, roleFilter, objectFilter, assignments, keyword, matches]);
+		const filtersActive = kindFilter !== "all" || roleFilter !== "all" || objectFilter !== "all" || Boolean(keyword);
 
-		/** The cards and lines that belong to the selected card or line; everything else fades. */
+		/** The cards and lines that belong to the selected or hovered card/line; everything else fades. */
 		const highlight = useMemo(() => {
 			const cards = new Set<string>();
 			const paths = new Set<string>();
@@ -935,25 +1007,19 @@ export const SwarmCanvas = memo(
 					cards.add(path.to);
 				}
 			};
-			if (selected?.type === "path") {
-				const path = layout.paths.find((item) => item.id === selected.id);
-				if (path) {
-					paths.add(path.id);
-					cards.add(path.from);
-					cards.add(path.to);
-				}
-			} else if (selected?.type === "card") {
+			const focusCardId = selected ? selected.id : hoveredCardId;
+			if (focusCardId) {
 				// A member's card lights up everything the member did, not only lines into the card.
-				const member = cardById.get(selected.id);
+				const member = cardById.get(focusCardId);
 				if (member?.kind === "member") {
 					for (const card of model.cards) {
 						if (isWorkOf(card, member.member.id)) link(card.id, false);
 					}
 				}
-				link(selected.id, member?.kind !== "member");
+				link(focusCardId, member?.kind !== "member");
 			}
-			return { active: selected !== null, cards, paths };
-		}, [selected, layout.paths, cardById, model.cards]);
+			return { active: selected !== null || hoveredCardId !== null, cards, paths };
+		}, [selected, hoveredCardId, layout.paths, cardById, model.cards]);
 		const filterDimmed = useMemo(() => {
 			if (!filtersActive) return null;
 			const dropped = new Set<string>();
@@ -969,8 +1035,7 @@ export const SwarmCanvas = memo(
 			const world = worldRef.current;
 			if (!world) return;
 			const active = highlight.active;
-			const selectedCard = selected?.type === "card" ? selected.id : null;
-			const selectedPath = selected?.type === "path" ? selected.id : null;
+			const selectedCard = selected ? selected.id : null;
 			for (const element of world.querySelectorAll<HTMLElement>(".swarm-cc")) {
 				const id = element.dataset.id ?? "";
 				const lit = active && highlight.cards.has(id);
@@ -983,7 +1048,6 @@ export const SwarmCanvas = memo(
 				const lit = active && highlight.paths.has(id);
 				group.classList.toggle("is-dim", active && !lit);
 				group.classList.toggle("is-lit", lit);
-				group.classList.toggle("is-selected", selectedPath === id);
 			}
 		}, [highlight, filterDimmed, selected, layout, model]);
 
@@ -1062,16 +1126,6 @@ export const SwarmCanvas = memo(
 										<animateMotion dur={`${2 + (index % 4) * 0.4}s`} repeatCount="indefinite" path={path.d} />
 									</circle>
 								)}
-								{/* The visible line is thin; this transparent twin is what the pointer hits. */}
-								<path
-									className="swarm-edge-hit"
-									d={path.d}
-									onPointerDown={(event) => event.stopPropagation()}
-									onClick={() => {
-										setSelected({ type: "path", id: path.id });
-										setInspectorOpen(true);
-									}}
-								/>
 							</g>
 						);
 					})}
@@ -1139,13 +1193,34 @@ export const SwarmCanvas = memo(
 								offset={offsets[card.id] ?? NO_OFFSET}
 								stats={card.kind === "member" ? memberStats.get(card.member.id) : undefined}
 								objectLabel={objectLabel}
+								cardLocks={
+									card.kind === "member"
+										? (locksByMember.get(card.member.id) ?? NO_LOCKS)
+										: card.kind === "assignment"
+											? (locksByAssignment.get(card.assignment.id) ?? NO_LOCKS)
+											: NO_LOCKS
+								}
+								postDeliveries={card.kind === "post" ? (deliveriesByPost.get(card.post.id) ?? NO_POST_DELIVERIES) : NO_POST_DELIVERIES}
 								onPointerDown={onCardPointerDown}
+								onHover={setHoveredCardId}
 							/>
 						);
 					})}
 				</>
 			),
-			[placed, layout, model, offsets, memberStats, onCardPointerDown, objectById, objectLabelOfAssignment],
+			[
+				placed,
+				layout,
+				model,
+				offsets,
+				memberStats,
+				onCardPointerDown,
+				objectById,
+				objectLabelOfAssignment,
+				locksByMember,
+				locksByAssignment,
+				deliveriesByPost,
+			],
 		);
 
 		if (model.cards.length === 0) {
@@ -1157,7 +1232,6 @@ export const SwarmCanvas = memo(
 		}
 
 		const selectedCard = selected?.type === "card" ? cardById.get(selected.id) : undefined;
-		const selectedPath = selected?.type === "path" ? layout.paths.find((path) => path.id === selected.id) : undefined;
 		const live = cursor === null;
 		const count = (kind: SwarmCanvasCardKind): number => model.cards.filter((card) => card.kind === kind).length;
 		const working = members.filter((member) => member.status === "working").length;
@@ -1210,8 +1284,19 @@ export const SwarmCanvas = memo(
 					</Tooltip>
 					<span className="swarm-canvas__stats">
 						{stats}
+						{locks.length > 0 && ` · ${t("锁 {count}", { count: locks.length })}`}
 						{working > 0 && <Tag color="processing">{t("{count} 个成员工作中", { count: working })}</Tag>}
 					</span>
+					{goal && (
+						<TeamGoalPill
+							goal={goal}
+							roundLimit={roundLimit}
+							open={goalOpen}
+							drawerId="swarm-canvas-goal-drawer"
+							onToggle={() => setGoalOpen((open) => !open)}
+							buttonRef={goalPillRef}
+						/>
+					)}
 				</div>
 
 				<div className="swarm-canvas__float swarm-canvas__tools">
@@ -1237,6 +1322,18 @@ export const SwarmCanvas = memo(
 						options={KIND_FILTERS.map((item) => ({ value: item.value, label: t(item.label) }))}
 					/>
 					<Select size="small" value={roleFilter} onChange={setRoleFilter} style={{ width: 112 }} options={ROLE_FILTERS.map((item) => ({ value: item.value, label: t(item.label) }))} />
+					{objects.length > 0 && (
+						<Select
+							size="small"
+							value={objectFilter}
+							onChange={setObjectFilter}
+							style={{ width: 132 }}
+							options={[
+								{ value: "all", label: t("全部对象") },
+								...objects.map((object) => ({ value: object.id, label: object.label })),
+							]}
+						/>
+					)}
 					<Tooltip title={t("成员状态")}>
 						<Button size="small" type={teamOpen ? "primary" : "default"} icon={<TeamOutlined />} onClick={() => setTeamOpen((open) => !open)} />
 					</Tooltip>
@@ -1376,7 +1473,7 @@ export const SwarmCanvas = memo(
 						setSelected(null);
 						restoreTeamPanel();
 					}}
-					title={selectedCard ? <InspectorTitle card={selectedCard} /> : selectedPath ? t("这条连线的来源") : null}
+					title={selectedCard ? <InspectorTitle card={selectedCard} /> : null}
 				>
 					{selectedCard ? (
 						<InspectorBody
@@ -1387,6 +1484,8 @@ export const SwarmCanvas = memo(
 							assignments={assignments}
 							artifacts={artifacts}
 							reviews={reviews}
+							locks={locks}
+							deliveries={deliveries}
 							vulns={vulns}
 							assets={assets}
 							onJumpToPost={onJumpToPost}
@@ -1403,10 +1502,18 @@ export const SwarmCanvas = memo(
 								onTalkToCoordinator();
 							}}
 						/>
-					) : selectedPath ? (
-						<PathInspector path={selectedPath} posts={posts} onJumpToPost={onJumpToPost} />
 					) : null}
 				</Drawer>
+				{goal && (
+					<TeamGoalDrawer
+						goal={goal}
+						roundLimit={roundLimit}
+						open={goalOpen}
+						drawerId="swarm-canvas-goal-drawer"
+						onClose={() => setGoalOpen(false)}
+						closeButtonRef={goalCloseRef}
+					/>
+				)}
 			</div>
 		);
 	},
@@ -1418,12 +1525,16 @@ function sameSwarmCanvasProps(previous: SwarmCanvasProps, next: SwarmCanvasProps
 	if (previous.active === false && next.active === false) return true;
 	return (
 		previous.active === next.active &&
+		previous.goal === next.goal &&
+		previous.roundLimit === next.roundLimit &&
 		previous.members === next.members &&
 		previous.objects === next.objects &&
 		previous.posts === next.posts &&
 		previous.assignments === next.assignments &&
 		previous.artifacts === next.artifacts &&
 		previous.reviews === next.reviews &&
+		previous.locks === next.locks &&
+		previous.deliveries === next.deliveries &&
 		previous.vulns === next.vulns &&
 		previous.assets === next.assets &&
 		previous.onJumpToPost === next.onJumpToPost &&
@@ -1533,12 +1644,30 @@ interface CanvasCardProps {
 	offset: Offset;
 	stats?: { posts: number; assignments: number; reviews: number };
 	objectLabel?: string;
+	cardLocks: readonly SentinelSwarmResourceLock[];
+	postDeliveries: readonly SentinelSwarmDelivery[];
 	onPointerDown(event: ReactPointerEvent<HTMLElement>): void;
+	onHover(cardId: string | null): void;
 }
 
-const CanvasCard = memo(function CanvasCard({ card, node, offset, stats, objectLabel, onPointerDown }: CanvasCardProps) {
+const CanvasCard = memo(function CanvasCard({
+	card,
+	node,
+	offset,
+	stats,
+	objectLabel,
+	cardLocks,
+	postDeliveries,
+	onPointerDown,
+	onHover,
+}: CanvasCardProps) {
 	const style = { left: node.x + offset.dx, top: node.y + offset.dy, width: node.w, height: node.h };
-	const handlers = { "data-id": card.id, onPointerDown };
+	const handlers = {
+		"data-id": card.id,
+		onPointerDown,
+		onPointerEnter: () => onHover(card.id),
+		onPointerLeave: () => onHover(null),
+	};
 	switch (card.kind) {
 		case "member": {
 			const { member } = card;
@@ -1557,6 +1686,18 @@ const CanvasCard = memo(function CanvasCard({ card, node, offset, stats, objectL
 							{t(ROLE_META[member.role].label)}
 						</Tag>
 						{member.groupName && <Tag bordered={false}>{member.groupName}</Tag>}
+						{member.workspace && (
+							<Tooltip title={t("隔离目录：{workspace}", { workspace: member.workspace })}>
+								<Tag bordered={false}>{member.workspace}</Tag>
+							</Tooltip>
+						)}
+						{cardLocks.length > 0 && (
+							<Tooltip title={cardLocks.map((lock) => lock.resourceKey).join("、")}>
+								<Tag bordered={false} color="gold">
+									{t("锁 {count}", { count: cardLocks.length })}
+								</Tag>
+							</Tooltip>
+						)}
 					</div>
 					<div className="swarm-cc__state">
 						<Tag bordered={false} color={state.status.color}>
@@ -1581,6 +1722,14 @@ const CanvasCard = memo(function CanvasCard({ card, node, offset, stats, objectL
 							{stats.assignments > 0 && <span>{t("分工 {count}", { count: stats.assignments })}</span>}
 							{stats.reviews > 0 && <span>{t("复核 {count}", { count: stats.reviews })}</span>}
 							{member.vulns > 0 && <span>{t("漏洞 {count}", { count: member.vulns })}</span>}
+							{member.usage && member.usage.total > 0 && (
+								<span className="swarm-cc__usage">
+									{member.usage.total >= 1000
+										? `${(member.usage.total / 1000).toFixed(1)}k`
+										: String(member.usage.total)}{" "}
+									tok
+								</span>
+							)}
 						</footer>
 					)}
 				</article>
@@ -1599,7 +1748,7 @@ const CanvasCard = memo(function CanvasCard({ card, node, offset, stats, objectL
 						<time className="swarm-cc__time">{postClock(post.createdAt)}</time>
 					</header>
 					<div className="swarm-cc__body">{markdownPreview(post.body)}</div>
-					{(post.mentions.length > 0 || post.evidenceRefs.length > 0) && (
+					{(post.mentions.length > 0 || post.evidenceRefs.length > 0 || postDeliveries.length > 0) && (
 						<footer className="swarm-cc__foot">
 							{post.mentions.slice(0, 3).map((mention) => (
 								<span key={`${post.id}-${mention.raw}`} className="swarm-cc__mention">
@@ -1608,6 +1757,15 @@ const CanvasCard = memo(function CanvasCard({ card, node, offset, stats, objectL
 							))}
 							{post.mentions.length > 3 && <span>+{post.mentions.length - 3}</span>}
 							{post.evidenceRefs.length > 0 && <span className="swarm-cc__evidence">{t("{count} 条证据", { count: post.evidenceRefs.length })}</span>}
+							{postDeliveries.length > 0 && (() => {
+								const pending = postDeliveries.filter((item) => item.status === "pending" || item.status === "delivered").length;
+								const acked = postDeliveries.filter((item) => item.status === "acked").length;
+								return (
+									<span className={`swarm-cc__delivery ${pending > 0 ? "is-pending" : "is-acked"}`}>
+										{pending > 0 ? t("待读 {count}", { count: pending }) : t("已读 {count}", { count: acked })}
+									</span>
+								);
+							})()}
 						</footer>
 					)}
 				</article>
@@ -1624,6 +1782,13 @@ const CanvasCard = memo(function CanvasCard({ card, node, offset, stats, objectL
 						</Tag>
 						{assignment.kind !== "general" && (
 							<Tag bordered={false}>{assignmentKindLabel(assignment.kind)}</Tag>
+						)}
+						{cardLocks.length > 0 && (
+							<Tooltip title={cardLocks.map((lock) => lock.resourceKey).join("、")}>
+								<Tag bordered={false} color="gold">
+									{t("锁 {count}", { count: cardLocks.length })}
+								</Tag>
+							</Tooltip>
 						)}
 						<span className="swarm-cc__seq">#{card.seq}</span>
 					</header>
@@ -1774,6 +1939,7 @@ function sameCanvasCardProps(previous: CanvasCardProps, next: CanvasCardProps): 
 		return false;
 	if (previous.offset.dx !== next.offset.dx || previous.offset.dy !== next.offset.dy) return false;
 	if (previous.objectLabel !== next.objectLabel) return false;
+	if (previous.cardLocks !== next.cardLocks || previous.postDeliveries !== next.postDeliveries) return false;
 	const left = previous.stats;
 	const right = next.stats;
 	if ((left === undefined) !== (right === undefined)) return false;
@@ -1869,6 +2035,8 @@ function InspectorBody({
 	assignments,
 	artifacts,
 	reviews,
+	locks,
+	deliveries,
 	vulns,
 	assets,
 	onJumpToPost,
@@ -1886,6 +2054,8 @@ function InspectorBody({
 	assignments: readonly SentinelSwarmAssignment[];
 	artifacts: readonly SentinelSwarmArtifact[];
 	reviews: readonly SentinelSwarmReview[];
+	locks: readonly SentinelSwarmResourceLock[];
+	deliveries: readonly SentinelSwarmDelivery[];
 	vulns: readonly SentinelVulnSummary[];
 	assets: readonly SentinelSwarmAssetOutput[];
 }) {
@@ -1908,6 +2078,7 @@ function InspectorBody({
 			const state = memberStateMeta(member);
 			const mine = assignments.filter((item) => item.ownerMemberId === member.id && item.status !== "cancelled");
 			const verified = reviews.filter((item) => item.verifierMemberId === member.id);
+			const heldLocks = locks.filter((item) => item.ownerMemberId === member.id);
 			return (
 				<div className="swarm-inspector">
 					<div className="swarm-inspector__tags">
@@ -1936,8 +2107,26 @@ function InspectorBody({
 						<dt>{t("中枢提交")}</dt>
 						<dd>{t("{count} 条漏洞", { count: member.vulns })}</dd>
 						<dt>{t("Token")}</dt>
-						<dd>{member.usage ? member.usage.total.toLocaleString() : "—"}</dd>
+						<dd>
+							{member.usage
+								? `${member.usage.total.toLocaleString()}（${t("入")} ${member.usage.input.toLocaleString()} / ${t("出")} ${member.usage.output.toLocaleString()}${
+										typeof member.usage.cost === "number" ? ` · $${member.usage.cost.toFixed(4)}` : ""
+									}）`
+								: "—"}
+						</dd>
 					</dl>
+					{heldLocks.length > 0 && (
+						<section className="swarm-inspector__section">
+							<Text strong>{t("持有资源锁")}</Text>
+							<div className="swarm-inspector__chips">
+								{heldLocks.map((lock) => (
+									<Tag key={lock.resourceKey} color="gold">
+										{lock.resourceKey} · {stamp(lock.acquiredAt)}
+									</Tag>
+								))}
+							</div>
+						</section>
+					)}
 					{(mine.length > 0 || verified.length > 0) && (
 						<section className="swarm-inspector__section">
 							<Text strong>{t("分工与复核")}</Text>
@@ -1970,6 +2159,7 @@ function InspectorBody({
 		}
 		case "post": {
 			const { post } = card;
+			const postDeliveries = deliveries.filter((item) => item.postId === post.id);
 			return (
 				<div className="swarm-inspector">
 					<div className="swarm-inspector__tags">
@@ -1988,6 +2178,21 @@ function InspectorBody({
 							))}
 						</div>
 					)}
+					{postDeliveries.length > 0 && (
+						<section className="swarm-inspector__section">
+							<Text strong>{t("通知投递状态")}</Text>
+							<div className="swarm-inspector__chips">
+								{postDeliveries.map((delivery) => {
+									const recipient = members.find((item) => item.id === delivery.recipientMemberId);
+									return (
+										<Tag key={delivery.id} color={DELIVERY_STATUS_COLORS[delivery.status]}>
+											@{recipient?.name ?? delivery.recipientMemberId} · {t(DELIVERY_STATUS_LABELS[delivery.status])}
+										</Tag>
+									);
+								})}
+							</div>
+						</section>
+					)}
 					<SwarmMarkdown text={post.body} />
 					<EvidenceList refs={post.evidenceRefs} title={t("证据引用")} />
 					<div className="swarm-inspector__actions">
@@ -2002,6 +2207,7 @@ function InspectorBody({
 			const { assignment } = card;
 			const versions = artifacts.filter((item) => item.assignmentId === assignment.id).sort((a, b) => a.version - b.version);
 			const object = assignment.objectId ? objects.find((item) => item.id === assignment.objectId) : undefined;
+			const assignmentLocks = locks.filter((item) => item.assignmentId === assignment.id);
 			return (
 				<div className="swarm-inspector">
 					<div className="swarm-inspector__tags">
@@ -2035,6 +2241,18 @@ function InspectorBody({
 						<dt>{t("发布于")}</dt>
 						<dd>{stamp(assignment.createdAt)}</dd>
 					</dl>
+					{assignmentLocks.length > 0 && (
+						<section className="swarm-inspector__section">
+							<Text strong>{t("独占资源锁")}</Text>
+							<div className="swarm-inspector__chips">
+								{assignmentLocks.map((lock) => (
+									<Tag key={lock.resourceKey} color="gold">
+										{lock.resourceKey} · @{lock.ownerName}
+									</Tag>
+								))}
+							</div>
+						</section>
+					)}
 					<section className="swarm-inspector__section">
 						<Text strong>{t("目标与要求")}</Text>
 						<SwarmMarkdown text={assignment.objective} />
@@ -2284,42 +2502,4 @@ function InspectorBody({
 			);
 		}
 	}
-}
-
-/** A clicked line: which post drew it, and a way there. */
-function PathInspector({ path, posts, onJumpToPost }: { path: SwarmCanvasPath; posts: readonly SentinelSwarmPost[]; onJumpToPost(seq: number): void }) {
-	const post = posts.find((item) => item.seq === path.postSeq);
-	const what =
-		path.kind === "mention"
-			? t("提及：这条帖子点名了一位成员")
-			: path.kind === "author"
-				? t("归属：这张卡片由这位成员负责或写下")
-				: path.kind === "artifact"
-					? t("提交：分工产出了这个成果版本")
-					: path.kind === "review"
-						? t("复核：{verdict}", { verdict: reviewVerdictLabel(path.verdict ?? "approved") })
-						: path.kind === "derive"
-							? t("派生：从这份成果或复核派生了新分工")
-							: path.kind === "evidence"
-								? t("证据：成果引用了这个漏洞或资产")
-								: path.kind === "asset"
-									? t("关联：这条漏洞记录挂在资产上")
-									: t("返工：复核没有通过，随后提交了新版本");
-	return (
-		<div className="swarm-inspector">
-			<Text type="secondary">{what}</Text>
-			{post ? (
-				<>
-					<SwarmMarkdown text={post.body} />
-					<div className="swarm-inspector__actions">
-						<Button type="primary" onClick={() => onJumpToPost(post.seq)}>
-							{t("在消息流中查看 #{seq}", { seq: post.seq })}
-						</Button>
-					</div>
-				</>
-			) : path.postSeq !== null ? (
-				<Text type="secondary">{t("对应的帖子不在当前的黑板快照里。")}</Text>
-			) : null}
-		</div>
-	);
 }

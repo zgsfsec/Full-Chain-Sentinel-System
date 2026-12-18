@@ -3435,4 +3435,37 @@ describe("resource lock lifecycle, workspace snapshots, session forks, board fol
 		await drain();
 		expect(h.posts(run).filter((p) => p.body.includes("成员长耗时停滞提醒"))).toHaveLength(1);
 	});
+
+	test("member limit counts active members only, so removed members can be replaced in long-running engines", async () => {
+		const h = await setup();
+		const run = h.first;
+		const tools = h.tools(run);
+		// Coordinator occupies 1 active slot; add 31 executors to reach 32 active members.
+		for (let i = 1; i <= 31; i += 1) {
+			const res = await addMember(h, run, `worker-${i}`);
+			expect(res.isError).toBe(false);
+		}
+		const overflow = await addMember(h, run, "worker-32");
+		expect(overflow.isError).toBe(true);
+		expect(overflow.text).toContain("活跃成员数量已达上限（32）");
+
+		const batchOverflow = await call(toolNamed(tools, "swarm_spawn_group"), {
+			members: [{ name: "batch-1" }],
+			brief: "超限批次",
+		});
+		expect(batchOverflow.isError).toBe(true);
+		expect(batchOverflow.text).toContain("活跃成员数量将超过上限（上限 32，当前活跃 32，本次新增 1）");
+
+		// Removing one member frees an active slot, even though total historical rows > 32.
+		const removed = await call(toolNamed(tools, "swarm_remove_member"), {
+			member: "worker-1",
+			reason: "轮换干净上下文",
+		});
+		expect(removed.isError).toBe(false);
+
+		const replacement = await addMember(h, run, "worker-32");
+		expect(replacement.isError).toBe(false);
+		expect(h.board(run).members.length).toBe(33);
+		expect(h.board(run).members.filter((m) => m.status !== "removed")).toHaveLength(32);
+	});
 });

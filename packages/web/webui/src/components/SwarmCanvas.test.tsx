@@ -13,6 +13,10 @@ function render(
 		assignments?: typeof ASSIGNMENT[];
 		artifacts?: typeof ARTIFACT_V1[];
 		reviews?: typeof REVIEW_V1[];
+		locks?: Parameters<typeof SwarmCanvas>[0]["locks"];
+		deliveries?: Parameters<typeof SwarmCanvas>[0]["deliveries"];
+		goal?: Parameters<typeof SwarmCanvas>[0]["goal"];
+		roundLimit?: number;
 		vulns?: typeof VULNS;
 		assets?: typeof ASSETS;
 	} = {},
@@ -25,6 +29,10 @@ function render(
 			assignments={options.assignments ?? [ASSIGNMENT]}
 			artifacts={options.artifacts ?? [ARTIFACT_V1, ARTIFACT_V2]}
 			reviews={options.reviews ?? [REVIEW_V1, REVIEW_V2]}
+			locks={options.locks}
+			deliveries={options.deliveries}
+			goal={options.goal}
+			roundLimit={options.roundLimit}
 			vulns={options.vulns}
 			assets={options.assets}
 			onJumpToPost={noop}
@@ -235,4 +243,55 @@ test("the minimap's window stops at the edge of the board; with no viewport ther
 	if (!rect) throw new Error("the minimap has no window");
 	// Before the first measurement the view sits above and left of the board: nothing of the board is shown.
 	expect(rect.slice(1).map(Number)).toEqual([0, 0, 0, 0]);
+});
+
+test("renders resource locks, delivery badges, member workspace/usage, object filter, and Goal pill on the canvas", () => {
+	const html = render({
+		members: [
+			{ ...RECON, workspace: "recon-ws", usage: { input: 1200, output: 300, total: 1500, cost: 0.01 } },
+			AUDIT,
+			COORDINATOR,
+		],
+		locks: [
+			{
+				engineId: "e1",
+				resourceKey: "account:admin",
+				ownerMemberId: RECON.id,
+				ownerName: RECON.name,
+				assignmentId: ASSIGNMENT.id,
+				acquiredAt: 10,
+			},
+		],
+		deliveries: [
+			{
+				id: "d1",
+				engineId: "e1",
+				postId: BOARD[0].id,
+				postSeq: BOARD[0].seq,
+				recipientMemberId: RECON.id,
+				status: "pending",
+				createdAt: 10,
+				deliveredAt: null,
+				ackedAt: null,
+			},
+		],
+		goal: {
+			id: "g1",
+			objective: "完成全部接口验证",
+			criteria: ["c1"],
+			status: "active",
+			roundsUsed: 1,
+			noProgressStreak: 0,
+			progress: { done: [], todo: ["c1"], blockers: [] },
+			createdAt: 1,
+			updatedAt: 1,
+		},
+		roundLimit: 3,
+	});
+	expect(html).toContain("recon-ws");
+	expect(html).toContain("1.5k tok");
+	expect(html).toContain("锁 1");
+	expect(html).toContain("待读 1");
+	expect(html).toContain("全部对象");
+	expect(html).toContain("Goal");
 });
