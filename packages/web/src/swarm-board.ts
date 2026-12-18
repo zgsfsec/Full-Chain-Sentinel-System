@@ -309,36 +309,81 @@ export function formatSwarmObjects(objects: readonly SentinelSwarmObject[], limi
 	return lines.join("\n");
 }
 
+export interface FormatSwarmAssignmentsOptions {
+	/** When false (default when open items exceed threshold or compact view is requested), settled assignments are folded into a summary count. */
+	includeSettled?: boolean;
+	/** Max assignments listed in full before folding the rest; defaults to 40 when includeSettled is false, unlimited when true. */
+	limit?: number;
+}
+
+function isSettledForBoard(assignment: SentinelSwarmAssignment): boolean {
+	return (
+		assignment.status === "approved" ||
+		assignment.status === "cancelled" ||
+		(assignment.status === "submitted" && !assignment.requiresReview)
+	);
+}
+
 export function formatSwarmAssignments(
 	assignments: readonly SentinelSwarmAssignment[],
 	artifacts: readonly SentinelSwarmArtifact[],
 	reviews: readonly SentinelSwarmReview[],
 	objects: readonly SentinelSwarmObject[] = [],
+	options: FormatSwarmAssignmentsOptions = {},
 ): string {
 	if (assignments.length === 0) return "（尚无分工）";
 	const artifactById = new Map(artifacts.map((artifact) => [artifact.id, artifact]));
 	const reviewById = new Map(reviews.map((review) => [review.id, review]));
 	const objectById = new Map(objects.map((object) => [object.id, object]));
-	return assignments
-		.map((assignment) => {
-			const artifact = assignment.latestArtifactId ? artifactById.get(assignment.latestArtifactId) : undefined;
-			const review = assignment.latestReviewId ? reviewById.get(assignment.latestReviewId) : undefined;
-			const object = assignment.objectId ? objectById.get(assignment.objectId) : undefined;
-			const verifier = assignment.verifierName ? `，验证者：@${assignment.verifierName}` : "";
-			const objectNote = object ? `，对象：${object.label}` : "";
-			const kindNote = assignment.kind !== "general" ? `，事项类型：${assignmentKindLabel(assignment.kind)}` : "";
-			const sourceNote = assignment.sourceArtifactId
-				? `，派生自成果：${assignment.sourceArtifactId}`
-				: assignment.sourceReviewId
-					? `，派生自复核：${assignment.sourceReviewId}`
-					: "";
-			const artifactNote = artifact
-				? `，最新成果：${artifact.id} v${artifact.version}（${artifactKindLabel(artifact.kind)}，${artifact.status}）`
+	// Fold settled assignments automatically once the board grows past 12 assignments,
+	// unless the caller explicitly asked for includeSettled: true.
+	const foldSettled =
+		options.includeSettled === false || (options.includeSettled === undefined && assignments.length > 12);
+	const visible = foldSettled ? assignments.filter((item) => !isSettledForBoard(item)) : assignments;
+	const foldedApproved = foldSettled
+		? assignments.filter(
+				(item) => item.status === "approved" || (item.status === "submitted" && !item.requiresReview),
+			).length
+		: 0;
+	const foldedCancelled = foldSettled ? assignments.filter((item) => item.status === "cancelled").length : 0;
+	const cap = options.limit ?? (options.includeSettled === true ? visible.length : 40);
+	const sliced = visible.slice(0, cap);
+
+	const lines = sliced.map((assignment) => {
+		const artifact = assignment.latestArtifactId ? artifactById.get(assignment.latestArtifactId) : undefined;
+		const review = assignment.latestReviewId ? reviewById.get(assignment.latestReviewId) : undefined;
+		const object = assignment.objectId ? objectById.get(assignment.objectId) : undefined;
+		const verifier = assignment.verifierName ? `，验证者：@${assignment.verifierName}` : "";
+		const objectNote = object ? `，对象：${object.label}` : "";
+		const kindNote = assignment.kind !== "general" ? `，事项类型：${assignmentKindLabel(assignment.kind)}` : "";
+		const sourceNote = assignment.sourceArtifactId
+			? `，派生自成果：${assignment.sourceArtifactId}`
+			: assignment.sourceReviewId
+				? `，派生自复核：${assignment.sourceReviewId}`
 				: "";
-			const reviewNote = review ? `，最新复核：${VERDICT_LABELS[review.verdict]}（@${review.verifierName}）` : "";
-			return `- [${ASSIGNMENT_STATUS_LABELS[assignment.status]}] ${assignment.id}「${assignment.title}」负责人：@${assignment.ownerName}${verifier}，目标：${assignment.target ?? "全局"}${objectNote}${kindNote}${sourceNote}${assignment.requiresReview ? "，需独立复核" : "，免复核"}${artifactNote}${reviewNote}`;
-		})
-		.join("\n");
+		const artifactNote = artifact
+			? `，最新成果：${artifact.id} v${artifact.version}（${artifactKindLabel(artifact.kind)}，${artifact.status}）`
+			: "";
+		const reviewNote = review ? `，最新复核：${VERDICT_LABELS[review.verdict]}（@${review.verifierName}）` : "";
+		return `- [${ASSIGNMENT_STATUS_LABELS[assignment.status]}] ${assignment.id}「${assignment.title}」负责人：@${assignment.ownerName}${verifier}，目标：${assignment.target ?? "全局"}${objectNote}${kindNote}${sourceNote}${assignment.requiresReview ? "，需独立复核" : "，免复核"}${artifactNote}${reviewNote}`;
+	});
+	if (visible.length === 0 && foldSettled) {
+		lines.push("（当前无未结案分工）");
+	}
+	if (visible.length > sliced.length) {
+		lines.push(
+			`- 另有 ${visible.length - sliced.length} 项分工未展开（传 include_settled=true 或 assignment_id 查看详情）。`,
+		);
+	}
+	if (foldedApproved > 0 || foldedCancelled > 0) {
+		const parts: string[] = [];
+		if (foldedApproved > 0) parts.push(`已结案 ${foldedApproved} 项`);
+		if (foldedCancelled > 0) parts.push(`已取消 ${foldedCancelled} 项`);
+		lines.push(
+			`（已折叠${parts.join("、")}，摘要见上方【结论摘要】；如需展开全部历史分工请传 include_settled=true）`,
+		);
+	}
+	return lines.join("\n");
 }
 
 const CONCLUSION_DIGEST_ITEM_CHARS = 300;

@@ -682,8 +682,24 @@ export class EngineStore {
 		};
 	}
 
+	private transactionDepth = 0;
+
 	private inTransaction<T>(fn: () => T): T {
+		return this.runInTransaction(fn);
+	}
+
+	/** Run multiple store writes in one atomic SQLite transaction (supports nesting). */
+	runInTransaction<T>(fn: () => T): T {
+		if (this.transactionDepth > 0) {
+			this.transactionDepth += 1;
+			try {
+				return fn();
+			} finally {
+				this.transactionDepth -= 1;
+			}
+		}
 		this.db.exec("BEGIN IMMEDIATE");
+		this.transactionDepth = 1;
 		try {
 			const result = fn();
 			this.db.exec("COMMIT");
@@ -691,6 +707,8 @@ export class EngineStore {
 		} catch (error) {
 			this.db.exec("ROLLBACK");
 			throw error;
+		} finally {
+			this.transactionDepth = 0;
 		}
 	}
 
@@ -1723,6 +1741,9 @@ export class EngineStore {
 					 WHERE id = ?`,
 				)
 				.run(artifactId, now, input.assignmentId);
+			if (!assignment.requiresReview) {
+				this.releaseAssignmentLocks(input.assignmentId);
+			}
 
 			const artifact: SentinelSwarmArtifact = {
 				id: artifactId,
@@ -1825,6 +1846,9 @@ export class EngineStore {
 					"UPDATE swarm_assignments SET status = ?, latest_review_id = ?, verifier_member_id = COALESCE(verifier_member_id, ?), verifier_name = COALESCE(verifier_name, ?), updated_at = ? WHERE id = ?",
 				)
 				.run(input.verdict, reviewId, input.verifierMemberId, input.verifierName, now, assignment.id);
+			if (input.verdict === "approved") {
+				this.releaseAssignmentLocks(assignment.id);
+			}
 
 			const review: SentinelSwarmReview = {
 				id: reviewId,
@@ -1877,7 +1901,17 @@ export class EngineStore {
 				.get(input.engineId, key) as unknown as LockRow | undefined;
 			if (existing) {
 				const holder = lockFromRow(existing);
-				if (holder.ownerMemberId === input.ownerMemberId) return { ok: true, lock: holder };
+				if (holder.ownerMemberId === input.ownerMemberId) {
+					if (input.assignmentId && !holder.assignmentId) {
+						this.db
+							.prepare(
+								"UPDATE swarm_resource_locks SET assignment_id = ? WHERE engine_id = ? AND resource_key = ?",
+							)
+							.run(input.assignmentId, input.engineId, key);
+						return { ok: true, lock: { ...holder, assignmentId: input.assignmentId } };
+					}
+					return { ok: true, lock: holder };
+				}
 				return { ok: false, holder };
 			}
 			const now = Date.now();
@@ -1916,6 +1950,16 @@ export class EngineStore {
 
 	releaseMemberLocks(memberId: string): void {
 		this.db.prepare("DELETE FROM swarm_resource_locks WHERE owner_member_id = ?").run(memberId);
+	}
+
+	releaseAssignmentLocks(assignmentId: string): void {
+		this.db.prepare("DELETE FROM swarm_resource_locks WHERE assignment_id = ?").run(assignmentId);
+	}
+
+	transferAssignmentLocks(assignmentId: string, nextOwnerMemberId: string, nextOwnerName: string): void {
+		this.db
+			.prepare("UPDATE swarm_resource_locks SET owner_member_id = ?, owner_name = ? WHERE assignment_id = ?")
+			.run(nextOwnerMemberId, nextOwnerName, assignmentId);
 	}
 
 	listResourceLocks(engineId: string): SentinelSwarmResourceLock[] {

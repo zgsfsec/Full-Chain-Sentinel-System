@@ -82,6 +82,8 @@ export interface SubagentToolOptions {
 	getParentSessionId: () => string | undefined;
 	/** Project the run belongs to, for the retained record. */
 	getProjectId: () => string | undefined;
+	/** Optional usage reporting callback so Swarm executor sub-agents share their parent member's token budget. */
+	onUsage?: (usage: { input: number; output: number; total: number; cost: number | null }) => void;
 	/** What this sub-agent is allowed to mount; always a subset of the parent. */
 	permissions: SentinelPermissionSet;
 	maxTurns?: number;
@@ -262,6 +264,15 @@ export function createSubagentTool(options: SubagentToolOptions): ToolDefinition
 				unsubscribe();
 			}
 
+			const stats = session.getSessionStats();
+			if (stats && options.onUsage) {
+				options.onUsage({
+					input: stats.tokens.input,
+					output: stats.tokens.output,
+					total: stats.tokens.total,
+					cost: typeof stats.cost === "number" ? stats.cost : null,
+				});
+			}
 			const resultText = session.getLastAssistantText() ?? "";
 			if (status === "done" && aborted) status = "aborted";
 			handle.finish({ status, result: resultText, error: failure });

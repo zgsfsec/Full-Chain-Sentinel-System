@@ -2265,8 +2265,8 @@ export interface SentinelEngine {
 	/** Task description of a "team" run; null for an engagement. */
 	brief: string | null;
 	/**
-	 * Coordinator-only persistent Goal of a "team" run; null before the coordinator
-	 * extracts it, and always null for an engagement or legacy run.
+	 * Coordinator-only persistent Goal of a Swarm run; null before the coordinator
+	 * extracts it, and always null for a legacy run.
 	 */
 	goal: SentinelTeamGoal | null;
 	submissionSource?: string;

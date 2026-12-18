@@ -246,8 +246,9 @@ describe("pure helpers", () => {
 	test("the role prompts forbid what the runtime also enforces", () => {
 		for (const prompt of [EXECUTOR_APPEND_PROMPT, VERIFIER_APPEND_PROMPT]) {
 			expect(prompt).toMatch(/不能添加\/移除(?:团队)?成员/);
-			expect(prompt).toContain("不能派生子代理");
 		}
+		expect(EXECUTOR_APPEND_PROMPT).toContain("spawn_agent");
+		expect(VERIFIER_APPEND_PROMPT).toContain("不能派生子代理");
 		expect(EXECUTOR_APPEND_PROMPT).toContain("swarm_submit_artifact");
 		expect(EXECUTOR_APPEND_PROMPT).toContain("提交成果不等于已确认");
 		expect(EXECUTOR_APPEND_PROMPT).toContain("等待不消耗 token");
@@ -605,13 +606,27 @@ describe("abort and budget", () => {
 		expect((await turn).kind).toBe("completed");
 	});
 
-	test("without a baseline the whole session's usage counts against the budget", async () => {
-		const h = wake({ tokenLimit: 100 });
-		const turn = h.runner.runTurn("wake");
-		await vi.waitFor(() => expect(h.session.prompts).toHaveLength(1));
-		h.session.stats = { tokens: { input: 80, output: 30, total: 110 } };
-		settle(h.session);
-		expect((await turn).kind).toBe("token_budget_exhausted");
+	test("local sub-agent usage counts toward the member's own token budget", async () => {
+		let reportSubagent: ((usage: SentinelGoalUsage) => void) | undefined;
+		const session = new FakeSession();
+		const runner = new SwarmMemberTurnRunner(
+			member(),
+			async (input) => {
+				reportSubagent = input.onSubagentUsage;
+				return { session, manager: manager("session-1"), release: () => {} };
+			},
+			{ onSessionReady: () => {}, onEvent: () => {}, onProgress: () => {} },
+			{ tokenLimit: 100, timeLimitMin: null },
+		);
+		const turn = runner.runTurn("wake");
+		await vi.waitFor(() => expect(session.prompts).toHaveLength(1));
+		session.stats = { tokens: { input: 30, output: 20, total: 50 }, cost: 0.01 };
+		reportSubagent?.({ input: 40, output: 25, total: 65, cost: 0.02 });
+		expect(runner.currentUsage()).toEqual({ input: 70, output: 45, total: 115, cost: 0.03 });
+		settle(session);
+		const outcome = await turn;
+		expect(outcome.kind).toBe("token_budget_exhausted");
+		expect(outcome.usage).toEqual({ input: 70, output: 45, total: 115, cost: 0.03 });
 	});
 });
 

@@ -5,7 +5,8 @@
  *   read/write/edit, or artifact/review submission. A member's model is chosen
  *   by the operator per engineering role in settings, never by a tool.
  * - Executor: blackboard collaboration, versioned candidate artifact submission,
- *   exclusive resource locking. Cannot add/remove members or spawn sub-agents.
+ *   exclusive resource locking. Cannot add/remove team members; local helper
+ *   delegation via spawn_agent stays inside the executor's own session budget.
  * - Verifier: blackboard collaboration, independent version-bound review submission.
  *   Cannot review its own artifacts, add/remove members, or spawn sub-agents.
  */
@@ -76,7 +77,7 @@ export interface SwarmBoardReadResult {
 	reviews: SentinelSwarmReview[];
 	locks: SentinelSwarmResourceLock[];
 	posts: SentinelSwarmPost[];
-	/** Present only for a team coordinator's read; members never see the Goal. */
+	/** Present only for a Swarm coordinator's read; members never see the Goal. */
 	goal?: SentinelTeamGoal | null;
 	goalRoundLimit?: number;
 }
@@ -108,8 +109,42 @@ export interface SwarmCoordinatorPort extends SwarmCommonPort {
 		groupName?: string | null;
 		presetId?: string | null;
 		workspace?: string | null;
+		workspaceSource?: string | null;
+		forkFrom?: string | null;
 		brief: string;
 	}): MaybePromise<{ member?: SentinelSwarmMember; post?: SentinelSwarmPost; error?: string }>;
+	spawnGroup(input: {
+		members: Array<{
+			name: string;
+			role: "executor" | "verifier";
+			groupName?: string | null;
+			presetId?: string | null;
+			workspace?: string | null;
+			workspaceSource?: string | null;
+			forkFrom?: string | null;
+		}>;
+		brief?: string | null;
+		tasks: Array<{
+			title: string;
+			objective: string;
+			owner: string;
+			target?: string | null;
+			objectId?: string | null;
+			kind?: string;
+			verifier?: string | null;
+			scopeRules: string;
+			criteria: string[];
+			requiresReview: boolean;
+			exclusiveResources?: string[];
+		}>;
+	}): MaybePromise<{
+		members?: SentinelSwarmMember[];
+		assignments?: SentinelSwarmAssignment[];
+		briefPost?: SentinelSwarmPost;
+		assignmentPosts?: SentinelSwarmPost[];
+		workspacePaths?: Record<string, string>;
+		error?: string;
+	}>;
 	removeMember(memberNameOrId: string, reason: string): MaybePromise<{ ok: boolean; error?: string }>;
 	assign(input: {
 		title: string;
@@ -207,7 +242,13 @@ export interface SwarmVerifierPort extends SwarmDerivePort {
 
 function formatBoardRead(
 	result: SwarmBoardReadResult,
-	options: { assignmentId?: string; artifactId?: string; author?: string; kind?: string },
+	options: {
+		assignmentId?: string;
+		artifactId?: string;
+		author?: string;
+		kind?: string;
+		includeSettled?: boolean;
+	},
 ): string {
 	const sections: string[] = [];
 	if (options.artifactId) {
@@ -277,7 +318,9 @@ function formatBoardRead(
 	sections.push(`【对象清单】\n${formatSwarmObjects(result.objects)}`);
 	sections.push(formatSwarmConclusionDigest(result.assignments, result.artifacts, result.reviews));
 	sections.push(
-		`【分工看板】\n${formatSwarmAssignments(result.assignments, result.artifacts, result.reviews, result.objects)}`,
+		`【分工看板】\n${formatSwarmAssignments(result.assignments, result.artifacts, result.reviews, result.objects, {
+			includeSettled: options.includeSettled,
+		})}`,
 	);
 	if (result.locks.length > 0) {
 		sections.push(
@@ -321,6 +364,12 @@ function createSharedBoardTools(port: SwarmCommonPort): ToolDefinition[] {
 			artifact_id: Type.Optional(
 				Type.String({ description: "Inspect one specific artifact version and its reviews." }),
 			),
+			include_settled: Type.Optional(
+				Type.Boolean({
+					description:
+						"When true, expand all settled/cancelled assignments in the board table even on large boards (>12 assignments). Defaults to folding settled items into the summary once assignments exceed 12.",
+				}),
+			),
 		}),
 		async execute(_id, params): Promise<AgentToolResult> {
 			port.toolCalled?.();
@@ -341,6 +390,7 @@ function createSharedBoardTools(port: SwarmCommonPort): ToolDefinition[] {
 							artifactId: params.artifact_id,
 							author: params.author,
 							kind: params.kind,
+							includeSettled: params.include_settled,
 						}),
 					},
 				],
@@ -400,7 +450,7 @@ export function createSwarmCoordinatorTools(port: SwarmCoordinatorPort): ToolDef
 	const requireActiveGoal = (goalId: string | undefined): { goal: SentinelTeamGoal } | { error: string } => {
 		const goal = port.currentGoal();
 		if (!goal) {
-			return { error: "当前蜂群还没有 Goal：请先调用 swarm_goal_set 从任务说明提炼目标与逐条验收标准。" };
+			return { error: "当前还没有 Goal：请先调用 swarm_goal_set 提炼目标与逐条验收标准。" };
 		}
 		if (goalId && goalId !== goal.id) {
 			return { error: `Goal ID 不匹配：当前 Goal ID 是 ${goal.id}，收到 ${goalId}。请使用当前 Goal 的 ID。` };
@@ -418,9 +468,10 @@ export function createSwarmCoordinatorTools(port: SwarmCoordinatorPort): ToolDef
 		name: "swarm_add_member",
 		label: "Add swarm member",
 		description:
-			"Add a named executor or verifier to the Swarm team with a clean independent context and post their public brief to the blackboard. Adding a member wakes them immediately.",
+			"Add a named executor or verifier to the Swarm team with a clean independent context (or forked from an existing waiting member's conversation) and post their public brief to the blackboard. Adding a member wakes them immediately. When adding several members for a batch of work, prefer swarm_spawn_group so members and assignments are created before anyone wakes.",
 		promptGuidelines: [
 			"Split non-colliding work across named executors (e.g. recon, web-auth, source-audit) and add at least one independent verifier when deliverables need verification.",
+			"Use `fork_from` when a new executor needs the full codebase/protocol context an existing waiting member already explored, instead of making it re-read everything from scratch.",
 			port.presetOptional
 				? "Set `preset` to a listed preset id when it matches the member's specialty, or omit it to use the default agent."
 				: "Every member must specify a `preset` from the allowed preset list.",
@@ -447,7 +498,22 @@ export function createSwarmCoordinatorTools(port: SwarmCoordinatorPort): ToolDef
 			workspace: Type.Optional(
 				Type.String({
 					maxLength: 80,
-					description: "Optional isolated subdirectory name under /work/members/ for source-editing tasks.",
+					description:
+						"Optional isolated workspace directory name. Created under the project's engine-scoped members directory (/work/<hash>/engines/<engine>/members/<slug>) and becomes the member session's default working directory.",
+				}),
+			),
+			workspace_source: Type.Optional(
+				Type.String({
+					maxLength: 240,
+					description:
+						"Optional project-relative source directory (e.g. 'src-app' or 'repro/vuln') copied into this member's isolated workspace before waking so parallel executors can edit independent copies without path breakage across host and container.",
+				}),
+			),
+			fork_from: Type.Optional(
+				Type.String({
+					maxLength: 64,
+					description:
+						"Optional existing member name/handle or id whose saved session transcript this new member forks from, inheriting its explored context.",
 				}),
 			),
 			brief: Type.String({
@@ -459,12 +525,16 @@ export function createSwarmCoordinatorTools(port: SwarmCoordinatorPort): ToolDef
 		}),
 		async execute(_id, params): Promise<AgentToolResult> {
 			port.toolCalled?.();
+			const workspaceSource = params.workspace_source?.trim() || null;
+			const explicitWorkspace = params.workspace?.trim() || null;
 			const res = await port.addMember({
 				name: params.name,
 				role: params.role,
 				groupName: params.group ?? null,
 				presetId: params.preset?.trim() || null,
-				workspace: params.workspace?.trim() || null,
+				workspace: explicitWorkspace ?? (workspaceSource ? params.name.trim() : null),
+				...(workspaceSource ? { workspaceSource } : {}),
+				...(params.fork_from?.trim() ? { forkFrom: params.fork_from.trim() } : {}),
 				brief: params.brief.trim(),
 			});
 			if (res.error || !res.member) {
@@ -481,6 +551,255 @@ export function createSwarmCoordinatorTools(port: SwarmCoordinatorPort): ToolDef
 						text: `已添加${res.member.role === "verifier" ? "验证者" : "执行者"} @${res.member.name}（id=${res.member.id}），公开说明已发布到黑板 #${res.post?.seq ?? "?"} 并已唤醒。`,
 					},
 				],
+				details: undefined,
+			};
+		},
+	});
+
+	const spawnGroup = defineTool({
+		name: "swarm_spawn_group",
+		label: "Spawn member group with sharded work",
+		description:
+			"Add several named members and their shard assignments in one atomic batch: every member, workspace directory, assignment and blackboard post is created before anyone is woken, so each new member's first turn already contains its own assignment instead of an empty onboarding turn. Tasks without an explicit owner are dealt round-robin across the new executors in `members` order. Optionally post one shared brief to the whole group.",
+		promptSnippet: "Add a group of members and their sharded assignments in one call before waking anyone",
+		promptGuidelines: [
+			"Prefer swarm_spawn_group over repeated swarm_add_member + swarm_assign when starting a batch of parallel work: new members wake once with their own assignment already on the board.",
+			"Omit `owner` on tasks to shard them round-robin across the new executors in `members` order, or set `owner` to an existing executor to reuse someone already on the team.",
+			"Set `workspace: true` when new executors will edit source code or write files so each gets its own working directory, or set `workspace` on one member explicitly; omit it for read-only or web-only work.",
+			"Set `requires_review: false` only when an external system or the operator can judge correctness deterministically; leave it unset to require an independent verifier review.",
+			port.presetOptional
+				? "Set the tool-level `preset` to give every new member the same default preset, or override it per member; omit it to use the default agent."
+				: "Every new member must end up with a `preset` from the allowed preset list: set the tool-level `preset` or provide one per member.",
+		],
+		parameters: Type.Object({
+			group: Type.Optional(
+				Type.String({
+					maxLength: 48,
+					description:
+						"Optional group handle for @group mentions, applied to new members that omit their own group.",
+				}),
+			),
+			preset: Type.Optional(
+				Type.String({ description: "Optional default preset agent id for new members that omit preset." }),
+			),
+			workspace: Type.Optional(
+				Type.Boolean({
+					description:
+						"When true, create an isolated workspace directory named after each new executor (members that specify workspace keep their own name). Default false.",
+				}),
+			),
+			workspace_source: Type.Optional(
+				Type.String({
+					maxLength: 240,
+					description:
+						"Optional default project-relative source directory copied into each new executor's isolated workspace.",
+				}),
+			),
+			fork_from: Type.Optional(
+				Type.String({
+					maxLength: 64,
+					description:
+						"Optional default existing member name/handle or id whose session history new members fork from.",
+				}),
+			),
+			brief: Type.Optional(
+				Type.String({
+					maxLength: 12000,
+					description:
+						"Shared public onboarding brief posted once and delivered to all new members: scope, ownership, prohibited actions, and expected verification bar.",
+				}),
+			),
+			members: Type.Array(
+				Type.Object({
+					name: Type.String({
+						minLength: 1,
+						maxLength: 48,
+						description: "Unique member handle, e.g. 'recon', 'web-1', 'verifier'.",
+					}),
+					role: Type.Optional(
+						Type.Union([Type.Literal("executor"), Type.Literal("verifier")], {
+							description: "Member role; defaults to 'executor'.",
+						}),
+					),
+					group: Type.Optional(
+						Type.String({ maxLength: 48, description: "Optional group handle for this member." }),
+					),
+					preset: Type.Optional(Type.String({ description: "Optional preset agent id for this member." })),
+					workspace: Type.Optional(
+						Type.String({
+							maxLength: 80,
+							description: "Optional isolated workspace directory name for this member.",
+						}),
+					),
+					workspace_source: Type.Optional(
+						Type.String({
+							maxLength: 240,
+							description: "Optional project-relative source directory copied into this member's workspace.",
+						}),
+					),
+					fork_from: Type.Optional(
+						Type.String({
+							maxLength: 64,
+							description: "Optional existing member name/handle or id to fork session context from.",
+						}),
+					),
+				}),
+				{ minItems: 1, maxItems: 16, description: "New members to create atomically; names must be unique." },
+			),
+			tasks: Type.Optional(
+				Type.Array(
+					Type.Object({
+						title: Type.String({ minLength: 1, maxLength: 120 }),
+						objective: Type.String({
+							minLength: 1,
+							maxLength: 12000,
+							description: "Self-contained goal, methods, and expected deliverable.",
+						}),
+						owner: Type.Optional(
+							Type.String({
+								description:
+									"Executor name/handle or id; omit to deal the task round-robin to the new executors in `members`.",
+							}),
+						),
+						target: Type.Optional(Type.String()),
+						object_id: Type.Optional(Type.String()),
+						kind: Type.Optional(Type.String({ maxLength: 40 })),
+						verifier: Type.Optional(
+							Type.String({ description: "Independent verifier; defaults to the tool's verifier." }),
+						),
+						scope_rules: Type.Optional(Type.String({ maxLength: 4000 })),
+						criteria: Type.Optional(Type.Array(Type.String())),
+						requires_review: Type.Optional(
+							Type.Boolean({ description: "Defaults to the tool's requires_review (true)." }),
+						),
+						exclusive_resources: Type.Optional(Type.Array(Type.String())),
+					}),
+					{
+						maxItems: 32,
+						description: "Optional assignments created together with the members before waking anyone.",
+					},
+				),
+			),
+			verifier: Type.Optional(
+				Type.String({ description: "Default independent verifier for tasks that omit verifier." }),
+			),
+			requires_review: Type.Optional(
+				Type.Boolean({
+					description: "Default review requirement for tasks that omit requires_review; true unless set false.",
+				}),
+			),
+			scope_rules: Type.Optional(
+				Type.String({
+					maxLength: 4000,
+					description: "Default scope boundaries for tasks that omit scope_rules.",
+				}),
+			),
+			criteria: Type.Optional(
+				Type.Array(Type.String(), {
+					description: "Default acceptance criteria for tasks that omit criteria.",
+				}),
+			),
+		}),
+		async execute(_id, params): Promise<AgentToolResult> {
+			port.toolCalled?.();
+			const failure = (text: string): AgentToolResult => ({
+				content: [{ type: "text", text: `成组建队失败：${text}` }],
+				details: undefined,
+				isError: true,
+			});
+			const defaultWorkspaceSource = params.workspace_source?.trim() || null;
+			const defaultForkFrom = params.fork_from?.trim() || null;
+			const members = params.members.map((member) => {
+				const role = member.role ?? "executor";
+				const workspaceSource =
+					member.workspace_source?.trim() || (role === "executor" ? defaultWorkspaceSource : null);
+				const explicitWorkspace = member.workspace?.trim() || null;
+				const autoWorkspace =
+					(params.workspace === true || Boolean(workspaceSource)) && role === "executor"
+						? member.name.trim()
+						: null;
+				const forkFrom = member.fork_from?.trim() || defaultForkFrom;
+				return {
+					name: member.name,
+					role,
+					groupName: member.group?.trim() || params.group?.trim() || null,
+					presetId: member.preset?.trim() || params.preset?.trim() || null,
+					workspace: explicitWorkspace ?? autoWorkspace,
+					...(workspaceSource ? { workspaceSource } : {}),
+					...(forkFrom ? { forkFrom } : {}),
+				};
+			});
+			const brief = params.brief?.trim() || null;
+			const rawTasks = params.tasks ?? [];
+			if (!brief && rawTasks.length === 0) {
+				return failure("至少需要提供 brief 或 tasks 之一，否则新成员没有任何唤醒内容。");
+			}
+			const newExecutors = members.filter((member) => member.role === "executor");
+			let nextExecutor = 0;
+			const defaultVerifier = params.verifier?.trim() || null;
+			const defaultRequiresReview = params.requires_review !== false;
+			const defaultScopeRules = params.scope_rules?.trim() ?? "";
+			const defaultCriteria = (params.criteria ?? []).map((item) => item.trim()).filter(Boolean);
+			const tasks = [];
+			for (const [index, task] of rawTasks.entries()) {
+				const title = task.title.trim();
+				const objective = task.objective.trim();
+				if (!title || !objective) {
+					return failure(`第 ${index + 1} 项任务缺少标题或任务说明。`);
+				}
+				let owner = task.owner?.trim() || "";
+				if (!owner) {
+					if (newExecutors.length === 0) {
+						return failure(
+							`第 ${index + 1} 项任务没有 owner，且 members 中没有新建执行者可供自动分片：请指定 owner，或在 members 中加入执行者。`,
+						);
+					}
+					owner = newExecutors[nextExecutor % newExecutors.length]?.name ?? "";
+					nextExecutor += 1;
+				}
+				const criteria = (task.criteria ?? []).map((item) => item.trim()).filter(Boolean);
+				tasks.push({
+					title,
+					objective,
+					owner,
+					target: task.target?.trim() || null,
+					objectId: task.object_id?.trim() || null,
+					kind: task.kind?.trim() || undefined,
+					verifier: task.verifier?.trim() || defaultVerifier,
+					scopeRules: task.scope_rules?.trim() ?? defaultScopeRules,
+					criteria: criteria.length > 0 ? criteria : defaultCriteria,
+					requiresReview:
+						task.requires_review !== undefined ? task.requires_review !== false : defaultRequiresReview,
+					exclusiveResources: task.exclusive_resources,
+				});
+			}
+			const res = await port.spawnGroup({ members, brief, tasks });
+			if (res.error || !res.members) {
+				return failure(res.error ?? "未知错误");
+			}
+			const assignments = res.assignments ?? [];
+			const lines = [
+				`已创建 ${res.members.length} 名成员${assignments.length > 0 ? `并发布 ${assignments.length} 项分工` : ""}${res.briefPost ? `（公开说明黑板 #${res.briefPost.seq}）` : ""}：`,
+			];
+			for (const member of res.members) {
+				const roleLabel = member.role === "verifier" ? "验证者" : "执行者";
+				const extras: string[] = [];
+				if (member.groupName) extras.push(`分组 @${member.groupName}`);
+				if (member.workspace) extras.push(`隔离目录 ${res.workspacePaths?.[member.id] ?? member.workspace}`);
+				const mine = assignments.filter((item) => item.ownerMemberId === member.id);
+				const taskText =
+					mine.length > 0 ? ` → 分工 ${mine.map((item) => `${item.id}「${item.title}」`).join("、")}` : "";
+				lines.push(
+					`- ${roleLabel} @${member.name}${extras.length > 0 ? `（${extras.join("；")}）` : ""}${taskText}`,
+				);
+			}
+			lines.push(
+				brief
+					? "公开说明已发送给全体新成员，分工已就绪；已统一调度唤醒，直接结束本轮等待成员回报即可。"
+					: "分工通知已发送给各负责人；已统一调度唤醒，直接结束本轮等待成员回报即可。",
+			);
+			return {
+				content: [{ type: "text", text: lines.join("\n") }],
 				details: undefined,
 			};
 		},
@@ -816,7 +1135,7 @@ export function createSwarmCoordinatorTools(port: SwarmCoordinatorPort): ToolDef
 		name: "swarm_finish",
 		label: "Finish engineering run",
 		description:
-			"Complete the run by submitting its final conclusion or report. When a report template is set, a new version of the final markdown report is archived in the project report center; without one (a team run), the final conclusion is saved with the run and not archived. Refused while any member is working or any required assignment/independent review is unsettled. For a team run, also refused while the coordinator-only Goal is missing or still active: call swarm_goal_complete with per-criterion evidence, or swarm_goal_blocked, before finishing. Honest negative conclusions (no findings / insufficient conditions / failed) are valid.",
+			"Complete the run by submitting its final conclusion or report. When a report template is set, a new version of the final markdown report is archived in the project report center; without one (a team run), the final conclusion is saved with the run and not archived. Refused while any member is working, while any required assignment/independent review is unsettled, or while the coordinator-only Goal is missing or still active: call swarm_goal_complete with per-criterion evidence, or swarm_goal_blocked, before finishing. Honest negative conclusions (no findings / insufficient conditions / failed) are valid.",
 		parameters: Type.Object({
 			report: Type.String({
 				minLength: 1,
@@ -863,13 +1182,13 @@ export function createSwarmCoordinatorTools(port: SwarmCoordinatorPort): ToolDef
 
 	const goalSet = defineTool({
 		name: "swarm_goal_set",
-		label: "Set team goal",
+		label: "Set swarm goal",
 		description:
-			"Extract and record the coordinator-only persistent Goal of this team from the operator's task brief. Provide one clear objective and at least one concrete acceptance criterion that can be judged from evidence. This is the only call that creates the Goal; once set it cannot be replaced. Members never see the Goal and still work from self-contained assignments.",
-		promptSnippet: "Create the team Goal from the task brief (objective + verifiable acceptance criteria)",
+			"Extract and record the coordinator-only persistent Goal of this Swarm run from the operator's targets/command doctrines (engagement) or task brief (team). Provide one clear objective and at least one concrete acceptance criterion that can be judged from evidence. This is the only call that creates the Goal; once set it cannot be replaced. Members never see the Goal and still work from self-contained assignments.",
+		promptSnippet: "Create the Swarm Goal (objective + verifiable acceptance criteria)",
 		promptGuidelines: [
-			"Call swarm_goal_set first after reading the task brief, before building the team",
-			"Keep the objective and criteria faithful to the operator's brief; do not invent extra requirements or numeric counts",
+			"Call swarm_goal_set first after reading the targets/doctrines or task brief, before building the team",
+			"Keep the objective and criteria faithful to the operator's targets, doctrines, or brief; do not invent extra requirements or numeric counts",
 			"Write concrete criteria that can each be checked against raw evidence",
 		],
 		parameters: Type.Object({
@@ -1088,6 +1407,7 @@ export function createSwarmCoordinatorTools(port: SwarmCoordinatorPort): ToolDef
 	return [
 		...shared,
 		addMember,
+		spawnGroup,
 		removeMember,
 		assign,
 		updateAssignment,

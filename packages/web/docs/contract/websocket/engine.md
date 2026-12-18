@@ -8,7 +8,7 @@
 
 工程分两类，由 `kind` 区分：`engagement` 是渗透测试工程（界面显示「工程」），绑定目标清单、指挥思路和必选的报告模板；`team` 是通用多 Agent 团队（界面显示「蜂群」），由任务说明 `brief` 驱动，没有目标清单和指挥思路，报告模板可选。蜂群没有模板时，结束时只保存最终结论（通过 `engine.report` 与各版本报告读取），不归档到报告中心。
 
-蜂群（`team`）的协调者有一个只属于协调者的持久 Goal，保存在 `engine.goal`，成员看不到 Goal，仍只接收自包含的分工。协调者启动后先用 `swarm_goal_set` 从任务说明提炼唯一目标与逐条验收标准（不能重复设定或覆盖），推进中用 `swarm_goal_progress` 记录已完成、待办与阻塞。全部验收标准有原始证据后用 `swarm_goal_complete` 按原顺序逐条给出判定与证据，Goal 变为 `completed`；确实无法推进时用 `swarm_goal_blocked` 上报原因与证据，Goal 变为 `blocked`。协调者收尾门槛：蜂群未设定 Goal 或 Goal 仍为 `active` 时，`swarm_finish` 会被拒绝；Goal 已达成或已上报阻塞后才能收尾。团队静默且 Goal 仍为 `active` 时，系统会自动发起续跑轮次（`roundsUsed` 加 1），上限复用工程的 `limits.roundLimit`；达到上限或连续 3 轮没有任何工具调用时，工程暂停等待操作员，`goal.pauseReason` 记录 `limit`（轮数上限）或 `no-progress`（空转熔断）。操作员继续时清除 `pauseReason` 与连续空转计数；上次是自动暂停时重置自动续跑轮次，手动暂停保留已用轮数。工程（`engagement`）和旧版工程没有 Goal，`goal` 恒为 `null`。
+Swarm 工程与蜂群（`engagement` 与 `team`）的协调者都有一个只属于协调者的持久 Goal，保存在 `engine.goal`，成员看不到 Goal，仍只接收自包含的分工。协调者启动后先用 `swarm_goal_set` 从目标清单与指挥思路（`engagement`）或任务说明（`team`）提炼唯一目标与逐条验收标准（不能重复设定或覆盖），推进中用 `swarm_goal_progress` 记录已完成、待办与阻塞。全部验收标准有原始证据后用 `swarm_goal_complete` 按原顺序逐条给出判定与证据，Goal 变为 `completed`；确实无法推进时用 `swarm_goal_blocked` 上报原因与证据，Goal 变为 `blocked`。协调者收尾门槛：未设定 Goal 或 Goal 仍为 `active` 时，`swarm_finish` 会被拒绝；Goal 已达成或已上报阻塞后才能收尾。团队静默且 Goal 仍为 `active` 时，系统会自动发起续跑轮次（`roundsUsed` 加 1），上限复用工程的 `limits.roundLimit`；达到上限或连续 3 轮没有任何新进展（没有新消息、成果、复核或分工变化）时，暂停等待操作员，`goal.pauseReason` 记录 `limit`（轮数上限）或 `no-progress`（空转熔断）。操作员继续时清除 `pauseReason` 与连续空转计数；上次是自动暂停时重置自动续跑轮次，手动暂停保留已用轮数。旧版工程没有 Goal，`goal` 恒为 `null`。
 
 旧版指挥官架构的工程（`architecture` 为 `legacy`）只作只读历史保留：可以看总报告、旧任务记录和事件，可以删除；除删除外的每个修改消息都被拒绝，文案是 `旧版指挥官工程为只读历史记录，不能修改或继续运行，请新建 Swarm 工程`。下文各消息的失败文案里不再重复这一条。
 

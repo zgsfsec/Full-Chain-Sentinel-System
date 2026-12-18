@@ -16,13 +16,18 @@
  * - the schedule drives all of it, and an old commander run is read-only history.
  */
 
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AgentSessionEvent, SessionManager, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { afterEach, describe, expect, type Mock, test, vi } from "vitest";
 import { resolveDoctrines } from "../src/doctrines.ts";
-import { EngineManager, engineHasWorkInFlight, type RuntimeAcquireMemberSession } from "../src/engine.ts";
+import {
+	EngineManager,
+	engineHasWorkInFlight,
+	MEMBER_STALL_HEARTBEAT_MS,
+	type RuntimeAcquireMemberSession,
+} from "../src/engine.ts";
 import { EngineStore } from "../src/engine-store.ts";
 import type { EngineSubmission } from "../src/engine-submission.ts";
 import { addLibraryEntry, setLibraryRole } from "../src/model-library.ts";
@@ -36,7 +41,7 @@ import type {
 	SentinelSwarmMember,
 	SentinelSwarmPost,
 } from "../src/protocol.ts";
-import type { MemberSessionOptions } from "../src/sentinel-session.ts";
+import { engineWorkspaceSegment, type MemberSessionOptions } from "../src/sentinel-session.ts";
 import { EXECUTOR_APPEND_PROMPT, SwarmMemberTurnRunner, VERIFIER_APPEND_PROMPT } from "../src/swarm-member-runner.ts";
 import { createSwarmCoordinatorTools, type SwarmCoordinatorPort } from "../src/swarm-tools.ts";
 import { writeLegacyEngineDatabase } from "./legacy-fixtures.ts";
@@ -193,6 +198,7 @@ interface ManagerInternals {
 	live: Map<string, EngineLiveInternals>;
 	coordinatorPort(entry: EngineLiveInternals): SwarmCoordinatorPort;
 	checkQuietTeam(entry: EngineLiveInternals, lifecycle: number): void;
+	checkStalledMembers(now?: number): void;
 	runScheduler(): Promise<void>;
 }
 
@@ -274,14 +280,16 @@ async function setup(
 		noRun?: boolean;
 		concurrency?: number;
 		input?: Partial<SentinelEngineCreateInput>;
+		project?: Partial<SentinelProjectInfo> & { workDirName?: string };
 		seed?: (dir: string) => void;
 	} = {},
 ): Promise<Harness> {
 	const dir = mkdtempSync(join(tmpdir(), "sentinel-swarm-engine-"));
 	cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+	const projectInfo: SentinelProjectInfo & { workDirName?: string } = { ...project(dir), ...options.project };
 	writeFileSync(
 		join(dir, "projects.json"),
-		JSON.stringify({ projects: [{ ...project(dir), workDir: dir, createdAt: "" }] }),
+		JSON.stringify({ projects: [{ ...projectInfo, workDir: dir, createdAt: "" }] }),
 	);
 	options.seed?.(dir);
 
@@ -377,7 +385,7 @@ async function setup(
 			}
 			const changes = hooks.onChange.mock.calls.length;
 			const created = manager.createEngine(
-				project(dir),
+				projectInfo,
 				input({ limits: { ...LIMITS, concurrency: options.concurrency ?? 2 }, ...overrides }),
 				submission,
 			);
@@ -557,8 +565,10 @@ describe("starting a run", () => {
 		expect([engine.assignments, engine.postCount, engine.tasks]).toEqual([[], 0, []]);
 
 		expect(run.coordinator.prompts[0]).toContain("Swarm 工程「内网打点」已启动");
+		expect(run.coordinator.prompts[0]).toContain("swarm_goal_set");
 		expect(run.coordinator.prompts[0]).toContain("swarm_add_member");
-		// Its first turn ended without a team, so it was asked to decide, and is waiting on that.
+		// Its first turn ended without a Goal or team, so it was asked to set Goal and decide.
+		expect(run.coordinator.prompts[1]).toContain("工程当前静默，尚未设定 Goal");
 		expect(run.coordinator.prompts[1]).toContain("全队当前静默且无未结案分工");
 		expect(run.coordinator.held()).toBe(1);
 		expect(h.asks).toEqual([]);
@@ -757,7 +767,9 @@ describe("starting a run", () => {
 		expect([engine.status, engine.pauseNote]).toEqual(["paused", "团队全部静默且协调者未推进，工程已暂停等待操作员"]);
 		// The opening turn, three nudges, and nothing after the pause.
 		expect(run.coordinator.prompts).toHaveLength(4);
-		expect(run.coordinator.prompts.slice(1).every((text) => text.startsWith("全队当前静默"))).toBe(true);
+		expect(run.coordinator.prompts.slice(1).every((text) => text.startsWith("工程当前静默，尚未设定 Goal"))).toBe(
+			true,
+		);
 		expect(run.entry.coordinator).toBeUndefined();
 		expect(memberState(h, run, "coordinator")).toEqual([
 			"waiting",
@@ -774,7 +786,7 @@ describe("starting a run", () => {
 		await h.settle(run, "recon");
 		await h.endTurn(run);
 		const assignment = assignmentOwnedBy(h, run, "recon");
-		expect(run.coordinator.prompts.at(-1)).toBe(
+		expect(run.coordinator.prompts.at(-1)).toContain(
 			`全队当前静默，但仍有 1 项未结案分工（${assignment.id}[in_progress]）。请推进复核/返工或取消无意义分工。`,
 		);
 	});
@@ -788,15 +800,19 @@ describe("starting a run", () => {
 });
 
 describe("team goal", () => {
-	test("only a team coordinator can set a Goal, and it cannot be replaced", async () => {
+	test("both engagement and team coordinators set a Goal once, and it cannot be replaced", async () => {
 		const h = await setup();
 		const run = h.first;
 		expect(h.board(run).goal).toBeNull();
-		expect(await call(toolNamed(h.tools(run), "swarm_goal_set"), { objective: "o", criteria: ["c"] })).toEqual({
-			text: "设定 Goal 失败：只有蜂群协调者可以设定 Goal",
+		expect(
+			(await setGoal(h, run, { objective: "覆盖授权目标并核实风险", criteria: ["核查 10.0.0.5 与外网入口"] }))
+				.isError,
+		).toBe(false);
+		expect(await setGoal(h, run)).toEqual({
+			text: "设定 Goal 失败：本工程已有 Goal（进行中），不能重复设定或覆盖；请围绕现有 Goal 推进。",
 			isError: true,
 		});
-		expect(h.board(run).goal).toBeNull();
+		expect(h.board(run).goal?.status).toBe("active");
 
 		const team = await setup({
 			input: { kind: "team", brief: "整理接口文档", reportTemplateId: undefined },
@@ -1279,6 +1295,166 @@ describe("building the team", () => {
 		expect(await remove("ghost")).toEqual({ text: "移除成员失败：成员「ghost」不存在", isError: true });
 		expect(h.board(run).members).toHaveLength(3);
 	});
+
+	test("a member with a workspace gets an engine-namespaced directory and runs its session there", async () => {
+		const h = await setup();
+		const run = h.first;
+		const engineSeg = engineWorkspaceSegment(run.engineId);
+		const result = await call(toolNamed(h.tools(run), "swarm_add_member"), {
+			name: "recon",
+			role: "executor",
+			workspace: " recon ws ",
+			brief: "改源码并提交补丁。",
+		});
+		await drain();
+		expect(result.isError).toBe(false);
+		const recon = h.member(run, "recon");
+		expect(recon.workspace).toBe("recon-ws");
+		expect(existsSync(join(h.dir, "engines", engineSeg, "members", "recon-ws"))).toBe(true);
+		expect(h.posts(run)[0]?.body).toContain(`隔离目录：/work/engines/${engineSeg}/members/recon-ws`);
+		expect(h.asks[0]).toMatchObject({ taskTitle: "@recon", workspace: "recon-ws" });
+		expect(h.asks[0]?.appendPrompt).toContain(`隔离工作目录：/work/engines/${engineSeg}/members/recon-ws`);
+		expect(h.session(run, "recon").prompts[0]).toContain(
+			`你的隔离工作目录：/work/engines/${engineSeg}/members/recon-ws`,
+		);
+	});
+
+	test("workspace paths follow the project's executor kind and container root", async () => {
+		const local = await setup({ project: { executorId: "local", container: "" } });
+		const localSeg = engineWorkspaceSegment(local.first.engineId);
+		await call(toolNamed(local.tools(local.first), "swarm_add_member"), {
+			name: "recon",
+			role: "executor",
+			workspace: "ws-1",
+			brief: "本机改代码。",
+		});
+		await drain();
+		const localPath = join(local.dir, "engines", localSeg, "members", "ws-1");
+		expect(existsSync(localPath)).toBe(true);
+		expect(local.posts(local.first)[0]?.body).toContain(`隔离目录：${localPath}`);
+		expect(local.asks[0]?.appendPrompt).toContain(`隔离工作目录：${localPath}`);
+
+		const shared = await setup({ project: { workDirName: "abc123" } });
+		const sharedSeg = engineWorkspaceSegment(shared.first.engineId);
+		await call(toolNamed(shared.tools(shared.first), "swarm_add_member"), {
+			name: "recon",
+			role: "executor",
+			workspace: "ws-1",
+			brief: "共享容器改代码。",
+		});
+		await drain();
+		expect(existsSync(join(shared.dir, "engines", sharedSeg, "members", "ws-1"))).toBe(true);
+		expect(shared.posts(shared.first)[0]?.body).toContain(`隔离目录：/work/abc123/engines/${sharedSeg}/members/ws-1`);
+		expect(shared.asks[0]?.appendPrompt).toContain(`隔离工作目录：/work/abc123/engines/${sharedSeg}/members/ws-1`);
+	});
+
+	test("spawning a group creates members, workspaces and assignments before waking anyone", async () => {
+		const h = await setup();
+		const run = h.first;
+		const engineSeg = engineWorkspaceSegment(run.engineId);
+		const spawned = await call(toolNamed(h.tools(run), "swarm_spawn_group"), {
+			group: "solvers",
+			workspace: true,
+			brief: "解析仓库并提交修复补丁。",
+			members: [{ name: "s1" }, { name: "s2", group: "web" }, { name: "s3", role: "verifier" }],
+			tasks: [
+				{ title: "任务一", objective: "修复登录校验", requires_review: false },
+				{ title: "任务二", objective: "修复越权读取", requires_review: false },
+			],
+		});
+		await drain();
+		expect(spawned.isError).toBe(false);
+		const board = h.board(run);
+		expect(board.members.map((item) => [item.name, item.groupName, item.role, item.workspace])).toEqual([
+			["coordinator", null, "coordinator", null],
+			["s1", "solvers", "executor", "s1"],
+			["s2", "web", "executor", "s2"],
+			["s3", "solvers", "verifier", null],
+		]);
+		expect(existsSync(join(h.dir, "engines", engineSeg, "members", "s1"))).toBe(true);
+		expect(existsSync(join(h.dir, "engines", engineSeg, "members", "s2"))).toBe(true);
+		expect(existsSync(join(h.dir, "engines", engineSeg, "members", "s3"))).toBe(false);
+		expect(board.assignments.map((item) => [item.ownerName, item.title, item.requiresReview])).toEqual([
+			["s1", "任务一", false],
+			["s2", "任务二", false],
+		]);
+
+		const posts = h.posts(run);
+		expect(posts.map((post) => post.kind)).toEqual(["brief", "assignment", "assignment"]);
+		expect(posts[0]?.body).toContain("【成组入队 · 3 名成员】");
+		expect(posts[0]?.body).toContain(
+			`- @s1（执行者，分组 @solvers，隔离目录：/work/engines/${engineSeg}/members/s1）`,
+		);
+		expect(posts[0]?.body).toContain(`- @s2（执行者，分组 @web，隔离目录：/work/engines/${engineSeg}/members/s2）`);
+		expect(posts[0]?.body).toContain("- @s3（验证者，分组 @solvers）");
+		expect(posts[0]?.body).toContain("解析仓库并提交修复补丁。");
+		expect(posts[0]?.mentions.flatMap((item) => item.memberIds)).toEqual([
+			h.member(run, "s1").id,
+			h.member(run, "s2").id,
+			h.member(run, "s3").id,
+		]);
+		expect(posts[1]?.body).toContain(`【公开分工 ${board.assignments[0]?.id}】「任务一」`);
+
+		// Each assignment is already on the board when the member wakes, so its first
+		// wake carries both the shared brief and its own assignment.
+		expect(h.asks.map((ask) => ask.taskTitle).sort()).toEqual(["@s1", "@s2"]);
+		expect(h.asks.find((ask) => ask.taskTitle === "@s1")).toMatchObject({ workspace: "s1" });
+		expect(h.asks.find((ask) => ask.taskTitle === "@s1")?.appendPrompt).toContain(
+			`隔离工作目录：/work/engines/${engineSeg}/members/s1`,
+		);
+		expect(h.session(run, "s1").prompts).toHaveLength(1);
+		expect(h.session(run, "s1").prompts[0]).toContain("【成组入队 · 3 名成员】");
+		expect(h.session(run, "s1").prompts[0]).toContain("【公开分工");
+		expect(h.session(run, "s1").prompts[0]).toContain("任务一");
+		expect(h.session(run, "s1").prompts[0]).not.toContain("任务二");
+		expect(memberState(h, run, "s3")).toEqual(["waiting", "queued_slot", "等待并发槽位"]);
+		expect(h.attempts(run, "s3")).toBe(0);
+
+		const task1 = board.assignments[0];
+		const task2 = board.assignments[1];
+		expect(spawned.text).toContain("已创建 3 名成员并发布 2 项分工（公开说明黑板 #1）：");
+		expect(spawned.text).toContain(
+			`- 执行者 @s1（分组 @solvers；隔离目录 /work/engines/${engineSeg}/members/s1） → 分工 ${task1?.id}「任务一」`,
+		);
+		expect(spawned.text).toContain(
+			`- 执行者 @s2（分组 @web；隔离目录 /work/engines/${engineSeg}/members/s2） → 分工 ${task2?.id}「任务二」`,
+		);
+		expect(spawned.text).toContain("- 验证者 @s3（分组 @solvers）");
+		expect(spawned.text).toContain("公开说明已发送给全体新成员，分工已就绪；已统一调度唤醒");
+	});
+
+	test("a spawn group that fails validation creates no members, posts or directories", async () => {
+		const h = await setup();
+		const run = h.first;
+		const spawn = (params: Record<string, unknown>) => call(toolNamed(h.tools(run), "swarm_spawn_group"), params);
+		const duplicate = await spawn({
+			members: [{ name: "dup" }, { name: "dup" }],
+			brief: "重复成员。",
+		});
+		expect(duplicate).toEqual({
+			text: "成组建队失败：成员名「dup」已存在或在本批次重复，请换一个不重名的成员标识",
+			isError: true,
+		});
+		expect(h.board(run).members.map((item) => item.name)).toEqual(["coordinator"]);
+		expect(h.posts(run)).toEqual([]);
+		expect(h.board(run).assignments).toEqual([]);
+		expect(existsSync(join(h.dir, "members"))).toBe(false);
+
+		await addWaiting(h, run, "auditor", "verifier");
+		const postsBefore = h.posts(run).length;
+		const badVerifier = await spawn({
+			members: [{ name: "s1", workspace: "s1" }],
+			tasks: [{ title: "t", objective: "o", owner: "s1", verifier: "s1" }],
+		});
+		expect(badVerifier).toEqual({
+			text: "成组建队失败：第 1 项任务验证者 @s1 不是验证者角色",
+			isError: true,
+		});
+		expect(h.board(run).members.map((item) => item.name)).toEqual(["coordinator", "auditor"]);
+		expect(h.posts(run)).toHaveLength(postsBefore);
+		expect(h.board(run).assignments).toEqual([]);
+		expect(existsSync(join(h.dir, "members"))).toBe(false);
+	});
 });
 
 describe("review loop", () => {
@@ -1495,9 +1671,11 @@ describe("review loop", () => {
 });
 
 describe("the finish gate", () => {
-	test("the run cannot be finished while members are working or assignments are open", async () => {
+	test("the run cannot be finished while Goal is open, members are working, or assignments are open", async () => {
 		const h = await setup({ concurrency: 1 });
 		const run = h.first;
+		await setGoal(h, run);
+		await completeGoal(h, run);
 		await addWaiting(h, run, "recon");
 		await addWaiting(h, run, "web-1");
 		await assign(h, run, "recon", { title: "登录面排查" });
@@ -1576,6 +1754,8 @@ describe("the finish gate", () => {
 	test("a failed archive leaves the run running so the report can be fixed and resubmitted", async () => {
 		const h = await setup();
 		const run = h.first;
+		await setGoal(h, run);
+		await completeGoal(h, run);
 		h.hooks.archiveReport.mockRejectedValueOnce(new Error("磁盘已满"));
 		const failed = await call(toolNamed(h.tools(run), "swarm_finish"), { report: "# 报告" });
 		expect(failed).toEqual({ text: "不能结束工程：报告归档失败，请修正后重试：磁盘已满", isError: true });
@@ -1587,6 +1767,8 @@ describe("the finish gate", () => {
 	test("a 1-day reproduction run needs a reproduction conclusion backed by an approved reproduction", async () => {
 		const h = await setup({ input: { doctrines: ["oss-1day-repro"] } });
 		const run = h.first;
+		await setGoal(h, run);
+		await completeGoal(h, run);
 		const finish = toolNamed(h.tools(run), "swarm_finish");
 		const reproduction = {
 			outcome: "confirmed",
@@ -1885,6 +2067,8 @@ describe("stopping things", () => {
 		});
 
 		// Its open assignment still blocks finishing until the coordinator deals with it.
+		await setGoal(h, run);
+		await completeGoal(h, run);
 		const assignment = assignmentOwnedBy(h, run, "recon");
 		expect((await call(toolNamed(tools, "swarm_finish"), { report: "# 报告" })).text).toContain(
 			`还有 1 项必需分工未结案（${assignment.id}[in_progress]）`,
@@ -1968,6 +2152,8 @@ describe("stopping things", () => {
 		await h.post(run, "@recon 还在吗？");
 		expect([h.attempts(run, "recon"), h.deliveries(run, "recon").at(-1)?.status]).toEqual([1, "pending"]);
 		// A parked member is not work the coordinator has to wait for.
+		await setGoal(h, run);
+		await completeGoal(h, run);
 		expect((await call(toolNamed(tools, "swarm_finish"), { report: "# 报告" })).isError).toBe(false);
 
 		const cut = await h.startRun({ name: "超时" });
@@ -2053,6 +2239,8 @@ describe("stopping things", () => {
 			busy.push(run);
 		}
 		const late = await h.startRun({ name: "排队" });
+		await setGoal(h, late);
+		await completeGoal(h, late);
 		await addMember(h, late, "recon");
 		expect(memberState(h, late, "recon")).toEqual(["waiting", "queued_slot", "等待并发槽位"]);
 		expect((await call(toolNamed(h.tools(late), "swarm_finish"), { report: "# 报告" })).text).toBe(
@@ -2115,7 +2303,7 @@ describe("a coordinator that cannot run", () => {
 		await h.endTurn(run);
 		expect(h.deliveries(run, "coordinator").at(-1)?.status).toBe("acked");
 		// The report is dealt with; what the coordinator has open now is the quiet-team prompt.
-		expect(run.coordinator.prompts.at(-1)).toContain("全队当前静默");
+		expect(run.coordinator.prompts.at(-1)).toContain("工程当前静默，尚未设定 Goal");
 	});
 
 	test("a quota error and an error without a message are told apart", async () => {
@@ -2220,6 +2408,8 @@ describe("steering and reopening", () => {
 	test("a question on a finished run is answered without reopening it; a tool call reopens it and the next report is a new version", async () => {
 		const h = await setup();
 		const run = h.first;
+		await setGoal(h, run);
+		await completeGoal(h, run);
 		const finish = () =>
 			call(toolNamed(h.tools(run), "swarm_finish"), { report: `# 报告 v${h.board(run).reportVersions.length + 1}` });
 		expect((await finish()).isError).toBe(false);
@@ -2267,6 +2457,8 @@ describe("steering and reopening", () => {
 	test("reopening is refused, and the run stays finished, when its environment is no longer usable", async () => {
 		const h = await setup();
 		const run = h.first;
+		await setGoal(h, run);
+		await completeGoal(h, run);
 		expect((await call(toolNamed(h.tools(run), "swarm_finish"), { report: "# 报告" })).isError).toBe(false);
 		await h.endTurn(run);
 		h.hooks.beforeStart.mockResolvedValueOnce({ ok: false, error: "容器未运行" });
@@ -2438,6 +2630,8 @@ describe("the schedule", () => {
 			schedule: { timezone: "UTC", startAt: START, repeatDaily: false },
 		});
 		await clock(h, START);
+		await setGoal(h, finished);
+		await completeGoal(h, finished);
 		expect((await call(toolNamed(h.tools(finished), "swarm_finish"), { report: "# 报告" })).isError).toBe(false);
 		expect(h.board(finished).schedule).toMatchObject({ phase: "finished", finishedReason: "completed" });
 	});
@@ -2469,6 +2663,8 @@ describe("the schedule", () => {
 		const h = await setup({ noRun: true });
 		const run = await h.startRun({ schedule: { timezone: "UTC", startAt: START, repeatDaily: true } });
 		await clock(h, START);
+		await setGoal(h, run);
+		await completeGoal(h, run);
 		expect((await call(toolNamed(h.tools(run), "swarm_finish"), { report: "# 第一轮" })).isError).toBe(false);
 		expect(h.board(run).schedule).toMatchObject({ phase: "finished", finishedReason: "completed" });
 
@@ -2831,6 +3027,8 @@ describe("objects and derived assignments", () => {
 
 		// The derived assignment is unsettled work, so the run cannot be finished.
 		await h.settle(run, "recon");
+		await setGoal(h, run);
+		await completeGoal(h, run);
 		const finish = await call(toolNamed(tools, "swarm_finish"), { report: "# 报告" });
 		expect(finish.isError).toBe(true);
 		expect(finish.text).toContain("未结案");
@@ -3044,5 +3242,197 @@ describe("objects and derived assignments", () => {
 			verifierName: "auditor",
 			requiresReview: true,
 		});
+	});
+});
+
+describe("resource lock lifecycle, workspace snapshots, session forks, board folding, and stall monitor", () => {
+	test("exclusive resources bind to assignmentId, transfer on owner reassignment, and release on cancellation or settlement", async () => {
+		const h = await setup();
+		const run = h.first;
+		await addWaiting(h, run, "recon");
+		await addWaiting(h, run, "web-1");
+		await addWaiting(h, run, "auditor", "verifier");
+		const tools = h.tools(run);
+
+		await assign(h, run, "recon", { verifier: "auditor", title: "锁测试一", resources: ["account:admin"] });
+		const first = assignmentOwnedBy(h, run, "recon");
+		expect(h.internals.store.listResourceLocks(run.engineId)).toMatchObject([
+			{ resourceKey: "account:admin", ownerName: "recon", assignmentId: first.id },
+		]);
+
+		// Reassigning transfers the assignment's lock to the new owner.
+		await h.settle(run, "recon");
+		await call(toolNamed(tools, "swarm_update_assignment"), { assignment_id: first.id, owner: "web-1" });
+		await drain();
+		expect(h.internals.store.listResourceLocks(run.engineId)).toMatchObject([
+			{ resourceKey: "account:admin", ownerName: "web-1", assignmentId: first.id },
+		]);
+		await h.settle(run, "web-1");
+
+		// Cancelling releases the assignment's lock automatically.
+		await call(toolNamed(tools, "swarm_update_assignment"), { assignment_id: first.id, cancel_reason: "取消测试" });
+		expect(h.internals.store.listResourceLocks(run.engineId)).toEqual([]);
+
+		// Approving an assignment also releases its exclusive lock.
+		await assign(h, run, "recon", { verifier: "auditor", title: "锁测试二", resources: ["device:pixel"] });
+		const second = assignmentOwnedBy(h, run, "recon");
+		expect(h.internals.store.listResourceLocks(run.engineId)).toMatchObject([
+			{ resourceKey: "device:pixel", ownerName: "recon", assignmentId: second.id },
+		]);
+		await h.use(run, "recon", "swarm_submit_artifact", {
+			assignment_id: second.id,
+			summary: "已完成",
+			conclusion: "结论",
+			evidence_refs: EVIDENCE,
+		});
+		const art = h.board(run).artifacts[0];
+		if (!art) throw new Error("Missing artifact");
+		await h.settle(run, "recon");
+		await h.use(run, "auditor", "swarm_submit_review", {
+			artifact_id: art.id,
+			verdict: "approved",
+			summary: "复核通过",
+			checked_evidence: EVIDENCE,
+		});
+		expect(h.internals.store.listResourceLocks(run.engineId)).toEqual([]);
+	});
+
+	test("workspace_source snapshots a project-relative source tree into engine-isolated directories, and deleting the engine cleans them up", async () => {
+		const h = await setup();
+		const run = h.first;
+		const engineSeg = engineWorkspaceSegment(run.engineId);
+		const srcDir = join(h.dir, "src-app", "sub");
+		mkdirSync(srcDir, { recursive: true });
+		writeFileSync(join(srcDir, "auth.ts"), "export const ok = true;\n");
+
+		// Path traversal outside project root is rejected before creating any member.
+		const badSource = await call(toolNamed(h.tools(run), "swarm_add_member"), {
+			name: "bad",
+			role: "executor",
+			workspace_source: "../outside",
+			brief: "越界测试",
+		});
+		expect(badSource.isError).toBe(true);
+		expect(h.board(run).members.map((m) => m.name)).toEqual(["coordinator"]);
+
+		const added = await call(toolNamed(h.tools(run), "swarm_add_member"), {
+			name: "patcher",
+			role: "executor",
+			workspace_source: "src-app",
+			brief: "独立修改副本。",
+		});
+		await drain();
+		expect(added.isError).toBe(false);
+		const copiedFile = join(h.dir, "engines", engineSeg, "members", "patcher", "sub", "auth.ts");
+		expect(existsSync(copiedFile)).toBe(true);
+		expect(readFileSync(copiedFile, "utf-8")).toBe("export const ok = true;\n");
+		expect(h.posts(run)[0]?.body).toContain("已拷贝基准源码 src-app");
+
+		await h.settle(run, "patcher");
+		await h.manager.deleteEngine(run.engineId);
+		expect(existsSync(join(h.dir, "engines", engineSeg))).toBe(false);
+		// Original project source stays untouched.
+		expect(existsSync(join(srcDir, "auth.ts"))).toBe(true);
+	});
+
+	test("fork_from passes the existing member's session id on first wake only, and rejects invalid fork sources", async () => {
+		const h = await setup();
+		const run = h.first;
+		const tools = h.tools(run);
+
+		// Cannot fork from coordinator or non-existent member.
+		expect(
+			(
+				await call(toolNamed(tools, "swarm_add_member"), {
+					name: "f0",
+					role: "executor",
+					fork_from: "coordinator",
+					brief: "b",
+				})
+			).isError,
+		).toBe(true);
+
+		await addWaiting(h, run, "explorer");
+		const explorerSessionId = h.member(run, "explorer").sessionId;
+		expect(explorerSessionId).toBeTruthy();
+
+		const forked = await call(toolNamed(tools, "swarm_add_member"), {
+			name: "branch-1",
+			role: "executor",
+			fork_from: "explorer",
+			brief: "沿用鉴权探索上下文继续排查 SQLi。",
+		});
+		await drain();
+		expect(forked.isError).toBe(false);
+		expect(h.posts(run).at(-1)?.body).toContain("继承 @explorer 会话上下文");
+		const firstAsk = h.asks.find((ask) => ask.taskTitle === "@branch-1");
+		expect(firstAsk).toMatchObject({
+			reopen: false,
+			memberSessionId: null,
+			forkFromSessionId: explorerSessionId,
+		});
+
+		// Subsequent wakes reopen branch-1's own session without re-forking.
+		await h.settle(run, "branch-1");
+		await h.post(run, "@branch-1 补充检查报错回显。");
+		const secondAsk = [...h.asks].reverse().find((ask) => ask.taskTitle === "@branch-1");
+		expect(secondAsk?.reopen).toBe(true);
+		expect(secondAsk?.forkFromSessionId).toBeUndefined();
+	});
+
+	test("swarm_read_board folds settled assignments once total assignments exceed 12 unless include_settled is true", async () => {
+		const h = await setup();
+		const run = h.first;
+		await addWaiting(h, run, "recon");
+		for (let i = 1; i <= 13; i += 1) {
+			await assign(h, run, "recon", { title: `事项-${i}`, requiresReview: false });
+			const current = h.board(run).assignments.find((a) => a.title === `事项-${i}`);
+			if (!current) throw new Error("Missing assignment");
+			if (i <= 12) {
+				await h.use(run, "recon", "swarm_submit_artifact", {
+					assignment_id: current.id,
+					summary: `完成 ${i}`,
+					conclusion: `无问题 ${i}`,
+					evidence_refs: [],
+				});
+			}
+			await h.settle(run, "recon");
+		}
+		const compact = await h.use(run, "recon", "swarm_read_board", {});
+		expect(compact.text).toContain("事项-13");
+		expect(compact.text).toContain("已折叠已结案 12 项");
+		expect(compact.text).not.toContain("负责人：@recon，目标：全局，免复核，最新成果");
+
+		const expanded = await h.use(run, "recon", "swarm_read_board", { include_settled: true });
+		expect(expanded.text).toContain("事项-1」负责人：@recon");
+		expect(expanded.text).not.toContain("已折叠已结案 12 项");
+	});
+
+	test("stall monitor wakes the coordinator when a working member produces no board output past the heartbeat threshold", async () => {
+		const h = await setup();
+		const run = h.first;
+		await addMember(h, run, "recon");
+		// End coordinator's opening quiet nudge so we can observe the stall wake cleanly.
+		await h.endTurn(run);
+		const promptsBefore = run.coordinator.prompts.length;
+
+		// Before threshold: no stall notice.
+		h.internals.checkStalledMembers(Date.now() + MEMBER_STALL_HEARTBEAT_MS - 1_000);
+		await drain();
+		expect(h.posts(run).some((p) => p.body.includes("成员长耗时停滞提醒"))).toBe(false);
+
+		// Past threshold: one system notice wakes coordinator, and repeating right away is throttled.
+		const triggerAt = Date.now() + MEMBER_STALL_HEARTBEAT_MS + 5_000;
+		h.internals.checkStalledMembers(triggerAt);
+		await drain();
+		const stallPosts = h.posts(run).filter((p) => p.body.includes("成员长耗时停滞提醒"));
+		expect(stallPosts).toHaveLength(1);
+		expect(stallPosts[0]?.body).toContain("@recon");
+		expect(run.coordinator.prompts.length).toBe(promptsBefore + 1);
+		expect(run.coordinator.prompts.at(-1)).toContain("【成员长耗时停滞提醒】");
+
+		h.internals.checkStalledMembers(triggerAt + 60_000);
+		await drain();
+		expect(h.posts(run).filter((p) => p.body.includes("成员长耗时停滞提醒"))).toHaveLength(1);
 	});
 });

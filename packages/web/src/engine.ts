@@ -16,8 +16,8 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { rmSync } from "node:fs";
-import { resolve as resolvePath } from "node:path";
+import { cpSync, existsSync, mkdirSync, rmSync, statSync } from "node:fs";
+import { join, relative, resolve as resolvePath } from "node:path";
 import type { Api, Model } from "@earendil-works/pi-ai";
 import {
 	type AgentSessionEvent,
@@ -31,6 +31,7 @@ import { createApiModelReadTools, type ModelingReadPort } from "./apimodel-tool.
 import { parseCodeReproductionResult } from "./code-reproduction.ts";
 import type { CredentialStore } from "./credential-store.ts";
 import { createCredentialTools, SessionCredentialAccess } from "./credential-tool.ts";
+import { containerPathFor } from "./docker.ts";
 import { listDoctrines, resolveDoctrines, type SentinelDoctrine } from "./doctrines.ts";
 import {
 	applyScheduleAction,
@@ -45,6 +46,7 @@ import { EngineStore, isEngineGateMode, normalizeCapabilities } from "./engine-s
 import { type EngineSubmission, prepareSubmissionInput, submissionBrief } from "./engine-submission.ts";
 import { resolveJudgeEndpoint } from "./gatekeeper.ts";
 import { t } from "./i18n.ts";
+import { isInsideDirectory } from "./managed-path.ts";
 import { modelsJsonPath } from "./model-config.ts";
 import { resolveLibraryRole } from "./model-library.ts";
 import { buildModelingBrief, modelingRecordLine } from "./modeling.ts";
@@ -77,7 +79,7 @@ import type {
 } from "./protocol.ts";
 import { reportTemplatePrompt, resolveReportTemplate } from "./report-templates.ts";
 import type { AnyReportTemplateSnapshot } from "./report-types.ts";
-import type { MemberSessionOptions } from "./sentinel-session.ts";
+import { engineWorkspaceSegment, type MemberSessionOptions } from "./sentinel-session.ts";
 import { createConsoleSessionResources } from "./session-resources.ts";
 import {
 	artifactKindLabel,
@@ -159,13 +161,10 @@ const POLL_MAX_CALLS = 6;
 const MAX_ABORTED_TURNS = 3;
 /** Longest single post-timeout conclude turn (minutes); never exceeds the run's turn limit. */
 const TIMEOUT_CONCLUDE_LIMIT_MIN = 3;
-/** Coordinator tools available only to a team coordinator; members never receive them. */
-const TEAM_GOAL_TOOL_NAMES = new Set([
-	"swarm_goal_set",
-	"swarm_goal_progress",
-	"swarm_goal_complete",
-	"swarm_goal_blocked",
-]);
+/** How long a working member may run without posting, submitting, or reporting a finding before the coordinator gets a stall heartbeat. */
+export const MEMBER_STALL_HEARTBEAT_MS = 8 * 60_000;
+/** Periodic stall-monitor interval while any member is working. */
+const MEMBER_STALL_CHECK_INTERVAL_MS = 60_000;
 
 const NO_MODELING_RECORDS: ModelingReadPort = {
 	list: () => [],
@@ -224,6 +223,12 @@ interface PendingCoordinatorPrompt {
 	goalRound?: boolean;
 }
 
+interface MemberWorkingTelemetry {
+	startedAt: number;
+	lastYieldAt: number;
+	lastAlertAt: number;
+}
+
 interface EngineLive {
 	engine: SentinelEngine;
 	coordinator?: LiveSession;
@@ -233,6 +238,10 @@ interface EngineLive {
 	deleting: boolean;
 	runners: Map<string, SwarmMemberTurnRunner>;
 	memberPromises: Map<string, Promise<void>>;
+	/** Member id -> source session id to fork initial transcript from on first wake. */
+	pendingForkSessions: Map<string, string>;
+	/** Per-working-member timestamps for deterministic slow-livelock stall heartbeats. */
+	workingTelemetry: Map<string, MemberWorkingTelemetry>;
 	coordinatorSeq: number;
 	memberSeq: Map<string, number>;
 	pendingCoordinatorPrompts: PendingCoordinatorPrompt[];
@@ -276,6 +285,7 @@ export class EngineManager {
 	private modelRuntimePromise: Promise<ModelRuntime> | undefined;
 	private modelRuntimeDirty = false;
 	private scheduleTimer: NodeJS.Timeout | undefined;
+	private stallTimer: NodeJS.Timeout | undefined;
 	private schedulerBusy = false;
 	private disposed = false;
 
@@ -672,10 +682,15 @@ export class EngineManager {
 			await Promise.allSettled([...entry.memberPromises.values()]);
 		}
 		if (entry.coordinatorStarting) await Promise.allSettled([entry.coordinatorStarting]);
+		const project = this.tryProjectOf(entry.engine);
 		rmSync(resolvePath(this.agentDir, "engine-commanders", id), { recursive: true, force: true });
+		if (project) {
+			rmSync(engineWorkspaceHostRoot(project.cwd, id), { recursive: true, force: true });
+		}
 		this.live.delete(id);
 		this.store.deleteEngine(id);
 		this.armScheduler();
+		this.syncStallTimer();
 	}
 
 	setGateMode(id: string, gateMode: SentinelEngineGateMode): void {
@@ -808,6 +823,10 @@ export class EngineManager {
 			clearTimeout(this.scheduleTimer);
 			this.scheduleTimer = undefined;
 		}
+		if (this.stallTimer) {
+			clearInterval(this.stallTimer);
+			this.stallTimer = undefined;
+		}
 		for (const entry of this.live.values()) {
 			for (const runner of entry.runners.values()) runner.dispose();
 			entry.coordinatorUnsubscribe();
@@ -875,7 +894,7 @@ export class EngineManager {
 		const id = entry.engine.id;
 		this.store.setEngineStatus(id, "running", null, null);
 		entry.engine = this.store.getEngine(id) ?? entry.engine;
-		if (entry.engine.kind === "team" && entry.engine.goal?.status === "active") {
+		if (entry.engine.goal?.status === "active") {
 			this.store.setEngineGoal(id, resumeTeamGoal(entry.engine.goal, Date.now()));
 			entry.engine = this.store.getEngine(id) ?? entry.engine;
 		}
@@ -1291,12 +1310,15 @@ export class EngineManager {
 		const promise = this.runMemberWakeLoop(entry, initialMember.id, lifecycle).finally(() => {
 			entry.memberPromises.delete(initialMember.id);
 			entry.runners.delete(initialMember.id);
+			entry.workingTelemetry.delete(initialMember.id);
+			this.syncStallTimer();
 			if (!this.disposed) {
 				this.schedule();
 				this.checkQuietTeam(entry, lifecycle);
 			}
 		});
 		entry.memberPromises.set(initialMember.id, promise);
+		this.syncStallTimer();
 	}
 
 	/**
@@ -1326,6 +1348,13 @@ export class EngineManager {
 			}
 
 			this.store.updateMember(memberId, { status: "working", stateReason: "working", stateDetail: null });
+			const turnStartedAt = Date.now();
+			entry.workingTelemetry.set(memberId, {
+				startedAt: turnStartedAt,
+				lastYieldAt: turnStartedAt,
+				lastAlertAt: 0,
+			});
+			this.syncStallTimer();
 			// Mark owned assigned tasks as in_progress when the executor starts working.
 			for (const assignment of this.store.listAssignments(entry.engine.id)) {
 				if (assignment.ownerMemberId === memberId && assignment.status === "assigned") {
@@ -1348,9 +1377,7 @@ export class EngineManager {
 
 			const promptText = [
 				`工程「${entry.engine.name}」· 你是 @${freshMember.name}（${freshMember.role === "verifier" ? "验证者" : "执行者"}）。`,
-				...(freshMember.workspace
-					? [`你的隔离工作目录：/work/members/${freshMember.workspace}（请把代码修改与临时产物放在该目录）。`]
-					: []),
+				...this.memberWorkspacePromptLines(entry.engine, freshMember.workspace),
 				buildWakePrompt({
 					member: freshMember,
 					posts: claimed.posts,
@@ -1395,6 +1422,8 @@ export class EngineManager {
 				};
 			} finally {
 				if (entry.runners.get(memberId) === runner) entry.runners.delete(memberId);
+				entry.workingTelemetry.delete(memberId);
+				this.syncStallTimer();
 			}
 
 			if (this.disposed || entry.deleting) return;
@@ -1686,6 +1715,103 @@ export class EngineManager {
 		}
 	}
 
+	/**
+	 * Validate a project-relative `workspace_source` directory before creating any member rows.
+	 */
+	private validateWorkspaceSource(
+		engine: SentinelEngine,
+		workspaceSource: string | null | undefined,
+	): { sourceHostDir?: string; sourceLabel?: string; error?: string } {
+		const raw = workspaceSource?.trim();
+		if (!raw) return {};
+		try {
+			const project = this.projectOf(engine);
+			const normalized = raw.replace(/^\/+/, "");
+			if (!normalized || normalized === "." || normalized === ".." || normalized.split(/[\\/]/).includes("..")) {
+				return { error: `基准源码目录「${raw}」非法：必须是项目工作目录内的相对子目录` };
+			}
+			const sourceHostDir = resolvePath(project.cwd, normalized);
+			if (sourceHostDir === resolvePath(project.cwd) || !isInsideDirectory(project.cwd, sourceHostDir)) {
+				return { error: `基准源码目录「${raw}」超出项目工作目录范围` };
+			}
+			if (!existsSync(sourceHostDir) || !statSync(sourceHostDir).isDirectory()) {
+				return { error: `基准源码目录「${raw}」不存在或不是目录` };
+			}
+			return { sourceHostDir, sourceLabel: relative(project.cwd, sourceHostDir) };
+		} catch (error) {
+			return { error: `校验基准源码目录失败：${errorText(error)}` };
+		}
+	}
+
+	/**
+	 * Create the member's engine-namespaced isolated workspace directory if needed,
+	 * optionally seeding it with a CoW/snapshot copy of `workspaceSource`, and return its display path.
+	 */
+	private prepareMemberWorkspace(
+		engine: SentinelEngine,
+		workspace: string | null,
+		workspaceSource?: string | null,
+	): { path?: string; seededFrom?: string; error?: string } {
+		if (!workspace) return {};
+		const validated = this.validateWorkspaceSource(engine, workspaceSource);
+		if (validated.error) return { error: validated.error };
+		try {
+			const project = this.projectOf(engine);
+			const targetDir = memberWorkspaceHostDir(project.cwd, engine.id, workspace);
+			if (validated.sourceHostDir && isInsideDirectory(validated.sourceHostDir, targetDir)) {
+				return { error: `基准源码目录「${workspaceSource}」不能包含目标隔离目录自身` };
+			}
+			mkdirSync(targetDir, { recursive: true });
+			if (validated.sourceHostDir) {
+				cpSync(validated.sourceHostDir, targetDir, {
+					recursive: true,
+					force: true,
+					verbatimSymlinks: true,
+				});
+			}
+			return {
+				path: memberWorkspacePathLabel(project, engine.id, workspace),
+				...(validated.sourceLabel ? { seededFrom: validated.sourceLabel } : {}),
+			};
+		} catch (error) {
+			return { error: `创建成员隔离目录失败：${errorText(error)}` };
+		}
+	}
+
+	/** Resolve an optional `fork_from` reference to a stable member session id before mutating state. */
+	private resolveForkSourceSession(
+		engineId: string,
+		forkFrom: string | null | undefined,
+	): { sessionId?: string; sourceName?: string; error?: string } {
+		const ref = forkFrom?.trim();
+		if (!ref) return {};
+		const source = this.findMember(engineId, ref);
+		if (!source || source.status === "removed") {
+			return { error: `会话分叉来源成员「${ref}」不存在或已移除` };
+		}
+		if (source.role === "coordinator") {
+			return { error: "不能从协调者分叉执行会话：协调者没有技术工具上下文，请从已有执行者或验证者分叉" };
+		}
+		if (!source.sessionId) {
+			return { error: `成员 @${source.name} 尚未产生可分叉的会话记录（需至少完成一轮执行）` };
+		}
+		return { sessionId: source.sessionId, sourceName: source.name };
+	}
+
+	private memberWorkspacePromptLines(engine: SentinelEngine, workspace: string | null): string[] {
+		if (!workspace) return [];
+		const prepared = this.prepareMemberWorkspace(engine, workspace);
+		if (prepared.error || !prepared.path) return [];
+		return [
+			`你的隔离工作目录：${prepared.path}（已创建；请把代码修改与临时产物放在该目录，默认工作目录也指向该目录）。`,
+		];
+	}
+
+	private noteMemberYield(entry: EngineLive, memberId: string): void {
+		const telemetry = entry.workingTelemetry.get(memberId);
+		if (telemetry) telemetry.lastYieldAt = Date.now();
+	}
+
 	private buildMemberAcquire(entry: EngineLive, member: SentinelSwarmMember): AcquireMemberSession {
 		const project = this.projectOf(entry.engine);
 		const submission = this.store.submission(entry.engine.id);
@@ -1695,6 +1821,8 @@ export class EngineManager {
 			const memberRole = latestMember.role === "verifier" ? "verifier" : "executor";
 			// The operator controls each engineering role's model in settings; members just follow their role.
 			const roleModel = resolveLibraryRole(this.agentDir, memberRole);
+			const forkFromSessionId =
+				!input.reopen && !input.memberSessionId ? (entry.pendingForkSessions.get(latestMember.id) ?? null) : null;
 			const options: MemberSessionOptions = {
 				taskTitle: `@${latestMember.name}`,
 				engineId: latestEngine.id,
@@ -1710,14 +1838,13 @@ export class EngineManager {
 							: EXECUTOR_APPEND_PROMPT,
 					...(latestMember.workspace
 						? [
-								project.executorKind === "local"
-									? `隔离工作目录：${project.cwd}/members/${latestMember.workspace}`
-									: `隔离工作目录：/work/members/${latestMember.workspace}`,
+								`隔离工作目录：${memberWorkspacePathLabel(project, latestEngine.id, latestMember.workspace)}（已创建；代码修改与临时产物放在该目录，默认工作目录也指向该目录）。`,
 							]
 						: []),
 					...(submission ? [submissionBrief(project, latestEngine.id, submission)] : []),
 				].join("\n\n"),
 				presetId: latestMember.presetId,
+				workspace: latestMember.workspace,
 				modelEntryId: roleModel?.entryId ?? null,
 				project: {
 					id: project.id,
@@ -1730,17 +1857,22 @@ export class EngineManager {
 				gateMode: latestEngine.gateMode,
 				capabilities: latestEngine.capabilities,
 				memberSessionId: input.memberSessionId,
+				...(forkFromSessionId ? { forkFromSessionId } : {}),
 				reopen: input.reopen,
 				memberTools: this.createMemberSwarmTools(entry, latestMember),
 				credentials: submission?.credentials,
 				onFinding: () => {
+					this.noteMemberYield(entry, latestMember.id);
 					this.store.incrementMemberVulns(latestMember.id);
 					entry.engine = this.store.getEngine(entry.engine.id) ?? entry.engine;
 					this.hooks.onChange(entry.engine);
 					input.onFinding();
 				},
+				...(input.onSubagentUsage ? { onSubagentUsage: input.onSubagentUsage } : {}),
 			};
-			return this.acquireMemberSession(options);
+			const acquired = await this.acquireMemberSession(options);
+			if (forkFromSessionId) entry.pendingForkSessions.delete(latestMember.id);
+			return acquired;
 		};
 	}
 
@@ -1764,6 +1896,7 @@ export class EngineManager {
 					}
 					entry.lastBroadcastAt.set(member.id, Date.now());
 				}
+				this.noteMemberYield(entry, liveMember.id);
 				const post = this.publishPost(entry, {
 					authorMemberId: liveMember.id,
 					authorName: liveMember.name,
@@ -1882,6 +2015,7 @@ export class EngineManager {
 						? "负责人是你自己：请在本轮继续处理；若本轮结束仍未完成，黑板通知会在下一轮唤醒你。"
 						: `@${owner.name} 请开始执行该派生分工。`,
 				].join("\n");
+				this.noteMemberYield(entry, liveMember.id);
 				const post = this.publishPost(entry, {
 					authorMemberId: liveMember.id,
 					authorName: liveMember.name,
@@ -1939,6 +2073,7 @@ export class EngineManager {
 								? "@coordinator 请汇总推进或收尾。"
 								: `@${artifact.authorName} 请在原会话修正并提交新版本成果。`,
 						].join("\n");
+						this.noteMemberYield(entry, liveMember.id);
 						const post = this.publishPost(entry, {
 							authorMemberId: liveMember.id,
 							authorName: liveMember.name,
@@ -1997,6 +2132,7 @@ export class EngineManager {
 							? `@${assignedVerifier.name} 请独立核查原始证据并提交复核结论（artifact_id=${artifact.id}）。`
 							: "@coordinator 当前暂无可用验证者，请指派独立验证者复核本成果。"
 						: "@coordinator 该分工免独立复核，成果已提交。";
+					this.noteMemberYield(entry, liveMember.id);
 					const post = this.publishPost(entry, {
 						authorMemberId: liveMember.id,
 						authorName: liveMember.name,
@@ -2084,6 +2220,116 @@ export class EngineManager {
 			entry.engine = this.store.getEngine(entry.engine.id) ?? entry.engine;
 			this.hooks.onChange(entry.engine);
 		};
+		// Shared by swarm_assign and swarm_spawn_group: creates the assignment row,
+		// claims exclusive resources bound to that assignment id, and records the
+		// public assignment post inside one SQLite transaction.
+		// Callers emit hooks/schedule() once the outer transaction commits.
+		const issueAssignmentRecord = (input: {
+			owner: SentinelSwarmMember;
+			verifier: SentinelSwarmMember | null;
+			title: string;
+			objective: string;
+			target: string | null;
+			objectId: string | null;
+			kind: string;
+			scopeRules: string;
+			criteria: string[];
+			requiresReview: boolean;
+			exclusiveResources?: string[];
+			sourceArtifactId?: string | null;
+			sourceReviewId?: string | null;
+		}): {
+			assignment: SentinelSwarmAssignment;
+			post: SentinelSwarmPost;
+			deliveries: ReturnType<EngineStore["createPostAndDeliveries"]>["deliveries"];
+		} => {
+			return this.store.runInTransaction(() => {
+				const assignment = this.store.createAssignment({
+					engineId: entry.engine.id,
+					title: input.title,
+					objective: input.objective,
+					target: input.target,
+					objectId: input.objectId,
+					kind: input.kind,
+					ownerMemberId: input.owner.id,
+					ownerName: input.owner.name,
+					verifierMemberId: input.verifier?.id ?? null,
+					verifierName: input.verifier?.name ?? null,
+					scopeRules: input.scopeRules,
+					criteria: input.criteria,
+					requiresReview: input.requiresReview,
+					sourceArtifactId: input.sourceArtifactId ?? null,
+					sourceReviewId: input.sourceReviewId ?? null,
+				});
+				const claimedKeys: string[] = [];
+				for (const rawKey of input.exclusiveResources ?? []) {
+					const key = rawKey.trim();
+					if (!key) continue;
+					const res = this.store.acquireResourceLock({
+						engineId: entry.engine.id,
+						resourceKey: key,
+						ownerMemberId: input.owner.id,
+						ownerName: input.owner.name,
+						assignmentId: assignment.id,
+					});
+					if (!res.ok) {
+						throw new Error(`独占资源「${key}」已被 @${res.holder.ownerName} 占用，请调整分工或等其释放`);
+					}
+					claimedKeys.push(key);
+				}
+				const coord = coordinator();
+				const object = assignment.objectId ? this.store.getObject(assignment.objectId) : undefined;
+				const sourceLine = assignment.sourceArtifactId
+					? `｜派生自成果：${assignment.sourceArtifactId}`
+					: assignment.sourceReviewId
+						? `｜派生自复核：${assignment.sourceReviewId}`
+						: "";
+				// Mention ONLY the owner so the verifier stays asleep (zero tokens) until an artifact is submitted.
+				const body = [
+					`【公开分工 ${assignment.id}】「${assignment.title}」`,
+					`负责人：@${input.owner.name}${input.verifier ? `｜独立验证者：${input.verifier.name}（成果提交后自动唤醒）` : ""}${object ? `｜对象：${object.label}` : assignment.target ? `｜目标：${assignment.target}` : ""}${sourceLine}`,
+					`事项类型：${assignmentKindLabel(assignment.kind)}${assignment.requiresReview ? "｜需独立复核" : "｜免复核"}`,
+					`任务说明：\n${assignment.objective}`,
+					...(assignment.scopeRules ? [`范围与禁止项：\n${assignment.scopeRules}`] : []),
+					...(assignment.criteria.length > 0
+						? [`验收要求：\n${assignment.criteria.map((c) => `- ${c}`).join("\n")}`]
+						: []),
+					...(claimedKeys.length > 0 ? [`已锁定独占资源：${claimedKeys.join("、")}`] : []),
+				].join("\n");
+				const { post, deliveries } = this.store.createPostAndDeliveries({
+					engineId: entry.engine.id,
+					authorMemberId: coord.id,
+					authorName: coord.name,
+					authorRole: "coordinator",
+					kind: "assignment",
+					body,
+					mentionText: "",
+					explicitMentions: [input.owner.handle],
+					assignmentId: assignment.id,
+				});
+				return { assignment, post, deliveries };
+			});
+		};
+		const emitPublishedPosts = (
+			published: ReadonlyArray<{
+				post: SentinelSwarmPost;
+				deliveries: ReturnType<EngineStore["createPostAndDeliveries"]>["deliveries"];
+			}>,
+		): void => {
+			for (const { deliveries } of published) {
+				for (const delivery of deliveries) {
+					const recipient = this.store.getMember(delivery.recipientMemberId);
+					if (recipient && recipient.status === "waiting" && isErrorHeld(recipient)) {
+						this.store.updateMember(recipient.id, { stateReason: "idle", stateDetail: null });
+					}
+				}
+			}
+			entry.engine = this.store.getEngine(entry.engine.id) ?? entry.engine;
+			for (const { post } of published) {
+				this.hooks.onPost(entry.engine.id, post);
+			}
+			this.hooks.onChange(entry.engine);
+		};
 
 		return {
 			presetOptional: entry.engine.presetOptional,
@@ -2117,6 +2363,10 @@ export class EngineManager {
 				if ("error" in parsed) return { error: parsed.error };
 				const choice = resolveDispatchPreset(this.agentDir, entry.engine, input.presetId ?? null);
 				if (choice.error) return { error: choice.error };
+				const forkResolved = this.resolveForkSourceSession(entry.engine.id, input.forkFrom);
+				if (forkResolved.error) return { error: forkResolved.error };
+				const sourceCheck = this.validateWorkspaceSource(entry.engine, input.workspaceSource);
+				if (sourceCheck.error) return { error: sourceCheck.error };
 
 				const members = this.store.listMembers(entry.engine.id);
 				if (members.length >= MAX_MEMBERS_PER_ENGINE) {
@@ -2128,32 +2378,396 @@ export class EngineManager {
 				const err = await this.ensureExecution(entry, lifecycle);
 				if (err) return { error: err };
 
-				const workspace = input.workspace ? sanitizeWorkspaceSlug(input.workspace) : null;
-				const member = this.store.createMember({
-					engineId: entry.engine.id,
-					role: input.role,
-					name: parsed.name,
-					handle: parsed.handle,
-					groupName: input.groupName ?? null,
-					presetId: choice.preset?.id ?? null,
-					presetName: choice.preset?.name ?? null,
-					workspace,
+				const workspaceSlug = input.workspace
+					? sanitizeWorkspaceSlug(input.workspace)
+					: input.workspaceSource
+						? sanitizeWorkspaceSlug(parsed.name)
+						: null;
+				const preparedWorkspace = this.prepareMemberWorkspace(
+					entry.engine,
+					workspaceSlug,
+					input.workspaceSource ?? null,
+				);
+				if (preparedWorkspace.error) return { error: preparedWorkspace.error };
+				const { member, post, deliveries } = this.store.runInTransaction(() => {
+					const createdMember = this.store.createMember({
+						engineId: entry.engine.id,
+						role: input.role,
+						name: parsed.name,
+						handle: parsed.handle,
+						groupName: input.groupName ?? null,
+						presetId: choice.preset?.id ?? null,
+						presetName: choice.preset?.name ?? null,
+						workspace: workspaceSlug,
+					});
+					const coord = coordinator();
+					const createdPost = this.store.createPostAndDeliveries({
+						engineId: entry.engine.id,
+						authorMemberId: coord.id,
+						authorName: coord.name,
+						authorRole: "coordinator",
+						kind: "brief",
+						mentionText: "",
+						body: [
+							`【成员入队 · ${createdMember.role === "verifier" ? "验证者" : "执行者"}】@${createdMember.name}${createdMember.groupName ? `（分组 @${createdMember.groupName}）` : ""}${forkResolved.sourceName ? `（继承 @${forkResolved.sourceName} 会话上下文）` : ""}`,
+							...(createdMember.workspace
+								? [
+										`隔离目录：${preparedWorkspace.path ?? `/work/engines/${engineWorkspaceSegment(entry.engine.id)}/members/${createdMember.workspace}`}${preparedWorkspace.seededFrom ? `（已拷贝基准源码 ${preparedWorkspace.seededFrom}）` : ""}`,
+									]
+								: []),
+							input.brief,
+						].join("\n"),
+						explicitMentions: [createdMember.handle],
+					});
+					return { member: createdMember, post: createdPost.post, deliveries: createdPost.deliveries };
 				});
-				const coord = coordinator();
-				const post = this.publishPost(entry, {
-					authorMemberId: coord.id,
-					authorName: coord.name,
-					authorRole: "coordinator",
-					kind: "brief",
-					body: [
-						`【成员入队 · ${member.role === "verifier" ? "验证者" : "执行者"}】@${member.name}${member.groupName ? `（分组 @${member.groupName}）` : ""}`,
-						...(member.workspace ? [`隔离目录：/work/members/${member.workspace}`] : []),
-						input.brief,
-					].join("\n"),
-					explicitMentions: [member.handle],
-				});
+				if (forkResolved.sessionId) {
+					entry.pendingForkSessions.set(member.id, forkResolved.sessionId);
+				}
+				emitPublishedPosts([{ post, deliveries }]);
 				this.schedule();
 				return { member: this.store.getMember(member.id) ?? member, post };
+			},
+			spawnGroup: async (input) => {
+				type PlannedMember = {
+					name: string;
+					handle: string;
+					role: "executor" | "verifier";
+					groupName: string | null;
+					presetId: string | null;
+					presetName: string | null;
+					workspace: string | null;
+					workspaceSource: string | null;
+					forkSessionId: string | null;
+					forkSourceName: string | null;
+				};
+				if (input.members.length === 0) return { error: "至少需要一名新成员" };
+				const briefText = input.brief?.trim() || null;
+				if (!briefText && input.tasks.length === 0) {
+					return { error: "至少需要 brief 或 tasks 之一，否则新成员没有任何唤醒内容" };
+				}
+				const existing = this.store.listMembers(entry.engine.id);
+				if (existing.length + input.members.length > MAX_MEMBERS_PER_ENGINE) {
+					return {
+						error: `成员数量将超过上限（上限 ${MAX_MEMBERS_PER_ENGINE}，当前已有 ${existing.length}，本次新增 ${input.members.length}）`,
+					};
+				}
+				const existingByHandle = new Map(existing.map((member) => [member.handle, member]));
+				const planned: PlannedMember[] = [];
+				const plannedByHandle = new Map<string, PlannedMember>();
+				const seenWorkspaces = new Set<string>(
+					existing
+						.filter((member) => member.status !== "removed" && member.workspace)
+						.map((member) => member.workspace as string),
+				);
+				for (const spec of input.members) {
+					const parsed = parseSwarmMemberName(spec.name);
+					if ("error" in parsed) return { error: parsed.error };
+					if (existingByHandle.has(parsed.handle) || plannedByHandle.has(parsed.handle)) {
+						return { error: `成员名「${parsed.name}」已存在或在本批次重复，请换一个不重名的成员标识` };
+					}
+					const choice = resolveDispatchPreset(this.agentDir, entry.engine, spec.presetId ?? null);
+					if (choice.error) return { error: choice.error };
+					const forkResolved = this.resolveForkSourceSession(entry.engine.id, spec.forkFrom);
+					if (forkResolved.error) return { error: forkResolved.error };
+					const workspaceSource = spec.workspaceSource?.trim() || null;
+					const sourceCheck = this.validateWorkspaceSource(entry.engine, workspaceSource);
+					if (sourceCheck.error) return { error: sourceCheck.error };
+					const workspace = spec.workspace
+						? sanitizeWorkspaceSlug(spec.workspace)
+						: workspaceSource
+							? sanitizeWorkspaceSlug(parsed.name)
+							: null;
+					if (workspace) {
+						if (seenWorkspaces.has(workspace)) {
+							return {
+								error: `隔离目录「${workspace}」已存在或在本批次重复：每个成员应使用不同目录，或省略 workspace 共享项目目录`,
+							};
+						}
+						seenWorkspaces.add(workspace);
+					}
+					const plan: PlannedMember = {
+						name: parsed.name,
+						handle: parsed.handle,
+						role: spec.role,
+						groupName: spec.groupName ?? null,
+						presetId: choice.preset?.id ?? null,
+						presetName: choice.preset?.name ?? null,
+						workspace,
+						workspaceSource,
+						forkSessionId: forkResolved.sessionId ?? null,
+						forkSourceName: forkResolved.sourceName ?? null,
+					};
+					planned.push(plan);
+					plannedByHandle.set(parsed.handle, plan);
+				}
+				const findExisting = (ref: string): SentinelSwarmMember | undefined => {
+					const trimmed = ref.trim();
+					if (!trimmed) return undefined;
+					const byId = existing.find((member) => member.id === trimmed);
+					if (byId) return byId;
+					return existingByHandle.get(normalizeSwarmHandle(trimmed));
+				};
+				const lockPlan = new Map<string, { handle: string; name: string }>();
+				for (const lock of this.store.listResourceLocks(entry.engine.id)) {
+					const holder = existing.find((member) => member.id === lock.ownerMemberId);
+					lockPlan.set(lock.resourceKey.toLowerCase(), {
+						handle: holder?.handle ?? lock.ownerMemberId,
+						name: holder?.name ?? lock.ownerName,
+					});
+				}
+				type PreparedTask = {
+					index: number;
+					title: string;
+					objective: string;
+					ownerPlanned: PlannedMember | null;
+					ownerExisting: SentinelSwarmMember | null;
+					verifierPlanned: PlannedMember | null;
+					verifierExisting: SentinelSwarmMember | null;
+					target: string | null;
+					objectId: string | null;
+					kind: string;
+					scopeRules: string;
+					criteria: string[];
+					requiresReview: boolean;
+					exclusiveResources?: string[];
+				};
+				const preparedTasks: PreparedTask[] = [];
+				for (const [index, task] of input.tasks.entries()) {
+					const title = task.title.trim();
+					const objective = task.objective.trim();
+					if (!title || !objective) return { error: `第 ${index + 1} 项任务缺少标题或任务说明` };
+					const ownerPlanned = plannedByHandle.get(normalizeSwarmHandle(task.owner)) ?? null;
+					let ownerExisting: SentinelSwarmMember | null = null;
+					if (!ownerPlanned) {
+						ownerExisting = findExisting(task.owner) ?? null;
+						if (!ownerExisting || ownerExisting.status === "removed") {
+							return { error: `第 ${index + 1} 项任务负责人「${task.owner}」不存在或已移除` };
+						}
+						if (ownerExisting.role !== "executor") {
+							return { error: `成员 @${ownerExisting.name} 不是执行者，不能作为分工负责人` };
+						}
+					} else if (ownerPlanned.role !== "executor") {
+						return {
+							error: `第 ${index + 1} 项任务负责人 @${ownerPlanned.name} 是新加入的验证者，不能作为分工负责人`,
+						};
+					}
+					let verifierPlanned: PlannedMember | null = null;
+					let verifierExisting: SentinelSwarmMember | null = null;
+					const verifierRef = task.verifier?.trim() || null;
+					if (verifierRef) {
+						verifierPlanned = plannedByHandle.get(normalizeSwarmHandle(verifierRef)) ?? null;
+						if (!verifierPlanned) {
+							verifierExisting = findExisting(verifierRef) ?? null;
+							if (!verifierExisting || verifierExisting.status === "removed") {
+								return { error: `第 ${index + 1} 项任务验证者「${verifierRef}」不存在或已移除` };
+							}
+							if (verifierExisting.role !== "verifier") {
+								return { error: `成员 @${verifierExisting.name} 不是验证者角色` };
+							}
+						} else if (verifierPlanned.role !== "verifier") {
+							return { error: `第 ${index + 1} 项任务验证者 @${verifierPlanned.name} 不是验证者角色` };
+						}
+						const sameAsOwner =
+							(ownerPlanned && verifierPlanned && ownerPlanned.handle === verifierPlanned.handle) ||
+							(!ownerPlanned &&
+								!verifierPlanned &&
+								ownerExisting &&
+								verifierExisting &&
+								ownerExisting.id === verifierExisting.id);
+						if (sameAsOwner) return { error: `第 ${index + 1} 项任务：独立复核限制：验证者不能与负责人相同` };
+					}
+					const objectId = task.objectId?.trim() || null;
+					if (objectId) {
+						const object = this.store.getObject(objectId);
+						if (!object || object.engineId !== entry.engine.id) {
+							return { error: `第 ${index + 1} 项任务：对象 ${objectId} 不存在或不属于当前工程` };
+						}
+					}
+					let target = task.target?.trim() || null;
+					if (!target && objectId) {
+						const object = this.store.getObject(objectId);
+						target = object?.ref ?? object?.label ?? null;
+					}
+					const ownerHandle = ownerPlanned?.handle ?? ownerExisting?.handle ?? "";
+					const ownerName = ownerPlanned?.name ?? ownerExisting?.name ?? "";
+					for (const rawKey of task.exclusiveResources ?? []) {
+						const key = rawKey.trim();
+						if (!key) continue;
+						const normalized = key.toLowerCase();
+						const holder = lockPlan.get(normalized);
+						if (holder && holder.handle !== ownerHandle) {
+							return {
+								error: `第 ${index + 1} 项任务：独占资源「${key}」已被 @${holder.name} 占用，请调整分工或等其释放`,
+							};
+						}
+						lockPlan.set(normalized, { handle: ownerHandle, name: ownerName });
+					}
+					preparedTasks.push({
+						index,
+						title,
+						objective,
+						ownerPlanned,
+						ownerExisting,
+						verifierPlanned,
+						verifierExisting,
+						target,
+						objectId,
+						kind: task.kind?.trim() || "general",
+						scopeRules: task.scopeRules,
+						criteria: task.criteria,
+						requiresReview: task.requiresReview,
+						exclusiveResources: task.exclusiveResources,
+					});
+				}
+				const err = await this.ensureExecution(entry, lifecycle);
+				if (err) return { error: err };
+				const workspacePathsByHandle = new Map<string, string>();
+				const createdHostDirs: string[] = [];
+				const project = this.projectOf(entry.engine);
+				for (const plan of planned) {
+					if (plan.workspace) {
+						const hostDir = memberWorkspaceHostDir(project.cwd, entry.engine.id, plan.workspace);
+						const existedBefore = existsSync(hostDir);
+						const prepared = this.prepareMemberWorkspace(entry.engine, plan.workspace, plan.workspaceSource);
+						if (prepared.error) {
+							for (const dir of createdHostDirs) rmSync(dir, { recursive: true, force: true });
+							return { error: prepared.error };
+						}
+						if (!existedBefore) createdHostDirs.push(hostDir);
+						if (prepared.path) workspacePathsByHandle.set(plan.handle, prepared.path);
+					}
+				}
+				let committed: {
+					createdMembers: SentinelSwarmMember[];
+					workspacePaths: Record<string, string>;
+					briefPost: SentinelSwarmPost | undefined;
+					assignments: SentinelSwarmAssignment[];
+					assignmentPosts: SentinelSwarmPost[];
+					published: Array<{
+						post: SentinelSwarmPost;
+						deliveries: ReturnType<EngineStore["createPostAndDeliveries"]>["deliveries"];
+					}>;
+				};
+				try {
+					committed = this.store.runInTransaction(() => {
+						const createdMembers: SentinelSwarmMember[] = [];
+						const createdByHandle = new Map<string, SentinelSwarmMember>();
+						for (const plan of planned) {
+							const member = this.store.createMember({
+								engineId: entry.engine.id,
+								role: plan.role,
+								name: plan.name,
+								handle: plan.handle,
+								groupName: plan.groupName,
+								presetId: plan.presetId,
+								presetName: plan.presetName,
+								workspace: plan.workspace,
+							});
+							createdMembers.push(member);
+							createdByHandle.set(plan.handle, member);
+						}
+						const workspacePaths: Record<string, string> = {};
+						for (const member of createdMembers) {
+							if (member.workspace) {
+								workspacePaths[member.id] = workspacePathsByHandle.get(member.handle) ?? member.workspace;
+							}
+						}
+						const published: Array<{
+							post: SentinelSwarmPost;
+							deliveries: ReturnType<EngineStore["createPostAndDeliveries"]>["deliveries"];
+						}> = [];
+						let briefPost: SentinelSwarmPost | undefined;
+						if (briefText) {
+							const coord = coordinator();
+							const lines = [`【成组入队 · ${createdMembers.length} 名成员】`];
+							for (const member of createdMembers) {
+								const plan = plannedByHandle.get(member.handle);
+								const roleLabel = member.role === "verifier" ? "验证者" : "执行者";
+								const extras = [
+									member.groupName ? `分组 @${member.groupName}` : "",
+									plan?.forkSourceName ? `分叉自 @${plan.forkSourceName}` : "",
+									member.workspace && workspacePaths[member.id]
+										? `隔离目录：${workspacePaths[member.id]}`
+										: "",
+								].filter(Boolean);
+								lines.push(
+									`- @${member.name}（${roleLabel}${extras.length > 0 ? `，${extras.join("，")}` : ""}）`,
+								);
+							}
+							lines.push("", briefText);
+							const createdBrief = this.store.createPostAndDeliveries({
+								engineId: entry.engine.id,
+								authorMemberId: coord.id,
+								authorName: coord.name,
+								authorRole: "coordinator",
+								kind: "brief",
+								mentionText: "",
+								body: lines.join("\n"),
+								explicitMentions: createdMembers.map((member) => member.handle),
+							});
+							briefPost = createdBrief.post;
+							published.push(createdBrief);
+						}
+						const assignments: SentinelSwarmAssignment[] = [];
+						const assignmentPosts: SentinelSwarmPost[] = [];
+						for (const task of preparedTasks) {
+							const owner = task.ownerPlanned
+								? createdByHandle.get(task.ownerPlanned.handle)
+								: task.ownerExisting
+									? (this.store.getMember(task.ownerExisting.id) ?? task.ownerExisting)
+									: undefined;
+							if (!owner || owner.status === "removed") {
+								throw new Error(`第 ${task.index + 1} 项任务负责人已不存在或已移除`);
+							}
+							const verifier = task.verifierPlanned
+								? createdByHandle.get(task.verifierPlanned.handle)
+								: task.verifierExisting
+									? (this.store.getMember(task.verifierExisting.id) ?? task.verifierExisting)
+									: null;
+							let issued: ReturnType<typeof issueAssignmentRecord>;
+							try {
+								issued = issueAssignmentRecord({
+									owner,
+									verifier: verifier ?? null,
+									title: task.title,
+									objective: task.objective,
+									target: task.target,
+									objectId: task.objectId,
+									kind: task.kind,
+									scopeRules: task.scopeRules,
+									criteria: task.criteria,
+									requiresReview: task.requiresReview,
+									exclusiveResources: task.exclusiveResources,
+								});
+							} catch (error) {
+								throw new Error(`第 ${task.index + 1} 项任务「${task.title}」创建失败：${errorText(error)}`);
+							}
+							assignments.push(issued.assignment);
+							assignmentPosts.push(issued.post);
+							published.push({ post: issued.post, deliveries: issued.deliveries });
+						}
+						return { createdMembers, workspacePaths, briefPost, assignments, assignmentPosts, published };
+					});
+				} catch (error) {
+					for (const dir of createdHostDirs) rmSync(dir, { recursive: true, force: true });
+					return { error: errorText(error) };
+				}
+				for (const member of committed.createdMembers) {
+					const plan = plannedByHandle.get(member.handle);
+					if (plan?.forkSessionId) {
+						entry.pendingForkSessions.set(member.id, plan.forkSessionId);
+					}
+				}
+				emitPublishedPosts(committed.published);
+				this.schedule();
+				return {
+					members: committed.createdMembers.map((member) => this.store.getMember(member.id) ?? member),
+					assignments: committed.assignments,
+					briefPost: committed.briefPost,
+					assignmentPosts: committed.assignmentPosts,
+					workspacePaths: committed.workspacePaths,
+				};
 			},
 			removeMember: async (memberNameOrId, reason) => {
 				const target = this.findMember(entry.engine.id, memberNameOrId);
@@ -2171,6 +2785,8 @@ export class EngineManager {
 				});
 				this.store.skipPendingDeliveriesForMember(target.id);
 				if (runner) await runner.abort(`协调者移除成员：${reason}`);
+				entry.pendingForkSessions.delete(target.id);
+				entry.workingTelemetry.delete(target.id);
 				this.store.releaseMemberLocks(target.id);
 				const coord = coordinator();
 				this.publishPost(entry, {
@@ -2283,80 +2899,29 @@ export class EngineManager {
 				}
 				const kind = input.kind?.trim() || sourceAssignment?.kind || "general";
 
-				// Pre-check exclusive resource locks before creating the assignment.
-				const claimedKeys: string[] = [];
-				for (const rawKey of input.exclusiveResources ?? []) {
-					const key = rawKey.trim();
-					if (!key) continue;
-					const res = this.store.acquireResourceLock({
-						engineId: entry.engine.id,
-						resourceKey: key,
-						ownerMemberId: owner.id,
-						ownerName: owner.name,
-					});
-					if (!res.ok) {
-						for (const acquired of claimedKeys)
-							this.store.releaseResourceLock(entry.engine.id, acquired, owner.id);
-						return { error: `独占资源「${key}」已被 @${res.holder.ownerName} 占用，请调整分工或等其释放` };
-					}
-					claimedKeys.push(key);
-				}
-
-				let assignment: SentinelSwarmAssignment;
+				let issued: ReturnType<typeof issueAssignmentRecord>;
 				try {
-					assignment = this.store.createAssignment({
-						engineId: entry.engine.id,
+					issued = issueAssignmentRecord({
+						owner,
+						verifier: verifier ?? null,
 						title: input.title,
 						objective: input.objective,
 						target,
 						objectId,
 						kind,
-						ownerMemberId: owner.id,
-						ownerName: owner.name,
-						verifierMemberId: verifier?.id ?? null,
-						verifierName: verifier?.name ?? null,
 						scopeRules: input.scopeRules,
 						criteria: input.criteria,
 						requiresReview: input.requiresReview,
+						exclusiveResources: input.exclusiveResources,
 						sourceArtifactId,
 						sourceReviewId,
 					});
 				} catch (error) {
-					for (const acquired of claimedKeys) {
-						this.store.releaseResourceLock(entry.engine.id, acquired, owner.id);
-					}
 					return { error: errorText(error) };
 				}
-				const coord = coordinator();
-				const object = assignment.objectId ? this.store.getObject(assignment.objectId) : undefined;
-				const sourceLine = assignment.sourceArtifactId
-					? `｜派生自成果：${assignment.sourceArtifactId}`
-					: assignment.sourceReviewId
-						? `｜派生自复核：${assignment.sourceReviewId}`
-						: "";
-				// Mention ONLY the owner so the verifier stays asleep (zero tokens) until an artifact is submitted.
-				const body = [
-					`【公开分工 ${assignment.id}】「${assignment.title}」`,
-					`负责人：@${owner.name}${verifier ? `｜独立验证者：${verifier.name}（成果提交后自动唤醒）` : ""}${object ? `｜对象：${object.label}` : assignment.target ? `｜目标：${assignment.target}` : ""}${sourceLine}`,
-					`事项类型：${assignmentKindLabel(assignment.kind)}${assignment.requiresReview ? "｜需独立复核" : "｜免复核"}`,
-					`任务说明：\n${assignment.objective}`,
-					...(assignment.scopeRules ? [`范围与禁止项：\n${assignment.scopeRules}`] : []),
-					...(assignment.criteria.length > 0
-						? [`验收要求：\n${assignment.criteria.map((c) => `- ${c}`).join("\n")}`]
-						: []),
-					...(claimedKeys.length > 0 ? [`已锁定独占资源：${claimedKeys.join("、")}`] : []),
-				].join("\n");
-				const post = this.publishPost(entry, {
-					authorMemberId: coord.id,
-					authorName: coord.name,
-					authorRole: "coordinator",
-					kind: "assignment",
-					body,
-					explicitMentions: [owner.handle],
-					assignmentId: assignment.id,
-				});
+				emitPublishedPosts([{ post: issued.post, deliveries: issued.deliveries }]);
 				this.schedule();
-				return { assignment, post };
+				return { assignment: issued.assignment, post: issued.post };
 			},
 			updateAssignment: async (input) => {
 				const existing = this.store.getAssignment(input.assignmentId);
@@ -2368,7 +2933,10 @@ export class EngineManager {
 				const coord = coordinator();
 
 				if (input.cancelReason) {
-					const updated = this.store.updateAssignment(existing.id, { status: "cancelled" });
+					const updated = this.store.runInTransaction(() => {
+						this.store.releaseAssignmentLocks(existing.id);
+						return this.store.updateAssignment(existing.id, { status: "cancelled" });
+					});
 					this.publishPost(entry, {
 						authorMemberId: coord.id,
 						authorName: coord.name,
@@ -2382,6 +2950,7 @@ export class EngineManager {
 
 				const patch: Partial<SentinelSwarmAssignment> = {};
 				const notifyHandles: string[] = [];
+				let nextOwnerForLocks: SentinelSwarmMember | undefined;
 				if (input.owner) {
 					const nextOwner = this.findMember(entry.engine.id, input.owner);
 					if (!nextOwner || nextOwner.status === "removed" || nextOwner.role !== "executor") {
@@ -2390,6 +2959,7 @@ export class EngineManager {
 					patch.ownerMemberId = nextOwner.id;
 					patch.ownerName = nextOwner.name;
 					notifyHandles.push(nextOwner.handle);
+					if (nextOwner.id !== existing.ownerMemberId) nextOwnerForLocks = nextOwner;
 				}
 				if (input.verifier !== undefined) {
 					if (input.verifier === null) {
@@ -2411,7 +2981,16 @@ export class EngineManager {
 				if (input.criteria !== undefined) patch.criteria = input.criteria;
 				if (input.requiresReview !== undefined) patch.requiresReview = input.requiresReview;
 
-				const updated = this.store.updateAssignment(existing.id, patch);
+				const updated = this.store.runInTransaction(() => {
+					const saved = this.store.updateAssignment(existing.id, patch);
+					if (saved && nextOwnerForLocks) {
+						this.store.transferAssignmentLocks(existing.id, nextOwnerForLocks.id, nextOwnerForLocks.name);
+					}
+					if (saved && saved.status === "submitted" && !saved.requiresReview) {
+						this.store.releaseAssignmentLocks(existing.id);
+					}
+					return saved;
+				});
 				if (updated) {
 					this.publishPost(entry, {
 						authorMemberId: coord.id,
@@ -2441,21 +3020,22 @@ export class EngineManager {
 				}
 				const latest = this.store.getEngine(entry.engine.id);
 				if (!latest) return { ok: false, error: "工程不存在" };
-				// A team's Goal is its finish gate: only proven completion or an explicit
+				// A Swarm run's Goal is its finish gate: only proven completion or an explicit
 				// blocker report opens the final conclusion/report submission.
-				if (latest.kind === "team") {
-					if (!latest.goal) {
-						return {
-							ok: false,
-							error: "蜂群还没有 Goal：请先调用 swarm_goal_set 从任务说明提炼目标与逐条验收标准，达成或上报阻塞后才能用 swarm_finish 收尾。",
-						};
-					}
-					if (latest.goal.status === "active") {
-						return {
-							ok: false,
-							error: `Goal 尚未达成（自动续跑已用 ${latest.goal.roundsUsed}/${normalizeTeamGoalRoundLimit(latest.limits.roundLimit)} 轮）：请继续推进；满足全部验收标准后用 swarm_goal_complete 逐条提交证据，确实无法推进时用 swarm_goal_blocked 上报阻塞。`,
-						};
-					}
+				if (!latest.goal) {
+					return {
+						ok: false,
+						error:
+							latest.kind === "team"
+								? "蜂群还没有 Goal：请先调用 swarm_goal_set 从任务说明提炼目标与逐条验收标准，达成或上报阻塞后才能用 swarm_finish 收尾。"
+								: "工程还没有 Goal：请先调用 swarm_goal_set 从目标清单与指挥思路提炼目标与逐条验收标准，达成或上报阻塞后才能用 swarm_finish 收尾。",
+					};
+				}
+				if (latest.goal.status === "active") {
+					return {
+						ok: false,
+						error: `Goal 尚未达成（自动续跑已用 ${latest.goal.roundsUsed}/${normalizeTeamGoalRoundLimit(latest.limits.roundLimit)} 轮）：请继续推进；满足全部验收标准后用 swarm_goal_complete 逐条提交证据，确实无法推进时用 swarm_goal_blocked 上报阻塞。`,
+					};
 				}
 				const workingMembers = latest.members.filter(
 					(member) =>
@@ -2596,10 +3176,10 @@ export class EngineManager {
 			setGoal: async (input) => {
 				const before = this.store.getEngine(entry.engine.id);
 				if (!before) return { error: "工程不存在" };
-				if (before.kind !== "team") return { error: "只有蜂群协调者可以设定 Goal" };
+				const subjectLabel = before.kind === "team" ? "本蜂群" : "本工程";
 				if (before.goal) {
 					return {
-						error: `本蜂群已有 Goal（${teamGoalStatusLabel(before.goal.status)}），不能重复设定或覆盖；请围绕现有 Goal 推进。`,
+						error: `${subjectLabel}已有 Goal（${teamGoalStatusLabel(before.goal.status)}），不能重复设定或覆盖；请围绕现有 Goal 推进。`,
 					};
 				}
 				const err = await this.ensureExecution(entry, lifecycle);
@@ -2608,7 +3188,7 @@ export class EngineManager {
 				if (!latest) return { error: "工程不存在" };
 				if (latest.goal) {
 					return {
-						error: `本蜂群已有 Goal（${teamGoalStatusLabel(latest.goal.status)}），不能重复设定或覆盖；请围绕现有 Goal 推进。`,
+						error: `${subjectLabel}已有 Goal（${teamGoalStatusLabel(latest.goal.status)}），不能重复设定或覆盖；请围绕现有 Goal 推进。`,
 					};
 				}
 				const objective = input.objective.trim();
@@ -2631,14 +3211,14 @@ export class EngineManager {
 			},
 			goalProgress: async (input) => {
 				const existing = storedGoal();
-				if (!existing) return { error: "当前蜂群还没有 Goal：请先调用 swarm_goal_set" };
+				if (!existing) return { error: "当前还没有 Goal：请先调用 swarm_goal_set" };
 				if (existing.status !== "active") {
 					return { error: `Goal 当前状态为「${teamGoalStatusLabel(existing.status)}」，不能更新进度` };
 				}
 				const err = await this.ensureExecution(entry, lifecycle);
 				if (err) return { error: err };
 				const latest = this.store.getEngine(entry.engine.id);
-				if (!latest?.goal) return { error: "当前蜂群还没有 Goal：请先调用 swarm_goal_set" };
+				if (!latest?.goal) return { error: "当前还没有 Goal：请先调用 swarm_goal_set" };
 				if (latest.goal.status !== "active") {
 					return { error: `Goal 当前状态为「${teamGoalStatusLabel(latest.goal.status)}」，不能更新进度` };
 				}
@@ -2648,14 +3228,14 @@ export class EngineManager {
 			},
 			completeGoal: async (completion) => {
 				const existing = storedGoal();
-				if (!existing) return { error: "当前蜂群还没有 Goal：请先调用 swarm_goal_set" };
+				if (!existing) return { error: "当前还没有 Goal：请先调用 swarm_goal_set" };
 				if (existing.status !== "active") {
 					return { error: `Goal 当前状态为「${teamGoalStatusLabel(existing.status)}」，不能再次声明达成` };
 				}
 				const err = await this.ensureExecution(entry, lifecycle);
 				if (err) return { error: err };
 				const latest = this.store.getEngine(entry.engine.id);
-				if (!latest?.goal) return { error: "当前蜂群还没有 Goal：请先调用 swarm_goal_set" };
+				if (!latest?.goal) return { error: "当前还没有 Goal：请先调用 swarm_goal_set" };
 				if (latest.goal.status !== "active") {
 					return { error: `Goal 当前状态为「${teamGoalStatusLabel(latest.goal.status)}」，不能再次声明达成` };
 				}
@@ -2666,7 +3246,7 @@ export class EngineManager {
 			},
 			blockGoal: async (input) => {
 				const existing = storedGoal();
-				if (!existing) return { error: "当前蜂群还没有 Goal：请先调用 swarm_goal_set" };
+				if (!existing) return { error: "当前还没有 Goal：请先调用 swarm_goal_set" };
 				if (existing.status !== "active") {
 					return { error: `Goal 当前状态为「${teamGoalStatusLabel(existing.status)}」，不能再次上报阻塞` };
 				}
@@ -2677,7 +3257,7 @@ export class EngineManager {
 				const err = await this.ensureExecution(entry, lifecycle);
 				if (err) return { error: err };
 				const latest = this.store.getEngine(entry.engine.id);
-				if (!latest?.goal) return { error: "当前蜂群还没有 Goal：请先调用 swarm_goal_set" };
+				if (!latest?.goal) return { error: "当前还没有 Goal：请先调用 swarm_goal_set" };
 				if (latest.goal.status !== "active") {
 					return { error: `Goal 当前状态为「${teamGoalStatusLabel(latest.goal.status)}」，不能再次上报阻塞` };
 				}
@@ -2737,11 +3317,9 @@ export class EngineManager {
 			entry,
 			kind === "initial"
 				? team
-					? `蜂群「${engine.name}」已启动。请先阅读任务说明，调用 swarm_goal_set 从任务说明提炼一个明确 Goal 和逐条可验收标准（不要编造任务说明之外的要求），再使用 swarm_add_member 组建具名执行者与独立验证者团队，用 swarm_assign 发布公开分工，然后直接结束本轮等待成员在黑板汇报。`
-					: `Swarm 工程「${engine.name}」已启动。请先阅读目标清单与指挥思路，使用 swarm_add_member 组建具名执行者与独立验证者团队，用 swarm_assign 发布公开分工，然后直接结束本轮等待成员在黑板汇报。`
-				: team
-					? buildTeamResumePrompt(engine, finishLabel)
-					: `Swarm 工程已恢复运行。当前团队：\n${formatSwarmRoster(engine.members)}\n当前对象：\n${formatSwarmObjects(engine.objects, 30)}\n当前分工：\n${formatSwarmAssignments(engine.assignments, engine.artifacts, engine.reviews, engine.objects)}\n请检查是否有待处理通知或阻塞项，继续推进或用 swarm_finish 提交${finishLabel}。`,
+					? `蜂群「${engine.name}」已启动。请先阅读任务说明，调用 swarm_goal_set 从任务说明提炼一个明确 Goal 和逐条可验收标准（不要编造任务说明之外的要求），再使用 swarm_add_member / swarm_spawn_group 组建具名执行者与独立验证者团队、发布公开分工，然后直接结束本轮等待成员在黑板汇报。`
+					: `Swarm 工程「${engine.name}」已启动。请先阅读目标清单与指挥思路，调用 swarm_goal_set 从目标清单与指挥思路提炼一个明确 Goal 和逐条可验收标准（不要编造范围之外的要求），再使用 swarm_add_member / swarm_spawn_group 组建具名执行者与独立验证者团队、发布公开分工，然后直接结束本轮等待成员在黑板汇报。`
+				: buildSwarmResumePrompt(engine, finishLabel),
 		);
 	}
 
@@ -2797,9 +3375,7 @@ export class EngineManager {
 			],
 		});
 		await resourceLoader.reload();
-		const coordinatorTools = createSwarmCoordinatorTools(this.coordinatorPort(entry)).filter(
-			(tool) => entry.engine.kind === "team" || !TEAM_GOAL_TOOL_NAMES.has(tool.name),
-		);
+		const coordinatorTools = createSwarmCoordinatorTools(this.coordinatorPort(entry));
 		const created = await createAgentSession({
 			cwd: project.cwd,
 			agentDir: this.agentDir,
@@ -2924,7 +3500,6 @@ export class EngineManager {
 					if (
 						latest &&
 						latest.status === "running" &&
-						latest.kind === "team" &&
 						latest.goal?.status === "active" &&
 						entry.lifecycle === lifecycle &&
 						!entry.deleting
@@ -3056,22 +3631,9 @@ export class EngineManager {
 		const pauseForNoProgress = () => {
 			void this.pauseEngineInternal(entry, t("团队全部静默且协调者未推进，工程已暂停等待操作员"), "manual");
 		};
-		if (engine.kind !== "team") {
-			if (entry.nudges >= MAX_QUIET_NUDGES) {
-				pauseForNoProgress();
-				return;
-			}
-			entry.nudges += 1;
-			const hint =
-				blockedMembers.length > 0
-					? situation
-					: unsettled.length > 0
-						? situation
-						: "全队当前静默且无未结案分工。若所有目标已处理完毕，请调用 swarm_finish 提交总报告；否则继续添加成员或分工。";
-			void this.promptCoordinator(entry, hint);
-			return;
-		}
-		const finishLabel = engine.reportTemplate ? "总报告" : "最终结论";
+		const team = engine.kind === "team";
+		const subjectLabel = team ? "蜂群" : "工程";
+		const finishLabel = team && !engine.reportTemplate ? "最终结论" : "总报告";
 		const goal = engine.goal;
 		if (!goal) {
 			if (entry.nudges >= MAX_QUIET_NUDGES) {
@@ -3079,9 +3641,10 @@ export class EngineManager {
 				return;
 			}
 			entry.nudges += 1;
+			const sourceHint = team ? "任务说明" : "目标清单与指挥思路";
 			void this.promptCoordinator(
 				entry,
-				`蜂群当前静默，尚未设定 Goal。请先根据任务说明调用 swarm_goal_set 提炼目标与逐条验收标准，再继续添加成员或分工；Goal 达成或上报阻塞后调用 swarm_finish 提交${finishLabel}。`,
+				`${subjectLabel}当前静默，尚未设定 Goal。${situation}请先根据${sourceHint}调用 swarm_goal_set 提炼目标与逐条验收标准，再继续添加成员或分工；Goal 达成或上报阻塞后调用 swarm_finish 提交${finishLabel}。`,
 			);
 			return;
 		}
@@ -3095,13 +3658,22 @@ export class EngineManager {
 				this.hooks.onChange(entry.engine);
 				const note =
 					advance.reason === "limit"
-						? t("Goal 未达成且自动续跑已达上限（{used}/{limit} 轮），蜂群已暂停等待操作员", {
-								used: goal.roundsUsed,
-								limit: roundLimit,
-							})
-						: t("Goal 未达成且连续 {count} 轮没有任何新进展，蜂群已暂停等待操作员", {
-								count: TEAM_GOAL_NO_PROGRESS_LIMIT,
-							});
+						? team
+							? t("Goal 未达成且自动续跑已达上限（{used}/{limit} 轮），蜂群已暂停等待操作员", {
+									used: goal.roundsUsed,
+									limit: roundLimit,
+								})
+							: t("Goal 未达成且自动续跑已达上限（{used}/{limit} 轮），工程已暂停等待操作员", {
+									used: goal.roundsUsed,
+									limit: roundLimit,
+								})
+						: team
+							? t("Goal 未达成且连续 {count} 轮没有任何新进展，蜂群已暂停等待操作员", {
+									count: TEAM_GOAL_NO_PROGRESS_LIMIT,
+								})
+							: t("Goal 未达成且连续 {count} 轮没有任何新进展，工程已暂停等待操作员", {
+									count: TEAM_GOAL_NO_PROGRESS_LIMIT,
+								});
 				void this.pauseEngineInternal(entry, note, "manual");
 				return;
 			}
@@ -3120,9 +3692,13 @@ export class EngineManager {
 				entry.engine = this.store.getEngine(engine.id) ?? entry.engine;
 				this.hooks.onChange(entry.engine);
 				if (!fuseHit) return;
-				const note = t("Goal 未达成且连续 {count} 轮没有任何新进展，蜂群已暂停等待操作员", {
-					count: TEAM_GOAL_NO_PROGRESS_LIMIT,
-				});
+				const note = team
+					? t("Goal 未达成且连续 {count} 轮没有任何新进展，蜂群已暂停等待操作员", {
+							count: TEAM_GOAL_NO_PROGRESS_LIMIT,
+						})
+					: t("Goal 未达成且连续 {count} 轮没有任何新进展，工程已暂停等待操作员", {
+							count: TEAM_GOAL_NO_PROGRESS_LIMIT,
+						});
 				void this.pauseEngineInternal(entry, note, "manual");
 				return;
 			}
@@ -3203,7 +3779,89 @@ export class EngineManager {
 		if (entry.memberPromises.size > 0) {
 			await Promise.allSettled([...entry.memberPromises.values()]);
 		}
+		entry.workingTelemetry.clear();
+		this.syncStallTimer();
 		entry.engine = this.store.getEngine(entry.engine.id) ?? entry.engine;
+	}
+
+	/**
+	 * Keep one unref'd periodic stall-monitor interval running only while at least
+	 * one Swarm member is executing a turn.
+	 */
+	private syncStallTimer(): void {
+		let hasWorking = false;
+		if (!this.disposed) {
+			for (const entry of this.live.values()) {
+				if (!entry.deleting && entry.engine.status === "running" && entry.workingTelemetry.size > 0) {
+					hasWorking = true;
+					break;
+				}
+			}
+		}
+		if (!hasWorking) {
+			if (this.stallTimer) {
+				clearInterval(this.stallTimer);
+				this.stallTimer = undefined;
+			}
+			return;
+		}
+		if (this.stallTimer) return;
+		const timer = setInterval(() => this.checkStalledMembers(), MEMBER_STALL_CHECK_INTERVAL_MS);
+		timer.unref?.();
+		this.stallTimer = timer;
+	}
+
+	/**
+	 * Deterministic slow-livelock monitor (zero extra model tokens): when a working
+	 * member has been active for MEMBER_STALL_HEARTBEAT_MS without posting to the
+	 * blackboard, submitting an artifact/review, or reporting a finding, send a
+	 * system notice waking `@coordinator` to evaluate whether to intervene.
+	 */
+	private checkStalledMembers(now = Date.now()): void {
+		if (this.disposed) return;
+		let anyAlerted = false;
+		for (const entry of this.live.values()) {
+			if (entry.deleting || entry.engine.architecture !== "swarm" || entry.engine.status !== "running") continue;
+			const engine = this.store.getEngine(entry.engine.id);
+			if (!engine || engine.status !== "running") continue;
+			entry.engine = engine;
+			const coordIds = coordinatorIdList(engine);
+			if (coordIds.length === 0) continue;
+			for (const [memberId, telemetry] of [...entry.workingTelemetry]) {
+				if (!entry.memberPromises.has(memberId)) {
+					entry.workingTelemetry.delete(memberId);
+					continue;
+				}
+				const sinceLastYield = now - telemetry.lastYieldAt;
+				const sinceLastAlert = telemetry.lastAlertAt > 0 ? now - telemetry.lastAlertAt : Number.POSITIVE_INFINITY;
+				if (sinceLastYield < MEMBER_STALL_HEARTBEAT_MS || sinceLastAlert < MEMBER_STALL_HEARTBEAT_MS) continue;
+				const member = this.store.getMember(memberId);
+				if (!member || member.status !== "working") continue;
+				telemetry.lastAlertAt = now;
+				const elapsedMin = Math.max(1, Math.round((now - telemetry.startedAt) / 60_000));
+				const quietMin = Math.max(1, Math.round(sinceLastYield / 60_000));
+				const related = this.store
+					.listAssignments(engine.id)
+					.filter(
+						(item) =>
+							item.status !== "cancelled" &&
+							(item.ownerMemberId === member.id || item.verifierMemberId === member.id),
+					)
+					.map((item) => `${item.id}「${item.title}」[${item.status}]`);
+				const relatedNote = related.length > 0 ? `（相关分工：${related.join("、")}）` : "";
+				this.publishPost(entry, {
+					authorMemberId: null,
+					authorName: "system",
+					authorRole: "system",
+					kind: "system",
+					body: `【成员长耗时停滞提醒】成员 @${member.name} 本轮已连续执行约 ${elapsedMin} 分钟，且最近 ${quietMin} 分钟内无任何黑板发言、候选成果、复核或新漏洞提交${relatedNote}。请评估该成员是否在慢速死磕单一障碍：如仍在正常深入可结束本轮继续等待；如确已陷入无效循环，可发布新指令转向、调整/拆小分工，或用 swarm_remove_member 替换该成员。`,
+					extraRecipientIds: coordIds,
+				});
+				anyAlerted = true;
+			}
+		}
+		if (anyAlerted) this.schedule();
+		this.syncStallTimer();
 	}
 
 	private async stopCoordinator(entry: EngineLive): Promise<void> {
@@ -3326,6 +3984,8 @@ export class EngineManager {
 			coordinatorUnsubscribe: () => {},
 			runners: new Map(),
 			memberPromises: new Map(),
+			pendingForkSessions: new Map(),
+			workingTelemetry: new Map(),
 			coordinatorSeq: this.store.listEvents(engine.id).length,
 			memberSeq: new Map(),
 			pendingCoordinatorPrompts: [],
@@ -3358,11 +4018,9 @@ export class EngineManager {
 		this.hooks.onMemberEvent(memberId, event);
 	}
 
-	private projectOf(engine: SentinelEngine): SentinelProjectInfo {
+	private tryProjectOf(engine: SentinelEngine): SentinelProjectInfo | undefined {
 		const project = listProjects(this.agentDir).projects.find((item) => item.id === engine.projectId);
-		if (!project) {
-			throw new Error(t("工程所属项目「{project}」已不存在，无法继续执行", { project: engine.projectName }));
-		}
+		if (!project) return undefined;
 		const containerRoot = projectContainerRoot(project);
 		return {
 			id: project.id,
@@ -3372,6 +4030,14 @@ export class EngineManager {
 			executorKind: project.executorKind ?? "container",
 			...(containerRoot !== "/work" ? { containerRoot } : {}),
 		};
+	}
+
+	private projectOf(engine: SentinelEngine): SentinelProjectInfo {
+		const resolved = this.tryProjectOf(engine);
+		if (!resolved) {
+			throw new Error(t("工程所属项目「{project}」已不存在，无法继续执行", { project: engine.projectName }));
+		}
+		return resolved;
 	}
 
 	private async ensureModelRuntime(): Promise<ModelRuntime> {
@@ -3491,6 +4157,35 @@ function sanitizeWorkspaceSlug(raw: string): string {
 	);
 }
 
+/** Host directory root owning all isolated member workspaces of one engine under the project work dir. */
+function engineWorkspaceHostRoot(projectCwd: string, engineId: string): string {
+	return join(projectCwd, "engines", engineWorkspaceSegment(engineId));
+}
+
+/** Host directory that backs one member's isolated workspace under the project work dir. */
+function memberWorkspaceHostDir(projectCwd: string, engineId: string, workspace: string): string {
+	const scoped = join(engineWorkspaceHostRoot(projectCwd, engineId), "members", workspace);
+	const legacy = join(projectCwd, "members", workspace);
+	if (!existsSync(scoped) && existsSync(legacy)) return legacy;
+	return scoped;
+}
+
+/**
+ * The workspace path as the member sees it: the host path for a local executor,
+ * the project-relative container path (`/work/engines/<engine>/members/<slug>` or
+ * `<containerRoot>/engines/<engine>/members/<slug>`) for a container executor.
+ */
+function memberWorkspacePathLabel(
+	project: Pick<SentinelProjectInfo, "cwd" | "executorKind" | "containerRoot">,
+	engineId: string,
+	workspace: string,
+): string {
+	const hostDir = memberWorkspaceHostDir(project.cwd, engineId, workspace);
+	if ((project.executorKind ?? "container") === "local") return hostDir;
+	const rel = relative(project.cwd, hostDir).replace(/\\/g, "/");
+	return containerPathFor(`/work/${rel}`, project.containerRoot ?? "/work");
+}
+
 export function allowedPresets(agentDir: string, engine: Pick<SentinelEngine, "presetIds">): SentinelPreset[] {
 	const enabled = listEnabledPresets(agentDir);
 	if (engine.presetIds.length === 0) return enabled;
@@ -3560,7 +4255,10 @@ export function resolveDispatchPreset(
 	return { preset };
 }
 
-function buildTeamResumePrompt(engine: SentinelEngine, finishLabel: string): string {
+function buildSwarmResumePrompt(engine: SentinelEngine, finishLabel: string): string {
+	const team = engine.kind === "team";
+	const header = team ? "蜂群已恢复运行。" : "Swarm 工程已恢复运行。";
+	const sourceHint = team ? "任务说明" : "目标清单与指挥思路";
 	const teamLines = [
 		formatSwarmConclusionDigest(engine.assignments, engine.artifacts, engine.reviews),
 		"",
@@ -3574,10 +4272,10 @@ function buildTeamResumePrompt(engine: SentinelEngine, finishLabel: string): str
 	const goal = engine.goal;
 	if (!goal) {
 		return [
-			"蜂群已恢复运行。",
+			header,
 			teamLines,
 			"",
-			`当前尚未设定 Goal：请先根据任务说明调用 swarm_goal_set 提炼目标与逐条验收标准；Goal 达成或上报阻塞后，再用 swarm_finish 提交${finishLabel}。`,
+			`当前尚未设定 Goal：请先根据${sourceHint}调用 swarm_goal_set 提炼目标与逐条验收标准；Goal 达成或上报阻塞后，再用 swarm_finish 提交${finishLabel}。`,
 		].join("\n");
 	}
 	const limit = normalizeTeamGoalRoundLimit(engine.limits.roundLimit);
@@ -3587,7 +4285,7 @@ function buildTeamResumePrompt(engine: SentinelEngine, finishLabel: string): str
 			: goal.status === "completed"
 				? `Goal 已完成：请检查未结案分工与待处理通知，确认后调用 swarm_finish 提交${finishLabel}。`
 				: `Goal 已上报阻塞：请调用 swarm_finish 提交${finishLabel}，并写明阻塞原因与证据。`;
-	return ["蜂群已恢复运行。", formatTeamGoal(goal, limit), "", teamLines, "", guidance].join("\n");
+	return [header, formatTeamGoal(goal, limit), "", teamLines, "", guidance].join("\n");
 }
 
 function buildTeamCoordinatorBrief(
@@ -3638,6 +4336,8 @@ function buildTeamCoordinatorBrief(
 		"",
 		"Swarm 协作规则：",
 		"- 使用 swarm_add_member 添加具名执行者（role='executor'）和独立验证者（role='verifier'）。每个成员拥有持久独立会话，完成一阶段后自动进入等待态（零 token），被黑板 @提及时带原会话唤醒。",
+		"- 需要一次招多名成员并分片派活时用 swarm_spawn_group：同一次调用里先创建全部成员和分工（不写 owner 的任务按顺序轮流分给新建执行者），全部就绪后才统一唤醒，成员不会先空醒一轮。",
+		"- 需要改源码或写文件时，给执行者指定 workspace（或在 swarm_spawn_group 传 workspace: true），需要拷贝基准目录时附加 workspace_source：运行时会在项目 engines/<engine>/members/ 下创建独立隔离目录并拷贝基准源码，把该成员的会话默认工作目录切到该目录，避免多人互相覆盖文件；需要复用已探索完上下文的等待态成员时可传 fork_from 分叉其会话。",
 		engine.presetOptional
 			? "- 添加成员前先看「可用预设 Agent」：职责与某个预设的描述、标签吻合，就用 preset 指定它；没有合适的就省略 preset，用默认 Agent。不要为了用预设而硬套，也不要每次都用同一个。"
 			: "- 添加成员前先看「可用预设 Agent」：本蜂群要求每个成员都必须指定一个预设，省略 preset 会被拒绝；没有完全吻合的就选描述与标签最接近的那个，不要乱选，也不要每次都用同一个。",
@@ -3715,8 +4415,18 @@ export function buildCoordinatorBrief(
 		`- 单成员 token 上限：${engine.limits.tokenLimit ?? "无"}`,
 		`- 单轮时间上限：${engine.limits.timeLimitMin ? `${engine.limits.timeLimitMin} 分钟` : "无"}`,
 		"",
+		"Goal 规则（仅协调者可用；Goal 只属于本工程，不展示给成员）：",
+		`- 启动后先用 swarm_goal_set 从目标清单与指挥思路提炼唯一 Goal 与逐条可验证的验收标准（1-${TEAM_GOAL_MAX_CRITERIA} 条）：只提炼授权目标与指挥思路中的要求，不编造范围之外的要求或数量。成员看不到 Goal，分工 objective 仍必须自包含。`,
+		"- 推进过程中用 swarm_goal_progress 记录已完成、待办与阻塞；系统自动续跑时以最新进度为准。",
+		"- 全部验收标准都有原始证据后，调用 swarm_goal_complete 按原顺序逐条给出 criterion、met、evidence 及总结证据；任何一条未满足或证据不足都不算达成。",
+		"- 确实因外部条件无法推进时，调用 swarm_goal_blocked 写明原因与已尝试的证据，随后用 swarm_finish 在总报告中写明阻塞。",
+		"- 收尾门槛：未设定 Goal 或 Goal 仍为进行中时，swarm_finish 会被拒绝；只有 Goal 已达成或已上报阻塞后才能收尾。",
+		`- 自动续跑：团队静默且 Goal 未达成时系统自动发起续跑轮次，上限为 ${normalizeTeamGoalRoundLimit(engine.limits.roundLimit)} 轮；达到上限或连续 ${TEAM_GOAL_NO_PROGRESS_LIMIT} 轮没有任何新进展（没有新消息、成果、复核或分工变化）会暂停并等待操作员。`,
+		"",
 		"Swarm 协作规则：",
 		"- 使用 swarm_add_member 添加具名执行者（role='executor'）和独立验证者（role='verifier'）。每个成员拥有持久独立会话，完成一阶段后自动进入等待态（零 token），被黑板 @提及时带原会话唤醒。",
+		"- 需要一次招多名成员并分片派活时用 swarm_spawn_group：同一次调用里先创建全部成员和分工（不写 owner 的任务按顺序轮流分给新建执行者），全部就绪后才统一唤醒，成员不会先空醒一轮。",
+		"- 需要改源码或写文件时，给执行者指定 workspace（或在 swarm_spawn_group 传 workspace: true），需要拷贝基准目录时附加 workspace_source：运行时会在项目 engines/<engine>/members/ 下创建独立隔离目录并拷贝基准源码，把该成员的会话默认工作目录切到该目录，避免多人互相覆盖文件；需要复用已探索完上下文的等待态成员时可传 fork_from 分叉其会话。",
 		engine.presetOptional
 			? "- 添加成员前先看「可用预设 Agent」：职责与某个预设的描述、标签吻合，就用 preset 指定它；没有合适的就省略 preset，用默认 Agent。不要为了用预设而硬套，也不要每次都用同一个。"
 			: "- 添加成员前先看「可用预设 Agent」：本工程要求每个成员都必须指定一个预设，省略 preset 会被拒绝；没有完全吻合的就选描述与标签最接近的那个，不要乱选，也不要每次都用同一个。",

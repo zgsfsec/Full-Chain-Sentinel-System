@@ -10,7 +10,7 @@
 
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
-import { basename, dirname, join, resolve as resolveFsPath } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve as resolveFsPath } from "node:path";
 import type { Api, Model } from "@earendil-works/pi-ai";
 import {
 	type AgentSessionEvent,
@@ -513,6 +513,12 @@ interface ManagedSession {
 	executorKind: SentinelExecutorKind;
 	/** Host work directory of this session, not the active project's. */
 	cwd: string;
+	/**
+	 * Host work directory of the project. A Swarm member with an isolated
+	 * workspace has `cwd` pointing at `<projectWorkDir>/members/<slug>` while the
+	 * project root stays here for evidence, records and container path mapping.
+	 */
+	projectWorkDir: string;
 	/** Project work directory inside the container; empty for the local executor. */
 	containerRoot: string;
 	/** This session's command mode: its own override, or the console default. */
@@ -634,6 +640,8 @@ export interface MemberSessionOptions {
 	appendPrompt: string;
 	/** Preset agent id for this member; null means the default agent. */
 	presetId: string | null;
+	/** Isolated workspace directory name under the project work dir; null/absent uses the project root. */
+	workspace?: string | null;
 	/** Model library entry id resolved from this member's engineering role; null uses 主模型. */
 	modelEntryId?: string | null;
 	taskTitle: string;
@@ -646,12 +654,16 @@ export interface MemberSessionOptions {
 	gateMode: SentinelEngineGateMode;
 	/** Existing pi session id to reopen across wake turns; null on first start. */
 	memberSessionId: string | null;
+	/** Optional existing pi session id in the same project to fork initial conversation context from when memberSessionId is null. */
+	forkFromSessionId?: string | null;
 	/** True when the member already has a conversation to reopen. */
 	reopen: boolean;
 	/** Role-scoped Swarm tools bound to this member. */
 	memberTools: ToolDefinition[];
 	/** A finding was submitted; the engine increments this member's vuln counter. */
 	onFinding(): void;
+	/** Optional usage reporting callback for local sub-agents spawned by an executor member. */
+	onSubagentUsage?(usage: SentinelGoalUsage): void;
 }
 
 /**
@@ -718,6 +730,47 @@ function ruleBlockedMessage(hit: SentinelCommandRuleHit, insteadOfAsking: boolea
 				"您的操作触发风险控制：命令命中规则「{title}」（{level}），未执行。原因：{reason}。请改用不触发这条规则的方式；确需执行时向操作员说明，由操作员切换模式或调整规则。",
 				detail,
 			);
+}
+
+/**
+ * Sanitize an engine id into a safe single path segment for engine-scoped workspaces.
+ */
+export function engineWorkspaceSegment(engineId: string): string {
+	const cleaned = engineId
+		.trim()
+		.toLowerCase()
+		.replace(/[^a-z0-9_-]+/g, "-")
+		.replace(/^-+|-+$/g, "")
+		.slice(0, 48);
+	return cleaned || "engine";
+}
+
+/**
+ * Working directory of one Swarm member session:
+ * `<project>/engines/<engineSegment>/members/<slug>` when `engineId` is present
+ * (falling back to legacy `<project>/members/<slug>` if an existing historical
+ * directory is already there and the engine-scoped one is not), otherwise the
+ * project root.
+ * Slugs are sanitized by the engine; a defensive check rejects path escapes
+ * from a tampered database row.
+ */
+export function memberSessionCwd(
+	projectCwd: string,
+	workspace: string | null | undefined,
+	engineId?: string | null,
+): string {
+	const slug = workspace?.trim();
+	if (!slug) return projectCwd;
+	if (slug === "." || slug === ".." || slug.includes("/") || slug.includes("\\")) {
+		throw new Error(t("成员隔离工作目录名非法：{workspace}", { workspace: slug }));
+	}
+	if (engineId?.trim()) {
+		const scoped = join(projectCwd, "engines", engineWorkspaceSegment(engineId), "members", slug);
+		const legacy = join(projectCwd, "members", slug);
+		if (!existsSync(scoped) && existsSync(legacy)) return legacy;
+		return scoped;
+	}
+	return join(projectCwd, "members", slug);
 }
 
 /** Largest artifact a plugin frontend may read in one bridge call. */
@@ -1067,14 +1120,21 @@ export class SentinelRuntime {
 		// A Swarm member runs in the engine's project (which may not be the one
 		// on screen) and its bash follows the engine's own choice: `auto` runs
 		// straight through, while `ai` / rule modes apply unattended gating.
-		const cwd = manager.getCwd();
-		const record = this.projectRecordOfWorkDir(cwd);
+		const projectCwd = manager.getCwd();
+		// A member with an isolated workspace runs its tools and agent inside
+		// <projectWorkDir>/engines/<engine>/members/<slug>; the session header stays
+		// anchored at the project root so the console and engine can still find it by
+		// project session id, while the project root is also what maps to the container
+		// work root, evidence paths and audit records.
+		const cwd = task ? memberSessionCwd(task.project.cwd, task.workspace, task.engineId) : projectCwd;
+		const projectWorkDir = task ? task.project.cwd : cwd;
+		const record = this.projectRecordOfWorkDir(projectWorkDir);
 		const executorKind: SentinelExecutorKind = task
 			? (task.project.executorKind ?? "container")
 			: (record?.executorKind ?? this.activeExecutorKind);
 		const local = executorKind === "local";
 		const container = task ? task.project.container : local ? "" : this.requireContainer();
-		const project = task ? { id: task.project.id, name: task.project.name } : this.projectOfWorkDir(cwd);
+		const project = task ? { id: task.project.id, name: task.project.name } : this.projectOfWorkDir(projectCwd);
 		const containerRoot = local
 			? ""
 			: task
@@ -1109,6 +1169,7 @@ export class SentinelRuntime {
 			container,
 			executorKind,
 			cwd,
+			projectWorkDir,
 			containerRoot,
 			// A console session follows its own override or the console-wide default;
 			// a task session follows its engine's gate, never the console's.
@@ -1145,7 +1206,7 @@ export class SentinelRuntime {
 		// and the console's mode may be `review` while the engine runs unattended.
 		const gateContext: Omit<BashGateContext, "label"> = {
 			modeOf: managed.modeOf,
-			hostWorkDir: cwd,
+			hostWorkDir: projectWorkDir,
 			containerRoot,
 			executorKind,
 			projectId: managed.projectId,
@@ -1156,8 +1217,8 @@ export class SentinelRuntime {
 		const sourceLabel = task ? () => memberSourceLabel(task.taskTitle) : () => this.sessionLabel(managed);
 		const bashOperations = local
 			? createLocalBashOperations()
-			: dockerBashOperations(container, { hostWorkDir: manager.getCwd(), containerRoot });
-		const bash = this.createGatedBash(manager.getCwd(), bashOperations, { ...gateContext, label: sourceLabel });
+			: dockerBashOperations(container, { hostWorkDir: projectWorkDir, containerRoot });
+		const bash = this.createGatedBash(cwd, bashOperations, { ...gateContext, label: sourceLabel });
 
 		const permissionsConfig = readPermissionsConfig(this.agentDir);
 		const permissions = permissionsConfig.main;
@@ -1174,7 +1235,7 @@ export class SentinelRuntime {
 				? [presetText]
 				: undefined;
 		const { resourceLoader, settingsManager } = await this.createSessionContext(
-			manager.getCwd(),
+			projectWorkDir,
 			permissions,
 			appendSystemPrompt,
 			permissionsConfig.plugins.main,
@@ -1194,15 +1255,15 @@ export class SentinelRuntime {
 		const baseToolsOverride = {
 			...(permissions.read
 				? {
-						read: createReadTool(manager.getCwd()),
-						grep: createGrepTool(manager.getCwd()),
-						find: createFindTool(manager.getCwd()),
-						ls: createLsTool(manager.getCwd()),
+						read: createReadTool(cwd),
+						grep: createGrepTool(cwd),
+						find: createFindTool(cwd),
+						ls: createLsTool(cwd),
 					}
 				: {}),
 			...(permissions.bash ? { bash } : {}),
-			...(permissions.edit ? { edit: createEditTool(manager.getCwd()) } : {}),
-			...(permissions.write ? { write: createWriteTool(manager.getCwd()) } : {}),
+			...(permissions.edit ? { edit: createEditTool(cwd) } : {}),
+			...(permissions.write ? { write: createWriteTool(cwd) } : {}),
 		};
 		// The hub tools are mounted here as well, so a session that may not delegate
 		// can still report what it found.
@@ -1296,7 +1357,7 @@ export class SentinelRuntime {
 				getSessionName: () => managed.manager.getSessionName(),
 				...(task ? { getEngineRef: () => ({ engineId: task.engineId, taskId: task.memberId }) } : {}),
 				getSource: () => (task ? memberSourceLabel(task.taskTitle) : "主代理"),
-				workDir: manager.getCwd(),
+				workDir: projectWorkDir,
 				onSubmit: task ? task.onFinding : () => this.noteGoalFinding(managed),
 				...(retestIds ? { retestIds } : {}),
 			}),
@@ -1355,34 +1416,36 @@ export class SentinelRuntime {
 						gateway: () => this.droidGateway,
 						container: () => managed.container,
 						containerRoot: () => managed.containerRoot,
-						workDir: () => managed.cwd,
+						workDir: () => managed.projectWorkDir,
 						project: () =>
 							managed.projectId ? { id: managed.projectId, name: managed.projectName ?? t("未命名项目") } : null,
 						store: () => this.captures,
 					})),
-			// Swarm members never spawn nested sub-agents: team membership is owned exclusively by the coordinator.
-			...(!task && permissions.spawn_agent
+			// Ordinary conversations and Swarm executors (never verifiers or coordinators) may
+			// delegate local parallel helper runs via spawn_agent without adding board members.
+			...((!task || task.memberRole === "executor") && permissions.spawn_agent
 				? [
 						createSubagentTool({
-							cwd: manager.getCwd(),
+							cwd,
 							agentDir: this.agentDir,
 							maxTurns: permissionsConfig.subagentMaxTurns,
-							getModel: () => this.resolveModel(),
+							getModel: () => model,
 							getModelRuntime: () => this.modelRuntime,
 							registry: this.subagents,
 							getParentSessionId: () => manager.getSessionId(),
 							getProjectId: () => managed.projectId ?? undefined,
+							...(task?.onSubagentUsage ? { onUsage: task.onSubagentUsage } : {}),
 							permissions: subagentPermissions,
 							// A sub-agent inherits the parent session's gate: the same mode,
 							// the same project, the same audit attribution except the label.
 							createGatedBash: () =>
-								this.createGatedBash(manager.getCwd(), bashOperations, {
+								this.createGatedBash(cwd, bashOperations, {
 									...gateContext,
-									label: () => "子代理",
+									label: () => (task ? `${memberSourceLabel(task.taskTitle)} · 子代理` : "子代理"),
 								}),
 							createSessionContext: (appendSystemPrompt) =>
 								this.createSessionContext(
-									manager.getCwd(),
+									cwd,
 									subagentPermissions,
 									// A sub-agent inherits the parent session's preset, so it works
 									// under the same briefing — after its own sub-agent identity text.
@@ -1390,19 +1453,26 @@ export class SentinelRuntime {
 									subagentPlugins,
 									// The judge is told the call came from a sub-agent, the same
 									// label the bash gate uses for its commands.
-									{ ...gateContext, label: () => "子代理" },
+									{
+										...gateContext,
+										label: () => (task ? `${memberSourceLabel(task.taskTitle)} · 子代理` : "子代理"),
+									},
 									executorKind === "container",
 								),
-							// A sub-agent reports under the parent session and project.
+							// A sub-agent reports under the parent session and project (and engine member when applicable).
 							createVulnTools: (getSource) =>
 								this.createVulnTools({
 									project: sessionProject,
 									permissions: subagentPermissions,
 									getSessionId: () => manager.getSessionId(),
 									getSessionName: () => managed.manager.getSessionName(),
-									getSource,
-									workDir: manager.getCwd(),
-									onSubmit: () => this.noteGoalFinding(managed),
+									...(task
+										? { getEngineRef: () => ({ engineId: task.engineId, taskId: task.memberId }) }
+										: {}),
+									getSource: () =>
+										task ? `${memberSourceLabel(task.taskTitle)} · ${getSource()}` : getSource(),
+									workDir: projectWorkDir,
+									onSubmit: task ? task.onFinding : () => this.noteGoalFinding(managed),
 									...(retestIds ? { retestIds } : {}),
 								}),
 							createAssetTools: (getSource) =>
@@ -1411,7 +1481,11 @@ export class SentinelRuntime {
 									permissions: subagentPermissions,
 									getSessionId: () => manager.getSessionId(),
 									getSessionName: () => managed.manager.getSessionName(),
-									getSource,
+									...(task
+										? { getEngineRef: () => ({ engineId: task.engineId, taskId: task.memberId }) }
+										: {}),
+									getSource: () =>
+										task ? `${memberSourceLabel(task.taskTitle)} · ${getSource()}` : getSource(),
 								}),
 							extraTools: [
 								...(!local && subagentPermissions.poc_read ? createPocTools({ store: this.pocs }) : []),
@@ -1438,7 +1512,7 @@ export class SentinelRuntime {
 				: []),
 		];
 		const created = await createAgentSession({
-			cwd: manager.getCwd(),
+			cwd,
 			agentDir: this.agentDir,
 			modelRuntime: this.modelRuntime,
 			model,
@@ -1447,14 +1521,14 @@ export class SentinelRuntime {
 			settingsManager,
 			baseToolsOverride,
 			customTools,
-			// Enforce no spawn_agent on every Swarm member session even if extensions/codemode exist.
+			// Enforce no spawn_agent on verifier Swarm member sessions even if extensions/codemode exist.
 			excludeTools: [
 				...new Set([
 					...excludeToolsFor(permissions).filter(
 						(name) => !retestIds || (name !== "vuln_list" && name !== "vuln_get"),
 					),
 					...localDisabledTools,
-					...(task ? ["spawn_agent"] : []),
+					...(task && task.memberRole !== "executor" ? ["spawn_agent"] : []),
 				]),
 			],
 		});
@@ -1528,7 +1602,8 @@ export class SentinelRuntime {
 				) {
 					const path = (event.args as { path?: unknown } | undefined)?.path;
 					if (typeof path === "string") {
-						const logical = toContainerWorkPath(path, managed.cwd);
+						const absolute = isAbsolute(path) ? path : join(managed.cwd, path);
+						const logical = toContainerWorkPath(absolute, managed.projectWorkDir);
 						if (logical) {
 							recordConsoleFileWrite(
 								managed.ownerId ?? managed.projectId,
@@ -1615,6 +1690,8 @@ export class SentinelRuntime {
 		options: MemberSessionOptions,
 	): Promise<{ session: ManagedSession["session"]; manager: SessionManager; release(): void }> {
 		const sessionDir = getDefaultSessionDir(options.project.cwd, this.agentDir);
+		const sessionCwd = memberSessionCwd(options.project.cwd, options.workspace, options.engineId);
+		if (sessionCwd !== options.project.cwd) mkdirSync(sessionCwd, { recursive: true });
 		let manager: SessionManager;
 		let rebuilt = false;
 		if (options.reopen) {
@@ -1630,7 +1707,16 @@ export class SentinelRuntime {
 			} else {
 				const file = SessionManager.findById(options.project.cwd, options.memberSessionId, sessionDir);
 				if (!file) throw new Error(t("成员会话文件不存在，无法在原会话上继续"));
+				// The header stays on the project root; createSessionInto runs the
+				// member's tools and agent in the isolated workspace.
 				manager = SessionManager.open(file, sessionDir || undefined, options.project.cwd);
+			}
+		} else if (options.forkFromSessionId) {
+			const sourceFile = SessionManager.findById(options.project.cwd, options.forkFromSessionId, sessionDir);
+			if (sourceFile) {
+				manager = SessionManager.forkFrom(sourceFile, options.project.cwd, sessionDir || undefined);
+			} else {
+				manager = SessionManager.create(options.project.cwd, sessionDir || undefined);
 			}
 		} else {
 			manager = SessionManager.create(options.project.cwd, sessionDir || undefined);
@@ -2296,7 +2382,7 @@ export class SentinelRuntime {
 		if (refused) return { ok: false, errors: [refused] };
 		// The session's directory is the host side of the project's work directory:
 		// it is what puts a cited path into its `/work/...` form.
-		const options = { hostWorkDir: managed.cwd };
+		const options = { hostWorkDir: managed.projectWorkDir };
 		const result = managed.modeling
 			? this.apiModels.submitSource(managed.modeling.runId, input, options)
 			: this.apiModels.startSource(this.modelingOrigin(managed), input, options);
@@ -2747,7 +2833,7 @@ export class SentinelRuntime {
 				managed.webQueries += 1;
 				return true;
 			},
-			saveEvidence: (name, raw) => writeWebSearchEvidence(managed.cwd, name, raw),
+			saveEvidence: (name, raw) => writeWebSearchEvidence(managed.projectWorkDir, name, raw),
 			report: (report) => this.recordWebSearchQuery(managed, source(), report),
 		};
 	}
@@ -3241,7 +3327,7 @@ export class SentinelRuntime {
 				managed.assetQueries += 1;
 				return true;
 			},
-			saveEvidence: (name, raw) => writeAssetEvidence(managed.cwd, name, raw),
+			saveEvidence: (name, raw) => writeAssetEvidence(managed.projectWorkDir, name, raw),
 			report: (report) => this.recordAssetQuery(managed, source(), report),
 		};
 	}
@@ -3421,7 +3507,7 @@ export class SentinelRuntime {
 			enabled: () => managed.droidOn,
 			container: () => managed.container,
 			containerRoot: () => managed.containerRoot,
-			workDir: () => managed.cwd,
+			workDir: () => managed.projectWorkDir,
 			guard: (deviceName, command) => this.guardDroidCommand(managed, deviceName, command),
 		};
 	}
@@ -3531,7 +3617,7 @@ export class SentinelRuntime {
 			enabled: () => managed.reportsOn,
 			container: () => managed.container,
 			containerRoot: () => managed.containerRoot,
-			workDir: () => managed.cwd,
+			workDir: () => managed.projectWorkDir,
 			guard: (tool, summary, payload) => this.guardReplayCommand(managed, tool, summary, payload),
 			ensure: (options) => this.ensureReplayService(managed, options),
 		};
@@ -3554,7 +3640,7 @@ export class SentinelRuntime {
 		// operator's browser can open the service UI directly.
 		const hostNetwork = readContainerNetwork(this.agentDir) === "host";
 		const containerRoot = project ? projectContainerRoot(project) : managed.containerRoot;
-		return ensureReplayd(managed.container, managed.cwd, { ...options, hostNetwork, containerRoot });
+		return ensureReplayd(managed.container, managed.projectWorkDir, { ...options, hostNetwork, containerRoot });
 	}
 
 	/**
@@ -3709,7 +3795,7 @@ export class SentinelRuntime {
 		return {
 			gateway: () => this.iosGateway,
 			enabled: () => managed.iosOn,
-			workDir: () => managed.cwd,
+			workDir: () => managed.projectWorkDir,
 			container: () => managed.container,
 			containerRoot: () => managed.containerRoot,
 			guard: (deviceName, command) => this.guardIosCommand(managed, deviceName, command),
@@ -4344,7 +4430,7 @@ export class SentinelRuntime {
 	 */ async detachProject(workDir?: string): Promise<void> {
 		const dropped: ManagedSession[] = [];
 		for (const [key, managed] of [...this.sessions]) {
-			if (workDir !== undefined && managed.manager.getCwd() !== workDir) continue;
+			if (workDir !== undefined && managed.projectWorkDir !== workDir) continue;
 			managed.unsubscribe();
 			this.sessions.delete(key);
 			dropped.push(managed);

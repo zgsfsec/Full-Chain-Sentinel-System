@@ -10786,7 +10786,7 @@
 					"description": "How this engine's member commands are gated; see SentinelEngineGateMode."
 				},
 				"goal": {
-					"description": "Coordinator-only persistent Goal of a \"team\" run; null before the coordinator extracts it, and always null for an engagement or legacy run.",
+					"description": "Coordinator-only persistent Goal of a Swarm run; null before the coordinator extracts it, and always null for a legacy run.",
 					"anyOf": [
 						{
 							"$ref": "#/$defs/SentinelTeamGoal"
@@ -29141,7 +29141,7 @@
 		}
 	},
 	"typesSource": {
-		"hash": "e3dbc717f33c5d6adbad27a4eac4a62a2ec558beab9258127ea797bc733769d9",
+		"hash": "d4b222e4c4886ccc2572d406199ba946f7eccce2d6c1be9405a07579dae45611",
 		"files": [
 			"packages/agent/src/agent-loop.ts",
 			"packages/agent/src/agent.ts",

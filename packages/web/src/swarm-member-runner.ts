@@ -13,7 +13,7 @@
  */
 
 import { type AgentSessionEvent, LOOP_GUARD_CUSTOM_TYPE, type SessionManager } from "@earendil-works/pi-coding-agent";
-import { diffUsage, emptyUsage } from "./goal.ts";
+import { addUsage, diffUsage, emptyUsage } from "./goal.ts";
 import { t } from "./i18n.ts";
 import type { SentinelEngineEvent, SentinelGoalUsage, SentinelSwarmMember } from "./protocol.ts";
 import { messageText } from "./transcript.ts";
@@ -32,6 +32,7 @@ export type AcquireMemberSession = (input: {
 	memberSessionId: string | null;
 	reopen: boolean;
 	onFinding(): void;
+	onSubagentUsage?(usage: SentinelGoalUsage): void;
 }) => Promise<{ session: SwarmMemberSession; manager: SessionManager; release(): void }>;
 
 /**
@@ -63,7 +64,7 @@ export const EXECUTOR_APPEND_PROMPT = [
 	"- 没找到漏洞、条件不足或失败同样是结论：写清试过的范围和证据并提交，它会进入黑板【结论摘要】，避免后续成员重复探索。",
 	"- 收到验证者的返工要求时，直接在本会话继续补充证据或修正结论，再调用 swarm_submit_artifact 提交新版本（返工仍在原分工提交，不要用派生代替返工）。",
 	"- 如果某个成果或复核延伸出新的独立工作，可调用 swarm_derive_assignment 派生子分工：必须且只能提供 source_artifact_id 或 source_review_id 之一，并写清 title 和 objective。执行者派生由你自己负责；验证者派生会自动归来源成果作者。新分工继承来源分工的对象、目标、范围、事项类型和复核要求，不继承验收标准；你不能新建对象或扩大范围，需要跨对象处理时 @coordinator。",
-	"- 你不能添加/移除团队成员，也不能派生子代理；需要其他方向协作时在黑板 @对应成员 或 @coordinator。",
+	"- 你不能添加/移除团队成员；如果当前会话挂载了 spawn_agent，可用于你职责范围内的局部并行子任务（如并行检索模块或单点探测，不进入全局黑板且共享你的预算）；需要跨方向协作时在黑板 @对应成员 或 @coordinator。",
 	"- 对纯知会广播不需要回复「收到」；完成本轮动作后直接结束回复进入等待态（等待不消耗 token）。",
 ].join("\n");
 
@@ -87,7 +88,7 @@ export const TEAM_EXECUTOR_APPEND_PROMPT = [
 	"- 没找到漏洞、条件不足或失败同样是结论：写清试过的范围和证据并提交，它会进入黑板【结论摘要】，避免后续成员重复探索。",
 	"- 收到验证者的返工要求时，直接在本会话继续补充证据或修正结论，再调用 swarm_submit_artifact 提交新版本（返工仍在原分工提交，不要用派生代替返工）。",
 	"- 如果某个成果或复核延伸出新的独立工作，可调用 swarm_derive_assignment 派生子分工：必须且只能提供 source_artifact_id 或 source_review_id 之一，并写清 title 和 objective。执行者派生由你自己负责；验证者派生会自动归来源成果作者。新分工继承来源分工的对象、目标、范围、事项类型和复核要求，不继承验收标准；你不能新建对象或扩大范围，需要跨对象处理时 @coordinator。",
-	"- 你不能添加/移除团队成员，也不能派生子代理；需要其他方向协作时在黑板 @对应成员 或 @coordinator。",
+	"- 你不能添加/移除团队成员；如果当前会话挂载了 spawn_agent，可用于你职责范围内的局部并行子任务（如并行检索模块或单点探测，不进入全局黑板且共享你的预算）；需要跨方向协作时在黑板 @对应成员 或 @coordinator。",
 	"- 对纯知会广播不需要回复「收到」；完成本轮动作后直接结束回复进入等待态（等待不消耗 token）。",
 ].join("\n");
 
@@ -132,6 +133,7 @@ export class SwarmMemberTurnRunner {
 	private releaseSession: (() => void) | undefined;
 	private unsubscribe: () => void = () => {};
 	private toolStartTimes = new Map<string, number>();
+	private subagentUsage: SentinelGoalUsage = emptyUsage();
 	private timeLimitTimer: NodeJS.Timeout | undefined;
 	private cancelled = false;
 	private cancelReason: string | undefined;
@@ -166,7 +168,7 @@ export class SwarmMemberTurnRunner {
 
 	currentUsage(): SentinelGoalUsage {
 		if (!this.session) return this.member.usage ?? emptyUsage();
-		return usageOf(this.session.getSessionStats());
+		return addUsage(usageOf(this.session.getSessionStats()), this.subagentUsage);
 	}
 
 	/** Execute one wake turn against the member's persistent session and wait until settled. */
@@ -186,6 +188,10 @@ export class SwarmMemberTurnRunner {
 				memberSessionId: this.member.sessionId,
 				reopen: this.member.sessionId !== null,
 				onFinding: () => {
+					this.hooks.onProgress(this.currentUsage());
+				},
+				onSubagentUsage: (usage) => {
+					this.subagentUsage = addUsage(this.subagentUsage, usage);
 					this.hooks.onProgress(this.currentUsage());
 				},
 			});

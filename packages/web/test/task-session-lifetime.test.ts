@@ -172,6 +172,58 @@ test("release waits for a busy session to settle", async () => {
 	await vi.waitFor(() => expect(disposed).toHaveBeenCalledTimes(1));
 });
 
+test("a member with a workspace runs its session in an isolated directory and keeps it when reopened", async () => {
+	const { runtime, options } = setup();
+	await expect(runtime.acquireMemberSession({ ...options, workspace: "../escape" })).rejects.toThrow();
+	const handle = await runtime.acquireMemberSession({ ...options, workspace: "web-1" });
+	const memberCwd = join(options.project.cwd, "engines", "e1", "members", "web-1");
+	expect(existsSync(memberCwd)).toBe(true);
+	// The session header stays anchored at the project root so the console and
+	// engine still find the session file by project session id.
+	expect(handle.manager.getCwd()).toBe(options.project.cwd);
+	// The member's own tools resolve relative paths inside its isolated workspace.
+	const writeTool = handle.session.getToolDefinition("write");
+	if (!writeTool) throw new Error("missing write tool");
+	await writeTool.execute(
+		"write-1",
+		{ path: "probe.txt", content: "member workspace" },
+		undefined,
+		undefined,
+		{} as never,
+	);
+	expect(existsSync(join(memberCwd, "probe.txt"))).toBe(true);
+	expect(existsSync(join(options.project.cwd, "probe.txt"))).toBe(false);
+	const id = handle.manager.getSessionId();
+	persistEvidence(handle.manager);
+	const disposed = vi.spyOn(handle.session, "dispose");
+	handle.release();
+	await vi.waitFor(() => expect(disposed).toHaveBeenCalledTimes(1));
+
+	const resumed = await runtime.acquireMemberSession({
+		...options,
+		workspace: "web-1",
+		reopen: true,
+		memberSessionId: id,
+	});
+	expect(resumed.manager.getCwd()).toBe(options.project.cwd);
+	// Executor members receive spawn_agent while verifiers do not.
+	expect(resumed.session.getActiveToolNames()).toContain("spawn_agent");
+	resumed.release();
+
+	const forked = await runtime.acquireMemberSession({
+		...options,
+		memberId: "t2",
+		memberRole: "verifier",
+		forkFromSessionId: id,
+	});
+	expect(forked.manager.getSessionId()).not.toBe(id);
+	expect(
+		forked.manager.getBranch().some((entry) => entry.type === "message" && entry.message.role === "assistant"),
+	).toBe(true);
+	expect(forked.session.getActiveToolNames()).not.toContain("spawn_agent");
+	forked.release();
+});
+
 test("concurrent sidebar requests share a scan without caching later refreshes", async () => {
 	const { runtime } = setup();
 	let finish: () => void = () => {};

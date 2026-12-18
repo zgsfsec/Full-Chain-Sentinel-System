@@ -820,7 +820,7 @@ export function EnginePage(props: EnginePageProps) {
 												project={props.project?.id === board.projectId ? props.project : null}
 												events={props.commanderEvents[board.id] ?? []}
 												onSend={send}
-												goal={board.kind === "team" ? board.goal : null}
+												goal={board.architecture === "swarm" ? board.goal : null}
 												roundLimit={board.limits.roundLimit}
 											/>
 										),
