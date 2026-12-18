@@ -6,6 +6,7 @@
 
 - [Repository layout](#section-1)
 - [Development](#section-2)
+- [Pitfalls](#section-3)
 
 ---
 
@@ -60,3 +61,18 @@ docker build -t sentinel:latest docker/
 ```
 
 The base image and apt/pip/npm/go mirrors are configured under Settings → Environment in the console, or overridden on the command line with `--build-arg`.
+
+<a id="section-3"></a>
+
+## Pitfalls
+
+### Do not enable independent review by default for bulk independent tasks
+
+Measured on TSecBench (same machine and model, one executor running a whole batch; the only change is whether independent review is enabled):
+
+| Setup | Time | Score |
+| --- | --- | --- |
+| Review off (`requires_review: false`, no verifier) | 10 min | 3850 |
+| Review on (one verifier, `requires_review: true`) | 11 min | 1600 |
+
+Per minute, throughput with review on is about 38% of review off. Cause: `swarm_assign` defaults to `requires_review: true`; every artifact wakes the verifier to review it, and the review then wakes the coordinator for another turn. For CTF/quiz-style tasks the right answer is judged by the platform's `submit` API, so an LLM review adds no information and only adds round trips and token overhead. Conclusion: for bulk, independent tasks whose answers can be judged deterministically by an external system, use the single-executor batch prompt (`bench/prompt.tsecbench.batch.md`) with review explicitly off; enable independent review only when the validity of evidence itself needs a verdict (confirmed vulnerabilities, report conclusions, and so on).

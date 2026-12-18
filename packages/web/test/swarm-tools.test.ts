@@ -257,6 +257,7 @@ function coordinatorPort(): SwarmCoordinatorPort {
 		post: async () => ({}),
 		readBoard: () => emptyBoard,
 		addMember: async () => ({}),
+		spawnGroup: async () => ({}),
 		removeMember: () => ({ ok: true }),
 		assign: async () => ({}),
 		createObject: async () => ({}),
@@ -310,6 +311,7 @@ describe("role separation", () => {
 			"swarm_read_board",
 			"swarm_read_input",
 			"swarm_remove_member",
+			"swarm_spawn_group",
 			"swarm_update_assignment",
 		]);
 		for (const forbidden of [
@@ -422,6 +424,148 @@ describe("coordinator tools", () => {
 		});
 		expect(isError).toBe(true);
 		expect(text).toBe("添加成员失败：成员名称「recon」已被使用");
+	});
+
+	test("swarm_spawn_group resolves defaults, shards ownerless tasks round-robin, and reports the batch", async () => {
+		let received: unknown;
+		const tools = createSwarmCoordinatorTools({
+			...coordinatorPort(),
+			spawnGroup: async (input) => {
+				received = input;
+				return {
+					members: [
+						{
+							...member(),
+							id: "m-a",
+							name: "a",
+							handle: "a",
+							role: "executor",
+							groupName: "solvers",
+							workspace: "a",
+						},
+						{
+							...member(),
+							id: "m-b",
+							name: "b",
+							handle: "b",
+							role: "executor",
+							groupName: "solvers",
+							workspace: "b",
+						},
+						{
+							...member(),
+							id: "m-v",
+							name: "v",
+							handle: "v",
+							role: "verifier",
+							groupName: "solvers",
+							workspace: null,
+						},
+					],
+					assignments: [
+						{ ...assignment, id: "asg-1", title: "第1批", ownerMemberId: "m-a", ownerName: "a" },
+						{ ...assignment, id: "asg-2", title: "第2批", ownerMemberId: "m-b", ownerName: "b" },
+					],
+					briefPost: { ...postResult(), seq: 9 },
+					workspacePaths: { "m-a": "/work/members/a", "m-b": "/work/members/b" },
+				};
+			},
+		});
+		const { text, isError } = await call(byName(tools, "swarm_spawn_group"), {
+			group: " solvers ",
+			preset: " solver ",
+			verifier: " v ",
+			workspace: true,
+			brief: " 同一批任务，逐题提交。 ",
+			scope_rules: " 只测目标 ",
+			criteria: [" 默认验收 "],
+			members: [{ name: "a" }, { name: "b", role: "executor" }, { name: "v", role: "verifier", preset: " audit " }],
+			tasks: [
+				{ title: " 第1批 ", objective: " 做 1-2 题 ", criteria: [" 单独验收 ", ""], requires_review: false },
+				{ title: "第2批", objective: "做 3-4 题" },
+				{ title: "第3批", objective: "做 5-6 题", owner: "b" },
+			],
+		});
+		expect(isError).toBe(false);
+		expect(received).toEqual({
+			members: [
+				{ name: "a", role: "executor", groupName: "solvers", presetId: "solver", workspace: "a" },
+				{ name: "b", role: "executor", groupName: "solvers", presetId: "solver", workspace: "b" },
+				{ name: "v", role: "verifier", groupName: "solvers", presetId: "audit", workspace: null },
+			],
+			brief: "同一批任务，逐题提交。",
+			tasks: [
+				{
+					title: "第1批",
+					objective: "做 1-2 题",
+					owner: "a",
+					target: null,
+					objectId: null,
+					kind: undefined,
+					verifier: "v",
+					scopeRules: "只测目标",
+					criteria: ["单独验收"],
+					requiresReview: false,
+					exclusiveResources: undefined,
+				},
+				{
+					title: "第2批",
+					objective: "做 3-4 题",
+					owner: "b",
+					target: null,
+					objectId: null,
+					kind: undefined,
+					verifier: "v",
+					scopeRules: "只测目标",
+					criteria: ["默认验收"],
+					requiresReview: true,
+					exclusiveResources: undefined,
+				},
+				{
+					title: "第3批",
+					objective: "做 5-6 题",
+					owner: "b",
+					target: null,
+					objectId: null,
+					kind: undefined,
+					verifier: "v",
+					scopeRules: "只测目标",
+					criteria: ["默认验收"],
+					requiresReview: true,
+					exclusiveResources: undefined,
+				},
+			],
+		});
+		expect(text).toContain("已创建 3 名成员并发布 2 项分工（公开说明黑板 #9）：");
+		expect(text).toContain("- 执行者 @a（分组 @solvers；隔离目录 /work/members/a） → 分工 asg-1「第1批」");
+		expect(text).toContain("- 执行者 @b（分组 @solvers；隔离目录 /work/members/b） → 分工 asg-2「第2批」");
+		expect(text).toContain("- 验证者 @v（分组 @solvers）");
+		expect(text).toContain("公开说明已发送给全体新成员");
+	});
+
+	test("swarm_spawn_group refuses an empty batch, a task with no owner to shard to, and a port error", async () => {
+		const tools = createSwarmCoordinatorTools({
+			...coordinatorPort(),
+			spawnGroup: async () => ({ error: "成员名「a」已存在" }),
+		});
+		const spawn = byName(tools, "swarm_spawn_group");
+		expect(await call(spawn, { members: [{ name: "a" }] })).toEqual({
+			text: "成组建队失败：至少需要提供 brief 或 tasks 之一，否则新成员没有任何唤醒内容。",
+			isError: true,
+		});
+		expect(
+			await call(spawn, {
+				members: [{ name: "auditor", role: "verifier" }],
+				tasks: [{ title: "t", objective: "o" }],
+			}),
+		).toEqual({
+			text: "成组建队失败：第 1 项任务没有 owner，且 members 中没有新建执行者可供自动分片：请指定 owner，或在 members 中加入执行者。",
+			isError: true,
+		});
+		expect(await call(spawn, { brief: "b", members: [{ name: "a" }] })).toEqual({
+			text: "成组建队失败：成员名「a」已存在",
+			isError: true,
+		});
 	});
 
 	test("swarm_remove_member passes the trimmed reason and reports failure", async () => {

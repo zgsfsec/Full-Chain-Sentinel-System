@@ -6,6 +6,7 @@
 
 - [目录结构](#section-1)
 - [开发](#section-2)
+- [踩过的坑](#section-3)
 
 ---
 
@@ -67,3 +68,18 @@ cd MITM_Fuzz_Render && make dist   # 产出 dist/replayd_linux_{amd64,arm64}
 ```
 
 基础镜像与 apt/pip/npm/go 软件源可在控制台「设置 → 环境」配置，也可以在命令行用 `--build-arg` 覆盖。
+
+<a id="section-3"></a>
+
+## 踩过的坑
+
+### 批量独立任务不要默认开独立复核
+
+TSecBench 实测（同机、同模型、单执行员整批连做，仅切换是否启用独立复核）：
+
+| 配置 | 用时 | 得分 |
+| --- | --- | --- |
+| 关闭独立复核（`requires_review: false`，无验证者） | 10 分钟 | 3850 |
+| 开启独立复核（1 名验证者，`requires_review: true`） | 11 分钟 | 1600 |
+
+按分钟折算，开复核后的吞吐只有关闭时的约 38%。原因：`swarm_assign` 的 `requires_review` 默认是 `true`，每份成果都会唤醒验证者复核、复核结果再唤醒协调者走一轮；CTF/刷题这类任务的对错由平台 `submit` 接口直接返回，LLM 复核不提供新信息，只增加等待轮次与 token 开销。结论：批量、彼此独立、答案可由外部系统确定判定的任务，用单执行员整批连做（`bench/prompt.tsecbench.batch.md`）并显式关闭复核；只有证据是否成立需要判断的结论（漏洞确认、报告结论等）才启用独立复核。
