@@ -38,6 +38,7 @@ function render(
 			onJumpToPost={noop}
 			onOpenAssignment={noop}
 			onInspectEvents={noop}
+			onOpenLocalBoard={noop}
 			onOpenSession={noop}
 			onTalkToCoordinator={noop}
 		/>,

@@ -204,3 +204,88 @@ test("engine_board carries the run's findings and member-attributed assets", asy
 	expect(board.assets.find((item) => item.asset.id === shared?.id)?.memberIds).toEqual([member.id]);
 	expect(board.assets.some((item) => item.asset.id === untouched?.id)).toBe(false);
 });
+
+test("engine_local_board returns one executor's boards and nothing for other members", async () => {
+	send({ type: "add_project", name: "小黑板只读测试" });
+	const project = await waitFor(
+		(message) => message.type === "projects" && message.projects.some((entry) => entry.name === "小黑板只读测试"),
+	).then((message) =>
+		(message as { projects: { id: string; name: string }[] }).projects.find(
+			(entry) => entry.name === "小黑板只读测试",
+		),
+	);
+	expect(project).toBeDefined();
+	send({ type: "switch_project", id: project?.id ?? "" });
+	await waitFor((message) => message.type === "projects" && message.activeProjectId === (project?.id ?? ""));
+
+	const store = new EngineStore(engineDbPath(agentDir));
+	const engine = store.createEngine({
+		projectId: project?.id ?? "",
+		projectName: "小黑板只读测试",
+		name: "小黑板只读工程",
+		targets: [{ target: "https://example.com" }],
+		doctrines: [],
+		limits: { concurrency: 2, roundLimit: 1, tokenLimit: null, timeLimitMin: null, maxRetries: 0 },
+		gateMode: "auto",
+		status: "paused",
+	});
+	const alice = store.createMember({ engineId: engine.id, role: "executor", name: "alice", handle: "alice" });
+	const bob = store.createMember({ engineId: engine.id, role: "executor", name: "bob", handle: "bob" });
+	const coordinator = store.createMember({
+		engineId: engine.id,
+		role: "coordinator",
+		name: "lead",
+		handle: "lead",
+	});
+	const assignment = store.createAssignment({
+		engineId: engine.id,
+		title: "登录面排查",
+		objective: "验证登录接口的认证边界",
+		target: null,
+		ownerMemberId: alice.id,
+		ownerName: alice.name,
+	});
+	store.upsertLocalBoardItem({
+		engineId: engine.id,
+		memberId: alice.id,
+		assignmentId: assignment.id,
+		goal: "确认登录接口边界",
+		origin: `assignment:${assignment.id}，负责人:@alice`,
+		kind: "fact",
+		key: "login-endpoint",
+		content: "POST /api/login",
+	});
+	store.upsertLocalBoardItem({
+		engineId: engine.id,
+		memberId: alice.id,
+		assignmentId: assignment.id,
+		goal: "确认登录接口边界",
+		origin: `assignment:${assignment.id}，负责人:@alice`,
+		kind: "dead_end",
+		key: "default-creds",
+		content: "admin/admin rejected",
+	});
+	store.close();
+
+	send({ type: "engine_local_board", memberId: alice.id });
+	const reply = await waitFor((message) => message.type === "engine_local_board" && message.memberId === alice.id);
+	const boards = (reply as Extract<SentinelServerMessage, { type: "engine_local_board" }>).boards;
+	expect(boards).toHaveLength(1);
+	expect(boards[0]).toMatchObject({
+		engineId: engine.id,
+		memberId: alice.id,
+		assignmentId: assignment.id,
+		goal: "确认登录接口边界",
+	});
+	expect(boards[0]?.facts).toMatchObject([{ key: "login-endpoint", content: "POST /api/login" }]);
+	expect(boards[0]?.deadEnds).toMatchObject([{ key: "default-creds", content: "admin/admin rejected" }]);
+	expect(boards[0]?.intents).toEqual([]);
+	expect(boards[0]?.hints).toEqual([]);
+
+	// Another member, the coordinator, and an unknown member get an empty list, never somebody else's board.
+	for (const memberId of [bob.id, coordinator.id, "member-missing"]) {
+		send({ type: "engine_local_board", memberId });
+		const other = await waitFor((message) => message.type === "engine_local_board" && message.memberId === memberId);
+		expect((other as Extract<SentinelServerMessage, { type: "engine_local_board" }>).boards).toEqual([]);
+	}
+});

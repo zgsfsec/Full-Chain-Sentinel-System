@@ -12,6 +12,7 @@ function render(members: typeof TEAM, assignments = [ASSIGNMENT]): string {
 			reviews={[REVIEW_V1, REVIEW_V2]}
 			posts={BOARD}
 			onInspectEvents={() => {}}
+			onOpenLocalBoard={() => {}}
 			onOpenSession={() => {}}
 			onOpenAssignment={() => {}}
 			onJumpToPost={() => {}}
@@ -59,6 +60,12 @@ test("only a member that has a conversation can be opened in the chat; the coord
 	expect(render([COORDINATOR]).match(/>在对话中查看<\/span>/g)).toBeNull();
 	expect(withSession.match(/>发消息<\/span>/g)).toHaveLength(1);
 	expect(render([RECON, AUDIT]).match(/>发消息<\/span>/g)).toBeNull();
+});
+
+test("only an executor offers a private local board to open", () => {
+	// RECON is the only executor in the fixture team; neither the coordinator nor the verifier has a local board.
+	expect(render(TEAM).match(/>小黑板<\/span>/g)).toHaveLength(1);
+	expect(render([COORDINATOR, AUDIT])).not.toContain("小黑板");
 });
 
 test("a team nobody has joined yet says so", () => {

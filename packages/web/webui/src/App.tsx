@@ -111,6 +111,7 @@ import type {
 	SentinelDoctrineView,
 	SentinelEngine,
 	SentinelSwarmBoardSnapshot,
+	SentinelSwarmLocalBoard,
 	SentinelEnvReport,
 	SentinelExecutorInfo,
 	SentinelFileEntry,
@@ -650,6 +651,7 @@ export function App() {
 	const [commanderEvents, setCommanderEvents] = useState<Record<string, SentinelSubagentEvent[]>>({});
 	const [engineMemberEvents, setEngineMemberEvents] = useState<Record<string, SentinelSubagentEvent[]>>({});
 	const [engineBoards, setEngineBoards] = useState<Record<string, SentinelSwarmBoardSnapshot>>({});
+	const [engineLocalBoards, setEngineLocalBoards] = useState<Record<string, SentinelSwarmLocalBoard[]>>({});
 	const [engineTaskEvents, setEngineTaskEvents] = useState<Record<string, SentinelSubagentEvent[]>>({});
 	/** Model screen: the library, the role assignments, and each role's effective endpoint. */
 	const [modelLibrary, setModelLibrary] = useState<SentinelModelLibraryView | null>(null);
@@ -1347,6 +1349,9 @@ export function App() {
 					break;
 				case "engine_member_events":
 					setEngineMemberEvents((prev) => ({ ...prev, [message.memberId]: message.events }));
+					break;
+				case "engine_local_board":
+					setEngineLocalBoards((prev) => ({ ...prev, [message.memberId]: message.boards }));
 					break;
 				case "engine_task_events":
 					setEngineTaskEvents((prev) => ({ ...prev, [message.taskId]: message.events }));
@@ -4212,9 +4217,11 @@ export function App() {
 							commanderEvents={commanderEvents}
 							boards={engineBoards}
 							memberEvents={engineMemberEvents}
+							localBoards={engineLocalBoards}
 							taskEvents={engineTaskEvents}
 							onOpenBoard={(engineId) => send({ type: "engine_board", id: engineId })}
 							onOpenMemberEvents={(memberId) => send({ type: "engine_member_events", memberId })}
+							onOpenLocalBoard={(memberId) => send({ type: "engine_local_board", memberId })}
 							onOpenMemberSession={(memberId) => {
 								send({ type: "engine_open_member_session", memberId });
 								openPage("chat");

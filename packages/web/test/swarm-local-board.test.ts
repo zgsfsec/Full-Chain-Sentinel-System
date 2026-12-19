@@ -730,6 +730,22 @@ describe("local board engine integration", () => {
 		const firstAgain = await h.use("alice", "local_board", { action: "get", assignment_id: aliceAssignment });
 		expect(firstAgain.text).toContain("login-endpoint");
 
+		// The operator read returns this member's boards by assignment, and only this member's.
+		const aliceBoards = h.manager.localBoardsForMember(h.member("alice").id);
+		expect(aliceBoards.map((item) => item.assignmentId).sort()).toEqual([aliceAssignment, aliceSecond].sort());
+		const firstBoardView = aliceBoards.find((item) => item.assignmentId === aliceAssignment);
+		expect(firstBoardView?.facts.map((item) => item.key)).toEqual(["login-endpoint"]);
+		expect(firstBoardView?.intents.map((item) => item.key)).toEqual(["sso-bypass"]);
+		expect(firstBoardView?.deadEnds.map((item) => item.key)).toEqual(["default-creds"]);
+		expect(firstBoardView?.hints.map((item) => item.key)).toEqual(["error-leak"]);
+		const bobBoards = h.manager.localBoardsForMember(h.member("bob").id);
+		expect(bobBoards.every((item) => item.memberId === h.member("bob").id)).toBe(true);
+		expect(bobBoards.some((item) => item.assignmentId === aliceAssignment)).toBe(false);
+		expect(bobBoards.some((item) => item.facts.some((fact) => fact.key === "login-endpoint"))).toBe(false);
+		const coordinatorMember = h.internals.store.listMembers(h.engineId).find((item) => item.role === "coordinator");
+		expect(h.manager.localBoardsForMember(coordinatorMember?.id ?? "")).toEqual([]);
+		expect(h.manager.localBoardsForMember("member-does-not-exist")).toEqual([]);
+
 		// Coordinator and verifier never mount local_board.
 		const coordinatorPort = h.internals.coordinatorPort(h.internals.live.get(h.engineId) as EngineLiveInternals);
 		void coordinatorPort;
@@ -759,7 +775,12 @@ describe("local board engine integration", () => {
 		await h.settle("parent");
 
 		await addWaiting(h, "child", "executor", { fork_from: "parent" });
+		// The pending fork copy is an internal scope, never an assignment board shown to the operator.
+		expect(h.manager.localBoardsForMember(h.member("child").id)).toEqual([]);
 		const childAssignment = await assignTo(h, "child", "child 第一项");
+		expect(h.manager.localBoardsForMember(h.member("child").id).map((item) => item.assignmentId)).toEqual([
+			childAssignment,
+		]);
 		const inherited = await h.use("child", "local_board", { action: "get", assignment_id: childAssignment });
 		expect(inherited.isError).toBe(false);
 		expect(inherited.text).toContain("parent confirmed /admin/debug");

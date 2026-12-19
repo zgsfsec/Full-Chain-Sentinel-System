@@ -3146,6 +3146,8 @@ export type SentinelClientMessage =
 	| { type: "engine_board"; id: string }
 	/** Fetch one Swarm member's raw execution events (tool calls and status transitions). */
 	| { type: "engine_member_events"; memberId: string }
+	/** Fetch one Swarm executor's private local blackboards, read-only, for the operator's view. */
+	| { type: "engine_local_board"; memberId: string }
 	/** Open one Swarm member's persisted conversation in the chat view. */
 	| { type: "engine_open_member_session"; memberId: string }
 	/** Read-only legacy task execution events. */
@@ -3571,6 +3573,8 @@ export type SentinelServerMessage =
 	| { type: "engine_board"; board: SentinelSwarmBoardSnapshot }
 	| { type: "engine_member_event"; memberId: string; event: SentinelEngineEvent }
 	| { type: "engine_member_events"; memberId: string; events: SentinelEngineEvent[] }
+	/** Reply to `engine_local_board`: one executor's private local boards, one per assignment. */
+	| { type: "engine_local_board"; memberId: string; boards: SentinelSwarmLocalBoard[] }
 	| { type: "engine_commander_event"; engineId: string; event: SentinelEngineEvent }
 	/** Reply to `engine_task_events`: a legacy task's stored execution events. Legacy tasks never run again, so there is no live push. */
 	| { type: "engine_task_events"; taskId: string; events: SentinelEngineEvent[] }

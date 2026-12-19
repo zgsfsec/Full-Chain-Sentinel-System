@@ -1209,6 +1209,73 @@
 	line-height: 1.6;
 }
 
+.swarm-local-board__loading {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+}
+
+.swarm-local-board__head {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+}
+
+.swarm-local-board__goal,
+.swarm-local-board__origin {
+	font-size: 13px;
+	line-height: 1.5;
+	word-break: break-word;
+}
+
+.swarm-local-board__stamp {
+	flex: none;
+	font-size: 12px;
+}
+
+.swarm-local-board__section {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+
+.swarm-local-board__none {
+	font-size: 12px;
+}
+
+.swarm-local-board__items {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.swarm-local-board__items li {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: 6px;
+	padding: 8px 10px;
+	border-radius: 6px;
+	background: var(--ant-color-fill-quaternary);
+	font-size: 13px;
+	line-height: 1.5;
+}
+
+.swarm-local-board__key {
+	flex: none;
+	font-family: monospace;
+}
+
+.swarm-local-board__content {
+	flex: 1 1 240px;
+	min-width: 0;
+	white-space: pre-wrap;
+	word-break: break-word;
+}
+
 .swarm-artifact-card {
 	padding: 12px;
 	border: 1px solid var(--ant-color-border-secondary);

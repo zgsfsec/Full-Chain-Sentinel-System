@@ -2,7 +2,7 @@
 	"$schema": "https://json-schema.org/draft/2020-12/schema",
 	"$comment": "由 scripts/generate-contract-api.mjs 生成，不要手改。WebSocket `/ws` 上每一种消息的结构、样例和服务端的回应。",
 	"title": "全链哨兵 WebSocket 消息",
-	"description": "一帧一条 JSON 对象，`type` 是消息名，其余字段平铺在同一层。`messages.client` 是浏览器发给服务端的 253 种，`messages.server` 是服务端发给浏览端的 136 种。\n每条的 `schema` 指向 `$defs` 里的 JSON Schema（draft 2020-12），`example` 是一个符合它的样例。\n上行消息另有 `replies`（只回给发出消息的连接的消息）、`broadcasts`（发给所有连接的消息）、`failures`（处理失败时回的 `error` 文案）；\n下行消息另有 `sentWhen`（什么情况下发出）。`domain` 是功能域，完整说明在 docs/contract/websocket/<domain>.md。\n每种消息的完整说明在 docs/contract/websocket/ 下，先读 connection.md。",
+	"description": "一帧一条 JSON 对象，`type` 是消息名，其余字段平铺在同一层。`messages.client` 是浏览器发给服务端的 254 种，`messages.server` 是服务端发给浏览端的 137 种。\n每条的 `schema` 指向 `$defs` 里的 JSON Schema（draft 2020-12），`example` 是一个符合它的样例。\n上行消息另有 `replies`（只回给发出消息的连接的消息）、`broadcasts`（发给所有连接的消息）、`failures`（处理失败时回的 `error` 文案）；\n下行消息另有 `sentWhen`（什么情况下发出）。`domain` 是功能域，完整说明在 docs/contract/websocket/<domain>.md。\n每种消息的完整说明在 docs/contract/websocket/ 下，先读 connection.md。",
 	"connection": {
 		"path": "/ws",
 		"url": "{{wsHost}}/ws",
@@ -142,8 +142,8 @@
 		"engine": {
 			"title": "工程模式",
 			"document": "../websocket/engine.md",
-			"client": 21,
-			"server": 10
+			"client": 22,
+			"server": 11
 		},
 		"plugins": {
 			"title": "插件与插件主机",
@@ -4723,6 +4723,23 @@
 				},
 				"example": {
 					"type": "engine_member_events",
+					"memberId": "member-2"
+				}
+			},
+			"engine_local_board": {
+				"domain": "engine",
+				"description": "取一个执行者的私有小黑板（只读）：按分工各返回一块，包含该成员的事实、待探索意图、死路和线索条目。工程页打开成员的小黑板时拉一次，小黑板抽屉打开期间按需刷新。fork 继承的临时快照不返回；协调者、验证者或未知成员回空数组。",
+				"fields": "`memberId`：string",
+				"replies": [
+					"engine_local_board"
+				],
+				"broadcasts": [],
+				"failures": "无",
+				"schema": {
+					"$ref": "#/$defs/Ws.client.engine_local_board"
+				},
+				"example": {
+					"type": "engine_local_board",
 					"memberId": "member-2"
 				}
 			},
@@ -10928,6 +10945,63 @@
 							"durationMs": 1250,
 							"from": "operator",
 							"truncated": false
+						}
+					]
+				}
+			},
+			"engine_local_board": {
+				"domain": "engine",
+				"description": "一个执行者的私有小黑板集合，只读。每个分工一块板：`assignmentId` 是所属分工，`goal` 是这块板的短目标，`origin` 是来源说明，`facts`（事实）、`intents`（待探索意图）、`deadEnds`（死路）、`hints`（线索）是四组条目，每条有稳定的 `key`、`content` 和创建/更新时间；`revision` 每次写入递增。板本身只有该分工的负责执行者能读写（其本地子代理只读），这里只供控制台展示。",
+				"fields": "`memberId`：string；`boards`：SentinelSwarmLocalBoard[]",
+				"sentWhen": "回复 `engine_local_board` 时，只发给发出消息的连接",
+				"schema": {
+					"$ref": "#/$defs/Ws.server.engine_local_board"
+				},
+				"example": {
+					"type": "engine_local_board",
+					"memberId": "member-2",
+					"boards": [
+						{
+							"engineId": "id-1",
+							"memberId": "member-2",
+							"assignmentId": "assign-1",
+							"goal": "[assign-1] 登录面排查",
+							"origin": "assignment:assign-1，负责人:@web1",
+							"facts": [
+								{
+									"key": "login-endpoint",
+									"content": "POST /api/login 未携带 token 时返回 401",
+									"createdAt": 1763973000000,
+									"updatedAt": 1763973001000
+								}
+							],
+							"intents": [
+								{
+									"key": "sso-bypass",
+									"content": "验证 SSO 回调是否复用 state",
+									"createdAt": 1763973000000,
+									"updatedAt": 1763973001000
+								}
+							],
+							"deadEnds": [
+								{
+									"key": "default-creds",
+									"content": "admin/admin、root/root 均被拒绝",
+									"createdAt": 1763973000000,
+									"updatedAt": 1763973001000
+								}
+							],
+							"hints": [
+								{
+									"key": "error-leak",
+									"content": "500 响应栈信息提到 /internal/debug",
+									"createdAt": 1763973000000,
+									"updatedAt": 1763973001000
+								}
+							],
+							"revision": 3,
+							"createdAt": 1763973000000,
+							"updatedAt": 1763973001000
 						}
 					]
 				}
@@ -30450,6 +30524,21 @@
 				"memberId"
 			]
 		},
+		"Ws.client.engine_local_board": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "engine_local_board"
+				},
+				"memberId": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"type",
+				"memberId"
+			]
+		},
 		"Ws.client.engine_open_member_session": {
 			"type": "object",
 			"properties": {
@@ -32401,6 +32490,120 @@
 				"type",
 				"memberId",
 				"events"
+			]
+		},
+		"Ws.server.engine_local_board": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "engine_local_board"
+				},
+				"boards": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/SentinelSwarmLocalBoard"
+					}
+				},
+				"memberId": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"type",
+				"memberId",
+				"boards"
+			]
+		},
+		"SentinelSwarmLocalBoard": {
+			"type": "object",
+			"description": "An executor's private local blackboard for one assignment. Isolated from the shared blackboard: never broadcast, never wakes members, and only readable by the owning executor and its local sub-agents.",
+			"properties": {
+				"assignmentId": {
+					"type": "string"
+				},
+				"createdAt": {
+					"type": "number"
+				},
+				"deadEnds": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/SentinelSwarmLocalBoardItem"
+					}
+				},
+				"engineId": {
+					"type": "string"
+				},
+				"facts": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/SentinelSwarmLocalBoardItem"
+					}
+				},
+				"goal": {
+					"type": "string"
+				},
+				"hints": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/SentinelSwarmLocalBoardItem"
+					}
+				},
+				"intents": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/SentinelSwarmLocalBoardItem"
+					}
+				},
+				"memberId": {
+					"type": "string"
+				},
+				"origin": {
+					"type": "string"
+				},
+				"revision": {
+					"type": "number"
+				},
+				"updatedAt": {
+					"type": "number"
+				}
+			},
+			"required": [
+				"engineId",
+				"memberId",
+				"assignmentId",
+				"goal",
+				"origin",
+				"facts",
+				"intents",
+				"deadEnds",
+				"hints",
+				"revision",
+				"createdAt",
+				"updatedAt"
+			]
+		},
+		"SentinelSwarmLocalBoardItem": {
+			"type": "object",
+			"description": "One keyed entry on a private local blackboard.",
+			"properties": {
+				"content": {
+					"type": "string"
+				},
+				"createdAt": {
+					"type": "number"
+				},
+				"key": {
+					"type": "string"
+				},
+				"updatedAt": {
+					"type": "number"
+				}
+			},
+			"required": [
+				"key",
+				"content",
+				"createdAt",
+				"updatedAt"
 			]
 		},
 		"Ws.server.engines": {

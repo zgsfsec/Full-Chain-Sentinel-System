@@ -65,6 +65,7 @@ import type {
 	SentinelRuleMode,
 	SentinelSubagentEvent,
 	SentinelSwarmBoardSnapshot,
+	SentinelSwarmLocalBoard,
 	SentinelSwarmMember,
 } from "../types.ts";
 import { isRuleMode } from "../types.ts";
@@ -84,6 +85,7 @@ import { EngineTabs, SecurityCheckRules } from "./SecurityChecksPage.tsx";
 import { SwarmArtifactDrawer } from "./SwarmArtifactDrawer.tsx";
 import { SwarmBoardView } from "./SwarmBoardView.tsx";
 import { SwarmCanvas } from "./SwarmCanvas.tsx";
+import { SwarmLocalBoardDrawer } from "./SwarmLocalBoardDrawer.tsx";
 import { SwarmMembersView } from "./SwarmMembersView.tsx";
 import { TaskExecution } from "./TaskExecution.tsx";
 import "./doctrine-manager.css";
@@ -345,11 +347,14 @@ export interface EnginePageProps {
 	boards: Record<string, SentinelSwarmBoardSnapshot>;
 	commanderEvents: Record<string, SentinelSubagentEvent[]>;
 	memberEvents: Record<string, SentinelSubagentEvent[]>;
+	/** Read-only private local boards by member id, fetched on demand while the drawer is open. */
+	localBoards: Record<string, SentinelSwarmLocalBoard[]>;
 	taskEvents: Record<string, SentinelSubagentEvent[]>;
 	onOpenBoard: (engineId: string) => void;
 	onOpenVuln?: (vulnId: string) => void;
 	onOpenAsset?: (assetId: string) => void;
 	onOpenMemberEvents: (memberId: string) => void;
+	onOpenLocalBoard: (memberId: string) => void;
 	onOpenMemberSession: (memberId: string) => void;
 	onOpenTaskEvents: (taskId: string) => void;
 	onOpenTaskSession: (taskId: string) => void;
@@ -369,6 +374,7 @@ export function EnginePage(props: EnginePageProps) {
 	const [boardId, setBoardId] = useState<string | null>(props.initialBoardId ?? null);
 	const [openTaskId, setOpenTaskId] = useState<string | null>(null);
 	const [openMember, setOpenMember] = useState<SentinelSwarmMember | null>(null);
+	const [openLocalBoardMember, setOpenLocalBoardMember] = useState<SentinelSwarmMember | null>(null);
 	const [openAssignmentId, setOpenAssignmentId] = useState<string | null>(null);
 	const [highlightSeq, setHighlightSeq] = useState<number | null>(null);
 	/** Which tab of an opened run is shown: the canvas for a Swarm run, the commander's feed for a legacy one. */
@@ -415,6 +421,7 @@ export function EnginePage(props: EnginePageProps) {
 		[boardId, openCommanderEvents, openMemberEvents],
 	);
 	const openSession = useCallback((member: SentinelSwarmMember) => openMemberSession(member.id), [openMemberSession]);
+	const inspectLocalBoard = useCallback((member: SentinelSwarmMember) => setOpenLocalBoardMember(member), []);
 	const scheduleActive = !!board?.schedule && board.schedule.phase !== "finished";
 	useEffect(() => {
 		if (board?.status !== "scheduled") setEditingSchedule(false);
@@ -426,6 +433,7 @@ export function EnginePage(props: EnginePageProps) {
 		setHighlightSeq(null);
 		setOpenAssignmentId(null);
 		setOpenMember(null);
+		setOpenLocalBoardMember(null);
 		setWorkspaceTab(target?.architecture === "legacy" ? "commander" : "canvas");
 		setView("board");
 	};
@@ -434,6 +442,15 @@ export function EnginePage(props: EnginePageProps) {
 	openEventsRef.current = props.onOpenCommanderEvents;
 	const openBoardRef = useRef(props.onOpenBoard);
 	openBoardRef.current = props.onOpenBoard;
+	const openLocalBoardRef = useRef(props.onOpenLocalBoard);
+	openLocalBoardRef.current = props.onOpenLocalBoard;
+	// The private local board is fetched on demand only while its drawer is open.
+	useEffect(() => {
+		if (view !== "board" || !boardId || !openLocalBoardMember) return;
+		openLocalBoardRef.current(openLocalBoardMember.id);
+		const timer = window.setInterval(() => openLocalBoardRef.current(openLocalBoardMember.id), 3000);
+		return () => window.clearInterval(timer);
+	}, [view, boardId, openLocalBoardMember]);
 	// New posts arrive by push; the poll covers what the push does not carry
 	// (deliveries and locks) and a connection that came back.
 	useEffect(() => {
@@ -765,6 +782,7 @@ export function EnginePage(props: EnginePageProps) {
 												onOpenAsset={props.onOpenAsset}
 												onOpenAssignment={openAssignment}
 												onInspectEvents={inspectMember}
+												onOpenLocalBoard={inspectLocalBoard}
 												onOpenSession={openSession}
 												onTalkToCoordinator={talkToCoordinator}
 											/>
@@ -798,6 +816,7 @@ export function EnginePage(props: EnginePageProps) {
 												reviews={board.reviews}
 												posts={posts}
 												onInspectEvents={inspectMember}
+												onOpenLocalBoard={inspectLocalBoard}
 												onOpenSession={openSession}
 												onOpenAssignment={openAssignment}
 												onJumpToPost={jumpToPost}
@@ -841,6 +860,14 @@ export function EnginePage(props: EnginePageProps) {
 					artifacts={board.artifacts}
 					reviews={board.reviews}
 					onClose={() => setOpenAssignmentId(null)}
+				/>
+
+				<SwarmLocalBoardDrawer
+					open={openLocalBoardMember !== null}
+					member={openLocalBoardMember}
+					assignments={board.assignments}
+					boards={openLocalBoardMember ? props.localBoards[openLocalBoardMember.id] : undefined}
+					onClose={() => setOpenLocalBoardMember(null)}
 				/>
 
 				<Modal

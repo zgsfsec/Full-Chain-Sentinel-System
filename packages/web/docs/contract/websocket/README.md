@@ -38,10 +38,10 @@
 | [安卓与 iOS 设备](devices.md) | 14 | 2 |
 | [凭证、报告开关与 MCP 服务器](credentials-mcp.md) | 8 | 2 |
 | [代码情报](code-intel.md) | 19 | 8 |
-| [工程模式](engine.md) | 21 | 10 |
+| [工程模式](engine.md) | 22 | 11 |
 | [插件与插件主机](plugins.md) | 20 | 9 |
 | [监督](supervisor.md) | 11 | 9 |
-| 合计 | 253 | 136 |
+| 合计 | 254 | 137 |
 
 ## 每份文档的结构
 

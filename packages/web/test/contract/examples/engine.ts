@@ -17,6 +17,49 @@ const sampleEvent = {
 	truncated: false,
 };
 
+const sampleLocalBoard = {
+	engineId: "id-1",
+	memberId: "member-2",
+	assignmentId: "assign-1",
+	goal: "[assign-1] 登录面排查",
+	origin: "assignment:assign-1，负责人:@web1",
+	facts: [
+		{
+			key: "login-endpoint",
+			content: "POST /api/login 未携带 token 时返回 401",
+			createdAt: 1763973000000,
+			updatedAt: 1763973001000,
+		},
+	],
+	intents: [
+		{
+			key: "sso-bypass",
+			content: "验证 SSO 回调是否复用 state",
+			createdAt: 1763973000000,
+			updatedAt: 1763973001000,
+		},
+	],
+	deadEnds: [
+		{
+			key: "default-creds",
+			content: "admin/admin、root/root 均被拒绝",
+			createdAt: 1763973000000,
+			updatedAt: 1763973001000,
+		},
+	],
+	hints: [
+		{
+			key: "error-leak",
+			content: "500 响应栈信息提到 /internal/debug",
+			createdAt: 1763973000000,
+			updatedAt: 1763973001000,
+		},
+	],
+	revision: 3,
+	createdAt: 1763973000000,
+	updatedAt: 1763973001000,
+};
+
 const samplePost = {
 	id: "post-1",
 	engineId: "id-1",
@@ -424,6 +467,10 @@ export const client = {
 		type: "engine_member_events",
 		memberId: "member-2",
 	},
+	engine_local_board: {
+		type: "engine_local_board",
+		memberId: "member-2",
+	},
 	engine_open_member_session: {
 		type: "engine_open_member_session",
 		memberId: "member-2",
@@ -494,6 +541,11 @@ export const server = {
 			vulns: [sampleVuln],
 			assets: [{ asset: sampleAsset, memberIds: ["member-2"] }],
 		},
+	},
+	engine_local_board: {
+		type: "engine_local_board",
+		memberId: "member-2",
+		boards: [sampleLocalBoard],
 	},
 	engine_member_event: {
 		type: "engine_member_event",

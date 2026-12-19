@@ -5194,6 +5194,15 @@ export async function startSentinelServer(
 					});
 					return;
 				}
+				case "engine_local_board": {
+					if (!engines) return;
+					sendTo(socket, {
+						type: "engine_local_board",
+						memberId: message.memberId,
+						boards: engines.localBoardsForMember(message.memberId),
+					});
+					return;
+				}
 				case "engine_open_member_session": {
 					if (!engines) return;
 					try {

@@ -8,6 +8,7 @@ import type {
 	SentinelSwarmArtifact,
 	SentinelSwarmAssignment,
 	SentinelSwarmAssetOutput,
+	SentinelSwarmLocalBoard,
 	SentinelSwarmMember,
 	SentinelSwarmMention,
 	SentinelSwarmObject,
@@ -120,6 +121,24 @@ export const ASSIGNMENT: SentinelSwarmAssignment = {
 	latestReviewId: "rev-2",
 	createdAt: 2,
 	updatedAt: 7,
+};
+
+export const LOCAL_BOARD: SentinelSwarmLocalBoard = {
+	engineId: "e1",
+	memberId: RECON.id,
+	assignmentId: ASSIGNMENT.id,
+	goal: "确认登录接口的认证边界",
+	origin: "assignment:assign-1，负责人:@recon",
+	facts: [
+		{ key: "login-path", content: "登录接口是 POST /api/login", createdAt: 3, updatedAt: 3 },
+		{ key: "token", content: "令牌不过期", createdAt: 4, updatedAt: 4 },
+	],
+	intents: [{ key: "logout", content: "验证登出后令牌是否仍可用", createdAt: 3, updatedAt: 3 }],
+	deadEnds: [{ key: "captcha", content: "验证码无法绕过", createdAt: 5, updatedAt: 5 }],
+	hints: [{ key: "cookie", content: "响应头带了旧会话 cookie", createdAt: 5, updatedAt: 5 }],
+	revision: 3,
+	createdAt: 2,
+	updatedAt: 8,
 };
 
 export const ARTIFACT_V1: SentinelSwarmArtifact = {

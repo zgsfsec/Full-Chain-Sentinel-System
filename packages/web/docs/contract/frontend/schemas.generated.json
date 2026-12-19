@@ -17387,6 +17387,98 @@
 				"ref"
 			]
 		},
+		"SentinelSwarmLocalBoard": {
+			"type": "object",
+			"description": "An executor's private local blackboard for one assignment. Isolated from the shared blackboard: never broadcast, never wakes members, and only readable by the owning executor and its local sub-agents.",
+			"properties": {
+				"assignmentId": {
+					"type": "string"
+				},
+				"createdAt": {
+					"type": "number"
+				},
+				"deadEnds": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/SentinelSwarmLocalBoardItem"
+					}
+				},
+				"engineId": {
+					"type": "string"
+				},
+				"facts": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/SentinelSwarmLocalBoardItem"
+					}
+				},
+				"goal": {
+					"type": "string"
+				},
+				"hints": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/SentinelSwarmLocalBoardItem"
+					}
+				},
+				"intents": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/SentinelSwarmLocalBoardItem"
+					}
+				},
+				"memberId": {
+					"type": "string"
+				},
+				"origin": {
+					"type": "string"
+				},
+				"revision": {
+					"type": "number"
+				},
+				"updatedAt": {
+					"type": "number"
+				}
+			},
+			"required": [
+				"engineId",
+				"memberId",
+				"assignmentId",
+				"goal",
+				"origin",
+				"facts",
+				"intents",
+				"deadEnds",
+				"hints",
+				"revision",
+				"createdAt",
+				"updatedAt"
+			]
+		},
+		"SentinelSwarmLocalBoardItem": {
+			"type": "object",
+			"description": "One keyed entry on a private local blackboard.",
+			"properties": {
+				"content": {
+					"type": "string"
+				},
+				"createdAt": {
+					"type": "number"
+				},
+				"key": {
+					"type": "string"
+				},
+				"updatedAt": {
+					"type": "number"
+				}
+			},
+			"required": [
+				"key",
+				"content",
+				"createdAt",
+				"updatedAt"
+			]
+		},
 		"SentinelSwarmMember": {
 			"type": "object",
 			"description": "One named persistent member of a Swarm engineering run.",
@@ -21188,6 +21280,21 @@
 			"required": [
 				"type",
 				"id"
+			]
+		},
+		"Ws.client.engine_local_board": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "engine_local_board"
+				},
+				"memberId": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"type",
+				"memberId"
 			]
 		},
 		"Ws.client.engine_member_events": {
@@ -25481,6 +25588,28 @@
 				"events"
 			]
 		},
+		"Ws.server.engine_local_board": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "engine_local_board"
+				},
+				"boards": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/SentinelSwarmLocalBoard"
+					}
+				},
+				"memberId": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"type",
+				"memberId",
+				"boards"
+			]
+		},
 		"Ws.server.engine_member_event": {
 			"type": "object",
 			"properties": {
@@ -28140,6 +28269,9 @@
 		"Ws.client.engine_delete": {
 			"$ref": "#/$defs/Ws.client.engine_delete"
 		},
+		"Ws.client.engine_local_board": {
+			"$ref": "#/$defs/Ws.client.engine_local_board"
+		},
 		"Ws.client.engine_member_events": {
 			"$ref": "#/$defs/Ws.client.engine_member_events"
 		},
@@ -28827,6 +28959,9 @@
 		"Ws.server.engine_commander_events": {
 			"$ref": "#/$defs/Ws.server.engine_commander_events"
 		},
+		"Ws.server.engine_local_board": {
+			"$ref": "#/$defs/Ws.server.engine_local_board"
+		},
 		"Ws.server.engine_member_event": {
 			"$ref": "#/$defs/Ws.server.engine_member_event"
 		},
@@ -29141,7 +29276,7 @@
 		}
 	},
 	"typesSource": {
-		"hash": "0afa2676d7bd74b172f6d20674bdfeb3e478947ad58d5fada3a54f4d85d1dde7",
+		"hash": "77a3ef6bda129c0d6b20109d588b6a7ba5f29f0e22f5e4daf3e3c3321b5a2917",
 		"files": [
 			"packages/agent/src/agent-loop.ts",
 			"packages/agent/src/agent.ts",

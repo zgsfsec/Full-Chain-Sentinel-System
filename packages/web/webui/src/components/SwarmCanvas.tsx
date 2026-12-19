@@ -124,6 +124,8 @@ export interface SwarmCanvasProps {
 	onOpenAsset?(assetId: string): void;
 	onOpenAssignment(assignmentId: string, artifactId?: string | null): void;
 	onInspectEvents(member: SentinelSwarmMember): void;
+	/** Opens the read-only local-board drawer for an executor member. */
+	onOpenLocalBoard(member: SentinelSwarmMember): void;
 	onOpenSession(member: SentinelSwarmMember): void;
 	/** Opens the conversation with the coordinator: the one place the operator writes to it. */
 	onTalkToCoordinator(): void;
@@ -315,6 +317,7 @@ export const SwarmCanvas = memo(
 		onOpenAsset,
 		onOpenAssignment,
 		onInspectEvents,
+		onOpenLocalBoard,
 		onOpenSession,
 		onTalkToCoordinator,
 	}: SwarmCanvasProps) {
@@ -1493,6 +1496,7 @@ export const SwarmCanvas = memo(
 							onOpenAsset={onOpenAsset}
 							onOpenAssignment={onOpenAssignment}
 							onInspectEvents={onInspectEvents}
+							onOpenLocalBoard={onOpenLocalBoard}
 							onOpenSession={onOpenSession}
 							onTalkToCoordinator={() => {
 								// The conversation takes over from the canvas: nothing of it stays selected or open.
@@ -1542,6 +1546,7 @@ function sameSwarmCanvasProps(previous: SwarmCanvasProps, next: SwarmCanvasProps
 		previous.onOpenAsset === next.onOpenAsset &&
 		previous.onOpenAssignment === next.onOpenAssignment &&
 		previous.onInspectEvents === next.onInspectEvents &&
+		previous.onOpenLocalBoard === next.onOpenLocalBoard &&
 		previous.onOpenSession === next.onOpenSession &&
 		previous.onTalkToCoordinator === next.onTalkToCoordinator
 	);
@@ -2021,6 +2026,7 @@ interface InspectorActions {
 	onJumpToPost(seq: number): void;
 	onOpenAssignment(assignmentId: string, artifactId?: string | null): void;
 	onInspectEvents(member: SentinelSwarmMember): void;
+	onOpenLocalBoard(member: SentinelSwarmMember): void;
 	onOpenSession(member: SentinelSwarmMember): void;
 	onTalkToCoordinator(): void;
 	onOpenVuln?(vulnId: string): void;
@@ -2042,6 +2048,7 @@ function InspectorBody({
 	onJumpToPost,
 	onOpenAssignment,
 	onInspectEvents,
+	onOpenLocalBoard,
 	onOpenSession,
 	onTalkToCoordinator,
 	onOpenVuln,
@@ -2152,6 +2159,7 @@ function InspectorBody({
 					<div className="swarm-inspector__actions">
 						{member.role === "coordinator" && <Button onClick={onTalkToCoordinator}>{t("发消息")}</Button>}
 						<Button onClick={() => onInspectEvents(member)}>{t("执行记录")}</Button>
+						{member.role === "executor" && <Button onClick={() => onOpenLocalBoard(member)}>{t("小黑板")}</Button>}
 						{member.role !== "coordinator" && member.sessionId && <Button onClick={() => onOpenSession(member)}>{t("在对话中查看")}</Button>}
 					</div>
 				</div>

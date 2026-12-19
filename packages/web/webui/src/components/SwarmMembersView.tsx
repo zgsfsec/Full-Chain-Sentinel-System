@@ -30,6 +30,8 @@ export interface SwarmMembersViewProps {
 	reviews: readonly SentinelSwarmReview[];
 	posts: readonly SentinelSwarmPost[];
 	onInspectEvents(member: SentinelSwarmMember): void;
+	/** Opens the read-only local-board drawer for an executor member. */
+	onOpenLocalBoard(member: SentinelSwarmMember): void;
 	onOpenSession(member: SentinelSwarmMember): void;
 	onOpenAssignment(assignmentId: string): void;
 	onJumpToPost(seq: number): void;
@@ -45,6 +47,7 @@ export const SwarmMembersView = memo(function SwarmMembersView({
 	reviews,
 	posts,
 	onInspectEvents,
+	onOpenLocalBoard,
 	onOpenSession,
 	onOpenAssignment,
 	onJumpToPost,
@@ -175,12 +178,17 @@ export const SwarmMembersView = memo(function SwarmMembersView({
 		{
 			title: t("操作"),
 			key: "actions",
-			width: 150,
+			width: 200,
 			render: (_, member) => (
 				<span className="swarm-members__tags">
 					<Button size="small" onClick={() => onInspectEvents(member)}>
 						{t("执行记录")}
 					</Button>
+					{member.role === "executor" && (
+						<Button size="small" onClick={() => onOpenLocalBoard(member)}>
+							{t("小黑板")}
+						</Button>
+					)}
 					{member.role === "coordinator" && (
 						<Button size="small" type="link" onClick={onTalkToCoordinator}>
 							{t("发消息")}
@@ -230,6 +238,7 @@ function sameSwarmMembersViewProps(previous: SwarmMembersViewProps, next: SwarmM
 		previous.reviews === next.reviews &&
 		previous.posts === next.posts &&
 		previous.onInspectEvents === next.onInspectEvents &&
+		previous.onOpenLocalBoard === next.onOpenLocalBoard &&
 		previous.onOpenSession === next.onOpenSession &&
 		previous.onOpenAssignment === next.onOpenAssignment &&
 		previous.onJumpToPost === next.onJumpToPost &&

@@ -5004,6 +5004,24 @@ export const EN_MESSAGES: Record<string, string> = {
 	"（共享执行器，请在「执行器」页删除容器）": "(shared executor; delete the container on the Executors page)",
 	"（本机执行器没有容器，只能删除项目数据）":
 		"(the local executor has no container; only project data can be deleted)",
+	小黑板: "Local board",
+	执行者私有小黑板: "Executor private local board",
+	"执行者私有小黑板 · @{name}": "Executor private local board · @{name}",
+	请选择一位执行者: "Select an executor",
+	只有执行者拥有私有小黑板: "Only executors have a private local board",
+	"正在读取私有小黑板…": "Loading private local board…",
+	该执行者尚未写入小黑板: "This executor has not written to its local board yet",
+	"执行者用 local_board 记录事实、待探索意图、死路和线索；写入后会显示在这里。":
+		"Executors record facts, open intents, dead ends and hints with local_board; entries appear here after they are written.",
+	"仅该分工负责人可读写；这里是操作员的只读视图。":
+		"Writable only by the assignment owner; this is the operator's read-only view.",
+	"更新于 {time}": "Updated {time}",
+	"目标：": "Goal: ",
+	"来源：": "Origin: ",
+	事实: "Facts",
+	待探索意图: "Open intents",
+	死路: "Dead ends",
+	线索: "Hints",
 };
 
 export function translate(language: UiLanguage, source: string, vars?: Record<string, string | number>): string {

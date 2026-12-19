@@ -379,6 +379,20 @@ export class EngineManager {
 		};
 	}
 
+	/**
+	 * One executor's private local boards (one row per assignment) for the
+	 * operator's read-only view. The pending fork snapshot scope is not a real
+	 * assignment board and is never exposed.
+	 */
+	localBoardsForMember(memberId: string): SentinelSwarmLocalBoard[] {
+		if (this.disposed) return [];
+		const member = this.store.getMember(memberId);
+		if (!member) return [];
+		return this.store
+			.listLocalBoardsForMember(member.engineId, memberId)
+			.filter((board) => board.assignmentId !== LOCAL_BOARD_FORK_SCOPE);
+	}
+
 	coordinatorEvents(engineId: string): SentinelEngineEvent[] {
 		return this.store.listEvents(engineId);
 	}

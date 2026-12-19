@@ -2455,6 +2455,7 @@ export type SentinelClientMessage =
 	| { type: "engine_steer_coordinator"; id: string; text: string }
 	| { type: "engine_board"; id: string }
 	| { type: "engine_member_events"; memberId: string }
+	| { type: "engine_local_board"; memberId: string }
 	| { type: "engine_open_member_session"; memberId: string }
 	| { type: "engine_task_events"; taskId: string }
 	| { type: "engine_open_task_session"; taskId: string }
@@ -2759,6 +2760,7 @@ export type SentinelServerMessage =
 	| { type: "engine_board"; board: SentinelSwarmBoardSnapshot }
 	| { type: "engine_member_event"; memberId: string; event: SentinelSubagentEvent }
 	| { type: "engine_member_events"; memberId: string; events: SentinelSubagentEvent[] }
+	| { type: "engine_local_board"; memberId: string; boards: SentinelSwarmLocalBoard[] }
 	| { type: "engine_commander_event"; engineId: string; event: SentinelSubagentEvent }
 	| { type: "engine_task_events"; taskId: string; events: SentinelSubagentEvent[] }
 	| { type: "engine_commander_events"; id: string; events: SentinelSubagentEvent[] }
@@ -3709,6 +3711,37 @@ export interface SentinelSwarmResourceLock {
 	ownerName: string;
 	assignmentId: string | null;
 	acquiredAt: number;
+}
+
+/** Primitive kinds stored on an executor's private local blackboard. */
+export type SentinelSwarmLocalBoardItemKind = "fact" | "intent" | "dead_end" | "hint";
+
+/** One keyed entry on a private local blackboard. */
+export interface SentinelSwarmLocalBoardItem {
+	key: string;
+	content: string;
+	createdAt: number;
+	updatedAt: number;
+}
+
+/**
+ * An executor's private local blackboard for one assignment. Isolated from the
+ * shared blackboard: never broadcast, never wakes members, and only readable by
+ * the owning executor and its local sub-agents.
+ */
+export interface SentinelSwarmLocalBoard {
+	engineId: string;
+	memberId: string;
+	assignmentId: string;
+	goal: string;
+	origin: string;
+	facts: SentinelSwarmLocalBoardItem[];
+	intents: SentinelSwarmLocalBoardItem[];
+	deadEnds: SentinelSwarmLocalBoardItem[];
+	hints: SentinelSwarmLocalBoardItem[];
+	revision: number;
+	createdAt: number;
+	updatedAt: number;
 }
 
 /** One asset a Swarm run's members reported or tested, with the members it is credited to. */
