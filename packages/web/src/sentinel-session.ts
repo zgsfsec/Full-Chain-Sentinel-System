@@ -660,6 +660,10 @@ export interface MemberSessionOptions {
 	reopen: boolean;
 	/** Role-scoped Swarm tools bound to this member. */
 	memberTools: ToolDefinition[];
+	/** Read-only local-board digest/full-path shown to local sub-agents spawned by this executor. */
+	subagentLocalBoardPrompt?: string;
+	/** Extra read-only tools mounted for this executor's local sub-agents (e.g. read-only local_board). */
+	subagentLocalBoardTools?: ToolDefinition[];
 	/** A finding was submitted; the engine increments this member's vuln counter. */
 	onFinding(): void;
 	/** Optional usage reporting callback for local sub-agents spawned by an executor member. */
@@ -1449,7 +1453,13 @@ export class SentinelRuntime {
 									subagentPermissions,
 									// A sub-agent inherits the parent session's preset, so it works
 									// under the same briefing — after its own sub-agent identity text.
-									presetText ? [...appendSystemPrompt, presetText] : appendSystemPrompt,
+									// An executor's sub-agent also sees the parent's private local-board
+									// digest and mirror path (read-only) so it does not repeat dead ends.
+									[
+										...appendSystemPrompt,
+										...(presetText ? [presetText] : []),
+										...(task?.subagentLocalBoardPrompt ? [task.subagentLocalBoardPrompt] : []),
+									],
 									subagentPlugins,
 									// The judge is told the call came from a sub-agent, the same
 									// label the bash gate uses for its commands.
@@ -1506,6 +1516,8 @@ export class SentinelRuntime {
 								// A sub-agent can read the project's modeling records but never
 								// write one: this is the read tool alone.
 								...createApiModelReadTools(this.modelingReadPort(managed.projectId, managed.projectName)),
+								// Read-only private local-board view for executor sub-agents.
+								...(task?.subagentLocalBoardTools ?? []),
 							],
 						}),
 					]

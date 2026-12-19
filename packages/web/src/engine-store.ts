@@ -37,6 +37,9 @@ import type {
 	SentinelSwarmDelivery,
 	SentinelSwarmDeliveryStatus,
 	SentinelSwarmEvidenceRef,
+	SentinelSwarmLocalBoard,
+	SentinelSwarmLocalBoardItem,
+	SentinelSwarmLocalBoardItemKind,
 	SentinelSwarmMember,
 	SentinelSwarmMemberRole,
 	SentinelSwarmMemberStateReason,
@@ -62,6 +65,16 @@ import {
 	resolveSwarmMentions,
 } from "./swarm-board.ts";
 import { normalizeTeamGoal } from "./swarm-goal.ts";
+import {
+	buildForkLocalBoardSnapshot,
+	clearLocalBoardOnBoard,
+	cloneForkSnapshotForAssignment,
+	createEmptyLocalBoard,
+	LOCAL_BOARD_FORK_SCOPE,
+	normalizeLocalBoardGoal,
+	removeLocalBoardItemOnBoard,
+	upsertLocalBoardItemOnBoard,
+} from "./swarm-local-board.ts";
 
 const MAX_EVENT_BYTES = 64 * 1024;
 
@@ -283,6 +296,22 @@ CREATE TABLE IF NOT EXISTS swarm_resource_locks (
   acquired_at INTEGER NOT NULL,
   PRIMARY KEY(engine_id, resource_key)
 );
+CREATE TABLE IF NOT EXISTS swarm_local_boards (
+  engine_id TEXT NOT NULL,
+  member_id TEXT NOT NULL,
+  assignment_id TEXT NOT NULL,
+  goal TEXT NOT NULL DEFAULT '',
+  origin TEXT NOT NULL DEFAULT '',
+  facts TEXT NOT NULL DEFAULT '[]',
+  intents TEXT NOT NULL DEFAULT '[]',
+  dead_ends TEXT NOT NULL DEFAULT '[]',
+  hints TEXT NOT NULL DEFAULT '[]',
+  revision INTEGER NOT NULL DEFAULT 1,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY(engine_id, member_id, assignment_id)
+);
+CREATE INDEX IF NOT EXISTS idx_swarm_local_boards_member ON swarm_local_boards(engine_id, member_id, updated_at ASC);
 `;
 
 interface EngineRow {
@@ -468,6 +497,21 @@ interface LockRow {
 	owner_name: string;
 	assignment_id: string | null;
 	acquired_at: number;
+}
+
+interface LocalBoardRow {
+	engine_id: string;
+	member_id: string;
+	assignment_id: string;
+	goal: string;
+	origin: string;
+	facts: string;
+	intents: string;
+	dead_ends: string;
+	hints: string;
+	revision: number;
+	created_at: number;
+	updated_at: number;
 }
 
 export function engineDbPath(agentDir: string): string {
@@ -960,6 +1004,7 @@ export class EngineStore {
 				this.db.prepare("DELETE FROM engine_events WHERE owner_id = ?").run(member.id);
 			}
 			this.db.prepare("DELETE FROM swarm_resource_locks WHERE engine_id = ?").run(id);
+			this.db.prepare("DELETE FROM swarm_local_boards WHERE engine_id = ?").run(id);
 			this.db.prepare("DELETE FROM swarm_reviews WHERE engine_id = ?").run(id);
 			this.db.prepare("DELETE FROM swarm_artifacts WHERE engine_id = ?").run(id);
 			this.db.prepare("DELETE FROM swarm_assignments WHERE engine_id = ?").run(id);
@@ -1969,6 +2014,246 @@ export class EngineStore {
 		return rows.map(lockFromRow);
 	}
 
+	// --- Private per-executor local blackboards -------------------------------
+
+	private insertLocalBoardRow(board: SentinelSwarmLocalBoard): void {
+		this.db
+			.prepare(
+				`INSERT OR REPLACE INTO swarm_local_boards (
+					engine_id, member_id, assignment_id, goal, origin,
+					facts, intents, dead_ends, hints, revision, created_at, updated_at
+				) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			)
+			.run(
+				board.engineId,
+				board.memberId,
+				board.assignmentId,
+				board.goal,
+				board.origin,
+				JSON.stringify(board.facts),
+				JSON.stringify(board.intents),
+				JSON.stringify(board.deadEnds),
+				JSON.stringify(board.hints),
+				board.revision,
+				board.createdAt,
+				board.updatedAt,
+			);
+	}
+
+	private saveLocalBoard(board: SentinelSwarmLocalBoard): void {
+		this.db
+			.prepare(
+				`UPDATE swarm_local_boards SET
+					goal = ?, origin = ?, facts = ?, intents = ?, dead_ends = ?, hints = ?,
+					revision = ?, updated_at = ?
+				 WHERE engine_id = ? AND member_id = ? AND assignment_id = ?`,
+			)
+			.run(
+				board.goal,
+				board.origin,
+				JSON.stringify(board.facts),
+				JSON.stringify(board.intents),
+				JSON.stringify(board.deadEnds),
+				JSON.stringify(board.hints),
+				board.revision,
+				board.updatedAt,
+				board.engineId,
+				board.memberId,
+				board.assignmentId,
+			);
+	}
+
+	getLocalBoard(engineId: string, memberId: string, assignmentId: string): SentinelSwarmLocalBoard | undefined {
+		const row = this.db
+			.prepare("SELECT * FROM swarm_local_boards WHERE engine_id = ? AND member_id = ? AND assignment_id = ?")
+			.get(engineId, memberId, assignmentId) as unknown as LocalBoardRow | undefined;
+		return row ? localBoardFromRow(row) : undefined;
+	}
+
+	listLocalBoardsForMember(engineId: string, memberId: string): SentinelSwarmLocalBoard[] {
+		const rows = this.db
+			.prepare(
+				"SELECT * FROM swarm_local_boards WHERE engine_id = ? AND member_id = ? ORDER BY updated_at ASC, created_at ASC",
+			)
+			.all(engineId, memberId) as unknown as LocalBoardRow[];
+		return rows.map(localBoardFromRow);
+	}
+
+	listLocalBoardsForAssignment(engineId: string, assignmentId: string): SentinelSwarmLocalBoard[] {
+		const rows = this.db
+			.prepare("SELECT * FROM swarm_local_boards WHERE engine_id = ? AND assignment_id = ?")
+			.all(engineId, assignmentId) as unknown as LocalBoardRow[];
+		return rows.map(localBoardFromRow);
+	}
+
+	/**
+	 * Read the board for one (member, assignment), creating it on first use. If
+	 * this member was forked from another member, the pending fork snapshot is
+	 * copied into the first assignment board and consumed, so boards are
+	 * independent (copy-on-write) and later assignments never share data.
+	 */
+	ensureLocalBoard(input: {
+		engineId: string;
+		memberId: string;
+		assignmentId: string;
+		goal: string;
+		origin: string;
+	}): { board: SentinelSwarmLocalBoard; created: boolean; inheritedFrom?: string } {
+		return this.inTransaction(() => {
+			const existing = this.getLocalBoard(input.engineId, input.memberId, input.assignmentId);
+			if (existing) return { board: existing, created: false };
+			const now = Date.now();
+			const forkSnapshot = this.getLocalBoard(input.engineId, input.memberId, LOCAL_BOARD_FORK_SCOPE);
+			if (forkSnapshot) {
+				const sourceMemberName = forkSnapshot.origin.startsWith("fork:@")
+					? forkSnapshot.origin.slice("fork:@".length) || "parent"
+					: "parent";
+				const cloned = cloneForkSnapshotForAssignment(forkSnapshot, {
+					memberId: input.memberId,
+					assignmentId: input.assignmentId,
+					goal: input.goal,
+					origin: input.origin,
+					sourceMemberName,
+					now,
+				});
+				this.insertLocalBoardRow(cloned);
+				this.db
+					.prepare("DELETE FROM swarm_local_boards WHERE engine_id = ? AND member_id = ? AND assignment_id = ?")
+					.run(input.engineId, input.memberId, LOCAL_BOARD_FORK_SCOPE);
+				return { board: cloned, created: true, inheritedFrom: sourceMemberName };
+			}
+			const board = createEmptyLocalBoard({
+				engineId: input.engineId,
+				memberId: input.memberId,
+				assignmentId: input.assignmentId,
+				goal: input.goal,
+				origin: input.origin,
+				now,
+			});
+			this.insertLocalBoardRow(board);
+			return { board, created: true };
+		});
+	}
+
+	/** Snapshot a source member's local boards into a pending fork row for a new member. */
+	seedLocalBoardForkSnapshot(input: {
+		engineId: string;
+		memberId: string;
+		sourceMemberId: string;
+		sourceMemberName: string;
+	}): SentinelSwarmLocalBoard | undefined {
+		const sourceBoards = this.listLocalBoardsForMember(input.engineId, input.sourceMemberId).filter(
+			(board) => board.assignmentId !== LOCAL_BOARD_FORK_SCOPE,
+		);
+		if (sourceBoards.length === 0) return undefined;
+		const snapshot = buildForkLocalBoardSnapshot({
+			engineId: input.engineId,
+			memberId: input.memberId,
+			sourceMemberName: input.sourceMemberName,
+			sourceBoards,
+			now: Date.now(),
+		});
+		this.insertLocalBoardRow(snapshot);
+		return snapshot;
+	}
+
+	upsertLocalBoardItem(input: {
+		engineId: string;
+		memberId: string;
+		assignmentId: string;
+		goal: string;
+		origin: string;
+		kind: SentinelSwarmLocalBoardItemKind;
+		key: string;
+		content: string;
+	}): SentinelSwarmLocalBoard {
+		return this.upsertLocalBoardItems({
+			...input,
+			items: [{ kind: input.kind, key: input.key, content: input.content }],
+		});
+	}
+
+	/** Upsert several keyed entries atomically (one revision bump, one mirror sync). */
+	upsertLocalBoardItems(input: {
+		engineId: string;
+		memberId: string;
+		assignmentId: string;
+		goal: string;
+		origin: string;
+		items: ReadonlyArray<{ kind: SentinelSwarmLocalBoardItemKind; key: string; content: string }>;
+	}): SentinelSwarmLocalBoard {
+		return this.inTransaction(() => {
+			const initial = this.ensureLocalBoard(input).board;
+			const now = Date.now();
+			let next = initial;
+			for (const item of input.items) {
+				next = upsertLocalBoardItemOnBoard(next, item, now);
+			}
+			if (input.items.length > 0) {
+				// One atomic batch counts as one revision bump.
+				next = { ...next, revision: initial.revision + 1, updatedAt: now };
+				this.saveLocalBoard(next);
+			}
+			return next;
+		});
+	}
+
+	removeLocalBoardItem(input: {
+		engineId: string;
+		memberId: string;
+		assignmentId: string;
+		goal: string;
+		origin: string;
+		kind: SentinelSwarmLocalBoardItemKind;
+		key: string;
+	}): { board: SentinelSwarmLocalBoard; changed: boolean } {
+		return this.inTransaction(() => {
+			const { board } = this.ensureLocalBoard(input);
+			const result = removeLocalBoardItemOnBoard(board, { kind: input.kind, key: input.key });
+			if (result.changed) this.saveLocalBoard(result.board);
+			return result;
+		});
+	}
+
+	clearLocalBoard(input: {
+		engineId: string;
+		memberId: string;
+		assignmentId: string;
+		goal: string;
+		origin: string;
+		kind?: SentinelSwarmLocalBoardItemKind;
+	}): SentinelSwarmLocalBoard {
+		return this.inTransaction(() => {
+			const { board } = this.ensureLocalBoard(input);
+			const next = clearLocalBoardOnBoard(board, input.kind);
+			this.saveLocalBoard(next);
+			return next;
+		});
+	}
+
+	setLocalBoardGoal(input: {
+		engineId: string;
+		memberId: string;
+		assignmentId: string;
+		goal: string;
+		origin: string;
+		nextGoal: string;
+	}): SentinelSwarmLocalBoard {
+		return this.inTransaction(() => {
+			const { board } = this.ensureLocalBoard(input);
+			const goal = normalizeLocalBoardGoal(input.nextGoal);
+			const now = Date.now();
+			const next: SentinelSwarmLocalBoard = {
+				...board,
+				goal,
+				revision: board.revision + 1,
+				updatedAt: now,
+			};
+			this.saveLocalBoard(next);
+			return next;
+		});
+	}
+
 	// --- Execution events & legacy task reads --------------------------------
 
 	getTask(id: string): SentinelEngineTask | undefined {
@@ -2249,6 +2534,23 @@ function lockFromRow(row: LockRow): SentinelSwarmResourceLock {
 		ownerName: row.owner_name,
 		assignmentId: row.assignment_id,
 		acquiredAt: row.acquired_at,
+	};
+}
+
+function localBoardFromRow(row: LocalBoardRow): SentinelSwarmLocalBoard {
+	return {
+		engineId: row.engine_id,
+		memberId: row.member_id,
+		assignmentId: row.assignment_id,
+		goal: row.goal ?? "",
+		origin: row.origin ?? "",
+		facts: parseJson<SentinelSwarmLocalBoardItem[]>(row.facts, []),
+		intents: parseJson<SentinelSwarmLocalBoardItem[]>(row.intents, []),
+		deadEnds: parseJson<SentinelSwarmLocalBoardItem[]>(row.dead_ends, []),
+		hints: parseJson<SentinelSwarmLocalBoardItem[]>(row.hints, []),
+		revision: Number(row.revision ?? 1),
+		createdAt: row.created_at,
+		updatedAt: row.updated_at,
 	};
 }
 

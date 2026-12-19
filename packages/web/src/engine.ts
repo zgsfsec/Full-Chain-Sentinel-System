@@ -16,7 +16,7 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, rmSync, statSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join, relative, resolve as resolvePath } from "node:path";
 import type { Api, Model } from "@earendil-works/pi-ai";
 import {
@@ -71,6 +71,7 @@ import type {
 	SentinelSwarmAuthorRole,
 	SentinelSwarmBoardSnapshot,
 	SentinelSwarmEvidenceRef,
+	SentinelSwarmLocalBoard,
 	SentinelSwarmMember,
 	SentinelSwarmPost,
 	SentinelSwarmPostKind,
@@ -112,6 +113,13 @@ import {
 	teamGoalStatusLabel,
 } from "./swarm-goal.ts";
 import {
+	formatLocalBoardDigest,
+	formatLocalBoardJson,
+	formatLocalBoardMarkdown,
+	LOCAL_BOARD_FORK_SCOPE,
+	localBoardDefaultsForAssignment,
+} from "./swarm-local-board.ts";
+import {
 	type AcquireMemberSession,
 	classifyModelError,
 	EXECUTOR_APPEND_PROMPT,
@@ -126,12 +134,15 @@ import {
 	VERIFIER_APPEND_PROMPT,
 } from "./swarm-member-runner.ts";
 import {
+	createLocalBoardTool,
 	createSwarmCoordinatorTools,
 	createSwarmExecutorTools,
 	createSwarmVerifierTools,
 	type SwarmBoardReadResult,
 	type SwarmCommonPort,
 	type SwarmCoordinatorPort,
+	type SwarmLocalBoardPort,
+	type SwarmLocalBoardResult,
 } from "./swarm-tools.ts";
 
 type LiveSession = Awaited<ReturnType<typeof createAgentSession>>["session"];
@@ -1378,6 +1389,13 @@ export class EngineManager {
 			const promptText = [
 				`工程「${entry.engine.name}」· 你是 @${freshMember.name}（${freshMember.role === "verifier" ? "验证者" : "执行者"}）。`,
 				...this.memberWorkspacePromptLines(entry.engine, freshMember.workspace),
+				...(freshMember.role === "executor"
+					? [
+							this.localBoardPromptSection(entry.engine, freshMember, {
+								note: "本轮唤醒：先核对未完成 intent 与 dead_end，再继续探索；有新事实/死路时用 local_board 刷新。",
+							}) ?? "",
+						].filter(Boolean)
+					: []),
 				buildWakePrompt({
 					member: freshMember,
 					posts: claimed.posts,
@@ -1400,6 +1418,22 @@ export class EngineManager {
 						this.store.updateMember(memberId, { usage });
 						entry.engine = this.store.getEngine(entry.engine.id) ?? entry.engine;
 						this.hooks.onChange(entry.engine);
+					},
+					onCompactionStart: (reason) => {
+						this.syncMemberLocalBoardMirrors(entry.engine.id, memberId);
+						this.pushMemberEvent(entry, memberId, {
+							kind: "status",
+							status: "running",
+							note: `上下文压缩（${reason}）：执行者私有小黑板镜像已同步`,
+							at: Date.now(),
+						});
+					},
+					localBoardDigestForCompaction: () => {
+						const engineNow = this.store.getEngine(entry.engine.id) ?? entry.engine;
+						const memberNow = this.store.getMember(memberId) ?? freshMember;
+						return this.localBoardPromptSection(engineNow, memberNow, {
+							note: "上下文刚经过压缩：以下是你的私有小黑板当前摘要（完整快照见镜像文件）。继续前先核对未完成 intent 与 dead_end；若发现缺失，先调用 local_board 刷新再继续。",
+						});
 					},
 				},
 				{
@@ -1645,11 +1679,17 @@ export class EngineManager {
 			`工程「${engine.name}」· 你是 @${member.name}（${role}）。你本轮已超出单轮时间上限，现在只做收尾，不再继续探索。`,
 			"收尾要求：",
 			"- 立即停止新的探索、命令和等待；只总结本轮已经得到的结果。",
-			"- 执行者：如果有进行中或尚未结案的分工，调用 swarm_submit_artifact 提交当前候选成果（assignment_id 用下面列出的分工 id）；conclusion 写清已确认发现、未完成点与证据位置，没找到、条件不足或失败也如实写明，evidence_refs 指向已有证据。",
+			"- 执行者：先用 local_board（action=upsert）把本轮关键事实（fact）、已排除死路（dead_end）和未完成方向（intent）刷新到当前分工的私有小黑板（未记录的可补一条 intent 或 fact 指向证据位置），再调用 swarm_submit_artifact 提交当前候选成果（assignment_id 用下面列出的分工 id）；conclusion 写清已确认发现、未完成点与证据位置，没找到、条件不足或失败也如实写明，evidence_refs 指向已有证据。",
 			"- 验证者：如果有等待复核的成果，信息足够就调用 swarm_submit_review 给出结论；否则在黑板说明还缺什么。",
 			"- 没有可提交的分工或无法调用上述工具时，调用 swarm_post 发一条收尾消息，写清关键发现、未完成点与证据位置。",
 			"- 不要调用其他工具，不要继续执行任务；提交后立即结束回复。",
 		];
+		if (member.role === "executor") {
+			const localBoardSection = this.localBoardPromptSection(engine, member, {
+				note: "收尾前请先完成私有小黑板 flush（fact / dead_end / 未完成 intent），降低后续续跑或压缩后的信息丢失。",
+			});
+			if (localBoardSection) lines.push("", localBoardSection);
+		}
 		if (related.length > 0) {
 			lines.push("", "与你相关的未结案分工：");
 			for (const item of related) {
@@ -1695,6 +1735,22 @@ export class EngineManager {
 					this.store.updateMember(member.id, { usage });
 					entry.engine = this.store.getEngine(entry.engine.id) ?? entry.engine;
 					this.hooks.onChange(entry.engine);
+				},
+				onCompactionStart: (reason) => {
+					this.syncMemberLocalBoardMirrors(entry.engine.id, member.id);
+					this.pushMemberEvent(entry, member.id, {
+						kind: "status",
+						status: "running",
+						note: `收尾阶段上下文压缩（${reason}）：执行者私有小黑板镜像已同步`,
+						at: Date.now(),
+					});
+				},
+				localBoardDigestForCompaction: () => {
+					const engineNow = this.store.getEngine(entry.engine.id) ?? entry.engine;
+					const memberNow = this.store.getMember(member.id) ?? latestMember;
+					return this.localBoardPromptSection(engineNow, memberNow, {
+						note: "上下文刚经过压缩：以下是收尾阶段的私有小黑板摘要；提交前先核对未完成 intent 与 dead_end。",
+					});
 				},
 			},
 			{ tokenLimit: engine.limits.tokenLimit, timeLimitMin: concludeLimit },
@@ -1782,7 +1838,7 @@ export class EngineManager {
 	private resolveForkSourceSession(
 		engineId: string,
 		forkFrom: string | null | undefined,
-	): { sessionId?: string; sourceName?: string; error?: string } {
+	): { sessionId?: string; sourceName?: string; sourceMemberId?: string; error?: string } {
 		const ref = forkFrom?.trim();
 		if (!ref) return {};
 		const source = this.findMember(engineId, ref);
@@ -1795,7 +1851,7 @@ export class EngineManager {
 		if (!source.sessionId) {
 			return { error: `成员 @${source.name} 尚未产生可分叉的会话记录（需至少完成一轮执行）` };
 		}
-		return { sessionId: source.sessionId, sourceName: source.name };
+		return { sessionId: source.sessionId, sourceName: source.name, sourceMemberId: source.id };
 	}
 
 	private memberWorkspacePromptLines(engine: SentinelEngine, workspace: string | null): string[] {
@@ -1805,6 +1861,386 @@ export class EngineManager {
 		return [
 			`你的隔离工作目录：${prepared.path}（已创建；请把代码修改与临时产物放在该目录，默认工作目录也指向该目录）。`,
 		];
+	}
+
+	// --- Private per-executor local board ------------------------------------
+
+	private defaultOwnedAssignment(engineId: string, memberId: string): SentinelSwarmAssignment | undefined {
+		const owned = this.store.listAssignments(engineId).filter((item) => item.ownerMemberId === memberId);
+		if (owned.length === 0) return undefined;
+		const activeStatuses = new Set(["assigned", "in_progress", "rework_required", "insufficient_evidence"]);
+		const active = owned.filter((item) => activeStatuses.has(item.status)).sort((a, b) => b.seq - a.seq);
+		if (active[0]) return active[0];
+		return [...owned].sort((a, b) => b.seq - a.seq)[0];
+	}
+
+	private resolveOwnedAssignment(
+		engineId: string,
+		member: SentinelSwarmMember,
+		assignmentId?: string | null,
+	): { assignment?: SentinelSwarmAssignment; error?: string } {
+		const trimmed = assignmentId?.trim();
+		if (trimmed) {
+			const assignment = this.store.getAssignment(trimmed);
+			if (!assignment || assignment.engineId !== engineId) {
+				return { error: `分工 ${trimmed} 不存在或不属于当前工程` };
+			}
+			if (assignment.ownerMemberId !== member.id) {
+				return { error: `分工 ${trimmed} 不属于你：私有小黑板仅该分工负责人可访问，其他成员不可读写` };
+			}
+			return { assignment };
+		}
+		const pick = this.defaultOwnedAssignment(engineId, member.id);
+		if (!pick) return { error: "你当前没有归属的分工，无法访问私有小黑板" };
+		return { assignment: pick };
+	}
+
+	private ensureMemberLocalBoard(
+		engine: SentinelEngine,
+		member: SentinelSwarmMember,
+		assignment: SentinelSwarmAssignment,
+	): SentinelSwarmLocalBoard {
+		const defaults = localBoardDefaultsForAssignment(assignment, member.name);
+		return this.store.ensureLocalBoard({
+			engineId: engine.id,
+			memberId: member.id,
+			assignmentId: assignment.id,
+			goal: defaults.goal,
+			origin: defaults.origin,
+		}).board;
+	}
+
+	private localBoardLayout(
+		engine: SentinelEngine,
+		member: SentinelSwarmMember,
+	): {
+		project: SentinelProjectInfo;
+		primaryMd: string;
+		primaryJson: string;
+		perAssignmentDir: string;
+	} | null {
+		const project = this.tryProjectOf(engine);
+		if (!project) return null;
+		if (member.workspace) {
+			const baseDir = memberWorkspaceHostDir(project.cwd, engine.id, member.workspace);
+			const swarmDir = join(baseDir, ".swarm");
+			return {
+				project,
+				primaryMd: join(swarmDir, "local-board.md"),
+				primaryJson: join(swarmDir, "local-board.json"),
+				perAssignmentDir: join(swarmDir, "local-board"),
+			};
+		}
+		const baseDir = join(project.cwd, ".swarm", "local-boards", member.id);
+		return {
+			project,
+			primaryMd: join(baseDir, "local-board.md"),
+			primaryJson: join(baseDir, "local-board.json"),
+			perAssignmentDir: join(baseDir, "assignments"),
+		};
+	}
+
+	private localBoardDisplayPath(project: SentinelProjectInfo, hostPath: string): string {
+		if ((project.executorKind ?? "container") === "local") return hostPath;
+		const rel = relative(project.cwd, hostPath).replace(/\\/g, "/");
+		return containerPathFor(`/work/${rel}`, project.containerRoot ?? "/work");
+	}
+
+	/**
+	 * Write the readable workspace mirror for a member's private boards and return
+	 * display paths (host path for a local executor, container path otherwise).
+	 */
+	private syncMemberLocalBoardMirrors(
+		engineId: string,
+		memberId: string,
+	): { primaryMirrorPath: string | null; boardMirrorPaths: Record<string, string> } {
+		const engine = this.store.getEngine(engineId);
+		const member = this.store.getMember(memberId);
+		if (!engine || !member || member.role !== "executor") return { primaryMirrorPath: null, boardMirrorPaths: {} };
+		const layout = this.localBoardLayout(engine, member);
+		if (!layout) return { primaryMirrorPath: null, boardMirrorPaths: {} };
+		const boards = this.store
+			.listLocalBoardsForMember(engineId, memberId)
+			.filter((board) => board.assignmentId !== LOCAL_BOARD_FORK_SCOPE);
+		const assignmentTitles: Record<string, string> = {};
+		for (const assignment of engine.assignments) assignmentTitles[assignment.id] = assignment.title;
+		const boardMirrorPaths: Record<string, string> = {};
+		try {
+			mkdirSync(layout.perAssignmentDir, { recursive: true });
+			for (const board of boards) {
+				const safeId = board.assignmentId.replace(/[^a-zA-Z0-9_-]+/g, "-") || "assignment";
+				const mdPath = join(layout.perAssignmentDir, `${safeId}.md`);
+				const jsonPath = join(layout.perAssignmentDir, `${safeId}.json`);
+				writeFileSync(
+					mdPath,
+					formatLocalBoardMarkdown([board], {
+						memberName: member.name,
+						engineName: engine.name,
+						assignmentTitles,
+					}),
+					"utf8",
+				);
+				writeFileSync(
+					jsonPath,
+					formatLocalBoardJson([board], { memberName: member.name, engineName: engine.name }),
+					"utf8",
+				);
+				boardMirrorPaths[board.assignmentId] = this.localBoardDisplayPath(layout.project, mdPath);
+			}
+			const primaryAssignmentId = this.defaultOwnedAssignment(engineId, memberId)?.id;
+			const primaryBoard =
+				(primaryAssignmentId ? boards.find((board) => board.assignmentId === primaryAssignmentId) : undefined) ??
+				[...boards].sort((a, b) => b.updatedAt - a.updatedAt)[0];
+			writeFileSync(
+				layout.primaryMd,
+				formatLocalBoardMarkdown(primaryBoard ? [primaryBoard] : [], {
+					memberName: member.name,
+					engineName: engine.name,
+					assignmentTitles,
+				}),
+				"utf8",
+			);
+			writeFileSync(
+				layout.primaryJson,
+				formatLocalBoardJson(primaryBoard ? [primaryBoard] : [], {
+					memberName: member.name,
+					engineName: engine.name,
+				}),
+				"utf8",
+			);
+			return {
+				primaryMirrorPath: this.localBoardDisplayPath(layout.project, layout.primaryMd),
+				boardMirrorPaths,
+			};
+		} catch {
+			// Mirror writing is best-effort; the SQLite board stays authoritative.
+			return { primaryMirrorPath: null, boardMirrorPaths };
+		}
+	}
+
+	/**
+	 * Compact prompt section for one executor: unfinished intents, dead ends,
+	 * hints and recent facts from its own boards, plus the mirror path. Bounded
+	 * (~1.5k chars total) so wake, startup and conclude prompts stay small.
+	 */
+	private localBoardPromptSection(
+		engine: SentinelEngine,
+		member: SentinelSwarmMember,
+		options: { note?: string; maxChars?: number } = {},
+	): string | undefined {
+		if (member.role !== "executor") return undefined;
+		const synced = this.syncMemberLocalBoardMirrors(engine.id, member.id);
+		const owned = engine.assignments.filter(
+			(assignment) => assignment.ownerMemberId === member.id && assignment.status !== "cancelled",
+		);
+		const ownedIds = new Set(owned.map((assignment) => assignment.id));
+		const boards = this.store
+			.listLocalBoardsForMember(engine.id, member.id)
+			.filter((board) => board.assignmentId !== LOCAL_BOARD_FORK_SCOPE && ownedIds.has(board.assignmentId));
+		const primaryId = this.defaultOwnedAssignment(engine.id, member.id)?.id;
+		const ordered = [...boards].sort((a, b) => {
+			if (a.assignmentId === primaryId) return -1;
+			if (b.assignmentId === primaryId) return 1;
+			return b.updatedAt - a.updatedAt;
+		});
+		const mirrorHint = synced.primaryMirrorPath ? `完整只读镜像：${synced.primaryMirrorPath}` : "";
+		if (ordered.length === 0) {
+			const lines = [
+				"【执行者私有小黑板（隔离）】当前分工暂无记录。可用 local_board（kind=fact|intent|dead_end|hint）按 key 记录关键事实、未完成方向与已排除死路；长日志写入工作区文件再引用路径。",
+			];
+			if (mirrorHint) lines.push(mirrorHint);
+			if (options.note) lines.push(options.note);
+			return lines.join("\n");
+		}
+		const titles = new Map(owned.map((assignment) => [assignment.id, assignment.title]));
+		const budgetTotal = options.maxChars ?? 1500;
+		let remaining = budgetTotal;
+		const sections: string[] = [];
+		for (const board of ordered) {
+			if (remaining < 550) break;
+			const mirrorPath = synced.boardMirrorPaths[board.assignmentId] ?? synced.primaryMirrorPath;
+			const digest = formatLocalBoardDigest(board, {
+				mirrorPath,
+				assignmentTitle: titles.get(board.assignmentId),
+				note: sections.length === 0 ? options.note : undefined,
+				maxChars: Math.min(1400, remaining),
+			});
+			if (sections.length > 0 && digest.length > remaining) break;
+			sections.push(digest);
+			remaining -= digest.length + 2;
+		}
+		if (mirrorHint && !sections.some((section) => section.includes(mirrorHint))) sections.push(mirrorHint);
+		return sections.join("\n\n").slice(0, budgetTotal + 200);
+	}
+
+	/** Short system-prompt pointer for reopened sessions; the wake prompt carries the digest. */
+	private localBoardAppendPointer(engine: SentinelEngine, member: SentinelSwarmMember): string {
+		const synced = this.syncMemberLocalBoardMirrors(engine.id, member.id);
+		const path = synced.primaryMirrorPath ?? "（暂无，写入后生成）";
+		return `【执行者私有小黑板（仅本执行者可见）】本轮摘要见本轮用户提示；用 local_board（action=get/upsert/remove/clear/set_goal）读写，完整只读镜像：${path}；收尾/上下文压缩前先刷新关键事实与未完成 intent。`;
+	}
+
+	/** Port bound to one executor member; enforces ownership on every assignment-scoped call. */
+	private createMemberLocalBoardPort(entry: EngineLive, memberId: string): SwarmLocalBoardPort {
+		const resolve = (
+			assignmentId?: string | null,
+		): {
+			member?: SentinelSwarmMember;
+			assignment?: SentinelSwarmAssignment;
+			engine?: SentinelEngine;
+			error?: string;
+		} => {
+			const live = this.store.getMember(memberId);
+			if (!live || live.status === "removed") return { error: "成员已移除，不能访问私有小黑板" };
+			if (live.role !== "executor") return { error: "只有执行者拥有私有小黑板" };
+			const engine = this.store.getEngine(entry.engine.id) ?? entry.engine;
+			if (this.disposed || entry.deleting || engine.status !== "running") {
+				return { error: "工程未在运行中，不能访问私有小黑板" };
+			}
+			const resolved = this.resolveOwnedAssignment(engine.id, live, assignmentId);
+			if (resolved.error || !resolved.assignment) return { error: resolved.error ?? "分工不存在" };
+			return { member: live, assignment: resolved.assignment, engine };
+		};
+		const finish = (
+			engineId: string,
+			memberIdValue: string,
+			assignmentId: string,
+			board: SentinelSwarmLocalBoard,
+			extra?: Partial<SwarmLocalBoardResult>,
+		): SwarmLocalBoardResult => {
+			const synced = this.syncMemberLocalBoardMirrors(engineId, memberIdValue);
+			return {
+				board,
+				mirrorPath: synced.boardMirrorPaths[assignmentId] ?? synced.primaryMirrorPath,
+				...extra,
+			};
+		};
+		const fail = (error: string): SwarmLocalBoardResult => ({ error });
+		return {
+			readLocalBoard: (input) => {
+				const ctx = resolve(input.assignmentId);
+				if (ctx.error || !ctx.member || !ctx.assignment || !ctx.engine) return fail(ctx.error ?? "未知错误");
+				const board = this.ensureMemberLocalBoard(ctx.engine, ctx.member, ctx.assignment);
+				return finish(ctx.engine.id, ctx.member.id, ctx.assignment.id, board);
+			},
+			upsertLocalBoardItem: (input) => {
+				const ctx = resolve(input.assignmentId);
+				if (ctx.error || !ctx.member || !ctx.assignment || !ctx.engine) return fail(ctx.error ?? "未知错误");
+				if (ctx.assignment.status === "cancelled")
+					return fail(`分工 ${ctx.assignment.id} 已取消，不能写入私有小黑板`);
+				const defaults = localBoardDefaultsForAssignment(ctx.assignment, ctx.member.name);
+				try {
+					const board = this.store.upsertLocalBoardItem({
+						engineId: ctx.engine.id,
+						memberId: ctx.member.id,
+						assignmentId: ctx.assignment.id,
+						goal: defaults.goal,
+						origin: defaults.origin,
+						kind: input.kind,
+						key: input.key,
+						content: input.content,
+					});
+					return finish(ctx.engine.id, ctx.member.id, ctx.assignment.id, board);
+				} catch (error) {
+					return fail(errorText(error));
+				}
+			},
+			upsertLocalBoardItems: (input) => {
+				const ctx = resolve(input.assignmentId);
+				if (ctx.error || !ctx.member || !ctx.assignment || !ctx.engine) return fail(ctx.error ?? "未知错误");
+				if (ctx.assignment.status === "cancelled")
+					return fail(`分工 ${ctx.assignment.id} 已取消，不能写入私有小黑板`);
+				const defaults = localBoardDefaultsForAssignment(ctx.assignment, ctx.member.name);
+				try {
+					const board = this.store.upsertLocalBoardItems({
+						engineId: ctx.engine.id,
+						memberId: ctx.member.id,
+						assignmentId: ctx.assignment.id,
+						goal: defaults.goal,
+						origin: defaults.origin,
+						items: input.items,
+					});
+					return finish(ctx.engine.id, ctx.member.id, ctx.assignment.id, board);
+				} catch (error) {
+					return fail(errorText(error));
+				}
+			},
+			removeLocalBoardItem: (input) => {
+				const ctx = resolve(input.assignmentId);
+				if (ctx.error || !ctx.member || !ctx.assignment || !ctx.engine) return fail(ctx.error ?? "未知错误");
+				if (ctx.assignment.status === "cancelled")
+					return fail(`分工 ${ctx.assignment.id} 已取消，不能写入私有小黑板`);
+				const defaults = localBoardDefaultsForAssignment(ctx.assignment, ctx.member.name);
+				try {
+					const result = this.store.removeLocalBoardItem({
+						engineId: ctx.engine.id,
+						memberId: ctx.member.id,
+						assignmentId: ctx.assignment.id,
+						goal: defaults.goal,
+						origin: defaults.origin,
+						kind: input.kind,
+						key: input.key,
+					});
+					return finish(ctx.engine.id, ctx.member.id, ctx.assignment.id, result.board, {
+						changed: result.changed,
+					});
+				} catch (error) {
+					return fail(errorText(error));
+				}
+			},
+			clearLocalBoard: (input) => {
+				const ctx = resolve(input.assignmentId);
+				if (ctx.error || !ctx.member || !ctx.assignment || !ctx.engine) return fail(ctx.error ?? "未知错误");
+				if (ctx.assignment.status === "cancelled")
+					return fail(`分工 ${ctx.assignment.id} 已取消，不能写入私有小黑板`);
+				const defaults = localBoardDefaultsForAssignment(ctx.assignment, ctx.member.name);
+				try {
+					const board = this.store.clearLocalBoard({
+						engineId: ctx.engine.id,
+						memberId: ctx.member.id,
+						assignmentId: ctx.assignment.id,
+						goal: defaults.goal,
+						origin: defaults.origin,
+						kind: input.kind,
+					});
+					return finish(ctx.engine.id, ctx.member.id, ctx.assignment.id, board);
+				} catch (error) {
+					return fail(errorText(error));
+				}
+			},
+			setLocalBoardGoal: (input) => {
+				const ctx = resolve(input.assignmentId);
+				if (ctx.error || !ctx.member || !ctx.assignment || !ctx.engine) return fail(ctx.error ?? "未知错误");
+				if (ctx.assignment.status === "cancelled")
+					return fail(`分工 ${ctx.assignment.id} 已取消，不能写入私有小黑板`);
+				const defaults = localBoardDefaultsForAssignment(ctx.assignment, ctx.member.name);
+				try {
+					const board = this.store.setLocalBoardGoal({
+						engineId: ctx.engine.id,
+						memberId: ctx.member.id,
+						assignmentId: ctx.assignment.id,
+						goal: defaults.goal,
+						origin: defaults.origin,
+						nextGoal: input.goal,
+					});
+					return finish(ctx.engine.id, ctx.member.id, ctx.assignment.id, board);
+				} catch (error) {
+					return fail(errorText(error));
+				}
+			},
+		};
+	}
+
+	/** Create a board row for a freshly issued executor assignment and refresh its mirror. */
+	private ensureLocalBoardForAssignment(engineId: string, assignmentId: string): void {
+		const assignment = this.store.getAssignment(assignmentId);
+		if (!assignment || assignment.status === "cancelled") return;
+		const owner = this.store.getMember(assignment.ownerMemberId);
+		if (!owner || owner.role !== "executor" || owner.status === "removed") return;
+		const engine = this.store.getEngine(engineId);
+		if (!engine) return;
+		this.ensureMemberLocalBoard(engine, owner, assignment);
+		this.syncMemberLocalBoardMirrors(engineId, owner.id);
 	}
 
 	private noteMemberYield(entry: EngineLive, memberId: string): void {
@@ -1823,6 +2259,26 @@ export class EngineManager {
 			const roleModel = resolveLibraryRole(this.agentDir, memberRole);
 			const forkFromSessionId =
 				!input.reopen && !input.memberSessionId ? (entry.pendingForkSessions.get(latestMember.id) ?? null) : null;
+			const localBoardSection =
+				memberRole === "executor"
+					? this.localBoardPromptSection(latestEngine, latestMember, {
+							note: "会话启动/续跑：以下为分配给你的私有小黑板摘要（隔离于全局黑板）；完整快照见镜像文件，收尾或压缩前先刷新关键事实与未完成 intent。",
+						})
+					: undefined;
+			// On a reopened session the wake prompt carries the full digest, so the
+			// system prompt only keeps a short pointer + mirror path to avoid
+			// repeating ~1.5k of the same text twice per turn.
+			const firstMemberSession = !input.reopen && !input.memberSessionId;
+			const appendLocalBoardSection =
+				memberRole === "executor"
+					? firstMemberSession
+						? localBoardSection
+						: this.localBoardAppendPointer(latestEngine, latestMember)
+					: undefined;
+			const subagentLocalBoardPrompt =
+				memberRole === "executor" && localBoardSection
+					? `${localBoardSection}\n子代理只读规则：你只能通过 local_board action=get 只读查看父执行者的私有小黑板与镜像文件；新的发现、死路或线索请写入最终结果返回给父执行者确认，不要声称已写入。`
+					: undefined;
 			const options: MemberSessionOptions = {
 				taskTitle: `@${latestMember.name}`,
 				engineId: latestEngine.id,
@@ -1836,6 +2292,7 @@ export class EngineManager {
 						: memberRole === "verifier"
 							? VERIFIER_APPEND_PROMPT
 							: EXECUTOR_APPEND_PROMPT,
+					...(appendLocalBoardSection ? [appendLocalBoardSection] : []),
 					...(latestMember.workspace
 						? [
 								`隔离工作目录：${memberWorkspacePathLabel(project, latestEngine.id, latestMember.workspace)}（已创建；代码修改与临时产物放在该目录，默认工作目录也指向该目录）。`,
@@ -1860,6 +2317,16 @@ export class EngineManager {
 				...(forkFromSessionId ? { forkFromSessionId } : {}),
 				reopen: input.reopen,
 				memberTools: this.createMemberSwarmTools(entry, latestMember),
+				...(subagentLocalBoardPrompt ? { subagentLocalBoardPrompt } : {}),
+				...(memberRole === "executor"
+					? {
+							subagentLocalBoardTools: [
+								createLocalBoardTool(this.createMemberLocalBoardPort(entry, latestMember.id), {
+									readOnly: true,
+								}),
+							],
+						}
+					: {}),
 				credentials: submission?.credentials,
 				onFinding: () => {
 					this.noteMemberYield(entry, latestMember.id);
@@ -2027,6 +2494,7 @@ export class EngineManager {
 					assignmentId: assignment.id,
 				});
 				this.schedule();
+				this.ensureLocalBoardForAssignment(entry.engine.id, assignment.id);
 				return { assignment, owner, post };
 			} catch (error) {
 				return { error: errorText(error) };
@@ -2098,6 +2566,7 @@ export class EngineManager {
 		return createSwarmExecutorTools({
 			...common,
 			deriveAssignment,
+			localBoard: this.createMemberLocalBoardPort(entry, member.id),
 			submitArtifact: async (input) => {
 				if (this.disposed || entry.deleting || entry.engine.status !== "running") {
 					return { error: "工程未在运行中，不能提交成果" };
@@ -2425,6 +2894,14 @@ export class EngineManager {
 				if (forkResolved.sessionId) {
 					entry.pendingForkSessions.set(member.id, forkResolved.sessionId);
 				}
+				if (forkResolved.sourceMemberId) {
+					this.store.seedLocalBoardForkSnapshot({
+						engineId: entry.engine.id,
+						memberId: member.id,
+						sourceMemberId: forkResolved.sourceMemberId,
+						sourceMemberName: forkResolved.sourceName ?? "",
+					});
+				}
 				emitPublishedPosts([{ post, deliveries }]);
 				this.schedule();
 				return { member: this.store.getMember(member.id) ?? member, post };
@@ -2441,6 +2918,7 @@ export class EngineManager {
 					workspaceSource: string | null;
 					forkSessionId: string | null;
 					forkSourceName: string | null;
+					forkSourceMemberId: string | null;
 				};
 				if (input.members.length === 0) return { error: "至少需要一名新成员" };
 				const briefText = input.brief?.trim() || null;
@@ -2499,6 +2977,7 @@ export class EngineManager {
 						workspaceSource,
 						forkSessionId: forkResolved.sessionId ?? null,
 						forkSourceName: forkResolved.sourceName ?? null,
+						forkSourceMemberId: forkResolved.sourceMemberId ?? null,
 					};
 					planned.push(plan);
 					plannedByHandle.set(parsed.handle, plan);
@@ -2669,6 +3148,17 @@ export class EngineManager {
 							createdMembers.push(member);
 							createdByHandle.set(plan.handle, member);
 						}
+						for (const plan of planned) {
+							if (!plan.forkSourceMemberId) continue;
+							const member = createdByHandle.get(plan.handle);
+							if (!member) continue;
+							this.store.seedLocalBoardForkSnapshot({
+								engineId: entry.engine.id,
+								memberId: member.id,
+								sourceMemberId: plan.forkSourceMemberId,
+								sourceMemberName: plan.forkSourceName ?? "",
+							});
+						}
 						const workspacePaths: Record<string, string> = {};
 						for (const member of createdMembers) {
 							if (member.workspace) {
@@ -2762,6 +3252,9 @@ export class EngineManager {
 					}
 				}
 				emitPublishedPosts(committed.published);
+				for (const assignment of committed.assignments) {
+					this.ensureLocalBoardForAssignment(entry.engine.id, assignment.id);
+				}
 				this.schedule();
 				return {
 					members: committed.createdMembers.map((member) => this.store.getMember(member.id) ?? member),
@@ -2922,6 +3415,7 @@ export class EngineManager {
 					return { error: errorText(error) };
 				}
 				emitPublishedPosts([{ post: issued.post, deliveries: issued.deliveries }]);
+				this.ensureLocalBoardForAssignment(entry.engine.id, issued.assignment.id);
 				this.schedule();
 				return { assignment: issued.assignment, post: issued.post };
 			},
@@ -2994,6 +3488,7 @@ export class EngineManager {
 					return saved;
 				});
 				if (updated) {
+					if (nextOwnerForLocks) this.ensureLocalBoardForAssignment(entry.engine.id, existing.id);
 					this.publishPost(entry, {
 						authorMemberId: coord.id,
 						authorName: coord.name,

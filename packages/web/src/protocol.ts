@@ -2073,6 +2073,37 @@ export interface SentinelSwarmResourceLock {
 	acquiredAt: number;
 }
 
+/** Primitive kinds stored on an executor's private local blackboard. */
+export type SentinelSwarmLocalBoardItemKind = "fact" | "intent" | "dead_end" | "hint";
+
+/** One keyed entry on a private local blackboard. */
+export interface SentinelSwarmLocalBoardItem {
+	key: string;
+	content: string;
+	createdAt: number;
+	updatedAt: number;
+}
+
+/**
+ * An executor's private local blackboard for one assignment. Isolated from the
+ * shared blackboard: never broadcast, never wakes members, and only readable by
+ * the owning executor and its local sub-agents.
+ */
+export interface SentinelSwarmLocalBoard {
+	engineId: string;
+	memberId: string;
+	assignmentId: string;
+	goal: string;
+	origin: string;
+	facts: SentinelSwarmLocalBoardItem[];
+	intents: SentinelSwarmLocalBoardItem[];
+	deadEnds: SentinelSwarmLocalBoardItem[];
+	hints: SentinelSwarmLocalBoardItem[];
+	revision: number;
+	createdAt: number;
+	updatedAt: number;
+}
+
 /** One asset a Swarm run's members reported or tested, with the members it is credited to. */
 export interface SentinelSwarmAssetOutput {
 	asset: SentinelAssetSummary;

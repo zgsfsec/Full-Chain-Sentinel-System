@@ -26,6 +26,11 @@ export interface SwarmMemberSession {
 	isIdle: boolean;
 	messages: readonly unknown[];
 	getSessionStats(): { tokens: { input: number; output: number; total: number }; cost?: number } | undefined;
+	/** Optional: inject a synthetic context note (used to restore the local-board digest after compaction). */
+	sendCustomMessage?(
+		message: { customType: string; content: string; display: boolean; details?: unknown },
+		options?: { triggerTurn?: boolean; deliverAs?: "steer" | "followUp" | "nextTurn" },
+	): Promise<void>;
 }
 
 export type AcquireMemberSession = (input: {
@@ -52,6 +57,10 @@ export interface SwarmMemberRunnerHooks {
 	onSessionReady(sessionId: string): void;
 	onEvent(event: MemberEventStep): void;
 	onProgress(usage: SentinelGoalUsage): void;
+	/** Context compaction about to run: sync the workspace mirror and record a status event. */
+	onCompactionStart?(reason: string): void;
+	/** Compact local-board digest to re-inject into the session once compaction ends. */
+	localBoardDigestForCompaction?(): string | undefined;
 }
 
 export const EXECUTOR_APPEND_PROMPT = [
@@ -65,6 +74,7 @@ export const EXECUTOR_APPEND_PROMPT = [
 	"- 收到验证者的返工要求时，直接在本会话继续补充证据或修正结论，再调用 swarm_submit_artifact 提交新版本（返工仍在原分工提交，不要用派生代替返工）。",
 	"- 如果某个成果或复核延伸出新的独立工作，可调用 swarm_derive_assignment 派生子分工：必须且只能提供 source_artifact_id 或 source_review_id 之一，并写清 title 和 objective。执行者派生由你自己负责；验证者派生会自动归来源成果作者。新分工继承来源分工的对象、目标、范围、事项类型和复核要求，不继承验收标准；你不能新建对象或扩大范围，需要跨对象处理时 @coordinator。",
 	"- 你不能添加/移除团队成员；如果当前会话挂载了 spawn_agent，可用于你职责范围内的局部并行子任务（如并行检索模块或单点探测，不进入全局黑板且共享你的预算）；需要跨方向协作时在黑板 @对应成员 或 @coordinator。",
+	"- 每个分工有仅你可见的私有小黑板：用 local_board 工具按 key 记录事实（fact）、未完成方向（intent）、已排除死路（dead_end）和线索（hint）；一次发现多条时用 items 批量写入以减少调用，只为下一步直接候选写 intent（不要为每个提示端点各写一条）；事实的后续引导写在描述尾部 `=> next1, next2`，摘要会保留该尾部。长日志写入工作区文件再引用路径，不要粘贴大段内容。私有小黑板不广播、不唤醒成员；工作区 .swarm/local-board.md 是完整只读镜像，本地子代理也可只读查看。收尾提交、上下文压缩或切换分工前，先用 local_board 刷新关键事实与未完成 intent，避免后续轮次或子代理重复探索死路。",
 	"- 对纯知会广播不需要回复「收到」；完成本轮动作后直接结束回复进入等待态（等待不消耗 token）。",
 ].join("\n");
 
@@ -89,6 +99,7 @@ export const TEAM_EXECUTOR_APPEND_PROMPT = [
 	"- 收到验证者的返工要求时，直接在本会话继续补充证据或修正结论，再调用 swarm_submit_artifact 提交新版本（返工仍在原分工提交，不要用派生代替返工）。",
 	"- 如果某个成果或复核延伸出新的独立工作，可调用 swarm_derive_assignment 派生子分工：必须且只能提供 source_artifact_id 或 source_review_id 之一，并写清 title 和 objective。执行者派生由你自己负责；验证者派生会自动归来源成果作者。新分工继承来源分工的对象、目标、范围、事项类型和复核要求，不继承验收标准；你不能新建对象或扩大范围，需要跨对象处理时 @coordinator。",
 	"- 你不能添加/移除团队成员；如果当前会话挂载了 spawn_agent，可用于你职责范围内的局部并行子任务（如并行检索模块或单点探测，不进入全局黑板且共享你的预算）；需要跨方向协作时在黑板 @对应成员 或 @coordinator。",
+	"- 每个分工有仅你可见的私有小黑板：用 local_board 工具按 key 记录事实（fact）、未完成方向（intent）、已排除死路（dead_end）和线索（hint）；一次发现多条时用 items 批量写入以减少调用，只为下一步直接候选写 intent（不要为每个提示端点各写一条）；事实的后续引导写在描述尾部 `=> next1, next2`，摘要会保留该尾部。长日志写入工作区文件再引用路径，不要粘贴大段内容。私有小黑板不广播、不唤醒成员；工作区 .swarm/local-board.md 是完整只读镜像，本地子代理也可只读查看。收尾提交、上下文压缩或切换分工前，先用 local_board 刷新关键事实与未完成 intent，避免后续轮次或子代理重复探索死路。",
 	"- 对纯知会广播不需要回复「收到」；完成本轮动作后直接结束回复进入等待态（等待不消耗 token）。",
 ].join("\n");
 
@@ -299,6 +310,28 @@ export class SwarmMemberTurnRunner {
 				output: toolResultText(event.result),
 				...(startedAt !== undefined ? { durationMs: Math.max(0, Date.now() - startedAt) } : {}),
 			});
+		} else if (event.type === "compaction_start") {
+			this.hooks.onCompactionStart?.(event.reason);
+		} else if (event.type === "compaction_end") {
+			if (!event.aborted) {
+				const digest = this.hooks.localBoardDigestForCompaction?.();
+				const session = this.session;
+				if (digest && session?.sendCustomMessage) {
+					void session
+						.sendCustomMessage(
+							{
+								customType: "swarm-local-board-digest",
+								content: digest,
+								display: false,
+								details: { kind: "compaction-local-board-digest" },
+							},
+							{ deliverAs: "steer" },
+						)
+						.catch(() => {
+							// Best-effort injection; the system prompt digest and mirror file remain authoritative.
+						});
+				}
+			}
 		} else if (event.type === "agent_settled") {
 			this.onAgentSettled(event.aborted);
 		}

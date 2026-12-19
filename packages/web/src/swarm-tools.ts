@@ -20,6 +20,8 @@ import type {
 	SentinelSwarmArtifactKind,
 	SentinelSwarmAssignment,
 	SentinelSwarmEvidenceRef,
+	SentinelSwarmLocalBoard,
+	SentinelSwarmLocalBoardItemKind,
 	SentinelSwarmMember,
 	SentinelSwarmObject,
 	SentinelSwarmPost,
@@ -48,6 +50,12 @@ import {
 	TEAM_GOAL_MAX_CRITERIA,
 	teamGoalStatusLabel,
 } from "./swarm-goal.ts";
+import {
+	LOCAL_BOARD_LIMITS,
+	LOCAL_BOARD_MAX_ITEM_CHARS,
+	localBoardItemsFor,
+	localBoardKindLabel,
+} from "./swarm-local-board.ts";
 
 type MaybePromise<T> = T | Promise<T>;
 
@@ -218,7 +226,42 @@ export interface SwarmDerivePort extends SwarmCommonPort {
 	}>;
 }
 
+export interface SwarmLocalBoardResult {
+	board?: SentinelSwarmLocalBoard;
+	mirrorPath?: string | null;
+	changed?: boolean;
+	error?: string;
+}
+
+/** Private per-executor board operations; bound to one owning executor by the engine. */
+export interface SwarmLocalBoardPort {
+	readLocalBoard(input: { assignmentId?: string | null }): MaybePromise<SwarmLocalBoardResult>;
+	upsertLocalBoardItem(input: {
+		assignmentId?: string | null;
+		kind: SentinelSwarmLocalBoardItemKind;
+		key: string;
+		content: string;
+	}): MaybePromise<SwarmLocalBoardResult>;
+	/** Optional atomic batch upsert (one revision bump / mirror sync). */
+	upsertLocalBoardItems?(input: {
+		assignmentId?: string | null;
+		items: ReadonlyArray<{ kind: SentinelSwarmLocalBoardItemKind; key: string; content: string }>;
+	}): MaybePromise<SwarmLocalBoardResult>;
+	removeLocalBoardItem(input: {
+		assignmentId?: string | null;
+		kind: SentinelSwarmLocalBoardItemKind;
+		key: string;
+	}): MaybePromise<SwarmLocalBoardResult>;
+	clearLocalBoard(input: {
+		assignmentId?: string | null;
+		kind?: SentinelSwarmLocalBoardItemKind;
+	}): MaybePromise<SwarmLocalBoardResult>;
+	setLocalBoardGoal(input: { assignmentId?: string | null; goal: string }): MaybePromise<SwarmLocalBoardResult>;
+}
+
 export interface SwarmExecutorPort extends SwarmDerivePort {
+	/** Private local blackboard bound to this executor; absent only in legacy tests. */
+	localBoard?: SwarmLocalBoardPort;
 	submitArtifact(input: {
 		assignmentId: string;
 		summary: string;
@@ -1469,9 +1512,222 @@ function createSwarmDeriveTool(port: SwarmDerivePort): ToolDefinition {
 	});
 }
 
+function formatLocalBoardFull(board: SentinelSwarmLocalBoard, mirrorPath?: string | null): string {
+	const lines = [
+		`【私有小黑板】分工 ${board.assignmentId} · rev ${board.revision}`,
+		`目标：${board.goal || "（未设置）"}`,
+		`来源：${board.origin || "（无）"}`,
+		`更新时间：${new Date(board.updatedAt).toISOString()}`,
+	];
+	for (const kind of ["intent", "dead_end", "hint", "fact"] as const) {
+		const items = localBoardItemsFor(board, kind);
+		lines.push("", `${localBoardKindLabel(kind)}（${items.length}）：`);
+		if (items.length === 0) {
+			lines.push("- （无）");
+			continue;
+		}
+		for (const item of items) lines.push(`- [${kind}:${item.key}] ${item.content}`);
+	}
+	if (mirrorPath) lines.push("", `完整镜像文件：${mirrorPath}`);
+	lines.push(
+		"",
+		"隔离说明：此板仅本执行者（及其本地子代理只读）可访问，不会上全局黑板、不唤醒其他成员、不参与资源锁。",
+	);
+	return lines.join("\n");
+}
+
+function boardCountsText(board: SentinelSwarmLocalBoard): string {
+	return `facts=${board.facts.length}/${LOCAL_BOARD_LIMITS.fact}，intents=${board.intents.length}/${LOCAL_BOARD_LIMITS.intent}，dead_ends=${board.deadEnds.length}/${LOCAL_BOARD_LIMITS.dead_end}，hints=${board.hints.length}/${LOCAL_BOARD_LIMITS.hint}`;
+}
+
+const LocalBoardKindSchema = Type.Union([
+	Type.Literal("fact"),
+	Type.Literal("intent"),
+	Type.Literal("dead_end"),
+	Type.Literal("hint"),
+]);
+
+/**
+ * Build the private `local_board` tool. The parent executor gets full read/write;
+ * a local sub-agent gets the same tool name in read-only mode so it can inspect
+ * the parent's current board view but must return results for the parent to write.
+ */
+export function createLocalBoardTool(port: SwarmLocalBoardPort, options: { readOnly?: boolean } = {}): ToolDefinition {
+	const readOnly = options.readOnly === true;
+	return defineTool({
+		name: "local_board",
+		label: "Private local blackboard",
+		description: readOnly
+			? "Read-only view of the parent executor's private local blackboard (isolated per member and assignment). Use it to avoid repeating known dead ends; return any new findings to the parent executor, which alone may write."
+			: "Read and update your private local blackboard, isolated per assignment and visible only to you (and read-only to your local sub-agents). Stores keyed fact / intent (unfinished direction) / dead_end (ruled-out path) / hint entries, bounded in size. It never posts to the global blackboard and never wakes anyone. Keep each entry short; write long logs to workspace files and reference their paths. For facts whose follow-up leads matter, put them at the end as `=> next1, next2`. Use `items` to batch several upserts in one call; only record intents for direct next candidates, not every hinted endpoint.",
+		parameters: Type.Object({
+			action: Type.Union([
+				Type.Literal("get"),
+				Type.Literal("upsert"),
+				Type.Literal("remove"),
+				Type.Literal("clear"),
+				Type.Literal("set_goal"),
+			]),
+			assignment_id: Type.Optional(
+				Type.String({
+					maxLength: 200,
+					description: "Owned assignment id; omitted uses your current active assignment.",
+				}),
+			),
+			kind: Type.Optional(LocalBoardKindSchema),
+			key: Type.Optional(
+				Type.String({
+					maxLength: 64,
+					description: "Stable short key for update/remove, e.g. target-host or blocked-path-1.",
+				}),
+			),
+			content: Type.Optional(
+				Type.String({
+					maxLength: LOCAL_BOARD_MAX_ITEM_CHARS,
+					description: `Concise entry text (max ${LOCAL_BOARD_MAX_ITEM_CHARS} chars). Reference workspace files for long logs.`,
+				}),
+			),
+			items: Type.Optional(
+				Type.Array(
+					Type.Object({
+						kind: LocalBoardKindSchema,
+						key: Type.String({ maxLength: 64 }),
+						content: Type.String({ maxLength: LOCAL_BOARD_MAX_ITEM_CHARS }),
+					}),
+					{
+						minItems: 1,
+						maxItems: 20,
+						description: "Batch upsert entries in one call (action=upsert); each item needs kind, key, content.",
+					},
+				),
+			),
+			goal: Type.Optional(Type.String({ maxLength: 300, description: "Updated short goal for set_goal." })),
+		}),
+		async execute(_id, params): Promise<AgentToolResult> {
+			const fail = (text: string): AgentToolResult => ({
+				content: [{ type: "text", text }],
+				details: undefined,
+				isError: true,
+			});
+			const assignmentId = params.assignment_id?.trim() || null;
+			if (params.action === "get") {
+				const res = await port.readLocalBoard({ assignmentId });
+				if (res.error || !res.board) return fail(`读取私有小黑板失败：${res.error ?? "未知错误"}`);
+				return {
+					content: [{ type: "text", text: formatLocalBoardFull(res.board, res.mirrorPath) }],
+					details: undefined,
+				};
+			}
+			if (readOnly) {
+				return fail("子代理对私有小黑板只有只读权限：请把发现返回给父执行者，由父执行者确认后写入。");
+			}
+			if (params.action === "set_goal") {
+				const goal = params.goal?.trim() ?? "";
+				if (!goal) return fail("set_goal 需要非空的 goal");
+				const res = await port.setLocalBoardGoal({ assignmentId, goal });
+				if (res.error || !res.board) return fail(`更新私有小黑板目标失败：${res.error ?? "未知错误"}`);
+				return {
+					content: [
+						{
+							type: "text",
+							text: `已更新私有小黑板目标（rev ${res.board.revision}）：${res.board.goal}${res.mirrorPath ? `\n镜像：${res.mirrorPath}` : ""}`,
+						},
+					],
+					details: undefined,
+				};
+			}
+			if (params.action === "clear") {
+				const res = await port.clearLocalBoard({ assignmentId, kind: params.kind });
+				if (res.error || !res.board) return fail(`清空私有小黑板失败：${res.error ?? "未知错误"}`);
+				return {
+					content: [
+						{
+							type: "text",
+							text: `已清空${params.kind ? localBoardKindLabel(params.kind) : "全部条目"}（rev ${res.board.revision}）；当前 ${boardCountsText(res.board)}${res.mirrorPath ? `\n镜像：${res.mirrorPath}` : ""}`,
+						},
+					],
+					details: undefined,
+				};
+			}
+			const kind = params.kind;
+			const key = params.key?.trim() ?? "";
+			if (params.action === "upsert" && params.items && params.items.length > 0) {
+				const items = params.items.map((item) => ({
+					kind: item.kind,
+					key: item.key.trim(),
+					content: item.content.trim(),
+				}));
+				for (const [index, item] of items.entries()) {
+					if (!item.key) return fail(`items[${index}] 需要非空 key`);
+					if (!item.content) return fail(`items[${index}] 需要非空 content`);
+					if (item.content.length > LOCAL_BOARD_MAX_ITEM_CHARS) {
+						return fail(
+							`items[${index}] 内容超过 ${LOCAL_BOARD_MAX_ITEM_CHARS} 字符上限（当前 ${item.content.length} 字符）。请把详细日志写入工作区文件，只在此记录简短结论与文件路径引用。`,
+						);
+					}
+				}
+				let res: SwarmLocalBoardResult;
+				if (port.upsertLocalBoardItems) {
+					res = await port.upsertLocalBoardItems({ assignmentId, items });
+				} else {
+					res = {};
+					for (const item of items) {
+						res = await port.upsertLocalBoardItem({ assignmentId, ...item });
+						if (res.error) break;
+					}
+				}
+				if (res.error || !res.board) return fail(`批量写入私有小黑板失败：${res.error ?? "未知错误"}`);
+				return {
+					content: [
+						{
+							type: "text",
+							text: `已批量写入 ${items.length} 条（rev ${res.board.revision}）；当前 ${boardCountsText(res.board)}${res.mirrorPath ? `\n镜像：${res.mirrorPath}` : ""}`,
+						},
+					],
+					details: undefined,
+				};
+			}
+			if (!kind) return fail(`${params.action} 需要 kind（fact|intent|dead_end|hint）`);
+			if (!key) return fail(`${params.action} 需要非空 key`);
+			if (params.action === "remove") {
+				const res = await port.removeLocalBoardItem({ assignmentId, kind, key });
+				if (res.error || !res.board) return fail(`删除私有小黑板条目失败：${res.error ?? "未知错误"}`);
+				return {
+					content: [
+						{
+							type: "text",
+							text: `${res.changed === false ? "未找到该 key" : "已删除"} [${kind}:${key}]（rev ${res.board.revision}）；当前 ${boardCountsText(res.board)}${res.mirrorPath ? `\n镜像：${res.mirrorPath}` : ""}`,
+						},
+					],
+					details: undefined,
+				};
+			}
+			const content = params.content?.trim() ?? "";
+			if (!content) return fail("upsert 需要非空 content");
+			if (content.length > LOCAL_BOARD_MAX_ITEM_CHARS) {
+				return fail(
+					`单条内容超过 ${LOCAL_BOARD_MAX_ITEM_CHARS} 字符上限（当前 ${content.length} 字符）。请把详细日志写入工作区文件，只在此记录简短结论与文件路径引用。`,
+				);
+			}
+			const res = await port.upsertLocalBoardItem({ assignmentId, kind, key, content });
+			if (res.error || !res.board) return fail(`写入私有小黑板失败：${res.error ?? "未知错误"}`);
+			return {
+				content: [
+					{
+						type: "text",
+						text: `已写入 [${kind}:${key}]（rev ${res.board.revision}）；当前 ${boardCountsText(res.board)}${res.mirrorPath ? `\n镜像：${res.mirrorPath}` : ""}`,
+					},
+				],
+				details: undefined,
+			};
+		},
+	});
+}
+
 export function createSwarmExecutorTools(port: SwarmExecutorPort): ToolDefinition[] {
 	const shared = createSharedBoardTools(port);
 	const deriveAssignment = createSwarmDeriveTool(port);
+	const localBoardTool = port.localBoard ? [createLocalBoardTool(port.localBoard)] : [];
 
 	const submitArtifact = defineTool({
 		name: "swarm_submit_artifact",
@@ -1573,7 +1829,7 @@ export function createSwarmExecutorTools(port: SwarmExecutorPort): ToolDefinitio
 		},
 	});
 
-	return [...shared, submitArtifact, acquireLock, releaseLock, deriveAssignment];
+	return [...shared, submitArtifact, acquireLock, releaseLock, deriveAssignment, ...localBoardTool];
 }
 
 export function createSwarmVerifierTools(port: SwarmVerifierPort): ToolDefinition[] {

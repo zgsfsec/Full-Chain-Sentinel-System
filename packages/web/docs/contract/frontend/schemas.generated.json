@@ -29141,7 +29141,7 @@
 		}
 	},
 	"typesSource": {
-		"hash": "be63cc94438624d76781e070a7b7d76678d35fd4f37aae79eea296c6c18680d5",
+		"hash": "0afa2676d7bd74b172f6d20674bdfeb3e478947ad58d5fada3a54f4d85d1dde7",
 		"files": [
 			"packages/agent/src/agent-loop.ts",
 			"packages/agent/src/agent.ts",
@@ -29870,6 +29870,7 @@
 			"packages/web/src/supervisor.ts",
 			"packages/web/src/swarm-board.ts",
 			"packages/web/src/swarm-goal.ts",
+			"packages/web/src/swarm-local-board.ts",
 			"packages/web/src/swarm-member-runner.ts",
 			"packages/web/src/swarm-tools.ts",
 			"packages/web/src/tool-audit.ts",
