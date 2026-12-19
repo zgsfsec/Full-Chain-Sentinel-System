@@ -16,7 +16,7 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join, relative, resolve as resolvePath } from "node:path";
 import type { Api, Model } from "@earendil-works/pi-ai";
 import {
@@ -292,6 +292,8 @@ export class EngineManager {
 	private readonly hooks: EngineHooks;
 	private readonly acquireMemberSession: RuntimeAcquireMemberSession;
 	private readonly live = new Map<string, EngineLive>();
+	/** Last signature written per mirror file path; unchanged mirrors are skipped. */
+	private readonly mirrorSignatures = new Map<string, string>();
 	private modelRuntime: ModelRuntime | undefined;
 	private modelRuntimePromise: Promise<ModelRuntime> | undefined;
 	private modelRuntimeDirty = false;
@@ -1693,7 +1695,7 @@ export class EngineManager {
 			`工程「${engine.name}」· 你是 @${member.name}（${role}）。你本轮已超出单轮时间上限，现在只做收尾，不再继续探索。`,
 			"收尾要求：",
 			"- 立即停止新的探索、命令和等待；只总结本轮已经得到的结果。",
-			"- 执行者：先用 local_board（action=upsert）把本轮关键事实（fact）、已排除死路（dead_end）和未完成方向（intent）刷新到当前分工的私有小黑板（未记录的可补一条 intent 或 fact 指向证据位置），再调用 swarm_submit_artifact 提交当前候选成果（assignment_id 用下面列出的分工 id）；conclusion 写清已确认发现、未完成点与证据位置，没找到、条件不足或失败也如实写明，evidence_refs 指向已有证据。",
+			"- 执行者：先用 local_board（action=upsert）把本轮关键事实（fact）、已排除死路（dead_end）和未完成方向（intent）刷新到当前分工的私有小黑板（未记录的可补一条 intent 或 fact 指向证据位置；已完成的 intent 用 action=conclude 结案），再调用 swarm_submit_artifact 提交当前候选成果（assignment_id 用下面列出的分工 id）；conclusion 写清已确认发现、未完成点与证据位置，没找到、条件不足或失败也如实写明，evidence_refs 指向已有证据。",
 			"- 验证者：如果有等待复核的成果，信息足够就调用 swarm_submit_review 给出结论；否则在黑板说明还缺什么。",
 			"- 没有可提交的分工或无法调用上述工具时，调用 swarm_post 发一条收尾消息，写清关键发现、未完成点与证据位置。",
 			"- 不要调用其他工具，不要继续执行任务；提交后立即结束回复。",
@@ -1961,6 +1963,28 @@ export class EngineManager {
 	}
 
 	/**
+	 * Write a mirror file atomically, skipping it when the same content signature
+	 * was already written and the file still exists. Keeps repeated prompt builds
+	 * and edits to other assignments from rewriting every mirror.
+	 */
+	private writeMirrorIfChanged(hostPath: string, content: string, signature: string): void {
+		if (this.mirrorSignatures.get(hostPath) === signature && existsSync(hostPath)) return;
+		const tempPath = `${hostPath}.${process.pid}.${randomUUID()}.tmp`;
+		try {
+			writeFileSync(tempPath, content, "utf8");
+			renameSync(tempPath, hostPath);
+			this.mirrorSignatures.set(hostPath, signature);
+		} catch (error) {
+			try {
+				unlinkSync(tempPath);
+			} catch {
+				// The temp file may not exist when writeFileSync itself failed.
+			}
+			throw error;
+		}
+	}
+
+	/**
 	 * Write the readable workspace mirror for a member's private boards and return
 	 * display paths (host path for a local executor, container path otherwise).
 	 */
@@ -1979,25 +2003,35 @@ export class EngineManager {
 		const assignmentTitles: Record<string, string> = {};
 		for (const assignment of engine.assignments) assignmentTitles[assignment.id] = assignment.title;
 		const boardMirrorPaths: Record<string, string> = {};
+		const boardSignature = (board: SentinelSwarmLocalBoard): string =>
+			[
+				member.name,
+				engine.name,
+				board.assignmentId,
+				assignmentTitles[board.assignmentId] ?? "",
+				board.revision,
+				board.updatedAt,
+			].join("\u0000");
 		try {
 			mkdirSync(layout.perAssignmentDir, { recursive: true });
 			for (const board of boards) {
 				const safeId = board.assignmentId.replace(/[^a-zA-Z0-9_-]+/g, "-") || "assignment";
 				const mdPath = join(layout.perAssignmentDir, `${safeId}.md`);
 				const jsonPath = join(layout.perAssignmentDir, `${safeId}.json`);
-				writeFileSync(
+				const signature = boardSignature(board);
+				this.writeMirrorIfChanged(
 					mdPath,
 					formatLocalBoardMarkdown([board], {
 						memberName: member.name,
 						engineName: engine.name,
 						assignmentTitles,
 					}),
-					"utf8",
+					signature,
 				);
-				writeFileSync(
+				this.writeMirrorIfChanged(
 					jsonPath,
 					formatLocalBoardJson([board], { memberName: member.name, engineName: engine.name }),
-					"utf8",
+					signature,
 				);
 				boardMirrorPaths[board.assignmentId] = this.localBoardDisplayPath(layout.project, mdPath);
 			}
@@ -2005,22 +2039,25 @@ export class EngineManager {
 			const primaryBoard =
 				(primaryAssignmentId ? boards.find((board) => board.assignmentId === primaryAssignmentId) : undefined) ??
 				[...boards].sort((a, b) => b.updatedAt - a.updatedAt)[0];
-			writeFileSync(
+			const primarySignature = primaryBoard
+				? boardSignature(primaryBoard)
+				: [member.name, engine.name, "none"].join("\u0000");
+			this.writeMirrorIfChanged(
 				layout.primaryMd,
 				formatLocalBoardMarkdown(primaryBoard ? [primaryBoard] : [], {
 					memberName: member.name,
 					engineName: engine.name,
 					assignmentTitles,
 				}),
-				"utf8",
+				primarySignature,
 			);
-			writeFileSync(
+			this.writeMirrorIfChanged(
 				layout.primaryJson,
 				formatLocalBoardJson(primaryBoard ? [primaryBoard] : [], {
 					memberName: member.name,
 					engineName: engine.name,
 				}),
-				"utf8",
+				primarySignature,
 			);
 			return {
 				primaryMirrorPath: this.localBoardDisplayPath(layout.project, layout.primaryMd),
@@ -2091,7 +2128,7 @@ export class EngineManager {
 	private localBoardAppendPointer(engine: SentinelEngine, member: SentinelSwarmMember): string {
 		const synced = this.syncMemberLocalBoardMirrors(engine.id, member.id);
 		const path = synced.primaryMirrorPath ?? "（暂无，写入后生成）";
-		return `【执行者私有小黑板（仅本执行者可见）】本轮摘要见本轮用户提示；用 local_board（action=get/upsert/remove/clear/set_goal）读写，完整只读镜像：${path}；收尾/上下文压缩前先刷新关键事实与未完成 intent。`;
+		return `【执行者私有小黑板（仅本执行者可见）】本轮摘要见本轮用户提示；用 local_board（action=get/upsert/conclude/remove/clear/set_goal）读写，完整只读镜像：${path}；收尾/上下文压缩前先刷新关键事实与未完成 intent，已完成的 intent 用 conclude 结案并写入事实。`;
 	}
 
 	/** Port bound to one executor member; enforces ownership on every assignment-scoped call. */
@@ -2173,6 +2210,28 @@ export class EngineManager {
 						goal: defaults.goal,
 						origin: defaults.origin,
 						items: input.items,
+					});
+					return finish(ctx.engine.id, ctx.member.id, ctx.assignment.id, board);
+				} catch (error) {
+					return fail(errorText(error));
+				}
+			},
+			concludeLocalBoardIntent: (input) => {
+				const ctx = resolve(input.assignmentId);
+				if (ctx.error || !ctx.member || !ctx.assignment || !ctx.engine) return fail(ctx.error ?? "未知错误");
+				if (ctx.assignment.status === "cancelled")
+					return fail(`分工 ${ctx.assignment.id} 已取消，不能写入私有小黑板`);
+				const defaults = localBoardDefaultsForAssignment(ctx.assignment, ctx.member.name);
+				try {
+					const board = this.store.concludeLocalBoardIntent({
+						engineId: ctx.engine.id,
+						memberId: ctx.member.id,
+						assignmentId: ctx.assignment.id,
+						goal: defaults.goal,
+						origin: defaults.origin,
+						intentKey: input.intentKey,
+						factKey: input.factKey,
+						content: input.content,
 					});
 					return finish(ctx.engine.id, ctx.member.id, ctx.assignment.id, board);
 				} catch (error) {

@@ -601,6 +601,10 @@ describe("local board store", () => {
 				calls += 1;
 				return { board };
 			},
+			concludeLocalBoardIntent: () => {
+				calls += 1;
+				return { board };
+			},
 			removeLocalBoardItem: () => ({ board }),
 			clearLocalBoard: () => ({ board }),
 			setLocalBoardGoal: () => ({ board }),
@@ -614,6 +618,59 @@ describe("local board store", () => {
 		});
 		expect(result.isError).toBe(false);
 		expect(calls).toBe(1);
+	});
+
+	test("conclude closes an intent and writes the resulting fact in one transaction", () => {
+		const dir = mkdtempSync(join(tmpdir(), "sentinel-local-board-conclude-"));
+		cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+		const store = new EngineStore(join(dir, "engines.db"));
+		cleanups.push(() => store.close());
+		const base = { engineId: "e1", memberId: "m1", assignmentId: "a1", goal: "g", origin: "o" };
+		const withIntent = store.upsertLocalBoardItem({
+			...base,
+			kind: "intent",
+			key: "probe-sso",
+			content: "try SSO callback state reuse",
+		});
+		expect(withIntent.revision).toBe(2);
+		const concluded = store.concludeLocalBoardIntent({
+			...base,
+			intentKey: "probe-sso",
+			factKey: "sso-state-reuse",
+			content: "state reuse grants admin session",
+		});
+		expect(concluded.intents).toEqual([]);
+		expect(concluded.facts).toMatchObject([{ key: "sso-state-reuse", content: "state reuse grants admin session" }]);
+		// One atomic call counts as one revision bump, not one per item.
+		expect(concluded.revision).toBe(3);
+
+		// Default fact key is the intent key.
+		store.upsertLocalBoardItem({ ...base, kind: "intent", key: "check-logout", content: "logout token" });
+		const defaultKey = store.concludeLocalBoardIntent({
+			...base,
+			intentKey: "check-logout",
+			content: "token still valid after logout",
+		});
+		expect(defaultKey.facts.some((item) => item.key === "check-logout")).toBe(true);
+
+		// A missing intent fails and leaves the board unchanged.
+		const before = store.getLocalBoard("e1", "m1", "a1");
+		expect(() => store.concludeLocalBoardIntent({ ...base, intentKey: "missing", content: "nope" })).toThrow(
+			/不存在/,
+		);
+		expect(store.getLocalBoard("e1", "m1", "a1")).toEqual(before);
+
+		// A fact-cap rejection rolls the intent removal back too.
+		store.clearLocalBoard({ ...base });
+		for (let index = 0; index < LOCAL_BOARD_LIMITS.fact; index += 1) {
+			store.upsertLocalBoardItem({ ...base, kind: "fact", key: `f${index}`, content: `fact ${index}` });
+		}
+		store.upsertLocalBoardItem({ ...base, kind: "intent", key: "overflow", content: "still open" });
+		const full = store.getLocalBoard("e1", "m1", "a1");
+		expect(() => store.concludeLocalBoardIntent({ ...base, intentKey: "overflow", content: "new fact" })).toThrow(
+			/已达上限/,
+		);
+		expect(store.getLocalBoard("e1", "m1", "a1")).toEqual(full);
 	});
 });
 
@@ -752,6 +809,54 @@ describe("local board engine integration", () => {
 		await addWaiting(h, "vera", "verifier");
 		const veraTools = [...h.tasks].reverse().find((ask) => ask.memberId === h.member("vera").id)?.memberTools ?? [];
 		expect(veraTools.map((tool) => tool.name)).not.toContain("local_board");
+	});
+
+	test("an executor concludes an intent into a fact through local_board, visible to the operator", async () => {
+		const h = await setup();
+		await addWaiting(h, "alice");
+		const assignment = await assignTo(h, "alice", "alice 结案测试");
+		const openIntent = await h.use("alice", "local_board", {
+			action: "upsert",
+			kind: "intent",
+			key: "probe-sso",
+			content: "test SSO state reuse",
+		});
+		expect(openIntent.isError).toBe(false);
+		const result = await h.use("alice", "local_board", {
+			action: "conclude",
+			key: "probe-sso",
+			fact_key: "sso-reuse",
+			content: "state reuse grants admin session",
+		});
+		expect(result.isError).toBe(false);
+		expect(result.text).toContain("已结案意图 [intent:probe-sso] → 事实 [fact:sso-reuse]");
+		expect(result.text).toContain("rev 3");
+
+		const board = h.manager
+			.localBoardsForMember(h.member("alice").id)
+			.find((item) => item.assignmentId === assignment);
+		expect(board?.intents).toEqual([]);
+		expect(board?.facts).toMatchObject([{ key: "sso-reuse", content: "state reuse grants admin session" }]);
+
+		// The mirror is refreshed with the resulting fact and without the closed intent.
+		const mirror = join(h.dir, ".swarm", "local-boards", h.member("alice").id, "local-board.md");
+		expect(existsSync(mirror)).toBe(true);
+		const mirrorText = readFileSync(mirror, "utf8");
+		expect(mirrorText).toContain("sso-reuse");
+		expect(mirrorText).not.toContain("probe-sso");
+
+		// Concluding a missing intent fails without changing the board.
+		const missing = await h.use("alice", "local_board", {
+			action: "conclude",
+			key: "no-such-intent",
+			content: "should not be written",
+		});
+		expect(missing.isError).toBe(true);
+		expect(missing.text).toContain("不存在");
+		const afterMissing = h.manager
+			.localBoardsForMember(h.member("alice").id)
+			.find((item) => item.assignmentId === assignment);
+		expect(afterMissing?.facts).toEqual(board?.facts);
 	});
 
 	test("fork_from inherits a copy-on-write snapshot consumed by the first assignment", async () => {
@@ -903,6 +1008,10 @@ describe("local board engine integration", () => {
 				called += 1;
 				return { error: "should not be called" };
 			},
+			concludeLocalBoardIntent: () => {
+				called += 1;
+				return { error: "should not be called" };
+			},
 			removeLocalBoardItem: () => {
 				called += 1;
 				return { error: "should not be called" };
@@ -919,6 +1028,9 @@ describe("local board engine integration", () => {
 		const readOnly = createLocalBoardTool(port, { readOnly: true });
 		const result = await call(readOnly, { action: "upsert", kind: "fact", key: "k", content: "v" });
 		expect(result.isError).toBe(true);
+		const conclude = await call(readOnly, { action: "conclude", key: "intent-k", content: "fact v" });
+		expect(conclude.isError).toBe(true);
+		expect(conclude.text).toContain("只读");
 		expect(called).toBe(0);
 	});
 });

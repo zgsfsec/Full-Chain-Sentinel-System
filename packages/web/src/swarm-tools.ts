@@ -247,6 +247,13 @@ export interface SwarmLocalBoardPort {
 		assignmentId?: string | null;
 		items: ReadonlyArray<{ kind: SentinelSwarmLocalBoardItemKind; key: string; content: string }>;
 	}): MaybePromise<SwarmLocalBoardResult>;
+	/** Close one intent and record its resulting fact atomically. */
+	concludeLocalBoardIntent(input: {
+		assignmentId?: string | null;
+		intentKey: string;
+		factKey?: string;
+		content: string;
+	}): MaybePromise<SwarmLocalBoardResult>;
 	removeLocalBoardItem(input: {
 		assignmentId?: string | null;
 		kind: SentinelSwarmLocalBoardItemKind;
@@ -1559,11 +1566,12 @@ export function createLocalBoardTool(port: SwarmLocalBoardPort, options: { readO
 		label: "Private local blackboard",
 		description: readOnly
 			? "Read-only view of the parent executor's private local blackboard (isolated per member and assignment). Use it to avoid repeating known dead ends; return any new findings to the parent executor, which alone may write."
-			: "Read and update your private local blackboard, isolated per assignment and visible only to you (and read-only to your local sub-agents). Stores keyed fact / intent (unfinished direction) / dead_end (ruled-out path) / hint entries, bounded in size. It never posts to the global blackboard and never wakes anyone. Keep each entry short; write long logs to workspace files and reference their paths. For facts whose follow-up leads matter, put them at the end as `=> next1, next2`. Use `items` to batch several upserts in one call; only record intents for direct next candidates, not every hinted endpoint.",
+			: "Read and update your private local blackboard, isolated per assignment and visible only to you (and read-only to your local sub-agents). Stores keyed fact / intent (unfinished direction) / dead_end (ruled-out path) / hint entries, bounded in size. It never posts to the global blackboard and never wakes anyone. Keep each entry short; write long logs to workspace files and reference their paths. For facts whose follow-up leads matter, put them at the end as `=> next1, next2`. Use `items` to batch several upserts in one call; only record intents for direct next candidates, not every hinted endpoint. When an intent is finished, use action=conclude with its key and the fact content to close it and record the resulting fact in one call; fact_key defaults to the intent key.",
 		parameters: Type.Object({
 			action: Type.Union([
 				Type.Literal("get"),
 				Type.Literal("upsert"),
+				Type.Literal("conclude"),
 				Type.Literal("remove"),
 				Type.Literal("clear"),
 				Type.Literal("set_goal"),
@@ -1578,7 +1586,13 @@ export function createLocalBoardTool(port: SwarmLocalBoardPort, options: { readO
 			key: Type.Optional(
 				Type.String({
 					maxLength: 64,
-					description: "Stable short key for update/remove, e.g. target-host or blocked-path-1.",
+					description: "Stable short key for update/remove/conclude (for conclude: the intent key).",
+				}),
+			),
+			fact_key: Type.Optional(
+				Type.String({
+					maxLength: 64,
+					description: "Fact key written by action=conclude; defaults to the intent key.",
 				}),
 			),
 			content: Type.Optional(
@@ -1651,6 +1665,33 @@ export function createLocalBoardTool(port: SwarmLocalBoardPort, options: { readO
 			}
 			const kind = params.kind;
 			const key = params.key?.trim() ?? "";
+			if (params.action === "conclude") {
+				if (!key) return fail("conclude 需要要结案的 intent key");
+				const content = params.content?.trim() ?? "";
+				if (!content) return fail("conclude 需要非空 content（结案得到的事实）");
+				if (content.length > LOCAL_BOARD_MAX_ITEM_CHARS) {
+					return fail(
+						`单条内容超过 ${LOCAL_BOARD_MAX_ITEM_CHARS} 字符上限（当前 ${content.length} 字符）。请把详细日志写入工作区文件，只在此记录简短结论与文件路径引用。`,
+					);
+				}
+				const factKey = params.fact_key?.trim() || undefined;
+				const res = await port.concludeLocalBoardIntent({
+					assignmentId,
+					intentKey: key,
+					factKey,
+					content,
+				});
+				if (res.error || !res.board) return fail(`结案私有小黑板意图失败：${res.error ?? "未知错误"}`);
+				return {
+					content: [
+						{
+							type: "text",
+							text: `已结案意图 [intent:${key}] → 事实 [fact:${factKey ?? key}]（rev ${res.board.revision}）；当前 ${boardCountsText(res.board)}${res.mirrorPath ? `\n镜像：${res.mirrorPath}` : ""}`,
+						},
+					],
+					details: undefined,
+				};
+			}
 			if (params.action === "upsert" && params.items && params.items.length > 0) {
 				const items = params.items.map((item) => ({
 					kind: item.kind,

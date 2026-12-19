@@ -69,6 +69,7 @@ import {
 	buildForkLocalBoardSnapshot,
 	clearLocalBoardOnBoard,
 	cloneForkSnapshotForAssignment,
+	concludeLocalBoardIntentOnBoard,
 	createEmptyLocalBoard,
 	LOCAL_BOARD_FORK_SCOPE,
 	normalizeLocalBoardGoal,
@@ -2212,6 +2213,30 @@ export class EngineStore {
 			const result = removeLocalBoardItemOnBoard(board, { kind: input.kind, key: input.key });
 			if (result.changed) this.saveLocalBoard(result.board);
 			return result;
+		});
+	}
+
+	/** Close an intent and record its resulting fact atomically (one revision bump). */
+	concludeLocalBoardIntent(input: {
+		engineId: string;
+		memberId: string;
+		assignmentId: string;
+		goal: string;
+		origin: string;
+		intentKey: string;
+		factKey?: string;
+		content: string;
+	}): SentinelSwarmLocalBoard {
+		return this.inTransaction(() => {
+			const initial = this.ensureLocalBoard(input).board;
+			const now = Date.now();
+			const next = concludeLocalBoardIntentOnBoard(
+				initial,
+				{ intentKey: input.intentKey, factKey: input.factKey, content: input.content },
+				now,
+			);
+			this.saveLocalBoard(next);
+			return next;
 		});
 	}
 

@@ -196,6 +196,33 @@ export function removeLocalBoardItemOnBoard(
 	};
 }
 
+/**
+ * Close one open intent and record its conclusion as a fact in one step.
+ * Throws when the intent key is absent or when the fact cannot be written
+ * (invalid content, fact cap reached); callers run it in a transaction so a
+ * failure leaves the intent and fact buckets untouched.
+ */
+export function concludeLocalBoardIntentOnBoard(
+	board: SentinelSwarmLocalBoard,
+	input: { intentKey: string; factKey?: string; content: string },
+	now = Date.now(),
+): SentinelSwarmLocalBoard {
+	const intentKey = normalizeLocalBoardKey(input.intentKey);
+	const existing = board.intents.find((item) => item.key.toLowerCase() === intentKey.toLowerCase());
+	if (!existing) {
+		throw new Error(`意图 [intent:${intentKey}] 不存在：请先确认要结案的 intent key`);
+	}
+	const withoutIntent = removeLocalBoardItemOnBoard(board, { kind: "intent", key: existing.key }, now).board;
+	const factKey = input.factKey?.trim() ? normalizeLocalBoardKey(input.factKey) : existing.key;
+	const withFact = upsertLocalBoardItemOnBoard(
+		withoutIntent,
+		{ kind: "fact", key: factKey, content: input.content },
+		now,
+	);
+	// One atomic conclude counts as one revision bump, matching batch upsert semantics.
+	return { ...withFact, revision: board.revision + 1, updatedAt: now };
+}
+
 /** Clear all items, or one kind, keeping goal/origin and bumping revision. */
 export function clearLocalBoardOnBoard(
 	board: SentinelSwarmLocalBoard,
