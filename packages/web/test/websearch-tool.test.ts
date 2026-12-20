@@ -1,12 +1,20 @@
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
+import type { SentinelWebSearchProvider } from "../src/protocol.ts";
 import { TavilyError } from "../src/websearch.ts";
-import { type WebSearchQueryReport, type WebSearchToolContext, writeWebSearchEvidence } from "../src/websearch-tool.ts";
+import {
+	createWebSearchTools,
+	type WebSearchQueryReport,
+	type WebSearchToolContext,
+	writeWebSearchEvidence,
+} from "../src/websearch-tool.ts";
 
 /** A tool context with scripted keys and searches, for driving the tools. */
-function context(options: { keys: Array<{ id: string; label: string; key: string }> }): {
+function context(options: {
+	keys: Array<{ id: string; label: string; key: string; provider: SentinelWebSearchProvider }>;
+}): {
 	context: WebSearchToolContext;
 	reports: WebSearchQueryReport[];
 	evidence: Array<{ name: string; raw: unknown }>;
@@ -18,8 +26,8 @@ function context(options: { keys: Array<{ id: string; label: string; key: string
 		reports,
 		evidence,
 		context: {
-			pickKey: async (exclude: string[]) => {
-				const next = keys.find((key) => !exclude.includes(key.id));
+			pickKey: async (exclude: string[], provider?: SentinelWebSearchProvider) => {
+				const next = keys.find((key) => !exclude.includes(key.id) && (!provider || key.provider === provider));
 				return next ?? "号池中的 Key 额度已全部耗尽";
 			},
 			remaining: () => null,
@@ -38,13 +46,57 @@ function context(options: { keys: Array<{ id: string; label: string; key: string
 // fetch is not available, so rotation is tested through the pickKey contract.
 test("pickKey excludes spent keys until the pool is empty", async () => {
 	const keys = [
-		{ id: "a", label: "A", key: "ka" },
-		{ id: "b", label: "B", key: "kb" },
+		{ id: "a", label: "A", key: "ka", provider: "tavily" as const },
+		{ id: "b", label: "B", key: "kb", provider: "deepseek" as const },
 	];
 	const picked = await context({ keys }).context.pickKey([]);
 	expect(picked).toEqual(keys[0]);
 	expect(await context({ keys }).context.pickKey(["a"])).toEqual(keys[1]);
 	expect(await context({ keys }).context.pickKey(["a", "b"])).toBe("号池中的 Key 额度已全部耗尽");
+	expect(await context({ keys }).context.pickKey([], "deepseek")).toEqual(keys[1]);
+	expect(await context({ keys }).context.pickKey([], "tavily")).toEqual(keys[0]);
+	expect(await context({ keys }).context.pickKey(["b"], "deepseek")).toBe("号池中的 Key 额度已全部耗尽");
+});
+
+test("web_search dispatches to DeepSeek when provider=deepseek", async () => {
+	const keys = [{ id: "d", label: "DS", key: "kd", provider: "deepseek" as const }];
+	const calls: string[] = [];
+	const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+		calls.push(String(input));
+		return new Response(
+			JSON.stringify({
+				results: [
+					{
+						rerank_score: 2,
+						title: "t",
+						url: "https://a.example",
+						snippet: "s",
+						summary: "summary",
+						content: "",
+						date: null,
+					},
+				],
+			}),
+			{ status: 200, headers: { "content-type": "application/json" } },
+		);
+	});
+	try {
+		const ctx = context({ keys });
+		const tool = createWebSearchTools(ctx.context).find((item) => item.name === "web_search")!;
+		const result = await tool.execute(
+			"call-1",
+			{ query: "example", provider: "deepseek" },
+			undefined,
+			undefined,
+			{} as never,
+		);
+		expect(calls[0]).toBe("https://api.deepseek.com/v1/tools/search");
+		expect(result.isError).not.toBe(true);
+		expect(ctx.evidence[0]?.name).toMatch(/^deepseek-search-/);
+		expect(ctx.reports[0]).toMatchObject({ ok: true, count: 1 });
+	} finally {
+		fetchSpy.mockRestore();
+	}
 });
 
 test("writeWebSearchEvidence writes under evidence/search and survives failure", () => {

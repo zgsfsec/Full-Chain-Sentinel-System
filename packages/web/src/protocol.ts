@@ -3040,8 +3040,8 @@ export type SentinelClientMessage =
 	| { type: "save_websearch_key"; key: SentinelWebSearchKeyInput }
 	| { type: "delete_websearch_key"; id: string }
 	| { type: "set_websearch_query_limit"; limit: number }
-	/** Probe one pool key without saving; `key` overrides the stored secret. */
-	| { type: "test_websearch_key"; id?: string; key?: string }
+	/** Probe one pool key without saving; `key` overrides the stored secret, `provider` selects the service for a draft key. */
+	| { type: "test_websearch_key"; id?: string; key?: string; provider?: SentinelWebSearchProvider }
 	| { type: "get_mcp_servers" }
 	/** Add or replace one custom MCP server. The name is the identity; renaming is delete + add. */
 	| { type: "save_mcp_server"; server: SentinelMcpServerInput }
@@ -3775,16 +3775,22 @@ export interface SentinelAssetPlatformInput {
 	baseUrl?: string;
 }
 
+/** Web-search providers that can coexist in the key pool. */
+export type SentinelWebSearchProvider = "tavily" | "deepseek";
+
 /**
- * Web-search (Tavily) key-pool configuration. Unlike the asset platforms, the
- * pool holds many keys of one provider and rotates them by remaining credits,
- * so the view is a list rather than a fixed platform row.
+ * Web-search key-pool configuration. The pool can mix Tavily and DeepSeek keys
+ * and rotates them by remaining credits/quota, so the view is a list rather
+ * than a fixed platform row.
  */
 export interface SentinelWebSearchKeyView {
 	id: string;
 	label: string;
+	/** Which service serves this key. */
+	provider: SentinelWebSearchProvider;
 	enabled: boolean;
 	hasKey: boolean;
+	/** Whether the last test or call succeeded; informational only and never gates mounting. */
 	verified: boolean;
 	status: SentinelAssetStatus;
 	/** Last 4 characters of the stored key, so rows can be told apart. */
@@ -3796,13 +3802,16 @@ export interface SentinelWebSearchKeyView {
 export interface SentinelWebSearchConfigView {
 	keys: SentinelWebSearchKeyView[];
 	sessionQueryLimit: number;
+	/** How many keys are usable right now (enabled and keyed). */
 	usable: number;
 }
 
-/** Add or update one pool key. An absent id adds; a replaced key un-verifies it. */
+/** Add or update one pool key. An absent id adds; a replaced key clears its last status. */
 export interface SentinelWebSearchKeyInput {
 	id?: string;
 	label: string;
+	/** Which service serves the key; omitted keeps the stored provider or defaults to tavily. */
+	provider?: SentinelWebSearchProvider;
 	/** null keeps the stored secret; omitted on add is an error. */
 	key?: string | null;
 	enabled: boolean;

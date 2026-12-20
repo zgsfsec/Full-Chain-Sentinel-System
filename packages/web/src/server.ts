@@ -3192,10 +3192,10 @@ export async function startSentinelServer(
 					sendTo(socket, { type: "websearch_config", config: runtime.getWebSearchConfig() });
 					return;
 				case "save_websearch_key": {
-					// Saving also probes the key and rebuilds live sessions, so the tool
-					// set follows the pool. A running session refuses the change — but the
-					// config is broadcast either way, so the screen never shows a stale
-					// pool after a refused or half-applied save.
+					// Saving rebuilds live sessions, so the tool set follows the pool. A
+					// running session refuses the change — but the config is broadcast
+					// either way, so the screen never shows a stale pool after a refused
+					// or half-applied save.
 					try {
 						const config = await runtime.saveWebSearchKey(message.key);
 						broadcast({ type: "websearch_config", config });
@@ -3226,7 +3226,7 @@ export async function startSentinelServer(
 					return;
 				}
 				case "test_websearch_key": {
-					const result = await runtime.testWebSearchKey(message.id, message.key);
+					const result = await runtime.testWebSearchKey(message.id, message.key, message.provider);
 					broadcast({ type: "websearch_config", config: runtime.getWebSearchConfig() });
 					sendTo(socket, { type: "websearch_test_result", result } satisfies SentinelServerMessage);
 					return;

@@ -52,7 +52,7 @@ const PAGES: Record<FramedPageId, { title: string; description: string; icon: Co
 		description: "连接资产平台，管理密钥、可用状态与查询额度。",
 		icon: AssetIcon,
 	},
-	"settings.websearch": { title: "Web 搜索", description: "管理 Tavily 号池、连接状态与搜索额度。", icon: AssetIcon },
+	"settings.websearch": { title: "Web 搜索", description: "管理 Tavily / DeepSeek 号池、连接状态与搜索额度。", icon: AssetIcon },
 	"settings.mcp": { title: "MCP", description: "连接外部工具服务器，管理传输配置与工具挂载。", icon: McpIcon },
 	"settings.plugins": { title: "插件", description: "管理插件、运行主机与扩展能力。", icon: PluginIcon },
 	"settings.security": { title: "安全", description: "管理管理员登录凭据。", icon: LockIcon },

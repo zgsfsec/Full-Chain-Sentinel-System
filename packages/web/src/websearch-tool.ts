@@ -1,14 +1,14 @@
 /**
  * The agent-facing web-search tools: `web_search` and `web_extract`.
  *
- * Tavily is a general web search engine, so these tools answer "what is
- * publicly written about this target" — breach mentions, exposed repos,技术
- * 资料 — which the asset-mapping platforms cannot. Both tools go through the
- * console: the key pool lives in the runtime, the model only sees results, and
- * every call is metered against the session budget and logged.
+ * Tavily and DeepSeek can coexist in the operator's key pool; both answer
+ * "what is publicly written about this target" (breach mentions, exposed
+ * repos, technical docs) which the asset-mapping platforms cannot. Both tools
+ * go through the console: the key pool lives in the runtime, the model only
+ * sees results, and every call is metered against the session budget and logged.
  *
  * Which tools exist is decided before the session is built: with the permission
- * switch off, or no usable key in the pool, nothing is mounted at all.
+ * switch off, or no enabled keyed key in the pool, nothing is mounted at all.
  */
 
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -16,7 +16,16 @@ import { join } from "node:path";
 import type { AgentToolResult, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { defineTool } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { extractWeb, searchWeb, TavilyError, type WebExtractResult, type WebSearchResult } from "./websearch.ts";
+import type { SentinelWebSearchProvider } from "./protocol.ts";
+import {
+	deepseekFetchWeb,
+	deepseekSearchWeb,
+	extractWeb,
+	searchWeb,
+	type WebExtractResult,
+	WebSearchApiError,
+	type WebSearchResult,
+} from "./websearch.ts";
 
 /** Longest tool output handed back to the model. */
 const MAX_TOOL_OUTPUT = 12_000;
@@ -42,10 +51,13 @@ export interface WebSearchQueryReport {
 
 export interface WebSearchToolContext {
 	/**
-	 * Pick a pool key, excluding the ids the caller says are spent. A string
-	 * return is the failure reason (no usable key left).
+	 * Pick a pool key, excluding the ids the caller says are spent and optionally
+	 * limiting to one provider. A string return is the failure reason.
 	 */
-	pickKey: (exclude: string[]) => Promise<{ id: string; label: string; key: string } | string>;
+	pickKey: (
+		exclude: string[],
+		provider?: SentinelWebSearchProvider,
+	) => Promise<{ id: string; label: string; key: string; provider: SentinelWebSearchProvider } | string>;
 	/** Queries left in this session, or null when unlimited. */
 	remaining: () => number | null;
 	/** Account for one query. False means the session's budget is spent. */
@@ -61,6 +73,7 @@ export interface WebSearchToolDetails {
 	kind: "search" | "extract";
 	query: string;
 	count: number;
+	provider?: SentinelWebSearchProvider;
 	evidencePath?: string;
 	remaining?: number | null;
 	error?: string;
@@ -72,13 +85,17 @@ function clip(text: string, max = MAX_TOOL_OUTPUT): string {
 }
 
 function isQuotaError(error: unknown): boolean {
-	return error instanceof TavilyError && error.retryable;
+	return error instanceof WebSearchApiError && error.retryable;
 }
 
-/** A file name that sorts by time and names the kind. */
-function evidenceName(kind: string, now = new Date()): string {
+function providerLabel(provider: SentinelWebSearchProvider): string {
+	return provider === "deepseek" ? "DeepSeek" : "Tavily";
+}
+
+/** A file name that sorts by time and names the provider and kind. */
+function evidenceName(kind: string, provider: SentinelWebSearchProvider, now = new Date()): string {
 	const stamp = now.toISOString().replace(/[:.]/g, "-");
-	return `tavily-${kind}-${stamp}.json`;
+	return `${provider}-${kind}-${stamp}.json`;
 }
 
 /**
@@ -98,7 +115,7 @@ export function writeWebSearchEvidence(workDir: string, name: string, raw: unkno
 }
 
 function renderSearch(result: WebSearchResult, evidencePath: string | undefined, remaining: number | null): string {
-	const head = `Web 搜索「${result.query}」：${result.results.length} 条结果，耗时 ${result.latencyMs}ms（Key: ${result.keyId}）`;
+	const head = `Web 搜索「${result.query}」：${result.results.length} 条结果，耗时 ${result.latencyMs}ms（${providerLabel(result.provider)} · Key: ${result.keyId}）`;
 	const body =
 		result.results.length > 0
 			? result.results
@@ -115,14 +132,14 @@ function renderSearch(result: WebSearchResult, evidencePath: string | undefined,
 			: "（没有结果）";
 	const notes: string[] = [];
 	if (result.results.length === 0) notes.push("没有命中：换更具体的关键词、去掉 site 限定或用英文重试。");
-	if (result.answer) notes.push(`Tavily 摘要：${result.answer}`);
+	if (result.answer) notes.push(`${providerLabel(result.provider)} 摘要：${result.answer}`);
 	if (evidencePath) notes.push(`原始响应已写入：${evidencePath}`);
 	if (remaining !== null) notes.push(`本会话剩余查询次数：${remaining}`);
 	return [clip(`${head}\n${body}`), ...notes].join("\n\n");
 }
 
 function renderExtract(result: WebExtractResult, evidencePath: string | undefined, remaining: number | null): string {
-	const head = `抓取 ${result.urls.length} 个页面：成功 ${result.pages.length}，失败 ${result.failed.length}，耗时 ${result.latencyMs}ms（Key: ${result.keyId}）`;
+	const head = `抓取 ${result.urls.length} 个页面：成功 ${result.pages.length}，失败 ${result.failed.length}，耗时 ${result.latencyMs}ms（${providerLabel(result.provider)} · Key: ${result.keyId}）`;
 	const body =
 		result.pages.length > 0
 			? result.pages.map((page) => `=== ${page.url} ===\n${clip(page.content, MAX_PAGE_CHARS)}`).join("\n\n")
@@ -153,17 +170,19 @@ interface PickedKey {
 	id: string;
 	label: string;
 	key: string;
+	provider: SentinelWebSearchProvider;
 }
 
 /** Run `task` against pool keys, rotating to the next one on quota errors. */
 async function withKeyRotation<T>(
 	context: WebSearchToolContext,
+	provider: SentinelWebSearchProvider | undefined,
 	task: (picked: PickedKey) => Promise<T>,
 ): Promise<{ value: T; picked: PickedKey } | { error: string }> {
 	const spent: string[] = [];
 	let lastError = "";
 	for (let attempt = 0; attempt < 5; attempt++) {
-		const picked = await context.pickKey(spent);
+		const picked = await context.pickKey(spent, provider);
 		if (typeof picked === "string") {
 			return { error: lastError ? `${lastError}；${picked}` : picked };
 		}
@@ -173,7 +192,7 @@ async function withKeyRotation<T>(
 			if (!isQuotaError(error)) {
 				return { error: error instanceof Error ? error.message : String(error) };
 			}
-			// This key's credits (or the plan cap) ran out: mark it and try the next.
+			// This key's credits, balance or QPS ran out: mark it and try the next.
 			lastError = error instanceof Error ? error.message : String(error);
 			spent.push(picked.id);
 		}
@@ -181,28 +200,40 @@ async function withKeyRotation<T>(
 	return { error: lastError || "号池中的 Key 全部额度耗尽" };
 }
 
+const providerParam = Type.Optional(
+	Type.Union([Type.Literal("tavily"), Type.Literal("deepseek")], {
+		description: "服务商：tavily 或 deepseek；省略时自动使用号池中可用的 Key（两家可共存）",
+	}),
+);
+
 const searchTool = (context: WebSearchToolContext): ToolDefinition =>
 	defineTool({
 		name: "web_search",
-		label: "Search the web (Tavily)",
+		label: "Search the web",
 		description:
-			"General web search through the operator's Tavily account. Use it for reconnaissance beyond asset platforms: breach mentions, leaked documents, tech-writeups about the target, employees on public pages. The console sends the request, so API keys stay on the host and out of the container. Multiple keys rotate automatically by remaining quota. Every call is metered against the session budget, logged, and the raw response is written into the project's evidence directory.",
-		promptSnippet: "Search the public web (Tavily) for target intelligence",
+			"General web search through the operator's web-search key pool (Tavily and DeepSeek can coexist). Use it for reconnaissance beyond asset platforms: breach mentions, leaked documents, tech-writeups about the target, employees on public pages. The console sends the request, so API keys stay on the host and out of the container. Pass provider to force Tavily or DeepSeek, or omit it to let the pool pick an available key. Multiple keys rotate automatically on quota errors. Every call is metered against the session budget, logged, and the raw response is written into the project's evidence directory.",
+		promptSnippet: "Search the public web (Tavily or DeepSeek) for target intelligence",
 		promptGuidelines: [
 			"Use web_search proactively when the task needs public target intelligence or current product/CVE/vendor documentation that local evidence does not supply; do not wait for the user to ask for a search. Keep queries within the task scope, omit secrets and private request data, and respect the session query budget",
 			"Prefer specific queries: add the domain, product name or unique strings instead of generic terms",
+			"provider is optional: 'tavily' or 'deepseek'; omit it unless the task requires one provider",
 			"include_domains/exclude_domains accept bare domains (example.com), one per array entry",
 			"topic=news with days=1-30 finds recent reporting; default general ignores recency",
 			"Follow up interesting hits with web_extract to read the full page",
 		],
 		parameters: Type.Object({
 			query: Type.String({ description: "搜索关键词，支持与 Google 类似的自然语句；中英文均可" }),
+			provider: providerParam,
 			max_results: Type.Optional(
-				Type.Integer({ minimum: 1, maximum: 20, description: "返回条数，默认 5，最多 20" }),
+				Type.Integer({
+					minimum: 1,
+					maximum: 50,
+					description: "返回条数，默认 5；Tavily 最多 20，DeepSeek 最多 50",
+				}),
 			),
 			search_depth: Type.Optional(
 				Type.Union([Type.Literal("basic"), Type.Literal("advanced")], {
-					description: "basic 快而省额度；advanced 更全（消耗更多额度），默认 basic",
+					description: "仅 Tavily：basic 快而省额度；advanced 更全（消耗更多额度），默认 basic",
 				}),
 			),
 			topic: Type.Optional(
@@ -226,18 +257,30 @@ const searchTool = (context: WebSearchToolContext): ToolDefinition =>
 				};
 			}
 			if (!context.consume()) return budgetDenied(context);
-			const outcome = await withKeyRotation(context, async (picked) => {
-				const result = await searchWeb({
-					key: picked.key,
-					keyId: picked.label,
-					query,
-					maxResults: params.max_results,
-					depth: params.search_depth,
-					topic: params.topic,
-					days: params.days,
-					includeDomains: params.include_domains,
-					excludeDomains: params.exclude_domains,
-				});
+			const outcome = await withKeyRotation(context, params.provider, async (picked) => {
+				const result =
+					picked.provider === "deepseek"
+						? await deepseekSearchWeb({
+								key: picked.key,
+								keyId: picked.label,
+								query,
+								maxResults: params.max_results,
+								topic: params.topic,
+								days: params.days,
+								includeDomains: params.include_domains,
+								excludeDomains: params.exclude_domains,
+							})
+						: await searchWeb({
+								key: picked.key,
+								keyId: picked.label,
+								query,
+								maxResults: params.max_results,
+								depth: params.search_depth,
+								topic: params.topic,
+								days: params.days,
+								includeDomains: params.include_domains,
+								excludeDomains: params.exclude_domains,
+							});
 				return { result, picked };
 			});
 			if ("error" in outcome) {
@@ -247,7 +290,7 @@ const searchTool = (context: WebSearchToolContext): ToolDefinition =>
 					content: [
 						{
 							type: "text",
-							text: `Web 搜索失败：${message}\n请让操作员在「设置 - Web 搜索」里检查 Key 额度与状态。`,
+							text: `Web 搜索失败：${message}\n请让操作员在「设置 - Web 搜索」里检查 Key 配置与状态。`,
 						},
 					],
 					details: { ok: false, kind: "search", query, count: 0, error: message, remaining: context.remaining() },
@@ -255,7 +298,7 @@ const searchTool = (context: WebSearchToolContext): ToolDefinition =>
 				};
 			}
 			const { result, picked } = outcome.value;
-			const evidencePath = context.saveEvidence(evidenceName("search"), result.raw);
+			const evidencePath = context.saveEvidence(evidenceName("search", picked.provider), result.raw);
 			context.report({
 				kind: "search",
 				query,
@@ -274,6 +317,7 @@ const searchTool = (context: WebSearchToolContext): ToolDefinition =>
 					kind: "search",
 					query,
 					count: result.results.length,
+					provider: picked.provider,
 					...(evidencePath ? { evidencePath } : {}),
 					remaining,
 				},
@@ -284,13 +328,13 @@ const searchTool = (context: WebSearchToolContext): ToolDefinition =>
 const extractTool = (context: WebSearchToolContext): ToolDefinition =>
 	defineTool({
 		name: "web_extract",
-		label: "Extract page content (Tavily)",
+		label: "Extract page content",
 		description:
-			"Fetch the readable main content of 1-10 public http(s) URLs through the operator's Tavily account — the follow-up to web_search when a snippet is not enough. JavaScript-heavy pages may come back empty; try extract_depth=advanced then. The console sends the request, keys stay on the host, calls are metered, logged and written to the evidence directory.",
-		promptSnippet: "Fetch the readable content of public pages (Tavily extract)",
+			"Fetch the readable main content of 1-10 public http(s) URLs through the operator's web-search key pool (Tavily extract or DeepSeek fetch) — the follow-up to web_search when a snippet is not enough. Pass provider to force Tavily or DeepSeek, or omit it to let the pool pick an available key. JavaScript-heavy pages may come back empty; try extract_depth=advanced with Tavily then. The console sends the request, keys stay on the host, calls are metered, logged and written to the evidence directory.",
+		promptSnippet: "Fetch the readable content of public pages (Tavily or DeepSeek)",
 		promptGuidelines: [
 			"Up to 10 URLs per call; batch related pages instead of calling one by one",
-			"basic is cheaper and faster; advanced renders more JavaScript but spends more quota",
+			"extract_depth applies to Tavily only: basic is cheaper and faster; advanced renders more JavaScript but spends more quota",
 			"Only public URLs: this is not a fetch-through-proxy for internal addresses",
 		],
 		parameters: Type.Object({
@@ -299,22 +343,30 @@ const extractTool = (context: WebSearchToolContext): ToolDefinition =>
 				maxItems: 10,
 				description: "要抓取的 http(s) 页面地址，1-10 个",
 			}),
+			provider: providerParam,
 			extract_depth: Type.Optional(
 				Type.Union([Type.Literal("basic"), Type.Literal("advanced")], {
-					description: "basic 快而省额度；advanced 渲染更多 JS，默认 basic",
+					description: "仅 Tavily：basic 快而省额度；advanced 渲染更多 JS，默认 basic",
 				}),
 			),
 		}),
 		async execute(_toolCallId, params): Promise<AgentToolResult<WebSearchToolDetails>> {
 			if (!context.consume()) return budgetDenied(context);
 			const query = params.urls.join(" ");
-			const outcome = await withKeyRotation(context, async (picked) => {
-				const result = await extractWeb({
-					key: picked.key,
-					keyId: picked.label,
-					urls: params.urls,
-					depth: params.extract_depth,
-				});
+			const outcome = await withKeyRotation(context, params.provider, async (picked) => {
+				const result =
+					picked.provider === "deepseek"
+						? await deepseekFetchWeb({
+								key: picked.key,
+								keyId: picked.label,
+								urls: params.urls,
+							})
+						: await extractWeb({
+								key: picked.key,
+								keyId: picked.label,
+								urls: params.urls,
+								depth: params.extract_depth,
+							});
 				return { result, picked };
 			});
 			if ("error" in outcome) {
@@ -327,7 +379,7 @@ const extractTool = (context: WebSearchToolContext): ToolDefinition =>
 				};
 			}
 			const { result, picked } = outcome.value;
-			const evidencePath = context.saveEvidence(evidenceName("extract"), result.raw);
+			const evidencePath = context.saveEvidence(evidenceName("extract", picked.provider), result.raw);
 			context.report({
 				kind: "extract",
 				query,
@@ -346,6 +398,7 @@ const extractTool = (context: WebSearchToolContext): ToolDefinition =>
 					kind: "extract",
 					query,
 					count: result.pages.length,
+					provider: picked.provider,
 					...(evidencePath ? { evidencePath } : {}),
 					remaining,
 				},

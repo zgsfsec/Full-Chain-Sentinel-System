@@ -303,6 +303,9 @@
 
 ### Changed
 
+- Web 搜索新增 DeepSeek 服务商（Search API `/v1/tools/search` 与 Fetch API `/v1/tools/fetch`），与 Tavily 的 Key 可在同一号池共存：设置页每个 Key 可选择 Tavily 或 DeepSeek 并展示服务商标记；`web_search` / `web_extract` 新增可选 `provider` 参数，省略时自动使用号池中可用的 Key，额度/限流/余额不足类错误会轮换到其他 Key。DeepSeek 搜索支持 `site:` / `OR` / `-site:` / `after:` 语法并返回 summary 作为结果摘要，抓取按 URL 逐个调用；测试连接会查询 DeepSeek 账户余额。此前 Web 搜索只支持 Tavily。
+- Web 搜索 Key 池不再要求先测试连接：只要 Key 已启用且填写了密钥，保存后立即参与轮换并挂载 `web_search` / `web_extract`（配置里的 `usable` 也按「已启用 + 有密钥」计数）。此前保存 Key 会先探测，探测失败会自动停用 Key，且只有测试通过的 Key 才挂载工具；「测试」现在只是可选的连接与额度检查，上次调用或测试失败的状态仅作展示，不再影响可用性。
+- 本机执行器也挂载 POC 库只读工具 `poc_search` / `poc_read`：此前本机执行器把这些工具列入了本机禁用集合，只有容器执行器能用；POC 库位于配置目录，本机会话和子代理现在与容器会话遵循同一权限开关。
 - 项目容器的默认网络从 Docker 的 bridge 改为 host，并且 host 模式下不再授予 `NET_ADMIN`：bridge 下容器里的监听端口谁也连不回来、ARP/广播/VPN 网段都看不见，host 模式才是渗透工具需要的网络位置；代价是与宿主机抢端口（控制台的 7777、DroidBridge 网关的 9944）且不再有网络隔离。`NET_ADMIN` 在 host 命名空间里等于能改宿主机的网卡、路由与 iptables，所以只在 bridge 模式下保留；`NET_RAW` 两种模式都保留（扫描器要的原始套接字）
 - 控制台默认监听地址从 `127.0.0.1` 改为 `0.0.0.0`：服务器上 `npm --prefix packages/web run start` 起来即可从外部访问，不必再传 `--host`；启动日志会列出各网卡的局域网地址（都带入口串）。只想本机访问仍可传 `--host 127.0.0.1`。库调用 `startSentinelServer` 的默认值不变（仍是回环），只有命令行入口改成通配绑定
 - DroidBridge APK 的 `versionCode` 提到 2、`versionName` 从 `0.1.0` 提到 `0.1.1`：此前每次构建的版本号都一样，装到手机上后从外面完全分辨不出装的是哪一次构建（本轮排查「重装过了但拉大文件仍然把 app 打挂」时就卡在这里——无法确认手机上跑的是不是带流式拉取的那一版）。现在用 `dumpsys package com.sentinel.droidbridge | grep versionName` 或系统「应用信息」页即可确认，构建脚本产出的 APK 也附上 sha256 供传输后核对

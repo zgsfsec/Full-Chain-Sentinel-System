@@ -750,6 +750,19 @@ export const EN_MESSAGES: Record<string, string> = {
 	"SSE 流里没有收到 JSON-RPC 响应": "No JSON-RPC response received in the SSE stream",
 	"SSE（旧版 HTTP+SSE 长连接）": "SSE (legacy HTTP+SSE stream)",
 	"Tavily 连接正常（{quota}）": "Tavily connected ({quota})",
+	"管理 Tavily / DeepSeek 号池、连接状态与搜索额度。":
+		"Manage the Tavily / DeepSeek pool, connection status and search quota.",
+	"DeepSeek 连接正常（{quota}）": "DeepSeek connected ({quota})",
+	"DeepSeek 连接正常": "DeepSeek connected",
+	"DeepSeek 连接正常，但账户余额不足{quota}": "DeepSeek connected, but the account balance is insufficient{quota}",
+	"余额 {balance}": "Balance {balance}",
+	"请求参数错误（HTTP {status}）{detail}": "Invalid request (HTTP {status}){detail}",
+	"账号余额不足（HTTP 402）": "Insufficient account balance (HTTP 402)",
+	"Fetch 请求被安全策略拒绝（HTTP 403）": "Fetch request blocked by security policy (HTTP 403)",
+	"未能获取可用的网页内容（HTTP 404）": "No usable page content could be fetched (HTTP 404)",
+	未能获取可用的网页内容: "No usable page content could be fetched",
+	"读取请求体超时（HTTP 408）": "Timed out reading request body (HTTP 408)",
+	"请求体超过大小限制（HTTP 413）": "Request body exceeds the size limit (HTTP 413)",
 	"Token 合计": "Token total",
 	"URL 不能为空": "URL is required",
 	"URL 必须以 http:// 或 https:// 开头": "URL must start with http:// or https://",
@@ -1240,8 +1253,8 @@ export const EN_MESSAGES: Record<string, string> = {
 		"e.g. You are an internal network penetration testing expert; prefer using …",
 	侦察: "Recon",
 	保存: "Save",
-	"保存 / 删除 Key 与修改上限都会重建会话（历史保留），有会话正在运行时会拒绝并提示，请先中止。添加 Key 时自动验证一次，通过即入池；控制台每分钟刷新一次各 Key 剩余额度，查询时优先使用剩余最多的。密钥只写入本机 websearch.json（0600），前端不回显；原始响应写入项目 evidence/search/。":
-		"Saving or deleting a key and changing the limit all rebuild the session (history is kept). While a session is running the action is rejected with a prompt, so stop it first. Adding a key verifies it once and adds it to the pool on success; the console refreshes each key's remaining quota every minute and prefers the key with the most remaining. Keys are written only to the local websearch.json (0600) and never echoed to the browser; raw responses go to the project's evidence/search/.",
+	"保存 / 删除 Key 与修改上限都会重建会话（历史保留），有会话正在运行时会拒绝并提示，请先中止。启用的 Key 保存后立即入池，无需先测试连接；「测试」仅用于检查连接状态和额度。控制台会定时刷新各 Key 剩余额度，查询时优先使用剩余最多的。密钥只写入本机 websearch.json（0600），前端不回显；原始响应写入项目 evidence/search/。":
+		"Saving or deleting a key and changing the limit all rebuild the session (history is kept). While a session is running the action is rejected with a prompt, so stop it first. An enabled key joins the pool immediately on save; testing it is optional and only checks connectivity and quota. The console refreshes each key's remaining quota periodically and prefers the key with the most remaining. Keys are written only to the local websearch.json (0600) and never echoed to the browser; raw responses go to the project's evidence/search/.",
 	"保存与删除会重建活动会话（先中止正在运行的会话），新增的工具要等会话重建后才会出现。连接由会话内的 MCP 扩展在启动时完成，本页不显示实时连接状态。":
 		"Saving or deleting rebuilds active sessions (stop any running session first), and new tools appear only after the rebuild. Connections are made by the session's MCP extension at startup; this page does not show live connection status.",
 	"保存中…": "Saving…",
@@ -2985,9 +2998,9 @@ export const EN_MESSAGES: Record<string, string> = {
 	"没有匹配的模型，换个关键词试试": "No matching models. Try another keyword.",
 	没有匹配的步骤: "No matching steps",
 	"没有匹配的渠道，可以直接自定义。": "No matching channels. You can go custom instead.",
-	"没有可用的 Tavily Key": "No Tavily key is available",
-	"没有可用的 Tavily Key：先在「设置 - Web 搜索」添加并验证":
-		"No Tavily key is available: add and verify one in Settings - Web search first",
+	"没有可用的 Web 搜索 Key": "No web-search key is available",
+	"没有可用的 {provider} Key：先在「设置 - Web 搜索」添加并启用":
+		"No {provider} key is available: add and enable one in Settings - Web search first",
 	没有可用的守门模型: "No Gatekeeper model is available",
 	没有可用的端口映射: "No port mapping is available",
 	"没有可用的项目容器，请先创建或选择一个项目": "No project container is available; create or select a project first",
@@ -3083,8 +3096,10 @@ export const EN_MESSAGES: Record<string, string> = {
 	环境检查: "Environment check",
 	环境检查未通过: "Environment check failed",
 	"理由：{reason}": "Reason: {reason}",
-	"用 Tavily 号池做公网 Web 搜索与页面抓取（设置 → Web 搜索 管理 Key，按剩余额度自动轮换）":
-		"Use the Tavily key pool for public web search and page fetch (manage keys in Settings → Web Search; rotates by remaining quota)",
+	"用 Tavily / DeepSeek 号池做公网 Web 搜索与页面抓取（设置 → Web 搜索 管理 Key，按剩余额度自动轮换）":
+		"Use the Tavily / DeepSeek key pool for public web search and page fetch (manage keys in Settings → Web Search; rotates by remaining quota)",
+	"用操作员配置的 Tavily / DeepSeek Key 池做公网 Web 搜索与页面抓取（web_search / web_extract，由控制台代发请求；号池按剩余额度自动轮换）":
+		"Use the operator's Tavily / DeepSeek key pool for public web search and page fetch (web_search / web_extract; the console sends the requests; rotates keys by remaining quota)",
 	"用内置的 Dockerfile 构建 sentinel:latest": "Build sentinel:latest with the built-in Dockerfile",
 	用户名: "Username",
 	"用户名只能是字母、数字、点、下划线或连字符，最长 40 字符":
@@ -3281,8 +3296,8 @@ export const EN_MESSAGES: Record<string, string> = {
 	类型: "Type",
 	"粗估 {count} tokens": "approx. {count} tokens",
 	"粘贴 API Key": "Paste API key",
-	"粘贴 Tavily API Key（tvly-…），保存后自动验证并入池":
-		"Paste a Tavily API key (tvly-…); it is verified and added to the pool on save",
+	"粘贴 Tavily API Key（tvly-…），保存后启用即入池":
+		"Paste a Tavily API key (tvly-…); an enabled key joins the pool on save",
 	"精确标签，如 cve": "Exact tag, e.g. cve",
 	系统: "System",
 	"累计 Token": "Total tokens",
@@ -4366,10 +4381,15 @@ export const EN_MESSAGES: Record<string, string> = {
 	"删除这个 Key？": "Delete this key?",
 	"删除后该 Key 不再参与轮换，正在运行的会话会重建。": "The key stops being rotated and running sessions are rebuilt.",
 	备注名: "Label",
-	"点右上角「添加 Key」，粘贴一个 Tavily Key；保存后自动验证一次。":
-		"Click Add key in the top right and paste a Tavily key; it is verified once on save.",
-	"保存后自动验证一次，通过即入池": "Verified once on save; added to the pool when it passes",
+	服务商: "Provider",
+	"点右上角「添加 Key」，选择服务商（Tavily / DeepSeek）并粘贴 API Key；保存后启用的 Key 立即入池。":
+		"Click Add key in the top right, pick a provider (Tavily / DeepSeek) and paste an API key; an enabled key joins the pool immediately on save.",
+	"号池可同时添加 Tavily 与 DeepSeek Key，两类 Key 共存并参与轮换。保存 / 删除 Key 与修改上限都会重建会话（历史保留），有会话正在运行时会拒绝并提示，请先中止。启用的 Key 保存后立即入池，无需先测试连接；「测试」仅用于检查连接状态、Tavily 额度或 DeepSeek 余额。Tavily 剩余额度会自动刷新，查询时优先使用剩余最多的。密钥只写入本机 websearch.json（0600），前端不回显；原始响应写入项目 evidence/search/。":
+		"Tavily and DeepSeek keys can coexist and rotate together in the pool. Saving or deleting a key and changing the limit all rebuild the session (history is kept). While a session is running the action is rejected with a prompt, so stop it first. An enabled key joins the pool immediately on save; testing it is optional and only checks connectivity, Tavily quota or DeepSeek balance. Tavily remaining quota refreshes automatically and the key with the most remaining is preferred. Keys are written only to the local websearch.json (0600) and never echoed to the browser; raw responses go to the project's evidence/search/.",
+	"保存后启用的 Key 立即入池，无需先测试连接":
+		"An enabled key joins the pool immediately on save; no prior test is required",
 	"粘贴 Tavily API Key（tvly-…）": "Paste a Tavily API key (tvly-…)",
+	"粘贴 DeepSeek API Key（sk-…）": "Paste a DeepSeek API key (sk-…)",
 	"已加入的 Key": "Keys in the pool",
 	"还没有 Key": "No keys yet",
 	"在上方粘贴并添加。申请地址 https://app.tavily.com": "Paste one above to add it. Apply at https://app.tavily.com",

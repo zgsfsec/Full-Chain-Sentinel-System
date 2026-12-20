@@ -1,11 +1,10 @@
 /**
- * Web-search (Tavily) key-pool configuration, stored in websearch.json.
+ * Web-search key-pool configuration (Tavily and DeepSeek), stored in websearch.json.
  *
- * Unlike the asset platforms (one key each), Tavily accounts are cheap and meter
- * hard, so this plugin holds a pool of keys and rotates them by remaining
- * credits. Every entry stores its own key plus the last call's status; the file
- * is written 0600 like assets.json, and keys are write-only: the console sends
- * them once and never reads them back.
+ * The pool can mix keys from both providers and rotates them by remaining
+ * credits/quota. Every entry stores its own provider, key and the last call's
+ * status; the file is written 0600 like assets.json, and keys are write-only:
+ * the console sends them once and never reads them back.
  *
  * A missing or corrupt file reads as "no keys": the console must not claim a
  * search capability it cannot serve.
@@ -15,7 +14,7 @@ import { randomUUID } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { t } from "./i18n.ts";
-import type { SentinelAssetStatus, SentinelWebSearchConfigView } from "./protocol.ts";
+import type { SentinelAssetStatus, SentinelWebSearchConfigView, SentinelWebSearchProvider } from "./protocol.ts";
 
 export const WEBSEARCH_CONFIG_VERSION = 1;
 
@@ -30,6 +29,7 @@ export interface SentinelWebSearchKeyConfig {
 	id: string;
 	/** A free-form label so the operator can tell accounts apart. */
 	label: string;
+	provider: SentinelWebSearchProvider;
 	key: string;
 	enabled: boolean;
 	status: SentinelAssetStatus;
@@ -55,6 +55,10 @@ export function emptyWebSearchConfig(): SentinelWebSearchConfig {
 
 function asKey(value: unknown): string {
 	return typeof value === "string" ? value.trim() : "";
+}
+
+function asProvider(value: unknown): SentinelWebSearchProvider {
+	return value === "deepseek" ? "deepseek" : "tavily";
 }
 
 function asLimit(value: unknown): number {
@@ -83,6 +87,7 @@ function asKeys(value: unknown): SentinelWebSearchKeyConfig[] {
 		return {
 			id: typeof raw.id === "string" && raw.id ? raw.id : `tvk-${randomUUID().slice(0, 8)}`,
 			label: typeof raw.label === "string" && raw.label.trim() ? raw.label.trim() : t("未命名 Key"),
+			provider: asProvider(raw.provider),
 			key: asKey(raw.key),
 			enabled: raw.enabled === true,
 			status: asStatus(raw.status),
@@ -140,12 +145,12 @@ export function writeWebSearchConfig(agentDir: string, config: SentinelWebSearch
 }
 
 /**
- * A key serves the pool when it is switched on, holds a key, and passed its last
- * probe. A failed key stays configured but contributes nothing until 测试连接
- * (or the next query, which refreshes the status) says otherwise.
+ * A key serves the pool when it is switched on and holds a key. The last probe
+ * status is recorded for display only; testing a key is optional and never gates
+ * whether its tool is mounted or usable.
  */
 export function isKeyUsable(entry: SentinelWebSearchKeyConfig): boolean {
-	return entry.enabled && entry.key.length > 0 && entry.status.ok && entry.status.at !== null;
+	return entry.enabled && entry.key.length > 0;
 }
 
 export function usableKeys(agentDir: string): SentinelWebSearchKeyConfig[] {
@@ -155,18 +160,30 @@ export function usableKeys(agentDir: string): SentinelWebSearchKeyConfig[] {
 /** Add or update one key. `key: null` keeps the stored secret; `""` is rejected. */
 export function saveWebSearchKey(
 	agentDir: string,
-	input: { id?: string; label: string; key?: string | null; enabled: boolean },
+	input: {
+		id?: string;
+		label: string;
+		provider?: SentinelWebSearchProvider;
+		key?: string | null;
+		enabled: boolean;
+	},
 ): SentinelWebSearchConfig {
 	const config = readForUpdate(agentDir);
 	if (!config)
 		throw new Error(t("{path} 无法解析，请先修复或删除该文件再保存", { path: websearchJsonPath(agentDir) }));
 	const existing = input.id ? config.keys.find((entry) => entry.id === input.id) : undefined;
 	const key = input.key === null || input.key === undefined ? (existing?.key ?? "") : asKey(input.key);
+	const provider = input.provider === undefined ? (existing?.provider ?? "tavily") : asProvider(input.provider);
 	if (existing) {
 		existing.label = input.label.trim() || existing.label;
 		if (input.key !== null && input.key !== undefined && asKey(input.key) !== existing.key) {
-			// A replaced key is unverified until the next probe proves it.
+			// A replaced key starts without a status until the next probe.
 			existing.key = asKey(input.key);
+			existing.status = emptyStatus();
+		}
+		if (existing.provider !== provider) {
+			// A different provider invalidates the last probe's status and quota.
+			existing.provider = provider;
 			existing.status = emptyStatus();
 		}
 		existing.enabled = input.enabled;
@@ -177,6 +194,7 @@ export function saveWebSearchKey(
 		config.keys.push({
 			id: `tvk-${randomUUID().slice(0, 8)}`,
 			label: input.label.trim() || t("未命名 Key"),
+			provider,
 			key,
 			enabled: input.enabled,
 			status: emptyStatus(),
@@ -222,6 +240,7 @@ export function webSearchConfigView(agentDir: string): SentinelWebSearchConfigVi
 	const keys = config.keys.map((entry) => ({
 		id: entry.id,
 		label: entry.label,
+		provider: entry.provider,
 		enabled: entry.enabled,
 		hasKey: entry.key.length > 0,
 		verified: entry.status.ok && entry.status.at !== null,
@@ -231,6 +250,6 @@ export function webSearchConfigView(agentDir: string): SentinelWebSearchConfigVi
 	return {
 		keys,
 		sessionQueryLimit: config.sessionQueryLimit,
-		usable: keys.filter((key) => key.enabled && key.hasKey && key.verified).length,
+		usable: keys.filter((key) => key.enabled && key.hasKey).length,
 	};
 }

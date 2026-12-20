@@ -18,7 +18,7 @@ export const client = {
 	get_websearch_config: { type: "get_websearch_config" },
 	save_websearch_key: {
 		type: "save_websearch_key",
-		key: { label: "备用账号", key: "tvly-example-key-c77d", enabled: true },
+		key: { label: "备用账号", provider: "tavily", key: "tvly-example-key-c77d", enabled: true },
 	},
 	delete_websearch_key: { type: "delete_websearch_key", id: "tvk-8d3b7e41" },
 	set_websearch_query_limit: { type: "set_websearch_query_limit", limit: 100 },
@@ -79,6 +79,7 @@ export const server = {
 				{
 					id: "tvk-5f1c9a2e",
 					label: "主账号",
+					provider: "tavily",
 					enabled: true,
 					hasKey: true,
 					verified: true,
@@ -89,6 +90,7 @@ export const server = {
 				{
 					id: "tvk-8d3b7e41",
 					label: "备用账号",
+					provider: "deepseek",
 					enabled: false,
 					hasKey: true,
 					verified: false,

@@ -3098,7 +3098,7 @@
 			},
 			"save_websearch_key": {
 				"domain": "discovery",
-				"description": "保存一个 Web 搜索密钥。",
+				"description": "保存一个 Web 搜索密钥（Tavily 或 DeepSeek）。启用的 Key 保存后立即参与轮换，无需先测试连接；两家 Key 可以共存。",
 				"fields": "`key`：SentinelWebSearchKeyInput",
 				"replies": [
 					"error"
@@ -3115,6 +3115,7 @@
 					"type": "save_websearch_key",
 					"key": {
 						"label": "备用账号",
+						"provider": "tavily",
 						"key": "tvly-example-key-c77d",
 						"enabled": true
 					}
@@ -3162,8 +3163,8 @@
 			},
 			"test_websearch_key": {
 				"domain": "discovery",
-				"description": "测试一个 Web 搜索密钥。",
-				"fields": "`id`（可选）：string；`key`（可选）：string",
+				"description": "测试一个 Web 搜索密钥的连接与额度（可选，不影响 Key 是否可用与工具挂载；草稿 Key 可用 `provider` 指定服务商）。",
+				"fields": "`id`（可选）：string；`key`（可选）：string；`provider`（可选）：SentinelWebSearchProvider",
 				"replies": [
 					"websearch_test_result"
 				],
@@ -8728,6 +8729,7 @@
 							{
 								"id": "tvk-5f1c9a2e",
 								"label": "主账号",
+								"provider": "tavily",
 								"enabled": true,
 								"hasKey": true,
 								"verified": true,
@@ -8745,6 +8747,7 @@
 							{
 								"id": "tvk-8d3b7e41",
 								"label": "备用账号",
+								"provider": "deepseek",
 								"enabled": false,
 								"hasKey": true,
 								"verified": false,
@@ -25615,7 +25618,7 @@
 		},
 		"SentinelWebSearchKeyInput": {
 			"type": "object",
-			"description": "Add or update one pool key. An absent id adds; a replaced key un-verifies it.",
+			"description": "Add or update one pool key. An absent id adds; a replaced key clears its last status.",
 			"properties": {
 				"enabled": {
 					"type": "boolean"
@@ -25632,6 +25635,13 @@
 				},
 				"label": {
 					"type": "string"
+				},
+				"provider": {
+					"description": "Which service serves the key; omitted keeps the stored provider or defaults to tavily.",
+					"enum": [
+						"deepseek",
+						"tavily"
+					]
 				}
 			},
 			"required": [
@@ -25680,6 +25690,12 @@
 				},
 				"key": {
 					"type": "string"
+				},
+				"provider": {
+					"enum": [
+						"deepseek",
+						"tavily"
+					]
 				}
 			},
 			"required": [
@@ -25841,7 +25857,8 @@
 					"type": "number"
 				},
 				"usable": {
-					"type": "number"
+					"type": "number",
+					"description": "How many keys are usable right now (enabled and keyed)."
 				}
 			},
 			"required": [
@@ -25852,7 +25869,7 @@
 		},
 		"SentinelWebSearchKeyView": {
 			"type": "object",
-			"description": "Web-search (Tavily) key-pool configuration. Unlike the asset platforms, the pool holds many keys of one provider and rotates them by remaining credits, so the view is a list rather than a fixed platform row.",
+			"description": "Web-search key-pool configuration. The pool can mix Tavily and DeepSeek keys and rotates them by remaining credits/quota, so the view is a list rather than a fixed platform row.",
 			"properties": {
 				"enabled": {
 					"type": "boolean"
@@ -25865,6 +25882,10 @@
 				},
 				"label": {
 					"type": "string"
+				},
+				"provider": {
+					"$ref": "#/$defs/SentinelWebSearchProvider",
+					"description": "Which service serves this key."
 				},
 				"status": {
 					"$ref": "#/$defs/SentinelAssetStatus"
@@ -25896,16 +25917,25 @@
 					]
 				},
 				"verified": {
-					"type": "boolean"
+					"type": "boolean",
+					"description": "Whether the last test or call succeeded; informational only and never gates mounting."
 				}
 			},
 			"required": [
 				"id",
 				"label",
+				"provider",
 				"enabled",
 				"hasKey",
 				"verified",
 				"status"
+			]
+		},
+		"SentinelWebSearchProvider": {
+			"description": "Web-search providers that can coexist in the key pool.",
+			"enum": [
+				"deepseek",
+				"tavily"
 			]
 		},
 		"Ws.server.websearch_test_result": {

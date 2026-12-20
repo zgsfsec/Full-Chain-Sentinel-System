@@ -148,7 +148,7 @@ export const PERMISSION_HINTS: Record<SentinelPermissionKey, string> = {
 	asset_library_read: "查询当前项目已收录的资产与测试记录，避免重复上报并在总结中引用编号",
 	mitm_read: "只读查询会话所属项目的 MITM 流量，支持筛选与分段读取；不能启停代理、修改配置或清空记录",
 	web_search:
-		"用操作员配置的 Tavily Key 池做公网 Web 搜索与页面抓取（web_search / web_extract，由控制台代发请求；号池按剩余额度自动轮换）",
+		"用操作员配置的 Tavily / DeepSeek Key 池做公网 Web 搜索与页面抓取（web_search / web_extract，由控制台代发请求；号池按剩余额度自动轮换）",
 };
 
 function fullSet(): SentinelPermissionSet {

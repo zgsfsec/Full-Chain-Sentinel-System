@@ -1,7 +1,7 @@
 import { CheckCircleOutlined, DeleteOutlined, EditOutlined, PlusOutlined } from "@ant-design/icons";
 import { ProTable } from "@ant-design/pro-components";
 import type { ProColumns } from "@ant-design/pro-components";
-import { Button, Drawer, Form, Input, InputNumber, Popconfirm, Progress, Space, Switch, Tag, Typography } from "antd";
+import { Button, Drawer, Form, Input, InputNumber, Popconfirm, Progress, Select, Space, Switch, Tag, Typography } from "antd";
 import { useState } from "react";
 import { getLanguage, t } from "../i18n.ts";
 import { SettingsBar, SettingsEmpty, SettingsNote } from "../ui/Settings.tsx";
@@ -11,17 +11,29 @@ import type {
 	SentinelWebSearchConfigView,
 	SentinelWebSearchKeyInput,
 	SentinelWebSearchKeyView,
+	SentinelWebSearchProvider,
 } from "../types.ts";
 
 const { Link, Text } = Typography;
 
+const PROVIDER_LABELS: Record<SentinelWebSearchProvider, string> = {
+	tavily: "Tavily",
+	deepseek: "DeepSeek",
+};
+
+const PROVIDER_COLORS: Record<SentinelWebSearchProvider, string> = {
+	tavily: "blue",
+	deepseek: "purple",
+};
+
 /**
- * The Web 搜索 (Tavily) section of the settings page.
+ * The Web 搜索 (Tavily / DeepSeek) section of the settings page.
  *
- * One row per pool key; the add form is a permanent row above the table, and a
- * save probes the key automatically, so there is no separate "先验证" step.
- * Quota renders as a meter when a usage probe has run; the stored key itself is
- * only ever shown as its last four characters.
+ * One row per pool key; the add form is a permanent row above the table.
+ * Any enabled key joins the pool immediately; testing is optional and only
+ * reports connectivity and quota. Tavily and DeepSeek keys can coexist and
+ * rotate together; the stored key itself is only ever shown as its last four
+ * characters.
  */
 
 function formatWhen(at: number | null): string {
@@ -41,26 +53,24 @@ function fullWhen(at: number | null): string {
 	return new Date(at).toLocaleString(getLanguage() === "zh" ? "zh-CN" : "en-US", { hour12: false });
 }
 
-export type WebSearchKeyState = "mounted" | "disabled" | "unkeyed" | "unverified";
+export type WebSearchKeyState = "mounted" | "disabled" | "unkeyed";
 
 export function webSearchKeyState(key: SentinelWebSearchKeyView): WebSearchKeyState {
 	if (!key.enabled) return "disabled";
 	if (!key.hasKey) return "unkeyed";
-	return key.verified ? "mounted" : "unverified";
+	return "mounted";
 }
 
 const STATE_LABELS: Record<WebSearchKeyState, string> = {
 	mounted: t("已入池"),
 	disabled: t("未启用"),
 	unkeyed: t("未配置密钥"),
-	unverified: t("验证失败"),
 };
 
 const STATE_COLORS: Record<WebSearchKeyState, string> = {
 	mounted: "green",
 	disabled: "default",
 	unkeyed: "default",
-	unverified: "red",
 };
 
 /**
@@ -113,12 +123,13 @@ export function WebSearchPanel({
 	onSave: (input: SentinelWebSearchKeyInput) => void;
 	onDelete: (id: string) => void;
 	onSaveLimit: (limit: number) => void;
-	onTest: (id?: string, key?: string) => Promise<SentinelTestResult | null>;
+	onTest: (id?: string, key?: string, provider?: SentinelWebSearchProvider) => Promise<SentinelTestResult | null>;
 }) {
 	const [limits, setLimits] = useState(config.sessionQueryLimit);
 	const [drawerOpen, setDrawerOpen] = useState(false);
 	const [editingId, setEditingId] = useState<string | null>(null);
 	const [labelDraft, setLabelDraft] = useState("");
+	const [providerDraft, setProviderDraft] = useState<SentinelWebSearchProvider>("tavily");
 	const [keyDraft, setKeyDraft] = useState("");
 	const [enabledDraft, setEnabledDraft] = useState(true);
 	const [testing, setTesting] = useState(false);
@@ -127,10 +138,13 @@ export function WebSearchPanel({
 
 	const editing = editingId ? (config.keys.find((entry) => entry.id === editingId) ?? null) : null;
 	const canTest = Boolean(editing?.hasKey) || Boolean(keyDraft.trim());
+	const applyHref =
+		providerDraft === "deepseek" ? "https://platform.deepseek.com/api_keys" : "https://app.tavily.com";
 
 	const openAdd = (): void => {
 		setEditingId(null);
 		setLabelDraft("");
+		setProviderDraft("tavily");
 		setKeyDraft("");
 		setEnabledDraft(true);
 		setTestResult(undefined);
@@ -140,6 +154,7 @@ export function WebSearchPanel({
 	const openEdit = (entry: SentinelWebSearchKeyView): void => {
 		setEditingId(entry.id);
 		setLabelDraft(entry.label);
+		setProviderDraft(entry.provider);
 		setKeyDraft("");
 		setEnabledDraft(entry.enabled);
 		setTestResult(undefined);
@@ -158,7 +173,7 @@ export function WebSearchPanel({
 		setTestResult(undefined);
 		try {
 			const key = keyDraft.trim();
-			setTestResult(await onTest(editing?.id, key ? key : undefined));
+			setTestResult(await onTest(editing?.id, key ? key : undefined, providerDraft));
 		} finally {
 			setTesting(false);
 		}
@@ -167,10 +182,16 @@ export function WebSearchPanel({
 	const saveDrawer = (): void => {
 		const label = labelDraft.trim() || t("未命名 Key");
 		if (editing) {
-			onSave({ id: editing.id, label, key: keyDraft.trim() ? keyDraft.trim() : null, enabled: enabledDraft });
+			onSave({
+				id: editing.id,
+				label,
+				provider: providerDraft,
+				key: keyDraft.trim() ? keyDraft.trim() : null,
+				enabled: enabledDraft,
+			});
 		} else {
 			if (!keyDraft.trim()) return;
-			onSave({ label, key: keyDraft.trim(), enabled: enabledDraft });
+			onSave({ label, provider: providerDraft, key: keyDraft.trim(), enabled: enabledDraft });
 		}
 		closeDrawer();
 	};
@@ -185,14 +206,28 @@ export function WebSearchPanel({
 		{
 			title: "Key",
 			key: "label",
-			width: 280,
+			width: 250,
 			render: (_, entry) => (
 				<Space size={6} className="websearch-key-cell">
 					<Text strong ellipsis title={entry.label}>
 						{entry.label}
 					</Text>
-					{entry.tail ? <Text code>tvly-…{entry.tail}</Text> : null}
+					{entry.tail ? (
+						<Text code>
+							{entry.provider === "deepseek" ? "sk" : "tvly"}-…{entry.tail}
+						</Text>
+					) : null}
 				</Space>
+			),
+		},
+		{
+			title: t("服务商"),
+			key: "provider",
+			width: 90,
+			render: (_, entry) => (
+				<Tag color={PROVIDER_COLORS[entry.provider]} variant="filled">
+					{PROVIDER_LABELS[entry.provider]}
+				</Tag>
 			),
 		},
 		{
@@ -212,7 +247,9 @@ export function WebSearchPanel({
 								checked={entry.enabled}
 								disabled={busy}
 								title={t("启用 {label}", { label: entry.label })}
-								onChange={(checked) => onSave({ id: entry.id, label: entry.label, key: null, enabled: checked })}
+								onChange={(checked) =>
+									onSave({ id: entry.id, label: entry.label, provider: entry.provider, key: null, enabled: checked })
+								}
 							/>
 						</span>
 					</Space>
@@ -308,7 +345,7 @@ export function WebSearchPanel({
 				options={false}
 				pagination={false}
 				tableLayout="fixed"
-				scroll={{ x: 900 }}
+				scroll={{ x: 1000 }}
 				onRow={(entry) => ({
 					onClick: () => openEdit(entry),
 					style: { cursor: "pointer" },
@@ -336,7 +373,7 @@ export function WebSearchPanel({
 					emptyText: (
 						<SettingsEmpty
 							title={t("还没有 Key")}
-							hint={t("点右上角「添加 Key」，粘贴一个 Tavily Key；保存后自动验证一次。")}
+							hint={t("点右上角「添加 Key」，选择服务商（Tavily / DeepSeek）并粘贴 API Key；保存后启用的 Key 立即入池。")}
 						/>
 					),
 				}}
@@ -344,7 +381,7 @@ export function WebSearchPanel({
 
 			<SettingsNote>
 				{t(
-					"保存 / 删除 Key 与修改上限都会重建会话（历史保留），有会话正在运行时会拒绝并提示，请先中止。添加 Key 时自动验证一次，通过即入池；控制台每分钟刷新一次各 Key 剩余额度，查询时优先使用剩余最多的。密钥只写入本机 websearch.json（0600），前端不回显；原始响应写入项目 evidence/search/。",
+					"号池可同时添加 Tavily 与 DeepSeek Key，两类 Key 共存并参与轮换。保存 / 删除 Key 与修改上限都会重建会话（历史保留），有会话正在运行时会拒绝并提示，请先中止。启用的 Key 保存后立即入池，无需先测试连接；「测试」仅用于检查连接状态、Tavily 额度或 DeepSeek 余额。Tavily 剩余额度会自动刷新，查询时优先使用剩余最多的。密钥只写入本机 websearch.json（0600），前端不回显；原始响应写入项目 evidence/search/。",
 				)}
 			</SettingsNote>
 
@@ -405,6 +442,20 @@ export function WebSearchPanel({
 							spellCheck={false}
 						/>
 					</Form.Item>
+					<Form.Item label={t("服务商")}>
+						<Select
+							value={providerDraft}
+							disabled={busy}
+							onChange={(value: SentinelWebSearchProvider) => {
+								setProviderDraft(value);
+								setTestResult(undefined);
+							}}
+							options={[
+								{ value: "tavily", label: "Tavily" },
+								{ value: "deepseek", label: "DeepSeek" },
+							]}
+						/>
+					</Form.Item>
 					<Form.Item label="API Key">
 						<Input.Password
 							value={keyDraft}
@@ -412,7 +463,13 @@ export function WebSearchPanel({
 								setKeyDraft(event.target.value);
 								setTestResult(undefined);
 							}}
-							placeholder={editing?.hasKey ? t("已保存，留空不改") : t("粘贴 Tavily API Key（tvly-…）")}
+							placeholder={
+								editing?.hasKey
+									? t("已保存，留空不改")
+									: providerDraft === "deepseek"
+										? t("粘贴 DeepSeek API Key（sk-…）")
+										: t("粘贴 Tavily API Key（tvly-…）")
+							}
 							spellCheck={false}
 							autoComplete="off"
 						/>
@@ -422,7 +479,7 @@ export function WebSearchPanel({
 					</Form.Item>
 				</Form>
 
-				<SettingsNote>{t("保存后自动验证一次，通过即入池")}</SettingsNote>
+				<SettingsNote>{t("保存后启用的 Key 立即入池，无需先测试连接")}</SettingsNote>
 
 				{testResult === null ? (
 					<SettingsFeedback type="error" title={t("无响应")}>
@@ -444,8 +501,8 @@ export function WebSearchPanel({
 
 				<div className="websearch-drawer-apply">
 					<Text strong>{t("申请地址")}</Text>
-					<Link href="https://app.tavily.com" target="_blank" rel="noreferrer">
-						https://app.tavily.com
+					<Link href={applyHref} target="_blank" rel="noreferrer">
+						{applyHref}
 					</Link>
 				</div>
 			</Drawer>

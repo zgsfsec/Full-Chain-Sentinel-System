@@ -2389,7 +2389,7 @@ export type SentinelClientMessage =
 	| { type: "save_websearch_key"; key: SentinelWebSearchKeyInput }
 	| { type: "delete_websearch_key"; id: string }
 	| { type: "set_websearch_query_limit"; limit: number }
-	| { type: "test_websearch_key"; id?: string; key?: string }
+	| { type: "test_websearch_key"; id?: string; key?: string; provider?: SentinelWebSearchProvider }
 	| { type: "get_mcp_servers" }
 	| { type: "save_mcp_server"; server: SentinelMcpServerInput }
 	| { type: "delete_mcp_server"; name: string }
@@ -2902,12 +2902,22 @@ export interface SentinelAssetPlatformInput {
 	baseUrl?: string;
 }
 
-/** One Tavily pool key as the settings screen shows it; the key never leaves the host. */
+/** Web-search providers that can coexist in the key pool. */
+export type SentinelWebSearchProvider = "tavily" | "deepseek";
+
+/**
+ * Web-search key-pool configuration. The pool can mix Tavily and DeepSeek keys
+ * and rotates them by remaining credits/quota, so the view is a list rather
+ * than a fixed platform row.
+ */
 export interface SentinelWebSearchKeyView {
 	id: string;
 	label: string;
+	/** Which service serves this key. */
+	provider: SentinelWebSearchProvider;
 	enabled: boolean;
 	hasKey: boolean;
+	/** Whether the last test or call succeeded; informational only and never gates mounting. */
 	verified: boolean;
 	status: SentinelAssetStatus;
 	/** Last 4 characters of the stored key, so rows can be told apart. */
@@ -2920,13 +2930,16 @@ export interface SentinelWebSearchConfigView {
 	keys: SentinelWebSearchKeyView[];
 	/** Queries one session may send; 0 means unlimited. */
 	sessionQueryLimit: number;
+	/** How many keys are usable right now (enabled and keyed). */
 	usable: number;
 }
 
-/** Add or update one pool key. An absent id adds; a replaced key un-verifies it. */
+/** Add or update one pool key. An absent id adds; a replaced key clears its last status. */
 export interface SentinelWebSearchKeyInput {
 	id?: string;
 	label: string;
+	/** Which service serves the key; omitted keeps the stored provider or defaults to tavily. */
+	provider?: SentinelWebSearchProvider;
 	/** null keeps the stored secret; omitted on add is an error. */
 	key?: string | null;
 	enabled: boolean;

@@ -18910,7 +18910,8 @@
 					"type": "number"
 				},
 				"usable": {
-					"type": "number"
+					"type": "number",
+					"description": "How many keys are usable right now (enabled and keyed)."
 				}
 			},
 			"required": [
@@ -18921,7 +18922,7 @@
 		},
 		"SentinelWebSearchKeyInput": {
 			"type": "object",
-			"description": "Add or update one pool key. An absent id adds; a replaced key un-verifies it.",
+			"description": "Add or update one pool key. An absent id adds; a replaced key clears its last status.",
 			"properties": {
 				"enabled": {
 					"type": "boolean"
@@ -18938,6 +18939,13 @@
 				},
 				"label": {
 					"type": "string"
+				},
+				"provider": {
+					"description": "Which service serves the key; omitted keeps the stored provider or defaults to tavily.",
+					"enum": [
+						"deepseek",
+						"tavily"
+					]
 				}
 			},
 			"required": [
@@ -18947,7 +18955,7 @@
 		},
 		"SentinelWebSearchKeyView": {
 			"type": "object",
-			"description": "Web-search (Tavily) key-pool configuration. Unlike the asset platforms, the pool holds many keys of one provider and rotates them by remaining credits, so the view is a list rather than a fixed platform row.",
+			"description": "Web-search key-pool configuration. The pool can mix Tavily and DeepSeek keys and rotates them by remaining credits/quota, so the view is a list rather than a fixed platform row.",
 			"properties": {
 				"enabled": {
 					"type": "boolean"
@@ -18960,6 +18968,10 @@
 				},
 				"label": {
 					"type": "string"
+				},
+				"provider": {
+					"$ref": "#/$defs/SentinelWebSearchProvider",
+					"description": "Which service serves this key."
 				},
 				"status": {
 					"$ref": "#/$defs/SentinelAssetStatus"
@@ -18991,16 +19003,25 @@
 					]
 				},
 				"verified": {
-					"type": "boolean"
+					"type": "boolean",
+					"description": "Whether the last test or call succeeded; informational only and never gates mounting."
 				}
 			},
 			"required": [
 				"id",
 				"label",
+				"provider",
 				"enabled",
 				"hasKey",
 				"verified",
 				"status"
+			]
+		},
+		"SentinelWebSearchProvider": {
+			"description": "Web-search providers that can coexist in the key pool.",
+			"enum": [
+				"deepseek",
+				"tavily"
 			]
 		},
 		"SentinelWireGuard": {
@@ -24765,6 +24786,12 @@
 				},
 				"key": {
 					"type": "string"
+				},
+				"provider": {
+					"enum": [
+						"deepseek",
+						"tavily"
+					]
 				}
 			},
 			"required": [
@@ -29307,7 +29334,7 @@
 		}
 	},
 	"typesSource": {
-		"hash": "f4d5e281311a158eace7fdc826a892866ee5ff4fb25145c679f68c4a265798f3",
+		"hash": "a0d15ae46cb2f881103ce94025174dfe6ce562bc8ce1b572acf86c47ce740213",
 		"files": [
 			"packages/agent/src/agent-loop.ts",
 			"packages/agent/src/agent.ts",

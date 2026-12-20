@@ -94,6 +94,7 @@ import type {
 	SentinelBuiltinModelDefaults,
 	SentinelBuiltinModelPreset,
 	SentinelWebSearchConfigView,
+	SentinelWebSearchProvider,
 	SentinelAssetPlatform,
 	SentinelClientMessage,
 	SentinelCodeActivityFilter,
@@ -4627,10 +4628,10 @@ export function App() {
 										send({ type: "set_websearch_query_limit", limit });
 										window.setTimeout(() => setWebSearchBusy(false), 40000);
 									}}
-									onTest={async (id?: string, key?: string) => {
+									onTest={async (id?: string, key?: string, provider?: SentinelWebSearchProvider) => {
 										const result = await new Promise<SentinelTestResult | null>((resolve) => {
 											webSearchTestResolverRef.current = resolve;
-											connectionRef.current?.send({ type: "test_websearch_key", id, key });
+											connectionRef.current?.send({ type: "test_websearch_key", id, key, provider });
 											window.setTimeout(() => {
 												if (webSearchTestResolverRef.current === resolve) {
 													webSearchTestResolverRef.current = null;

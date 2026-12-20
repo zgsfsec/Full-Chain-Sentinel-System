@@ -122,7 +122,7 @@ const SWITCHES: { key: SentinelPermissionKey; label: string; hint: string; subag
 	{
 		key: "web_search",
 		label: "web_search / web_extract",
-		hint: t("用 Tavily 号池做公网 Web 搜索与页面抓取（设置 → Web 搜索 管理 Key，按剩余额度自动轮换）"),
+		hint: t("用 Tavily / DeepSeek 号池做公网 Web 搜索与页面抓取（设置 → Web 搜索 管理 Key，按剩余额度自动轮换）"),
 		subagent: true,
 	},
 ];

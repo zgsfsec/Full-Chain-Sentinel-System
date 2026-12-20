@@ -361,6 +361,7 @@ import type {
 	SentinelVulnUpdate,
 	SentinelWebSearchConfigView,
 	SentinelWebSearchKeyInput,
+	SentinelWebSearchProvider,
 } from "./protocol.ts";
 import { createReplayTools, REPLAY_TOOL_NAMES, type ReplayToolContext } from "./replay-tool.ts";
 import { ensureReplayd, type ReplaydStatus } from "./replayd.ts";
@@ -408,7 +409,7 @@ import { buildRetestPrompt, retestSessionName, retestStartedText } from "./vuln-
 import { createVulnerabilityTools, evidencePathsToContainer } from "./vuln-tool.ts";
 import { DEFAULT_VULN_PAGE_SIZE, emptyVulnStats, VulnerabilityStore, vulnerabilityDbPath } from "./vulnerabilities.ts";
 import { buildVulnReport } from "./vulnerability-markdown.ts";
-import { probeTavilyKey, tavilyUsage, usageRemaining } from "./websearch.ts";
+import { deepSeekBalanceLabel, probeDeepSeekKey, probeTavilyKey, tavilyUsage, usageRemaining } from "./websearch.ts";
 import {
 	deleteWebSearchKey as deleteStoredWebSearchKey,
 	readWebSearchConfig,
@@ -1313,8 +1314,8 @@ export class SentinelRuntime {
 		// follows the same switches and the same configuration as a conversation:
 		// its doctrine may send it to map a scope, and it is the one doing the work.
 		const assetPlatforms = permissions.asset_read ? usablePlatforms(this.agentDir) : [];
-		// Web search follows the same rule: the switch plus a usable pool key is
-		// what puts web_search/web_extract in the tool list at all.
+		// Web search follows the same rule: the switch plus any enabled key in the
+		// pool puts web_search/web_extract in the tool list; no test is required.
 		const webSearchOn = permissions.web_search && usablePoolKeys(this.agentDir).length > 0;
 		const mitmContext = local
 			? undefined
@@ -1339,8 +1340,6 @@ export class SentinelRuntime {
 					...DROID_CAPTURE_TOOL_NAMES,
 					...HTTP_EVIDENCE_TOOL_NAMES,
 					...NETWORK_SECURITY_TOOL_NAMES,
-					"poc_search",
-					"poc_read",
 				]
 			: [];
 		const customTools: ToolDefinition[] = [
@@ -1408,8 +1407,10 @@ export class SentinelRuntime {
 				getSource: () => (task ? memberSourceLabel(task.taskTitle) : "主代理"),
 			}),
 			// The POC library is read-only reference; the switch controls both of
-			// its tools, and sub-agents inherit it through the subset rule.
-			...(!local && permissions.poc_read ? createPocTools({ store: this.pocs }) : []),
+			// its tools, and sub-agents inherit it through the subset rule. The
+			// library lives in the config directory, so the host executor can query
+			// it directly just like a container project.
+			...(permissions.poc_read ? createPocTools({ store: this.pocs }) : []),
 			...(task ? taskPlaybookTools : this.playbookTools),
 			// Main conversations and engineering members read only their fixed session project.
 			...(mitmContext && permissions.mitm_read ? createMitmTools(mitmContext) : []),
@@ -1534,7 +1535,7 @@ export class SentinelRuntime {
 										task ? `${memberSourceLabel(task.taskTitle)} · ${getSource()}` : getSource(),
 								}),
 							extraTools: [
-								...(!local && subagentPermissions.poc_read ? createPocTools({ store: this.pocs }) : []),
+								...(subagentPermissions.poc_read ? createPocTools({ store: this.pocs }) : []),
 								...(task ? taskPlaybookTools : this.playbookTools),
 								...(mitmContext && subagentPermissions.mitm_read ? createMitmTools(mitmContext) : []),
 								// A sub-agent shares the parent session's query budget, so a
@@ -2733,17 +2734,18 @@ export class SentinelRuntime {
 	}
 
 	// =========================================================================
-	// Web search (Tavily 号池插件)
+	// Web search (Tavily / DeepSeek 号池)
 	// =========================================================================
 
 	/** The console's web-search pool. Keys are reported as has-key flags only. */
 	getWebSearchConfig(): SentinelWebSearchConfigView {
 		const view = webSearchConfigView(this.agentDir);
 		// Merge the usage cache into the view so the panel can draw meters without
-		// the browser calling Tavily itself; a stale (never probed) key has none.
+		// the browser calling Tavily itself; DeepSeek keys have no quota cache.
 		return {
 			...view,
 			keys: view.keys.map((key) => {
+				if (key.provider !== "tavily") return key;
 				const cached = this.webUsageCache.get(key.id);
 				if (!cached || cached.remaining < 0) return key;
 				return {
@@ -2757,20 +2759,10 @@ export class SentinelRuntime {
 		};
 	}
 
-	/** Add or update one pool key, probe it, and rebuild so the tool set follows. */
+	/** Add or update one pool key and rebuild so the tool set follows. */
 	async saveWebSearchKey(input: SentinelWebSearchKeyInput): Promise<SentinelWebSearchConfigView> {
 		this.assertNoRunningSession(t("Web 搜索配置"));
-		const config = saveWebSearchKey(this.agentDir, input);
-		const entry = config.keys.find((candidate) => candidate.id === input.id);
-		const target = entry ?? config.keys[config.keys.length - 1];
-		if (target?.enabled && target.key) {
-			const result = await this.probeWebSearchKey(target.id);
-			if (!result.ok) {
-				// A key that failed its save-time probe is disabled again: mounting an
-				// unusable key would make every call fail until someone noticed.
-				saveWebSearchKey(this.agentDir, { id: target.id, label: target.label, key: null, enabled: false });
-			}
-		}
+		saveWebSearchKey(this.agentDir, input);
 		this.webUsageCache.clear();
 		await this.rebuildSessions();
 		return this.getWebSearchConfig();
@@ -2795,15 +2787,34 @@ export class SentinelRuntime {
 
 	/**
 	 * Probe one pool key without saving; `key` overrides the stored secret so a
-	 * draft can be checked first. The outcome is recorded on the key.
+	 * draft can be checked first, `provider` selects the service for a draft key.
+	 * The outcome is recorded on the stored key.
 	 */
-	async testWebSearchKey(id: string | undefined, key?: string): Promise<SentinelTestResult> {
+	async testWebSearchKey(
+		id: string | undefined,
+		key?: string,
+		provider?: SentinelWebSearchProvider,
+	): Promise<SentinelTestResult> {
 		const config = readWebSearchConfig(this.agentDir);
 		const entry = id ? config.keys.find((candidate) => candidate.id === id) : undefined;
 		const effective = key?.trim() ? key.trim() : entry?.key;
 		if (!effective) return { ok: false, message: t("未提供 API Key") };
 		const label = entry?.label ?? t("草稿 Key");
+		const effectiveProvider: SentinelWebSearchProvider =
+			provider === "deepseek" || provider === "tavily" ? provider : (entry?.provider ?? "tavily");
 		try {
+			if (effectiveProvider === "deepseek") {
+				const probe = await probeDeepSeekKey({ key: effective });
+				if (entry && !key?.trim()) {
+					const quota = probe.balance ? deepSeekBalanceLabel(probe.balance) : "";
+					recordWebSearchKeyStatus(this.agentDir, entry.id, {
+						at: Date.now(),
+						ok: true,
+						...(quota ? { quota } : {}),
+					});
+				}
+				return { ok: true, message: probe.message };
+			}
 			const probe = await probeTavilyKey({ key: effective });
 			if (entry && !key?.trim()) {
 				const usage = probe.usage;
@@ -2846,15 +2857,10 @@ export class SentinelRuntime {
 		}
 	}
 
-	/** Probe one stored key and record the outcome. */
-	private async probeWebSearchKey(id: string): Promise<SentinelTestResult> {
-		return this.testWebSearchKey(id);
-	}
-
 	/** Which stored keys currently serve the pool; a change means a rebuild. */
 	private webSearchPoolSignature(): string {
 		return usablePoolKeys(this.agentDir)
-			.map((entry) => entry.id)
+			.map((entry) => `${entry.provider}:${entry.id}`)
 			.join(",");
 	}
 
@@ -2866,24 +2872,33 @@ export class SentinelRuntime {
 	 */
 	private createWebSearchToolContext(managed: ManagedSession, source: () => string): WebSearchToolContext {
 		return {
-			pickKey: async (exclude: string[]) => {
-				await this.refreshWebUsageCache();
-				const candidates = usablePoolKeys(this.agentDir).filter((entry) => !exclude.includes(entry.id));
+			pickKey: async (exclude, provider) => {
+				await this.refreshWebUsageCache(provider);
+				const usable = usablePoolKeys(this.agentDir).filter((entry) => !exclude.includes(entry.id));
+				const candidates = provider ? usable.filter((entry) => entry.provider === provider) : usable;
 				if (candidates.length === 0) {
-					return exclude.length > 0
-						? t("号池中的 Key 额度已全部耗尽")
-						: t("没有可用的 Tavily Key：先在「设置 - Web 搜索」添加并验证");
+					if (exclude.length > 0) return t("号池中的 Key 额度已全部耗尽");
+					const keyName = provider === "tavily" ? "Tavily" : provider === "deepseek" ? "DeepSeek" : t("Web 搜索");
+					return t("没有可用的 {provider} Key：先在「设置 - Web 搜索」添加并启用", { provider: keyName });
 				}
-				let best: { id: string; label: string; key: string; remaining: number } | undefined;
+				let best:
+					| { id: string; label: string; key: string; provider: SentinelWebSearchProvider; remaining: number }
+					| undefined;
 				for (const entry of candidates) {
 					const cached = this.webUsageCache.get(entry.id);
 					const remaining = cached?.remaining ?? Number.POSITIVE_INFINITY;
 					if (!best || (remaining > best.remaining && best.remaining !== Number.POSITIVE_INFINITY)) {
-						best = { id: entry.id, label: entry.label, key: entry.key, remaining };
+						best = {
+							id: entry.id,
+							label: entry.label,
+							key: entry.key,
+							provider: entry.provider,
+							remaining,
+						};
 					}
 				}
-				if (!best) return t("没有可用的 Tavily Key");
-				return { id: best.id, label: best.label, key: best.key };
+				if (!best) return t("没有可用的 Web 搜索 Key");
+				return { id: best.id, label: best.label, key: best.key, provider: best.provider };
 			},
 			remaining: () => {
 				const limit = readWebSearchConfig(this.agentDir).sessionQueryLimit;
@@ -2900,11 +2915,16 @@ export class SentinelRuntime {
 		};
 	}
 
-	/** Re-read any usage entry older than 60 seconds, newest data first as pick input. */
-	private async refreshWebUsageCache(): Promise<void> {
+	/** Re-read any Tavily usage entry older than 60 seconds, newest data first as pick input. */
+	private async refreshWebUsageCache(provider?: SentinelWebSearchProvider): Promise<void> {
+		// DeepSeek has no per-key search usage endpoint; never call Tavily's usage
+		// endpoint for a DeepSeek-only request.
+		if (provider === "deepseek") return;
 		const now = Date.now();
 		const stale = usablePoolKeys(this.agentDir).filter(
-			(entry) => !this.webUsageCache.has(entry.id) || now - (this.webUsageCache.get(entry.id)?.at ?? 0) > 60_000,
+			(entry) =>
+				entry.provider === "tavily" &&
+				(!this.webUsageCache.has(entry.id) || now - (this.webUsageCache.get(entry.id)?.at ?? 0) > 60_000),
 		);
 		if (stale.length === 0) return;
 		await Promise.all(
@@ -2930,8 +2950,8 @@ export class SentinelRuntime {
 									}),
 					});
 				} catch (error) {
-					// A key that stopped answering drops out of the pick until its status
-					// is refreshed by hand (测试) — a dead key must not be chosen.
+					// Usage refresh failure is informational; the key stays in the pool
+					// because usability no longer depends on probe status.
 					this.webUsageCache.set(entry.id, { at: Date.now(), remaining: -1, limit: null });
 					recordWebSearchKeyStatus(this.agentDir, entry.id, {
 						at: Date.now(),

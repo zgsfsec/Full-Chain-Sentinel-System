@@ -6,8 +6,10 @@ import {
 	deleteWebSearchKey,
 	isKeyUsable,
 	readWebSearchConfig,
+	recordWebSearchKeyStatus,
 	saveWebSearchKey,
 	setWebSearchQueryLimit,
+	usablePoolKeys,
 	webSearchConfigView,
 	writeWebSearchConfig,
 } from "../src/websearch-config.ts";
@@ -66,15 +68,68 @@ test("adding without a key is refused; delete removes", () => {
 	expect(after.keys).toEqual([]);
 });
 
-test("the stored file is 0600 and an unverified key stays out of the pool", () => {
+test("the stored file is 0600 and an enabled key is usable without prior verification", () => {
 	const dir = workspace();
 	saveWebSearchKey(dir, { label: "a", key: "k", enabled: true });
 	const path = join(dir, "websearch.json");
 	chmodSync(path, 0o600);
 	expect(statSync(path).mode & 0o777).toBe(0o600);
-	// A pool key needs a verified status; a fresh key has none.
-	expect(readWebSearchConfig(dir).keys.filter(isKeyUsable)).toHaveLength(0);
+	const key = readWebSearchConfig(dir).keys[0]!;
+	expect(key.provider).toBe("tavily");
+	// A fresh key works immediately; no test status is required.
+	expect(isKeyUsable(key)).toBe(true);
+	expect(usablePoolKeys(dir)).toHaveLength(1);
+	expect(webSearchConfigView(dir).usable).toBe(1);
+	expect(webSearchConfigView(dir).keys[0]?.verified).toBe(false);
+
+	// A failed probe stays informational and does not drop the key from the pool.
+	recordWebSearchKeyStatus(dir, key.id, { at: Date.now(), ok: false, error: "网络错误：fetch failed" });
+	expect(isKeyUsable(readWebSearchConfig(dir).keys[0]!)).toBe(true);
+	expect(usablePoolKeys(dir)).toHaveLength(1);
+	expect(webSearchConfigView(dir).usable).toBe(1);
+	expect(webSearchConfigView(dir).keys[0]?.verified).toBe(false);
+
+	// Switching the key off keeps it out of the pool.
+	saveWebSearchKey(dir, { id: key.id, label: "a", key: null, enabled: false });
+	expect(usablePoolKeys(dir)).toEqual([]);
+	expect(webSearchConfigView(dir).usable).toBe(0);
 	void readFileSync;
+});
+
+test("old keys default to Tavily and DeepSeek keys can coexist in the same pool", () => {
+	const dir = workspace();
+	writeFileSync(
+		join(dir, "websearch.json"),
+		JSON.stringify({
+			version: 1,
+			sessionQueryLimit: 0,
+			keys: [{ id: "tvk-old", label: "旧 Key", key: "tvly-old", enabled: true, status: { at: null, ok: true } }],
+		}),
+	);
+	expect(readWebSearchConfig(dir).keys[0]?.provider).toBe("tavily");
+
+	saveWebSearchKey(dir, { label: "DeepSeek", provider: "deepseek", key: "sk-test", enabled: true });
+	const config = readWebSearchConfig(dir);
+	expect(config.keys.map((entry) => [entry.label, entry.provider])).toEqual([
+		["旧 Key", "tavily"],
+		["DeepSeek", "deepseek"],
+	]);
+	expect(usablePoolKeys(dir)).toHaveLength(2);
+	const view = webSearchConfigView(dir);
+	expect(view.usable).toBe(2);
+	expect(view.keys.map((entry) => entry.provider)).toEqual(["tavily", "deepseek"]);
+
+	// Switching an existing key's provider clears its old probe status.
+	const previous = config.keys[0]!;
+	recordWebSearchKeyStatus(dir, previous.id, { at: Date.now(), ok: true, quota: "旧状态" });
+	const changed = saveWebSearchKey(dir, {
+		id: previous.id,
+		label: previous.label,
+		provider: "deepseek",
+		key: null,
+		enabled: true,
+	});
+	expect(changed.keys[0]).toMatchObject({ provider: "deepseek", status: { at: null, ok: true } });
 });
 
 test("query limit clamps into range", () => {
