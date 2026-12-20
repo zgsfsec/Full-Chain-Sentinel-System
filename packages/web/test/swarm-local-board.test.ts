@@ -4,7 +4,16 @@
  * read-only view, and fork_from copy-on-write inheritance.
  */
 
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdtempSync,
+	readdirSync,
+	readFileSync,
+	rmSync,
+	statSync,
+	utimesSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AgentSessionEvent, SessionManager, ToolDefinition } from "@earendil-works/pi-coding-agent";
@@ -23,12 +32,25 @@ import type {
 } from "../src/protocol.ts";
 import { engineWorkspaceSegment, type MemberSessionOptions } from "../src/sentinel-session.ts";
 import {
+	applyLocalBoardBatch,
 	buildForkLocalBoardSnapshot,
+	cloneForkSnapshotForAssignment,
+	cloneLocalBoardForCarryForward,
+	concludeLocalBoardIntentOnBoard,
+	createEmptyLocalBoard,
 	formatLocalBoardDigest,
+	formatLocalBoardDigestParts,
+	formatLocalBoardPointer,
+	LOCAL_BOARD_FORK_SCOPE,
 	LOCAL_BOARD_LIMITS,
+	LOCAL_BOARD_MAX_INTENT_REQUIRES,
 	LOCAL_BOARD_MAX_ITEM_CHARS,
+	normalizeStoredLocalBoardItems,
+	removeLocalBoardItemOnBoard,
+	upsertLocalBoardItemOnBoard,
 } from "../src/swarm-local-board.ts";
-import { createLocalBoardTool } from "../src/swarm-tools.ts";
+import type { LocalBoardCheckpointInput, LocalBoardCheckpointResult } from "../src/swarm-member-runner.ts";
+import { createLocalBoardTool, type SwarmLocalBoardPort } from "../src/swarm-tools.ts";
 
 const LIMITS: SentinelEngineLimits = {
 	concurrency: 2,
@@ -68,6 +90,11 @@ function toolNamed(tools: ToolDefinition[], name: string): ToolDefinition {
 	return tool;
 }
 
+function localBoardRowCount(store: EngineStore): number {
+	const db = (store as unknown as { db: { prepare(sql: string): { get(): { count: number } } } }).db;
+	return db.prepare("SELECT COUNT(*) AS count FROM swarm_local_boards").get().count;
+}
+
 async function drain(): Promise<void> {
 	for (let index = 0; index < 80; index += 1) await Promise.resolve();
 }
@@ -75,7 +102,14 @@ async function drain(): Promise<void> {
 class FakeSession {
 	readonly id: string;
 	readonly prompts: string[] = [];
-	readonly customMessages: Array<{ customType: string; content: string }> = [];
+	readonly customMessages: Array<{
+		customType: string;
+		content: string;
+		display?: boolean;
+		details?: unknown;
+		options?: { triggerTurn?: boolean; deliverAs?: "steer" | "followUp" | "nextTurn" };
+	}> = [];
+	failNextCustomMessages = 0;
 	readonly messages: unknown[] = [];
 	isIdle = true;
 	isStreaming = false;
@@ -109,8 +143,21 @@ class FakeSession {
 		for (const finish of this.finishers.splice(0)) finish();
 	}
 
-	async sendCustomMessage(message: { customType: string; content: string }): Promise<void> {
-		this.customMessages.push({ customType: message.customType, content: message.content });
+	async sendCustomMessage(
+		message: { customType: string; content: string; display?: boolean; details?: unknown },
+		options?: { triggerTurn?: boolean; deliverAs?: "steer" | "followUp" | "nextTurn" },
+	): Promise<void> {
+		if (this.failNextCustomMessages > 0) {
+			this.failNextCustomMessages -= 1;
+			throw new Error("custom message failed");
+		}
+		this.customMessages.push({
+			customType: message.customType,
+			content: message.content,
+			display: message.display,
+			details: message.details,
+			...(options ? { options } : {}),
+		});
 	}
 
 	dispose(): void {}
@@ -144,6 +191,10 @@ interface ManagerInternals {
 	live: Map<string, EngineLiveInternals>;
 	buildTimeoutConcludePrompt(engine: SentinelEngine, member: SentinelSwarmMember): string;
 	coordinatorPort(entry: EngineLiveInternals): unknown;
+	createLocalBoardCheckpointHook(
+		entry: EngineLiveInternals,
+		memberId: string,
+	): (input: LocalBoardCheckpointInput) => LocalBoardCheckpointResult | undefined;
 }
 
 function project(dir: string): SentinelProjectInfo {
@@ -174,7 +225,7 @@ interface Harness {
 	use(name: string, tool: string, params?: Record<string, unknown>): Promise<{ text: string; isError: boolean }>;
 }
 
-async function setup(): Promise<Harness> {
+async function setup(overrides: Partial<SentinelEngineCreateInput> = {}): Promise<Harness> {
 	const dir = mkdtempSync(join(tmpdir(), "sentinel-swarm-local-board-"));
 	cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
 	writeFileSync(
@@ -218,7 +269,7 @@ async function setup(): Promise<Harness> {
 			}),
 	);
 	const changes = hooks.onChange.mock.calls.length;
-	const created = manager.createEngine(project(dir), input());
+	const created = manager.createEngine(project(dir), input(overrides));
 	await vi.waitFor(() => expect(hooks.onChange.mock.calls.length).toBeGreaterThan(changes));
 	const stored = (hooks.onChange.mock.calls[changes]?.[0] ?? manager.listEngines()[0]) as SentinelEngine | undefined;
 	if (!stored) throw new Error("Missing engine");
@@ -353,16 +404,27 @@ describe("local board store", () => {
 		for (let index = 0; index < LOCAL_BOARD_LIMITS.dead_end; index += 1) {
 			store.upsertLocalBoardItem({ ...base, kind: "dead_end", key: `d${index}`, content: `dead ${index}` });
 		}
-		expect(() =>
-			store.upsertLocalBoardItem({ ...base, kind: "dead_end", key: "overflow", content: "one too many" }),
-		).toThrow(/已达上限/);
-		// Updating an existing key at the cap still works.
-		expect(
-			store.upsertLocalBoardItem({ ...base, kind: "dead_end", key: "d0", content: "still dead" }).deadEnds[0]
-				?.content,
-		).toBe("still dead");
+		// v4 default evicts the least-recently-updated item instead of refusing.
+		const overflowed = store.upsertLocalBoardItem({
+			...base,
+			kind: "dead_end",
+			key: "overflow",
+			content: "one too many",
+		});
+		expect(overflowed.deadEnds).toHaveLength(LOCAL_BOARD_LIMITS.dead_end);
+		expect(overflowed.deadEnds.some((item) => item.key === "d0")).toBe(false);
+		expect(overflowed.deadEnds.some((item) => item.key === "overflow")).toBe(true);
+		// Updating an existing key at the cap still works and does not evict.
+		const updatedDead = store.upsertLocalBoardItem({
+			...base,
+			kind: "dead_end",
+			key: "d1",
+			content: "still dead",
+		});
+		expect(updatedDead.deadEnds.find((item) => item.key === "d1")?.content).toBe("still dead");
+		expect(updatedDead.deadEnds).toHaveLength(LOCAL_BOARD_LIMITS.dead_end);
 
-		const removed = store.removeLocalBoardItem({ ...base, kind: "dead_end", key: "d0" });
+		const removed = store.removeLocalBoardItem({ ...base, kind: "dead_end", key: "d1" });
 		expect(removed.changed).toBe(true);
 		expect(removed.board.deadEnds).toHaveLength(LOCAL_BOARD_LIMITS.dead_end - 1);
 		expect(store.removeLocalBoardItem({ ...base, kind: "dead_end", key: "missing" }).changed).toBe(false);
@@ -428,9 +490,249 @@ describe("local board store", () => {
 		});
 		expect(snapshot.origin).toBe("fork:@parent");
 		expect(snapshot.facts[0]?.content).toBe("old");
+		expect(snapshot.facts[0]?.source).toBe("fork");
 		expect(snapshot.intents[0]?.content).toBe("try sso");
+		expect(snapshot.intents[0]?.source).toBe("fork");
+		const cloned = cloneForkSnapshotForAssignment(snapshot, {
+			memberId: "child",
+			assignmentId: "a2",
+			goal: "child goal",
+			origin: "assignment:a2",
+			sourceMemberName: "parent",
+		});
+		expect(cloned.facts[0]?.source).toBe("fork");
+		expect(cloned.intents[0]?.source).toBe("fork");
 		snapshot.facts[0] = { ...snapshot.facts[0]!, content: "mutated" };
 		expect(parent[0]?.facts[0]?.content).toBe("old");
+		expect(cloned.facts[0]?.content).toBe("old");
+	});
+
+	test("same-member carry-forward deep-copies items/requires and keeps the source independent", () => {
+		const source = createEmptyLocalBoard({
+			engineId: "e1",
+			memberId: "m1",
+			assignmentId: "a1",
+			goal: "old goal",
+			origin: "assignment:a1，负责人:@alice",
+			now: 1,
+		});
+		const withItems = upsertLocalBoardItemOnBoard(
+			upsertLocalBoardItemOnBoard(
+				source,
+				{
+					kind: "intent",
+					key: "wait",
+					content: "wait on fact",
+					status: "blocked",
+					requires: ["f2"],
+				},
+				2,
+			),
+			{ kind: "fact", key: "f1", content: "fact one", source: "auto" },
+			3,
+		);
+		const carried = cloneLocalBoardForCarryForward(withItems, {
+			memberId: "m1",
+			assignmentId: "a2",
+			goal: "[a2] new goal",
+			origin: "assignment:a2，负责人:@alice",
+			now: 4,
+		});
+		expect(carried.goal).toBe("[a2] new goal");
+		expect(carried.origin).toContain("carry-forward 继承自分工 a1");
+		expect(carried.origin).toContain("源 origin: assignment:a1");
+		expect(carried.facts[0]).toMatchObject({ key: "f1", content: "fact one", source: "auto" });
+		expect(carried.intents[0]).toMatchObject({ key: "wait", status: "blocked", requires: ["f2"] });
+		carried.intents[0]!.requires!.push("f3");
+		carried.facts[0]!.content = "changed";
+		expect(withItems.intents[0]?.requires).toEqual(["f2"]);
+		expect(withItems.facts[0]?.content).toBe("fact one");
+	});
+
+	test("updating an existing intent without requires/status preserves blocked requirements and auto-unblocks on fact write", () => {
+		let board = createEmptyLocalBoard({
+			engineId: "e1",
+			memberId: "m1",
+			assignmentId: "a1",
+			goal: "g",
+			origin: "o",
+			now: 1,
+		});
+		board = upsertLocalBoardItemOnBoard(
+			board,
+			{ kind: "intent", key: "wait", content: "v1", status: "blocked", requires: ["F1"] },
+			2,
+		);
+		const single = upsertLocalBoardItemOnBoard(board, { kind: "intent", key: "wait", content: "v2" }, 3);
+		expect(single.intents[0]).toMatchObject({
+			key: "wait",
+			content: "v2",
+			status: "blocked",
+			requires: ["F1"],
+		});
+		const batch = applyLocalBoardBatch(
+			single,
+			[
+				{ op: "upsert", kind: "intent", key: "wait", content: "v3" },
+				{ op: "upsert", kind: "fact", key: "f1", content: "resolved" },
+			],
+			4,
+		);
+		expect(batch.results.every((item) => item.ok)).toBe(true);
+		expect(batch.board.intents.find((item) => item.key === "wait")).toMatchObject({
+			content: "v3",
+			status: "open",
+			requires: [],
+		});
+		// Explicit requires (even empty) still overwrite as requested.
+		const cleared = upsertLocalBoardItemOnBoard(
+			board,
+			{ kind: "intent", key: "wait", content: "v2", requires: [] },
+			5,
+		);
+		expect(cleared.intents[0]?.requires).toEqual([]);
+	});
+
+	test("digest never slices a mirror path and accounts for facts under tight budgets", () => {
+		const mirrorPath = `/very/long/path/${"x".repeat(120)}/.swarm/local-board.md`;
+		const base = createEmptyLocalBoard({
+			engineId: "e1",
+			memberId: "m1",
+			assignmentId: "a1",
+			goal: "g",
+			origin: "o",
+			now: 1,
+		});
+		const emptyParts = formatLocalBoardDigestParts(base, {
+			maxChars: 240,
+			mirrorPath,
+			note: "N".repeat(180),
+		});
+		expect(emptyParts.text).toContain(mirrorPath);
+		expect(emptyParts.chars).toBe(emptyParts.text.length);
+
+		const smallBoard: SentinelSwarmLocalBoard = {
+			...base,
+			revision: 2,
+			facts: [{ key: "f1", content: "fact content", createdAt: 2, updatedAt: 2 }],
+			intents: [{ key: "i1", content: "intent content", status: "open", requires: [], createdAt: 2, updatedAt: 2 }],
+			deadEnds: [{ key: "d1", content: "dead end content", createdAt: 2, updatedAt: 2 }],
+			hints: [{ key: "h1", content: "hint content", createdAt: 2, updatedAt: 2 }],
+		};
+		const parts = formatLocalBoardDigestParts(smallBoard, {
+			maxChars: 240,
+			mirrorPath,
+			note: "N".repeat(180),
+		});
+		expect(parts.text).toContain(mirrorPath);
+		expect(parts.text).not.toContain("N".repeat(40));
+		expect(parts.chars).toBe(parts.text.length);
+
+		const manyFacts: SentinelSwarmLocalBoard = {
+			...base,
+			revision: 3,
+			facts: Array.from({ length: 40 }, (_, i) => ({
+				key: `fact-${i}`,
+				content: `fact content ${i}`,
+				createdAt: i + 1,
+				updatedAt: i + 1,
+			})),
+			intents: Array.from({ length: 15 }, (_, i) => ({
+				key: `intent-${i}`,
+				content: `intent content ${i}`,
+				status: "open" as const,
+				requires: [],
+				createdAt: i + 1,
+				updatedAt: i + 1,
+			})),
+			deadEnds: Array.from({ length: 15 }, (_, i) => ({
+				key: `dead-${i}`,
+				content: `dead end content ${i}`,
+				createdAt: i + 1,
+				updatedAt: i + 1,
+			})),
+			hints: Array.from({ length: 10 }, (_, i) => ({
+				key: `hint-${i}`,
+				content: `hint content ${i}`,
+				createdAt: i + 1,
+				updatedAt: i + 1,
+			})),
+		};
+		const tight = formatLocalBoardDigestParts(manyFacts, {
+			maxChars: 240,
+			mirrorPath,
+			note: "N".repeat(180),
+		});
+		expect(tight.text).toContain(mirrorPath);
+		expect(tight.chars).toBe(tight.text.length);
+		expect(tight.included.fact.length + tight.overflow.fact.length).toBe(40);
+		expect(new Set([...tight.included.fact, ...tight.overflow.fact]).size).toBe(40);
+		expect(tight.included.intent.length + tight.overflow.intent.length).toBe(15);
+		expect(tight.included.dead_end.length + tight.overflow.dead_end.length).toBe(15);
+		expect(tight.included.hint.length + tight.overflow.hint.length).toBe(10);
+	});
+
+	test("non-empty digest prefers mirror over title-only at 200/180/160 budgets", () => {
+		const mirrorPath = `/${"m".repeat(157)}`;
+		expect(mirrorPath.length).toBe(158);
+		const board: SentinelSwarmLocalBoard = {
+			...createEmptyLocalBoard({
+				engineId: "e1",
+				memberId: "m1",
+				assignmentId: "assign-123",
+				goal: "g",
+				origin: "o",
+				now: 1,
+			}),
+			revision: 7,
+			facts: [{ key: "f1", content: "fact content", createdAt: 2, updatedAt: 2 }],
+			intents: [{ key: "i1", content: "intent content", status: "open", requires: [], createdAt: 2, updatedAt: 2 }],
+			deadEnds: [{ key: "d1", content: "dead end content", createdAt: 2, updatedAt: 2 }],
+			hints: [{ key: "h1", content: "hint content", createdAt: 2, updatedAt: 2 }],
+		};
+		for (const maxChars of [200, 180]) {
+			const parts = formatLocalBoardDigestParts(board, { maxChars, mirrorPath });
+			expect(parts.text).toContain(mirrorPath);
+			expect(parts.chars).toBe(parts.text.length);
+			expect(parts.text.length).toBeLessThanOrEqual(maxChars);
+		}
+		// mirrorLine itself is 161 chars (>160): keep the complete mirror path rather than slicing it.
+		const tight = formatLocalBoardDigestParts(board, { maxChars: 160, mirrorPath });
+		expect(tight.text).toContain(mirrorPath);
+		expect(tight.text.length).toBeGreaterThanOrEqual(161);
+	});
+
+	test("wake pointer keeps mirror path, counts, top intent/dead end", () => {
+		const base = createEmptyLocalBoard({
+			engineId: "e1",
+			memberId: "m1",
+			assignmentId: "a1",
+			goal: "g",
+			origin: "o",
+			now: 1,
+		});
+		const mirrorPath = `/long/${"m".repeat(80)}/local-board.md`;
+		const emptyPointer = formatLocalBoardPointer({ board: undefined, mirrorPath });
+		expect(emptyPointer).toContain(mirrorPath);
+		const pointer = formatLocalBoardPointer({
+			board: {
+				...base,
+				revision: 5,
+				facts: [{ key: "f1", content: "fact", createdAt: 1, updatedAt: 1 }],
+				intents: [
+					{ key: "i-top", content: "try sso", status: "blocked", requires: ["f1"], createdAt: 2, updatedAt: 3 },
+				],
+				deadEnds: [{ key: "d-top", content: "404 path", createdAt: 2, updatedAt: 4 }],
+			},
+			mirrorPath,
+			otherBoardsCount: 2,
+		});
+		expect(pointer).toContain("【私有小黑板 · 未变更】a1 · rev 5");
+		expect(pointer).toContain("F/I/D/H=1/1/1/0");
+		expect(pointer).toContain("当前意图:i-top[阻塞]: try sso");
+		expect(pointer).toContain("最近死路:d-top: 404 path");
+		expect(pointer).toContain("另有 2 个分工板");
+		expect(pointer).toContain(mirrorPath);
 	});
 
 	test("digest stays within its character budget", () => {
@@ -559,7 +861,7 @@ describe("local board store", () => {
 		expect(tiny.length).toBeLessThanOrEqual(240);
 		expect(tiny).toContain("/work/engines/engine-1/members/ws/.swarm/local-board.md");
 		expect(tiny).toContain("local_board");
-		expect(tiny).toContain("键：");
+		expect(tiny).toContain("【私有小黑板");
 		const medium = formatLocalBoardDigest(board, {
 			mirrorPath: "/work/.swarm/local-board.md",
 			maxChars: 600,
@@ -660,17 +962,392 @@ describe("local board store", () => {
 		);
 		expect(store.getLocalBoard("e1", "m1", "a1")).toEqual(before);
 
-		// A fact-cap rejection rolls the intent removal back too.
+		// A full fact bucket evicts the oldest fact instead of failing the conclude.
 		store.clearLocalBoard({ ...base });
 		for (let index = 0; index < LOCAL_BOARD_LIMITS.fact; index += 1) {
 			store.upsertLocalBoardItem({ ...base, kind: "fact", key: `f${index}`, content: `fact ${index}` });
 		}
 		store.upsertLocalBoardItem({ ...base, kind: "intent", key: "overflow", content: "still open" });
 		const full = store.getLocalBoard("e1", "m1", "a1");
-		expect(() => store.concludeLocalBoardIntent({ ...base, intentKey: "overflow", content: "new fact" })).toThrow(
-			/已达上限/,
+		const evicted = store.concludeLocalBoardIntent({ ...base, intentKey: "overflow", content: "new fact" });
+		expect(evicted.intents).toEqual([]);
+		expect(evicted.facts).toHaveLength(LOCAL_BOARD_LIMITS.fact);
+		expect(evicted.facts.some((item) => item.key === "f0")).toBe(false);
+		expect(evicted.facts.find((item) => item.key === "overflow")?.content).toBe("new fact");
+		expect(evicted.revision).toBe((full?.revision ?? 0) + 1);
+	});
+
+	test("v4 eviction is LRU by updatedAt, refreshes on update, and supports explicit reject policy", () => {
+		let board = createEmptyLocalBoard({
+			engineId: "e1",
+			memberId: "m1",
+			assignmentId: "a1",
+			goal: "g",
+			origin: "o",
+			now: 1,
+		});
+		const options = { limits: { fact: 2 }, overflow: "evict" as const };
+		board = upsertLocalBoardItemOnBoard(board, { kind: "fact", key: "a", content: "A" }, 10, options);
+		board = upsertLocalBoardItemOnBoard(board, { kind: "fact", key: "b", content: "B" }, 20, options);
+		board = upsertLocalBoardItemOnBoard(board, { kind: "fact", key: "a", content: "A2" }, 30, options);
+		expect(board.facts.map((item) => item.key)).toEqual(["a", "b"]);
+		board = upsertLocalBoardItemOnBoard(board, { kind: "fact", key: "c", content: "C" }, 40, options);
+		expect(board.facts.map((item) => item.key)).toEqual(["a", "c"]);
+		expect(board.facts.find((item) => item.key === "a")?.content).toBe("A2");
+		const beforeReject = board;
+		expect(() =>
+			upsertLocalBoardItemOnBoard(beforeReject, { kind: "fact", key: "d", content: "D" }, 50, {
+				limits: { fact: 2 },
+				overflow: "reject",
+			}),
+		).toThrow(/上限/);
+		expect(beforeReject.facts.map((item) => item.key)).toEqual(["a", "c"]);
+		expect(LOCAL_BOARD_LIMITS).toEqual({ fact: 100, intent: 40, dead_end: 150, hint: 24 });
+	});
+
+	test("structured intents validate, auto-close on fact/dead_end writes, and auto-unblock on required facts", () => {
+		let board = createEmptyLocalBoard({
+			engineId: "e1",
+			memberId: "m1",
+			assignmentId: "a1",
+			goal: "g",
+			origin: "o",
+			now: 1,
+		});
+		board = upsertLocalBoardItemOnBoard(board, { kind: "intent", key: "Probe-SSO", content: "try state" }, 2);
+		board = upsertLocalBoardItemOnBoard(
+			board,
+			{
+				kind: "intent",
+				key: "waiting",
+				content: "blocked direction",
+				status: "blocked",
+				requires: ["Need-Fact", "need-fact", "other"],
+			},
+			3,
 		);
-		expect(store.getLocalBoard("e1", "m1", "a1")).toEqual(full);
+		const waiting = board.intents.find((item) => item.key === "waiting");
+		expect(waiting).toMatchObject({ status: "blocked", requires: ["Need-Fact", "other"] });
+
+		expect(() =>
+			upsertLocalBoardItemOnBoard(board, { kind: "fact", key: "f", content: "x", status: "blocked" }, 4),
+		).toThrow(/仅适用于 intent/);
+		expect(() =>
+			upsertLocalBoardItemOnBoard(board, { kind: "fact", key: "f", content: "x", requires: ["a"] }, 4),
+		).toThrow(/仅适用于 intent/);
+		expect(() =>
+			upsertLocalBoardItemOnBoard(board, { kind: "intent", key: "i", content: "x", status: "done" as never }, 4),
+		).toThrow(/status/);
+		expect(() =>
+			upsertLocalBoardItemOnBoard(board, { kind: "intent", key: "i", content: "x", source: "robot" as never }, 4),
+		).toThrow(/source/);
+		expect(() =>
+			upsertLocalBoardItemOnBoard(
+				board,
+				{
+					kind: "intent",
+					key: "too-many",
+					content: "x",
+					requires: Array.from({ length: LOCAL_BOARD_MAX_INTENT_REQUIRES + 1 }, (_, i) => `f${i}`),
+				},
+				4,
+			),
+		).toThrow(/最多 8/);
+
+		let next = upsertLocalBoardItemOnBoard(board, { kind: "fact", key: "probe-sso", content: "resolved" }, 5);
+		expect(next.intents.some((item) => item.key === "Probe-SSO")).toBe(false);
+		next = upsertLocalBoardItemOnBoard(next, { kind: "fact", key: "need-fact", content: "have it" }, 6);
+		const partial = next.intents.find((item) => item.key === "waiting");
+		expect(partial).toMatchObject({ status: "blocked", requires: ["other"] });
+		next = upsertLocalBoardItemOnBoard(next, { kind: "fact", key: "other", content: "have it too" }, 7);
+		const unlocked = next.intents.find((item) => item.key === "waiting");
+		expect(unlocked).toMatchObject({ status: "open", requires: [] });
+
+		next = upsertLocalBoardItemOnBoard(next, { kind: "intent", key: "dead-key", content: "try path" }, 8);
+		next = upsertLocalBoardItemOnBoard(next, { kind: "dead_end", key: "dead-key", content: "404" }, 9);
+		expect(next.intents.some((item) => item.key === "dead-key")).toBe(false);
+		next = upsertLocalBoardItemOnBoard(
+			next,
+			{ kind: "intent", key: "auto-sourced", content: "captured", source: "auto" },
+			10,
+		);
+		expect(next.intents.find((item) => item.key === "auto-sourced")?.source).toBe("auto");
+	});
+
+	test("legacy intent rows missing status/requires normalize to open with empty requires", () => {
+		const dir = mkdtempSync(join(tmpdir(), "sentinel-local-board-legacy-"));
+		cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+		const store = new EngineStore(join(dir, "engines.db"));
+		cleanups.push(() => store.close());
+		const base = { engineId: "e1", memberId: "m1", assignmentId: "a1", goal: "g", origin: "o" };
+		store.upsertLocalBoardItem({ ...base, kind: "intent", key: "legacy", content: "old intent" });
+		const db = (store as unknown as { db: { prepare(sql: string): { run(...args: unknown[]): void } } }).db;
+		db.prepare(
+			"UPDATE swarm_local_boards SET intents = ? WHERE engine_id = ? AND member_id = ? AND assignment_id = ?",
+		).run(JSON.stringify([{ key: "legacy", content: "old intent", createdAt: 1, updatedAt: 1 }]), "e1", "m1", "a1");
+		const board = store.getLocalBoard("e1", "m1", "a1");
+		expect(board?.intents[0]).toMatchObject({ key: "legacy", status: "open", requires: [] });
+		expect(
+			normalizeStoredLocalBoardItems("intent", [{ key: "x", content: "y", createdAt: 1, updatedAt: 1 }]),
+		).toEqual([{ key: "x", content: "y", createdAt: 1, updatedAt: 1, status: "open", requires: [] }]);
+		// A legacy intent auto-closes when a same-key fact is written.
+		const afterFact = store.upsertLocalBoardItem({ ...base, kind: "fact", key: "legacy", content: "resolved" });
+		expect(afterFact.intents).toEqual([]);
+	});
+
+	test("conclude with explicit reject policy throws and leaves the board untouched", () => {
+		let board = createEmptyLocalBoard({
+			engineId: "e1",
+			memberId: "m1",
+			assignmentId: "a1",
+			goal: "g",
+			origin: "o",
+			now: 1,
+		});
+		board = upsertLocalBoardItemOnBoard(board, { kind: "fact", key: "f1", content: "fact" }, 2, {
+			limits: { fact: 1 },
+		});
+		board = upsertLocalBoardItemOnBoard(board, { kind: "intent", key: "i1", content: "intent" }, 3, {
+			limits: { fact: 1 },
+		});
+		const before = board;
+		expect(() =>
+			concludeLocalBoardIntentOnBoard(before, { intentKey: "i1", factKey: "f2", content: "new fact" }, 4, {
+				limits: { fact: 1 },
+				overflow: "reject",
+			}),
+		).toThrow(/上限/);
+		expect(before.facts.map((item) => item.key)).toEqual(["f1"]);
+		expect(before.intents.map((item) => item.key)).toEqual(["i1"]);
+	});
+
+	test("applyLocalBoardBatch skips invalid items, bumps one revision, and reports evicted entries", () => {
+		const initial = createEmptyLocalBoard({
+			engineId: "e1",
+			memberId: "m1",
+			assignmentId: "a1",
+			goal: "g",
+			origin: "o",
+			now: 1,
+		});
+		const first = applyLocalBoardBatch(
+			initial,
+			[
+				{
+					op: "upsert",
+					kind: "intent",
+					key: "i1",
+					content: "blocked direction",
+					status: "blocked",
+					requires: ["f1"],
+				},
+				{ op: "upsert", kind: "fact", key: "f1", content: "fact one => next" },
+				{ op: "upsert", kind: "fact", key: "bad-empty", content: "" },
+				{ op: "upsert", kind: "fact", key: "bad-status", content: "x", status: "blocked" },
+				{ op: "remove", key: "missing-kind" },
+				{ op: "conclude", key: "missing-intent", content: "nope" },
+				{ op: "upsert", kind: "hint", key: "h1", content: "hint one" },
+			],
+			10,
+			{ limits: { fact: 1 } },
+		);
+		expect(first.results.map((item) => item.ok)).toEqual([true, true, false, false, false, false, true]);
+		expect(first.results[2]?.error).toContain("content");
+		expect(first.results[3]?.error).toContain("仅适用于 intent");
+		expect(first.results[4]?.error).toContain("remove 需要 kind");
+		expect(first.results[5]?.error).toContain("不存在");
+		expect(first.applied).toBe(3);
+		expect(first.board.revision).toBe(initial.revision + 1);
+		expect(first.board.facts.map((item) => item.key)).toEqual(["f1"]);
+		expect(first.board.intents.find((item) => item.key === "i1")).toMatchObject({ status: "open", requires: [] });
+		expect(first.board.hints.map((item) => item.key)).toEqual(["h1"]);
+
+		const second = applyLocalBoardBatch(
+			first.board,
+			[
+				{ op: "upsert", kind: "intent", key: "i2", content: "to close" },
+				{ op: "upsert", kind: "fact", key: "f2", content: "fact two" },
+				{ op: "conclude", key: "i2", content: "concluded fact", factKey: "f3" },
+				{ op: "remove", kind: "hint", key: "h1" },
+			],
+			20,
+			{ limits: { fact: 1 } },
+		);
+		expect(second.results.every((item) => item.ok)).toBe(true);
+		expect(second.evicted).toEqual([
+			{ index: 1, kind: "fact", key: "f1" },
+			{ index: 2, kind: "fact", key: "f2" },
+		]);
+		expect(second.applied).toBe(4);
+		expect(second.board.revision).toBe(first.board.revision + 1);
+		expect(second.board.facts.map((item) => item.key)).toEqual(["f3"]);
+		expect(second.board.intents.some((item) => item.key === "i2")).toBe(false);
+		expect(second.board.hints).toEqual([]);
+	});
+
+	test("applyLocalBoardBatch remove without kind matches keys across kinds in fact/intent/dead_end/hint order", () => {
+		const empty = createEmptyLocalBoard({
+			engineId: "e1",
+			memberId: "m1",
+			assignmentId: "a1",
+			goal: "g",
+			origin: "o",
+			now: 1,
+		});
+		const seeded: SentinelSwarmLocalBoard = {
+			...empty,
+			facts: [
+				{ key: "dup", content: "fact dup", createdAt: 1, updatedAt: 1 },
+				{ key: "only-fact", content: "keep me", createdAt: 1, updatedAt: 1 },
+			],
+			intents: [{ key: "dup", content: "intent dup", createdAt: 1, updatedAt: 1 }],
+			deadEnds: [{ key: "only-dead", content: "dead end", createdAt: 1, updatedAt: 1 }],
+			hints: [{ key: "dup", content: "hint dup", createdAt: 1, updatedAt: 1 }],
+		};
+		const first = applyLocalBoardBatch(
+			seeded,
+			[
+				{ op: "remove", key: "dup" },
+				{ op: "remove", key: "dup" },
+				{ op: "remove", key: "only-dead" },
+				{ op: "remove", key: "missing" },
+			],
+			10,
+		);
+		expect(first.results.map((item) => item.ok)).toEqual([true, true, true, false]);
+		expect(first.results[3]?.error).toContain("remove 需要 kind");
+		expect(first.applied).toBe(3);
+		expect(first.board.revision).toBe(empty.revision + 1);
+		expect(first.board.facts.map((item) => item.key)).toEqual(["only-fact"]);
+		expect(first.board.intents).toEqual([]);
+		expect(first.board.deadEnds).toEqual([]);
+		expect(first.board.hints.map((item) => item.key)).toEqual(["dup"]);
+
+		const second = applyLocalBoardBatch(first.board, [{ op: "remove", key: "dup" }], 20);
+		expect(second.results.map((item) => item.ok)).toEqual([true]);
+		expect(second.board.hints).toEqual([]);
+	});
+
+	test("v4 digest renders header, recency, content+leads, blocked intents, structured parts and empty short line", () => {
+		const empty = createEmptyLocalBoard({
+			engineId: "e1",
+			memberId: "m1",
+			assignmentId: "assign-empty",
+			goal: "SECRET-GOAL",
+			origin: "SECRET-ORIGIN",
+			now: 1,
+		});
+		const emptyParts = formatLocalBoardDigestParts(empty, {
+			mirrorPath: "/work/.swarm/local-board.md",
+			maxChars: 1600,
+		});
+		expect(emptyParts.text.startsWith("【私有小黑板】空")).toBe(true);
+		expect(emptyParts.text).toContain("/work/.swarm/local-board.md");
+		expect(emptyParts.text).not.toContain("SECRET-GOAL");
+		expect(emptyParts.text.length).toBeLessThan(200);
+
+		const board: SentinelSwarmLocalBoard = {
+			...empty,
+			assignmentId: "assign-123",
+			goal: "SECRET-GOAL should not appear",
+			origin: "SECRET-ORIGIN",
+			revision: 7,
+			facts: [
+				{ key: "old-fact", content: "old value => old-next", createdAt: 1, updatedAt: 10 },
+				{
+					key: "new-fact",
+					content: "fresh token prefix /admin/export => next-hop-1, next-hop-2",
+					createdAt: 2,
+					updatedAt: 20,
+				},
+			],
+			intents: [
+				{
+					key: "blocked-intent",
+					content: "waiting on fact",
+					status: "blocked",
+					requires: ["login-endpoint", "token"],
+					createdAt: 1,
+					updatedAt: 30,
+				},
+				{
+					key: "open-intent",
+					content: "probe open direction",
+					status: "open",
+					requires: [],
+					createdAt: 1,
+					updatedAt: 25,
+				},
+			],
+			deadEnds: [{ key: "dead-path", content: "/uploads returns 404", createdAt: 1, updatedAt: 5 }],
+			hints: [{ key: "hint-one", content: "header leaks server", createdAt: 1, updatedAt: 3 }],
+		};
+		const parts = formatLocalBoardDigestParts(board, {
+			mirrorPath: "/work/.swarm/local-board.md",
+			note: "NOTE ".repeat(30),
+			maxChars: 1600,
+		});
+		expect(parts.text).toContain("【私有小黑板 assign-123 · rev 7】");
+		expect(parts.text).toContain("镜像:/work/.swarm/local-board.md");
+		expect(parts.text).not.toContain("SECRET-GOAL");
+		expect(parts.text).not.toContain("SECRET-ORIGIN");
+		expect(parts.text).toContain("new-fact: fresh token prefix /admin/export => next-hop-1, next-hop-2");
+		expect(parts.text).toContain("old-fact: old value => old-next");
+		expect(parts.text.indexOf("new-fact")).toBeLessThan(parts.text.indexOf("old-fact"));
+		expect(parts.text.indexOf("open-intent")).toBeLessThan(parts.text.indexOf("blocked-intent"));
+		expect(parts.text).toContain("- blocked-intent [阻塞 需 login-endpoint,token]: waiting on fact");
+		expect(parts.text).toContain("- dead-path: /uploads returns 404");
+		expect(parts.text).toContain("- hint-one: header leaks server");
+		expect(parts.included.fact).toEqual(["new-fact", "old-fact"]);
+		expect(parts.chars).toBe(parts.text.length);
+
+		const longFactBoard: SentinelSwarmLocalBoard = {
+			...empty,
+			facts: [
+				{
+					key: "long-fact",
+					content: `${"P".repeat(150)} => ${"L".repeat(150)}`,
+					createdAt: 1,
+					updatedAt: 1,
+				},
+			],
+		};
+		const longLine = formatLocalBoardDigestParts(longFactBoard, { maxChars: 1600 })
+			.text.split("\n")
+			.find((line) => line.startsWith("- long-fact"));
+		expect(longLine).toBeDefined();
+		expect(longLine?.length ?? 0).toBeLessThanOrEqual(180);
+		expect(longLine).toContain("=>");
+	});
+
+	test("v4 digest clips the fact key index, points to overflow, and bounds the text", () => {
+		const base = createEmptyLocalBoard({
+			engineId: "e1",
+			memberId: "m1",
+			assignmentId: "a1",
+			goal: "g",
+			origin: "o",
+			now: 1,
+		});
+		const manyFacts: SentinelSwarmLocalBoard = {
+			...base,
+			facts: Array.from({ length: 20 }, (_, i) => ({
+				key: `long-fact-key-${String(i).padStart(2, "0")}-${"x".repeat(24)}`,
+				content: `detail ${i}`,
+				createdAt: i + 1,
+				updatedAt: i + 1,
+			})),
+		};
+		const parts = formatLocalBoardDigestParts(manyFacts, { maxChars: 700, mirrorPath: "/m" });
+		expect(parts.chars).toBeLessThanOrEqual(700);
+		const indexLine = parts.text.split("\n").find((line) => line.startsWith("- 键："));
+		expect(indexLine).toBeDefined();
+		// Per-key clipping keeps `…` inside the line and reports the hidden tail.
+		expect(indexLine).toContain("…");
+		expect(parts.text).toMatch(/另有 \d+ 条（(?:local_board action=)?get kind=fact）/);
+		expect(parts.included.fact.length).toBeGreaterThan(0);
+		expect(parts.overflow.fact.length).toBeGreaterThan(0);
+		expect(parts.included.fact.length + parts.overflow.fact.length).toBe(20);
 	});
 });
 
@@ -683,7 +1360,7 @@ describe("local board engine integration", () => {
 		).toContain("local_board");
 		const aliceAssignment = await assignTo(h, "alice", "alice 第一项");
 		const aliceOptions = [...h.tasks].reverse().find((ask) => ask.memberId === h.member("alice").id);
-		expect(aliceOptions?.subagentLocalBoardPrompt).toContain("执行者私有小黑板");
+		expect(aliceOptions?.subagentLocalBoardPrompt).toContain("私有小黑板");
 		expect(aliceOptions?.subagentLocalBoardTools?.some((tool) => tool.name === "local_board")).toBe(true);
 
 		const assignmentBefore = h.internals.store.getAssignment(aliceAssignment);
@@ -692,7 +1369,7 @@ describe("local board engine integration", () => {
 		const deliveriesBefore = h.internals.store.listEngineDeliveries(h.engineId).length;
 
 		// Alice wakes on the assignment, records entries while working.
-		expect(h.session("alice").prompts.at(-1)).toContain("【执行者私有小黑板");
+		expect(h.session("alice").prompts.at(-1)).toContain("【私有小黑板");
 		const upsert = await h.use("alice", "local_board", {
 			action: "upsert",
 			kind: "fact",
@@ -732,6 +1409,16 @@ describe("local board engine integration", () => {
 		expect(board?.deadEnds[0]?.key).toBe("default-creds");
 		expect(board?.hints[0]?.key).toBe("error-leak");
 
+		// Next wake prompt carries the compact digest and mirror path; the wake also
+		// flushes the lazy mirror with the pending writes.
+		await h.post("@alice 继续排查");
+		const wakePrompt = h.session("alice").prompts.at(-1) ?? "";
+		expect(wakePrompt).toContain("sso-bypass");
+		expect(wakePrompt).toContain("default-creds");
+		expect(wakePrompt).toContain("login-endpoint");
+		expect(wakePrompt).toContain("local-board.md");
+		expect(wakePrompt.length).toBeLessThan(6000);
+
 		const mirror = join(
 			h.dir,
 			"engines",
@@ -749,15 +1436,6 @@ describe("local board engine integration", () => {
 		expect(mirrorText).toContain("POST /api/login returns 401 without token");
 		expect(mirrorText).toContain("sso-bypass");
 		expect(mirrorText).toContain("dead_end");
-
-		// Next wake prompt carries the compact digest and mirror path.
-		await h.post("@alice 继续排查");
-		const wakePrompt = h.session("alice").prompts.at(-1) ?? "";
-		expect(wakePrompt).toContain("sso-bypass");
-		expect(wakePrompt).toContain("default-creds");
-		expect(wakePrompt).toContain("login-endpoint");
-		expect(wakePrompt).toContain("local-board.md");
-		expect(wakePrompt.length).toBeLessThan(6000);
 		await h.settle("alice");
 
 		// Another executor cannot read or write Alice's board through her assignment id.
@@ -778,14 +1456,30 @@ describe("local board engine integration", () => {
 		expect(bobOwn.isError).toBe(false);
 		expect(bobOwn.text).not.toContain("login-endpoint");
 
-		// A second assignment for Alice gets its own empty board (no cross-assignment reuse).
+		// A second assignment for Alice carries forward a copy-on-write seed of her
+		// most recent non-empty board, while remaining an independent copy.
 		await h.settle("bob");
 		const aliceSecond = await assignTo(h, "alice", "alice 第二项");
 		const secondBoard = await h.use("alice", "local_board", { action: "get", assignment_id: aliceSecond });
 		expect(secondBoard.isError).toBe(false);
-		expect(secondBoard.text).not.toContain("login-endpoint");
+		expect(secondBoard.text).toContain("login-endpoint");
+		expect(secondBoard.text).toContain("carry-forward 继承自分工");
+		const secondStored = h.internals.store.getLocalBoard(h.engineId, h.member("alice").id, aliceSecond);
+		expect(secondStored?.goal).toContain("alice 第二项");
+		expect(secondStored?.origin).toContain(`carry-forward 继承自分工 ${aliceAssignment}`);
+		expect(secondStored?.origin).toContain(`源 origin: assignment:${aliceAssignment}`);
+		await h.use("alice", "local_board", {
+			action: "upsert",
+			assignment_id: aliceSecond,
+			kind: "fact",
+			key: "second-only",
+			content: "only on second copy",
+		});
 		const firstAgain = await h.use("alice", "local_board", { action: "get", assignment_id: aliceAssignment });
 		expect(firstAgain.text).toContain("login-endpoint");
+		expect(firstAgain.text).not.toContain("second-only");
+		const secondAfter = h.internals.store.getLocalBoard(h.engineId, h.member("alice").id, aliceSecond);
+		expect(secondAfter?.facts.some((item) => item.key === "second-only")).toBe(true);
 
 		// The operator read returns this member's boards by assignment, and only this member's.
 		const aliceBoards = h.manager.localBoardsForMember(h.member("alice").id);
@@ -838,6 +1532,9 @@ describe("local board engine integration", () => {
 		expect(board?.intents).toEqual([]);
 		expect(board?.facts).toMatchObject([{ key: "sso-reuse", content: "state reuse grants admin session" }]);
 
+		// Mirror writes are lazy: a wake flushes the dirty board to the mirror.
+		await h.post("@alice 刷新镜像");
+		await h.settle("alice");
 		// The mirror is refreshed with the resulting fact and without the closed intent.
 		const mirror = join(h.dir, ".swarm", "local-boards", h.member("alice").id, "local-board.md");
 		expect(existsSync(mirror)).toBe(true);
@@ -890,6 +1587,9 @@ describe("local board engine integration", () => {
 		expect(inherited.isError).toBe(false);
 		expect(inherited.text).toContain("parent confirmed /admin/debug");
 		expect(inherited.text).toContain("probe PUT /admin/debug");
+		const inheritedBoard = h.internals.store.getLocalBoard(h.engineId, h.member("child").id, childAssignment);
+		expect(inheritedBoard?.facts.find((item) => item.key === "shared-fact")?.source).toBe("fork");
+		expect(inheritedBoard?.intents.find((item) => item.key === "parent-intent")?.source).toBe("fork");
 
 		await h.use("child", "local_board", {
 			action: "upsert",
@@ -917,7 +1617,11 @@ describe("local board engine integration", () => {
 		const childSecond = await assignTo(h, "child", "child 第二项");
 		const second = await h.use("child", "local_board", { action: "get", assignment_id: childSecond });
 		expect(second.isError).toBe(false);
-		expect(second.text).not.toContain("parent confirmed /admin/debug");
+		// Snapshot was consumed by the first write, so this assignment carries forward
+		// the child's own most recent non-empty board as an independent copy.
+		expect(second.text).toContain("child changed this copy");
+		expect(second.text).toContain("child-only fact");
+		expect(second.text).toContain(`carry-forward 继承自分工 ${childAssignment}`);
 	});
 
 	test("sub-agent read-only view, compaction re-injection, and conclude prompt flush reminder", async () => {
@@ -972,15 +1676,49 @@ describe("local board engine integration", () => {
 		expect(readOnlyWrite.isError).toBe(true);
 		expect(readOnlyWrite.text).toContain("只读");
 
-		// Compaction events inject the local-board digest back into the session.
+		// A compaction resets the session context: even an unchanged board gets a full digest re-injected.
 		const working = h.session("alice");
 		working.emit({ type: "compaction_start", reason: "threshold" });
 		working.emit({ type: "compaction_end", reason: "threshold", aborted: false, willRetry: true });
 		await drain();
-		const injected = working.customMessages.find((message) => message.customType === "swarm-local-board-digest");
+		const firstCompactionDigests = working.customMessages.filter(
+			(message) => message.customType === "swarm-local-board-digest",
+		);
+		expect(firstCompactionDigests).toHaveLength(1);
+		expect(firstCompactionDigests[0]?.content).toContain("ws-fact");
+		expect(firstCompactionDigests[0]?.content).toContain("legacy path 404");
+
+		// A board write changes the digest; next compaction re-injects the fresh digest.
+		await h.use("alice", "local_board", {
+			action: "upsert",
+			assignment_id: assignment,
+			kind: "fact",
+			key: "post-wake-fact",
+			content: "written after wake",
+		});
+		working.emit({ type: "compaction_start", reason: "threshold" });
+		working.emit({ type: "compaction_end", reason: "threshold", aborted: false, willRetry: true });
+		await drain();
+		const injected = working.customMessages
+			.filter((message) => message.customType === "swarm-local-board-digest")
+			.at(-1);
 		expect(injected).toBeDefined();
 		expect(injected?.content).toContain("ws-fact");
 		expect(injected?.content).toContain("legacy path 404");
+		expect(injected?.content).toContain("post-wake-fact");
+		// The session is streaming, so the digest is injected as steer.
+		expect(injected?.options).toEqual({ deliverAs: "steer" });
+
+		// Another compaction always re-injects after the context reset.
+		const injectedCount = working.customMessages.filter(
+			(message) => message.customType === "swarm-local-board-digest",
+		).length;
+		working.emit({ type: "compaction_start", reason: "threshold" });
+		working.emit({ type: "compaction_end", reason: "threshold", aborted: false, willRetry: true });
+		await drain();
+		expect(working.customMessages.filter((message) => message.customType === "swarm-local-board-digest").length).toBe(
+			injectedCount + 1,
+		);
 		const events = h.internals.store.listEvents(h.member("alice").id);
 		expect(
 			events.some(
@@ -1032,5 +1770,1280 @@ describe("local board engine integration", () => {
 		expect(conclude.isError).toBe(true);
 		expect(conclude.text).toContain("只读");
 		expect(called).toBe(0);
+	});
+
+	test("wake post binds the active assignment, renders it primary, and appends a secondary-board index", async () => {
+		const h = await setup();
+		await addWaiting(h, "alice");
+		const first = await assignTo(h, "alice", "第一项任务");
+		const second = await assignTo(h, "alice", "第二项任务");
+		await h.use("alice", "local_board", {
+			action: "upsert",
+			assignment_id: first,
+			kind: "fact",
+			key: "first-fact",
+			content: "alpha finding",
+		});
+		await h.use("alice", "local_board", {
+			action: "upsert",
+			assignment_id: second,
+			kind: "fact",
+			key: "second-fact",
+			content: "beta finding",
+		});
+		await h.settle("alice");
+
+		// Re-notify the owner on the older assignment; its assignmentId post binds the wake.
+		const port = h.internals.coordinatorPort(h.internals.live.get(h.engineId) as EngineLiveInternals) as unknown as {
+			updateAssignment(input: { assignmentId: string; owner?: string }): Promise<{ error?: string }>;
+		};
+		const updated = await port.updateAssignment({ assignmentId: first, owner: "alice" });
+		expect(updated.error).toBeUndefined();
+		await drain();
+		const wakePrompt = h.session("alice").prompts.at(-1) ?? "";
+		expect(wakePrompt).toContain(`当前分工：${first}「第一项任务」`);
+		expect(wakePrompt).toContain(`【私有小黑板 ${first} · rev`);
+		expect(wakePrompt).toContain("first-fact");
+		expect(wakePrompt).toContain(`- ${second}「第二项任务」 rev `);
+		expect(wakePrompt).toContain("最新:second-fact");
+		expect(wakePrompt.length).toBeLessThan(6000);
+
+		// Default local_board target resolves the bound assignment, not the newest by seq.
+		const implicit = await h.use("alice", "local_board", {
+			action: "upsert",
+			kind: "fact",
+			key: "implicit-fact",
+			content: "written to active board",
+		});
+		expect(implicit.isError).toBe(false);
+		expect(
+			h.internals.store
+				.getLocalBoard(h.engineId, h.member("alice").id, first)
+				?.facts.some((item) => item.key === "implicit-fact"),
+		).toBe(true);
+		expect(
+			h.internals.store
+				.getLocalBoard(h.engineId, h.member("alice").id, second)
+				?.facts.some((item) => item.key === "implicit-fact"),
+		).toBe(false);
+
+		// System prompt is a pointer only; the wake prompt owns the digest.
+		const options = [...h.tasks].reverse().find((ask) => ask.memberId === h.member("alice").id);
+		expect(options?.appendPrompt).toContain("本轮摘要见本轮用户提示");
+		expect(options?.appendPrompt).not.toContain("first-fact");
+		expect(options?.appendPrompt).not.toContain(`【私有小黑板 ${first} · rev`);
+		expect(options?.subagentLocalBoardPrompt).toContain("first-fact");
+		await h.settle("alice");
+	});
+
+	test("forked member clones the snapshot into each new assignment until its first write", async () => {
+		const h = await setup();
+		await addWaiting(h, "parent");
+		const parentAssignment = await assignTo(h, "parent", "parent 分工");
+		await h.use("parent", "local_board", {
+			action: "upsert",
+			assignment_id: parentAssignment,
+			kind: "fact",
+			key: "parent-fact",
+			content: "inherited knowledge",
+		});
+		await h.use("parent", "local_board", {
+			action: "upsert",
+			assignment_id: parentAssignment,
+			kind: "intent",
+			key: "parent-block",
+			content: "waits on fact",
+			status: "blocked",
+			requires: ["parent-fact", "missing-fact"],
+		});
+		await h.settle("parent");
+
+		await addWaiting(h, "child", "executor", { fork_from: "parent" });
+		const childFirst = await assignTo(h, "child", "child 一");
+		const childSecond = await assignTo(h, "child", "child 二");
+		const firstView = await h.use("child", "local_board", { action: "get", assignment_id: childFirst });
+		expect(firstView.text).toContain("parent-fact");
+		expect(firstView.text).toContain("parent-block");
+		const secondView = await h.use("child", "local_board", { action: "get", assignment_id: childSecond });
+		expect(secondView.text).toContain("parent-fact");
+		const secondBoard = h.internals.store.getLocalBoard(h.engineId, h.member("child").id, childSecond);
+		expect(secondBoard?.goal).toContain("child 二");
+		expect(secondBoard?.origin).toContain("fork 继承自 @parent");
+		expect(secondBoard?.intents.find((item) => item.key === "parent-block")).toMatchObject({
+			status: "blocked",
+			requires: ["parent-fact", "missing-fact"],
+		});
+
+		// First own write consumes the pending snapshot; later assignments no longer carry
+		// the fork snapshot but still carry forward this member's latest non-empty board.
+		await h.use("child", "local_board", {
+			action: "upsert",
+			assignment_id: childSecond,
+			kind: "fact",
+			key: "child-write",
+			content: "own fact",
+		});
+		expect(h.internals.store.getLocalBoard(h.engineId, h.member("child").id, LOCAL_BOARD_FORK_SCOPE)).toBeUndefined();
+		const childThird = await assignTo(h, "child", "child 三");
+		const thirdView = await h.use("child", "local_board", { action: "get", assignment_id: childThird });
+		expect(thirdView.isError).toBe(false);
+		expect(thirdView.text).toContain("parent-fact");
+		expect(thirdView.text).toContain("child-write");
+		const thirdBoard = h.internals.store.getLocalBoard(h.engineId, h.member("child").id, childThird);
+		expect(thirdBoard?.origin).toContain(`carry-forward 继承自分工 ${childSecond}`);
+		await h.use("child", "local_board", {
+			action: "upsert",
+			assignment_id: childThird,
+			kind: "fact",
+			key: "third-only",
+			content: "third copy fact",
+		});
+		const secondAfterWrite = h.internals.store.getLocalBoard(h.engineId, h.member("child").id, childSecond);
+		expect(secondAfterWrite?.facts.some((item) => item.key === "third-only")).toBe(false);
+	});
+
+	test("owner transfer copies the source board to the new owner while keeping the source for audit", async () => {
+		const h = await setup();
+		await addWaiting(h, "alice");
+		await addWaiting(h, "bob");
+		const assignment = await assignTo(h, "alice", "transfer task");
+		await h.use("alice", "local_board", {
+			action: "upsert",
+			assignment_id: assignment,
+			kind: "fact",
+			key: "f-transfer",
+			content: "source fact",
+		});
+		await h.use("alice", "local_board", {
+			action: "upsert",
+			assignment_id: assignment,
+			kind: "intent",
+			key: "i-transfer",
+			content: "waiting intent",
+			status: "blocked",
+			requires: ["f-transfer", "other-fact"],
+		});
+		const port = h.internals.coordinatorPort(h.internals.live.get(h.engineId) as EngineLiveInternals) as unknown as {
+			updateAssignment(input: { assignmentId: string; owner?: string }): Promise<{ error?: string }>;
+		};
+		const updated = await port.updateAssignment({ assignmentId: assignment, owner: "bob" });
+		expect(updated.error).toBeUndefined();
+		await drain();
+		await h.settle("bob");
+
+		const aliceBoard = h.internals.store.getLocalBoard(h.engineId, h.member("alice").id, assignment);
+		const bobBoard = h.internals.store.getLocalBoard(h.engineId, h.member("bob").id, assignment);
+		expect(bobBoard?.facts.find((item) => item.key === "f-transfer")?.content).toBe("source fact");
+		expect(bobBoard?.facts.find((item) => item.key === "f-transfer")?.source).toBe("fork");
+		expect(bobBoard?.intents.find((item) => item.key === "i-transfer")).toMatchObject({
+			status: "blocked",
+			requires: ["f-transfer", "other-fact"],
+			source: "fork",
+		});
+		expect(bobBoard?.origin).toContain("transfer 继承自");
+		expect(bobBoard?.goal).toContain("transfer task");
+		expect(aliceBoard?.facts.some((item) => item.key === "f-transfer")).toBe(true);
+
+		// The copy is independent: new owner writes do not mutate the source row.
+		await h.use("bob", "local_board", {
+			action: "upsert",
+			assignment_id: assignment,
+			kind: "fact",
+			key: "bob-only",
+			content: "bob fact",
+		});
+		const aliceAfter = h.internals.store.getLocalBoard(h.engineId, h.member("alice").id, assignment);
+		expect(aliceAfter?.facts.some((item) => item.key === "bob-only")).toBe(false);
+	});
+
+	test("submitArtifact and finding capture store auto facts while Arm A stays empty", async () => {
+		const h = await setup();
+		await addWaiting(h, "alice");
+		const assignment = await assignTo(h, "alice", "auto capture");
+		await h.use("alice", "local_board", {
+			action: "upsert",
+			assignment_id: assignment,
+			kind: "intent",
+			key: `artifact-${assignment}`,
+			content: "prepare submission",
+		});
+		const submit = await h.use("alice", "swarm_submit_artifact", {
+			assignment_id: assignment,
+			summary: "confirmed admin bypass",
+			conclusion: "evidence shows bypass",
+			evidence_refs: [{ kind: "file", ref: "/work/evidence.txt", label: "response" }],
+			kind: "finding",
+		});
+		expect(submit.isError).toBe(false);
+		const board = h.internals.store.getLocalBoard(h.engineId, h.member("alice").id, assignment);
+		const artifactFact = board?.facts.find((item) => item.key === `artifact-${assignment}`);
+		expect(artifactFact?.source).toBe("auto");
+		expect(artifactFact?.content).toContain("v1 finding: confirmed admin bypass");
+		expect(artifactFact?.content).toContain("evidence:/work/evidence.txt");
+		expect(board?.intents.some((item) => item.key === `artifact-${assignment}`)).toBe(false);
+
+		const options = [...h.tasks].reverse().find((ask) => ask.memberId === h.member("alice").id);
+		expect(typeof options?.onLocalBoardCapture).toBe("function");
+		options?.onLocalBoardCapture?.({ key: "vuln-xss-label", content: "XSS [high/open] reflected" });
+		const afterVuln = h.internals.store.getLocalBoard(h.engineId, h.member("alice").id, assignment);
+		const vulnFact = afterVuln?.facts.find((item) => item.key === "vuln-xss-label");
+		expect(vulnFact?.source).toBe("auto");
+		expect(vulnFact?.content).toBe("XSS [high/open] reflected");
+		await h.settle("alice");
+
+		const armA = await setup({ capabilities: { localBoard: false } });
+		await addWaiting(armA, "alice");
+		const armAAssignment = await assignTo(armA, "alice", "arm A assignment");
+		const armAOptions = [...armA.tasks].reverse().find((ask) => ask.memberId === armA.member("alice").id);
+		expect(armAOptions?.onLocalBoardCapture).toBeUndefined();
+		const armASubmit = await armA.use("alice", "swarm_submit_artifact", {
+			assignment_id: armAAssignment,
+			summary: "nothing",
+			conclusion: "no finding",
+			evidence_refs: [],
+		});
+		expect(armASubmit.isError).toBe(false);
+		expect(localBoardRowCount(armA.internals.store)).toBe(0);
+		await armA.settle("alice");
+	});
+
+	test("mirror writes are lazy, JSON updatedAt is stable, and unchanged syncs are memoized", async () => {
+		const h = await setup();
+		await addWaiting(h, "alice");
+		const assignment = await assignTo(h, "alice", "mirror lazy");
+		const sharedMirror = join(h.dir, ".swarm", "local-boards", h.member("alice").id, "local-board.md");
+		const sharedJson = join(h.dir, ".swarm", "local-boards", h.member("alice").id, "local-board.json");
+		expect(existsSync(sharedMirror)).toBe(true);
+		expect(existsSync(sharedJson)).toBe(true);
+
+		// A tool write updates storage immediately but marks the mirror dirty lazily.
+		const before = readFileSync(sharedMirror, "utf8");
+		await h.use("alice", "local_board", {
+			action: "upsert",
+			assignment_id: assignment,
+			kind: "fact",
+			key: "lazy-fact",
+			content: "only on flush",
+		});
+		expect(readFileSync(sharedMirror, "utf8")).toBe(before);
+		expect(readFileSync(sharedMirror, "utf8")).not.toContain("lazy-fact");
+
+		// The next wake flushes the pending write.
+		await h.post("@alice 刷新镜像");
+		const mirrorText = readFileSync(sharedMirror, "utf8");
+		expect(mirrorText).toContain("lazy-fact");
+		const board = h.internals.store.getLocalBoard(h.engineId, h.member("alice").id, assignment);
+		const mirrorJson = JSON.parse(readFileSync(sharedJson, "utf8")) as {
+			updatedAt: number;
+			boards: Array<{ updatedAt: number; revision: number }>;
+		};
+		expect(mirrorJson.updatedAt).toBe(board?.updatedAt);
+		expect(mirrorJson.boards[0]?.updatedAt).toBe(board?.updatedAt);
+		expect(mirrorJson.boards[0]?.revision).toBe(board?.revision);
+		const jsonBefore = readFileSync(sharedJson, "utf8");
+		await h.settle("alice");
+
+		// Unchanged metadata/board content skips rewriting the mirror entirely.
+		const fixed = new Date(1_700_000_000_000);
+		utimesSync(sharedMirror, fixed, fixed);
+		utimesSync(sharedJson, fixed, fixed);
+		const mirrorMtime = statSync(sharedMirror).mtimeMs;
+		const jsonMtime = statSync(sharedJson).mtimeMs;
+		await h.post("@alice 再次唤醒");
+		expect(statSync(sharedMirror).mtimeMs).toBe(mirrorMtime);
+		expect(statSync(sharedJson).mtimeMs).toBe(jsonMtime);
+		expect(readFileSync(sharedJson, "utf8")).toBe(jsonBefore);
+		await h.settle("alice");
+	});
+
+	test("local_board tool supports partial batches, batch remove/conclude, structured intents, and filtered get", async () => {
+		const h = await setup();
+		await addWaiting(h, "alice");
+		const assignment = await assignTo(h, "alice", "tool v4");
+		const blocked = await h.use("alice", "local_board", {
+			action: "upsert",
+			kind: "intent",
+			key: "wait-f1",
+			content: "proceed once f1 found",
+			status: "blocked",
+			requires: ["F1", "f1"],
+		});
+		expect(blocked.isError).toBe(false);
+		const board1 = h.internals.store.getLocalBoard(h.engineId, h.member("alice").id, assignment);
+		expect(board1?.intents.find((item) => item.key === "wait-f1")).toMatchObject({
+			status: "blocked",
+			requires: ["F1"],
+		});
+		const revBefore = board1?.revision ?? 0;
+		const batch = await h.use("alice", "local_board", {
+			action: "upsert",
+			items: [
+				{ kind: "fact", key: "f1", content: "fact one => next-hop" },
+				{ kind: "fact", key: "bad", content: "" },
+				{ kind: "fact", key: "bad2", content: "x", status: "blocked" },
+				{ kind: "intent", key: "auto-close-me", content: "open direction" },
+				{ kind: "fact", key: "auto-close-me", content: "closes same-key intent" },
+			],
+		});
+		expect(batch.isError).toBe(false);
+		expect(batch.text).toContain("已写入 3，跳过 2");
+		expect(batch.text).toContain("items[1]");
+		expect(batch.text).toContain("items[2]");
+		const board2 = h.internals.store.getLocalBoard(h.engineId, h.member("alice").id, assignment);
+		expect(board2?.revision).toBe(revBefore + 1);
+		expect(board2?.facts.map((item) => item.key).sort()).toEqual(["auto-close-me", "f1"]);
+		expect(board2?.intents.find((item) => item.key === "wait-f1")).toMatchObject({
+			status: "open",
+			requires: [],
+		});
+		expect(board2?.intents.some((item) => item.key === "auto-close-me")).toBe(false);
+
+		const removeNoKind = await h.use("alice", "local_board", { action: "remove", key: "f1" });
+		expect(removeNoKind.isError).toBe(true);
+		expect(removeNoKind.text).toContain("kind");
+		expect(removeNoKind.text).toContain("items");
+
+		// Ensure f2 lands in a strictly newer millisecond than the earlier facts.
+		await new Promise((resolve) => setTimeout(resolve, 5));
+		await h.use("alice", "local_board", {
+			action: "upsert",
+			items: [
+				{ kind: "fact", key: "f2", content: "fact two" },
+				{ kind: "dead_end", key: "d1", content: "dead one" },
+			],
+		});
+		const latestBoard = h.internals.store.getLocalBoard(h.engineId, h.member("alice").id, assignment);
+		const rev = latestBoard?.revision ?? 0;
+		const filtered = await h.use("alice", "local_board", { action: "get", kind: "fact", limit: 1 });
+		expect(filtered.isError).toBe(false);
+		expect(filtered.text).toContain("事实（3）：");
+		expect(filtered.text).not.toContain("死路");
+		expect(filtered.text.split("\n").filter((line) => line.startsWith("- [fact:")).length).toBe(1);
+		expect(filtered.text).toContain("[fact:f2]");
+		const noChange = await h.use("alice", "local_board", { action: "get", since_revision: rev });
+		expect(noChange.text).toContain("无新变更");
+		const full = await h.use("alice", "local_board", { action: "get", since_revision: rev - 1 });
+		expect(full.text).not.toContain("无新变更");
+
+		const mixed = await h.use("alice", "local_board", {
+			action: "upsert",
+			items: [
+				{ op: "remove", kind: "dead_end", key: "d1" },
+				{ op: "upsert", kind: "intent", key: "batch-intent", content: "finish me" },
+				{ op: "conclude", key: "batch-intent", content: "done fact", fact_key: "done-fact" },
+			],
+		});
+		expect(mixed.isError).toBe(false);
+		expect(mixed.text).toContain("已写入 3，跳过 0");
+		const boardAfter = h.internals.store.getLocalBoard(h.engineId, h.member("alice").id, assignment);
+		expect(boardAfter?.deadEnds).toEqual([]);
+		expect(boardAfter?.intents.some((item) => item.key === "batch-intent")).toBe(false);
+		expect(boardAfter?.facts.some((item) => item.key === "done-fact")).toBe(true);
+		await h.settle("alice");
+	});
+
+	test("local_board batch inherits top-level kind, removes kindless keys across kinds, and reports per-item errors", async () => {
+		const h = await setup();
+		await addWaiting(h, "alice");
+		const assignment = await assignTo(h, "alice", "batch kind ergonomics");
+
+		const topLevel = await h.use("alice", "local_board", {
+			action: "upsert",
+			kind: "fact",
+			items: [
+				{ key: "top-one", content: "first top-level fact" },
+				{ key: "top-two", content: "second top-level fact" },
+			],
+		});
+		expect(topLevel.isError).toBe(false);
+		expect(topLevel.text).toContain("已写入 2，跳过 0");
+		let board = h.internals.store.getLocalBoard(h.engineId, h.member("alice").id, assignment);
+		expect(board?.facts.map((item) => item.key).sort()).toEqual(["top-one", "top-two"]);
+
+		await h.use("alice", "local_board", {
+			action: "upsert",
+			items: [
+				{ kind: "dead_end", key: "dead-key", content: "dead end" },
+				{ kind: "intent", key: "intent-key", content: "open intent" },
+				{ kind: "hint", key: "hint-key", content: "hint entry" },
+			],
+		});
+		const revBefore = h.internals.store.getLocalBoard(h.engineId, h.member("alice").id, assignment)?.revision ?? 0;
+		const mixed = await h.use("alice", "local_board", {
+			action: "upsert",
+			items: [
+				{ op: "remove", key: "dead-key" },
+				{ op: "upsert", kind: "fact", key: "after-remove", content: "added in mixed batch" },
+				{ op: "remove", key: "intent-key" },
+			],
+		});
+		expect(mixed.isError).toBe(false);
+		expect(mixed.text).toContain("已写入 3，跳过 0");
+		board = h.internals.store.getLocalBoard(h.engineId, h.member("alice").id, assignment);
+		expect(board?.revision).toBe(revBefore + 1);
+		expect(board?.deadEnds.some((item) => item.key === "dead-key")).toBe(false);
+		expect(board?.intents.some((item) => item.key === "intent-key")).toBe(false);
+		expect(board?.facts.some((item) => item.key === "after-remove")).toBe(true);
+
+		const inheritedRemove = await h.use("alice", "local_board", {
+			action: "remove",
+			kind: "hint",
+			items: [{ key: "hint-key" }],
+		});
+		expect(inheritedRemove.isError).toBe(false);
+		expect(inheritedRemove.text).toContain("已写入 1，跳过 0");
+
+		const partial = await h.use("alice", "local_board", {
+			action: "upsert",
+			items: [
+				{ key: "no-kind", content: "missing kind everywhere" },
+				{ kind: "fact", key: "no-content" },
+				{ kind: "fact", key: "valid-after-errors", content: "valid item still applies" },
+				{ op: "remove", key: "no-such-key" },
+			],
+		});
+		expect(partial.isError).toBe(false);
+		expect(partial.text).toContain("已写入 1，跳过 3");
+		expect(partial.text).toContain("items[0]:");
+		expect(partial.text).toContain("items[1]:");
+		expect(partial.text).toContain("items[3]:");
+		expect(partial.text).toContain("upsert 缺少 kind");
+		board = h.internals.store.getLocalBoard(h.engineId, h.member("alice").id, assignment);
+		expect(board?.facts.some((item) => item.key === "no-kind")).toBe(false);
+		expect(board?.facts.some((item) => item.key === "no-content")).toBe(false);
+		expect(board?.facts.some((item) => item.key === "valid-after-errors")).toBe(true);
+
+		const noneOk = await h.use("alice", "local_board", {
+			action: "upsert",
+			items: [
+				{ key: "n1", content: "no kind one" },
+				{ key: "n2", content: "no kind two" },
+			],
+		});
+		expect(noneOk.isError).toBe(true);
+		expect(noneOk.text).toContain("已写入 0，跳过 2");
+		expect(noneOk.text).toContain("items[0]:");
+		expect(noneOk.text).toContain("items[1]:");
+		await h.settle("alice");
+	});
+
+	test("local_board batch fallback port inherits top-level kind and removes kindless keys across kinds", async () => {
+		let board = createEmptyLocalBoard({
+			engineId: "e1",
+			memberId: "m1",
+			assignmentId: "a1",
+			goal: "g",
+			origin: "o",
+			now: 1,
+		});
+		const calls: string[] = [];
+		const port: SwarmLocalBoardPort = {
+			readLocalBoard: () => ({ board }),
+			upsertLocalBoardItem: (input) => {
+				calls.push(`upsert:${input.kind}:${input.key}`);
+				board = upsertLocalBoardItemOnBoard(board, input, 2);
+				return { board };
+			},
+			concludeLocalBoardIntent: (input) => {
+				calls.push(`conclude:${input.intentKey}`);
+				board = concludeLocalBoardIntentOnBoard(board, input, 2);
+				return { board };
+			},
+			removeLocalBoardItem: (input) => {
+				calls.push(`remove:${input.kind}:${input.key}`);
+				const result = removeLocalBoardItemOnBoard(board, input, 2);
+				board = result.board;
+				return { board, changed: result.changed };
+			},
+			clearLocalBoard: () => ({ board }),
+			setLocalBoardGoal: () => ({ board }),
+		};
+		const tool = createLocalBoardTool(port);
+		const seeded = await call(tool, {
+			action: "upsert",
+			kind: "dead_end",
+			items: [
+				{ key: "dead-a", content: "dead a" },
+				{ key: "dead-b", content: "dead b" },
+			],
+		});
+		expect(seeded.isError).toBe(false);
+		expect(seeded.text).toContain("已写入 2，跳过 0");
+		expect(calls).toEqual(["upsert:dead_end:dead-a", "upsert:dead_end:dead-b"]);
+
+		calls.length = 0;
+		const removed = await call(tool, {
+			action: "upsert",
+			items: [
+				{ op: "remove", key: "dead-a" },
+				{ op: "remove", key: "missing" },
+				{ op: "remove", kind: "dead_end", key: "dead-b" },
+			],
+		});
+		expect(removed.isError).toBe(false);
+		expect(removed.text).toContain("已写入 2，跳过 1");
+		expect(removed.text).toContain("items[1]:");
+		expect(calls).toEqual([
+			"remove:fact:dead-a",
+			"remove:intent:dead-a",
+			"remove:dead_end:dead-a",
+			"remove:fact:missing",
+			"remove:intent:missing",
+			"remove:dead_end:missing",
+			"remove:hint:missing",
+			"remove:dead_end:dead-b",
+		]);
+		expect(board.deadEnds).toEqual([]);
+	});
+
+	test("compaction injection retries once, reports persistent failure, and picks steer vs triggerTurn", async () => {
+		const h = await setup();
+		await addWaiting(h, "alice", "executor", { workspace: "alice-ws" });
+		const assignment = await assignTo(h, "alice", "compaction retry");
+		await h.post("@alice 开始排查");
+		const working = h.session("alice");
+
+		// Streaming session: first send fails, retry succeeds with deliverAs steer.
+		await h.use("alice", "local_board", {
+			action: "upsert",
+			assignment_id: assignment,
+			kind: "fact",
+			key: "retry-fact",
+			content: "injected after retry",
+		});
+		working.failNextCustomMessages = 1;
+		working.emit({ type: "compaction_start", reason: "threshold" });
+		working.emit({ type: "compaction_end", reason: "threshold", aborted: false, willRetry: false });
+		await vi.waitFor(() =>
+			expect(working.customMessages.some((message) => message.customType === "swarm-local-board-digest")).toBe(true),
+		);
+		const firstInjected = working.customMessages.find((message) => message.customType === "swarm-local-board-digest");
+		expect(firstInjected?.content).toContain("retry-fact");
+		expect(firstInjected?.options).toEqual({ deliverAs: "steer" });
+
+		// Non-streaming session uses triggerTurn:false.
+		working.isStreaming = false;
+		await h.use("alice", "local_board", {
+			action: "upsert",
+			assignment_id: assignment,
+			kind: "fact",
+			key: "non-stream-fact",
+			content: "injected while idle",
+		});
+		working.emit({ type: "compaction_start", reason: "threshold" });
+		working.emit({ type: "compaction_end", reason: "threshold", aborted: false, willRetry: false });
+		await vi.waitFor(() => expect(working.customMessages.length).toBeGreaterThanOrEqual(2));
+		const secondInjected = working.customMessages.at(-1);
+		expect(secondInjected?.content).toContain("non-stream-fact");
+		expect(secondInjected?.options).toEqual({ triggerTurn: false });
+
+		// Two failures exhaust the single retry and surface a status note.
+		await h.use("alice", "local_board", {
+			action: "upsert",
+			assignment_id: assignment,
+			kind: "fact",
+			key: "fail-fact",
+			content: "injection will fail",
+		});
+		const beforeCount = working.customMessages.length;
+		working.failNextCustomMessages = 2;
+		working.emit({ type: "compaction_start", reason: "threshold" });
+		working.emit({ type: "compaction_end", reason: "threshold", aborted: false, willRetry: false });
+		await vi.waitFor(() => {
+			const events = h.internals.store.listEvents(h.member("alice").id);
+			expect(
+				events.some(
+					(event: SentinelEngineEvent) =>
+						event.kind === "status" && (event.note ?? "").includes("重注入私有小黑板失败"),
+				),
+			).toBe(true);
+		});
+		expect(working.customMessages.length).toBe(beforeCount);
+		await h.settle("alice");
+	});
+
+	test("local_board tool description leads with fact/dead-end salience, batches, leads and conclude", () => {
+		const port = {
+			readLocalBoard: () => ({ board: undefined, error: "none" }),
+			upsertLocalBoardItem: () => ({ error: "none" }),
+			concludeLocalBoardIntent: () => ({ error: "none" }),
+			removeLocalBoardItem: () => ({ error: "none" }),
+			clearLocalBoard: () => ({ error: "none" }),
+			setLocalBoardGoal: () => ({ error: "none" }),
+		};
+		const tool = createLocalBoardTool(port);
+		const description = tool.description ?? "";
+		expect(description).toMatch(/^Record confirmed facts and dead ends immediately/);
+		expect(description).toContain("items");
+		expect(description).toContain("=> next1, next2");
+		expect(description).toContain("conclude");
+		expect(description).toContain("status (open|blocked)");
+		expect(description).toContain("auto-closes a same-key intent");
+	});
+
+	test("checkpoint hook includes bounded digest, pending notice, and short nudge when unchanged", async () => {
+		const h = await setup();
+		await addWaiting(h, "alice");
+		const assignment = await assignTo(h, "alice", "checkpoint hook");
+		await h.use("alice", "local_board", {
+			action: "upsert",
+			assignment_id: assignment,
+			kind: "fact",
+			key: "seed-fact",
+			content: "seed value => next-hop",
+		});
+		await h.post("@alice 开始排查");
+		const working = h.session("alice");
+		await vi.waitFor(() => expect(working.isStreaming).toBe(true));
+		const entry = h.internals.live.get(h.engineId) as EngineLiveInternals;
+		const hook = h.internals.createLocalBoardCheckpointHook(entry, h.member("alice").id);
+
+		// Unchanged since the wake digest -> short nudge + mirror path, no repeated digest.
+		const unchanged = hook({
+			toolEndsSinceLocalBoard: 12,
+			toolEndsSinceCheckpoint: 12,
+			elapsedMs: 60_000,
+			checkpointsSent: 0,
+			writesThisTurn: 0,
+		});
+		expect(unchanged).toBeDefined();
+		expect(unchanged?.text).toContain("【私有小黑板检查点 #1】");
+		expect(unchanged?.text).toContain("12 次工具调用");
+		expect(unchanged?.text).toContain("约 1 分钟");
+		expect(unchanged?.text).toContain("无新变更");
+		expect(unchanged?.text).toContain("local-board.md");
+		expect(unchanged?.text).not.toContain(`【私有小黑板 ${assignment} · rev`);
+		expect(unchanged?.text.length).toBeLessThanOrEqual(700);
+		expect(unchanged?.signature).toBeDefined();
+
+		// Board write during the turn + a pending mid-turn notification -> fresh digest + notice.
+		await h.use("alice", "local_board", {
+			action: "upsert",
+			assignment_id: assignment,
+			kind: "fact",
+			key: "fresh-fact",
+			content: "fresh value => next-two",
+		});
+		const port = h.internals.coordinatorPort(entry) as {
+			post(input: { body: string }): Promise<{ post?: SentinelSwarmPost }>;
+		};
+		await port.post({ body: "@alice 黑板新通知" });
+		await drain();
+		const changed = hook({
+			toolEndsSinceLocalBoard: 12,
+			toolEndsSinceCheckpoint: 12,
+			elapsedMs: 240_000,
+			checkpointsSent: 1,
+			writesThisTurn: 0,
+		});
+		expect(changed).toBeDefined();
+		expect(changed?.text).toContain("【私有小黑板检查点 #2】");
+		expect(changed?.text).toContain("约 4 分钟");
+		expect(changed?.text).toContain(`【私有小黑板 ${assignment} · rev`);
+		expect(changed?.text).toContain("fresh-fact");
+		expect(changed?.text).toContain("seed-fact");
+		expect(changed?.text).toContain("local-board.md");
+		expect(changed?.text).toContain("当前有 1 条黑板新通知尚未送达");
+		expect(changed?.text).toContain(`swarm_read_board(after_seq=${h.member("alice").lastPostSeq ?? 0})`);
+		expect(changed?.text.length).toBeLessThanOrEqual(700);
+		expect(changed?.details).toMatchObject({
+			kind: "mid-turn-local-board-checkpoint",
+			checkpoint: 2,
+			unchanged: false,
+		});
+		// Checkpoint notices never claim or ack pending deliveries.
+		expect(h.internals.store.listPendingDeliveries(h.member("alice").id).length).toBeGreaterThanOrEqual(1);
+
+		// Unchanged after the changed checkpoint -> short nudge again.
+		const repeat = hook({
+			toolEndsSinceLocalBoard: 12,
+			toolEndsSinceCheckpoint: 12,
+			elapsedMs: 120_000,
+			checkpointsSent: 2,
+			writesThisTurn: 0,
+		});
+		expect(repeat?.text).toContain("无新变更");
+		expect(repeat?.text).not.toContain("fresh-fact");
+		expect(repeat?.text.length).toBeLessThanOrEqual(700);
+		await h.settle("alice");
+	});
+
+	test("executor checkpoint wiring sends a steer after 12 tool ends; env kill switch and Arm A send nothing", async () => {
+		const h = await setup();
+		await addWaiting(h, "alice");
+		const assignment = await assignTo(h, "alice", "checkpoint wiring");
+		await h.post("@alice 开始排查");
+		const working = h.session("alice");
+		await vi.waitFor(() => expect(working.isStreaming).toBe(true));
+		await h.use("alice", "local_board", {
+			action: "upsert",
+			assignment_id: assignment,
+			kind: "fact",
+			key: "mid-fact",
+			content: "mid value => next-hop",
+		});
+		for (let i = 0; i < 11; i += 1) {
+			working.emit({
+				type: "tool_execution_end",
+				toolCallId: `w${i}`,
+				toolName: "bash",
+				result: { content: [] },
+				isError: false,
+			});
+		}
+		expect(working.customMessages.some((message) => message.customType === "swarm-local-board-checkpoint")).toBe(
+			false,
+		);
+		working.emit({
+			type: "tool_execution_end",
+			toolCallId: "w11",
+			toolName: "bash",
+			result: { content: [] },
+			isError: false,
+		});
+		await drain();
+		const checkpoint = working.customMessages.find(
+			(message) => message.customType === "swarm-local-board-checkpoint",
+		);
+		expect(checkpoint).toBeDefined();
+		expect(checkpoint?.display).toBe(false);
+		expect(checkpoint?.options).toEqual({ deliverAs: "steer" });
+		expect(checkpoint?.details).toMatchObject({ kind: "mid-turn-local-board-checkpoint", checkpoint: 1 });
+		expect(checkpoint?.content).toContain("【私有小黑板检查点 #1】");
+		expect(checkpoint?.content).toContain("12 次工具调用");
+		expect(checkpoint?.content).toContain(`【私有小黑板 ${assignment} · rev`);
+		expect(checkpoint?.content).toContain("mid-fact");
+		expect(checkpoint?.content?.length ?? 0).toBeLessThanOrEqual(700);
+		const events = h.internals.store.listEvents(h.member("alice").id);
+		expect(
+			events.some(
+				(event: SentinelEngineEvent) =>
+					event.kind === "status" &&
+					(event.note ?? "").includes("私有小黑板检查点 #1 已注入（12 次工具调用未更新）"),
+			),
+		).toBe(true);
+		await h.settle("alice");
+
+		const previousEnv = process.env.SENTINEL_SWARM_LOCAL_BOARD_CHECKPOINT;
+		cleanups.push(() => {
+			if (previousEnv === undefined) delete process.env.SENTINEL_SWARM_LOCAL_BOARD_CHECKPOINT;
+			else process.env.SENTINEL_SWARM_LOCAL_BOARD_CHECKPOINT = previousEnv;
+		});
+		process.env.SENTINEL_SWARM_LOCAL_BOARD_CHECKPOINT = "0";
+		const killed = await setup();
+		await addWaiting(killed, "alice");
+		const killedAssignment = await assignTo(killed, "alice", "kill switch");
+		await killed.post("@alice 开始排查");
+		const killedSession = killed.session("alice");
+		await vi.waitFor(() => expect(killedSession.isStreaming).toBe(true));
+		await killed.use("alice", "local_board", {
+			action: "upsert",
+			assignment_id: killedAssignment,
+			kind: "fact",
+			key: "killed-fact",
+			content: "not injected",
+		});
+		for (let i = 0; i < 12; i += 1) {
+			killedSession.emit({
+				type: "tool_execution_end",
+				toolCallId: `k${i}`,
+				toolName: "bash",
+				result: { content: [] },
+				isError: false,
+			});
+		}
+		await drain();
+		expect(
+			killedSession.customMessages.some((message) => message.customType === "swarm-local-board-checkpoint"),
+		).toBe(false);
+		const killedEvents = killed.internals.store.listEvents(killed.member("alice").id);
+		expect(
+			killedEvents.some((event) => event.kind === "status" && (event.note ?? "").includes("私有小黑板检查点")),
+		).toBe(false);
+		await killed.settle("alice");
+
+		// Direct hook respects all documented env disable values and resumes when cleared.
+		const killedEntry = killed.internals.live.get(killed.engineId) as EngineLiveInternals;
+		const killedHook = killed.internals.createLocalBoardCheckpointHook(killedEntry, killed.member("alice").id);
+		const input: LocalBoardCheckpointInput = {
+			toolEndsSinceLocalBoard: 12,
+			toolEndsSinceCheckpoint: 12,
+			elapsedMs: 60_000,
+			checkpointsSent: 0,
+			writesThisTurn: 0,
+		};
+		for (const value of ["0", "false", "off", " OFF "]) {
+			process.env.SENTINEL_SWARM_LOCAL_BOARD_CHECKPOINT = value;
+			expect(killedHook(input)).toBeUndefined();
+		}
+		delete process.env.SENTINEL_SWARM_LOCAL_BOARD_CHECKPOINT;
+		expect(killedHook(input)).toBeDefined();
+
+		// Arm A: no checkpoint hook/custom messages/status notes.
+		const armA = await setup({ capabilities: { localBoard: false } });
+		await addWaiting(armA, "alice");
+		await assignTo(armA, "alice", "arm A checkpoint");
+		await armA.post("@alice 开始排查");
+		const armASession = armA.session("alice");
+		await vi.waitFor(() => expect(armASession.isStreaming).toBe(true));
+		for (let i = 0; i < 12; i += 1) {
+			armASession.emit({
+				type: "tool_execution_end",
+				toolCallId: `a${i}`,
+				toolName: "bash",
+				result: { content: [] },
+				isError: false,
+			});
+		}
+		await drain();
+		expect(armASession.customMessages).toEqual([]);
+		const armAEvents = armA.internals.store.listEvents(armA.member("alice").id);
+		expect(armAEvents.some((event) => event.kind === "status" && (event.note ?? "").includes("私有小黑板"))).toBe(
+			false,
+		);
+		await armA.settle("alice");
+	});
+
+	test("a long silent turn adds a one-line hygiene note to the next wake prompt and clears it", async () => {
+		const h = await setup();
+		await addWaiting(h, "alice");
+		await assignTo(h, "alice", "hygiene task");
+		await h.post("@alice 长时间排查");
+		const working = h.session("alice");
+		await vi.waitFor(() => expect(working.isStreaming).toBe(true));
+		for (let i = 0; i < 20; i += 1) {
+			working.emit({
+				type: "tool_execution_end",
+				toolCallId: `h${i}`,
+				toolName: "bash",
+				result: { content: [] },
+				isError: false,
+			});
+		}
+		await h.settle("alice");
+		await drain();
+		await h.post("@alice 继续");
+		const prompt = h.session("alice").prompts.at(-1) ?? "";
+		expect(prompt).toContain("上一轮执行 20 次工具调用但未更新私有小黑板，请先补录 fact/dead_end/intent。");
+		expect(prompt).toContain("【私有小黑板");
+		await h.settle("alice");
+		await h.post("@alice 再次继续");
+		const promptAgain = h.session("alice").prompts.at(-1) ?? "";
+		expect(promptAgain).not.toContain("上一轮执行 20 次工具调用但未更新私有小黑板");
+		await h.settle("alice");
+
+		// A long turn with a local_board write does not get the note.
+		const written = await setup();
+		await addWaiting(written, "bob");
+		await assignTo(written, "bob", "hygiene write");
+		await written.post("@bob 排查");
+		const bobSession = written.session("bob");
+		await vi.waitFor(() => expect(bobSession.isStreaming).toBe(true));
+		for (let i = 0; i < 20; i += 1) {
+			if (i === 5) {
+				bobSession.emit({
+					type: "tool_execution_start",
+					toolCallId: "lb",
+					toolName: "local_board",
+					args: { action: "upsert" },
+				});
+				bobSession.emit({
+					type: "tool_execution_end",
+					toolCallId: "lb",
+					toolName: "local_board",
+					result: { content: [] },
+					isError: false,
+				});
+			}
+			bobSession.emit({
+				type: "tool_execution_end",
+				toolCallId: `b${i}`,
+				toolName: "bash",
+				result: { content: [] },
+				isError: false,
+			});
+		}
+		await written.settle("bob");
+		await drain();
+		await written.post("@bob 继续");
+		expect(written.session("bob").prompts.at(-1) ?? "").not.toContain("上一轮执行 20 次工具调用但未更新私有小黑板");
+		await written.settle("bob");
+
+		// A long turn with a post does not get the note either.
+		await addWaiting(written, "carol");
+		await assignTo(written, "carol", "hygiene post");
+		await written.post("@carol 排查");
+		const carolSession = written.session("carol");
+		await vi.waitFor(() => expect(carolSession.isStreaming).toBe(true));
+		for (let i = 0; i < 20; i += 1) {
+			carolSession.emit({
+				type: "tool_execution_end",
+				toolCallId: `c${i}`,
+				toolName: "bash",
+				result: { content: [] },
+				isError: false,
+			});
+		}
+		const posted = await written.use("carol", "swarm_post", { body: "已完成本轮初步排查。" });
+		expect(posted.isError).toBe(false);
+		await written.settle("carol");
+		await drain();
+		await written.post("@carol 继续");
+		expect(written.session("carol").prompts.at(-1) ?? "").not.toContain("上一轮执行 20 次工具调用但未更新私有小黑板");
+		await written.settle("carol");
+
+		// Arm A: long silent turn never gets a local-board hygiene note.
+		const armA = await setup({ capabilities: { localBoard: false } });
+		await addWaiting(armA, "alice");
+		await assignTo(armA, "alice", "arm A hygiene");
+		await armA.post("@alice 排查");
+		const armASession = armA.session("alice");
+		await vi.waitFor(() => expect(armASession.isStreaming).toBe(true));
+		for (let i = 0; i < 20; i += 1) {
+			armASession.emit({
+				type: "tool_execution_end",
+				toolCallId: `ah${i}`,
+				toolName: "bash",
+				result: { content: [] },
+				isError: false,
+			});
+		}
+		await armA.settle("alice");
+		await drain();
+		await armA.post("@alice 继续");
+		const armAPrompt = armA.session("alice").prompts.at(-1) ?? "";
+		expect(armAPrompt).not.toContain("上一轮执行");
+		expect(armAPrompt).not.toContain("私有小黑板");
+		await armA.settle("alice");
+	});
+
+	test("wake digest dedupe: unchanged wakes inject a short pointer; revision change or compaction forces full digest", async () => {
+		const h = await setup();
+		await addWaiting(h, "alice");
+		const assignment = await assignTo(h, "alice", "wake dedupe");
+		await h.use("alice", "local_board", {
+			action: "upsert",
+			assignment_id: assignment,
+			kind: "intent",
+			key: "top-intent",
+			content: "probe sso",
+			status: "blocked",
+			requires: ["known-fact"],
+		});
+		await h.use("alice", "local_board", {
+			action: "upsert",
+			assignment_id: assignment,
+			kind: "fact",
+			key: "known-fact",
+			content: "confirmed login",
+		});
+		await h.use("alice", "local_board", {
+			action: "upsert",
+			assignment_id: assignment,
+			kind: "dead_end",
+			key: "top-dead",
+			content: "404 path",
+		});
+		await h.settle("alice");
+
+		await h.post("@alice 第一轮");
+		const prompt1 = h.session("alice").prompts.at(-1) ?? "";
+		expect(prompt1).toContain(`【私有小黑板 ${assignment} · rev`);
+		expect(prompt1).toContain("known-fact");
+		await h.settle("alice");
+
+		await h.post("@alice 第二轮");
+		const prompt2 = h.session("alice").prompts.at(-1) ?? "";
+		expect(prompt2).toContain("【私有小黑板 · 未变更】");
+		expect(prompt2).toContain("F/I/D/H=1/1/1/0");
+		expect(prompt2).toContain("当前意图:top-intent");
+		expect(prompt2).toContain("最近死路:top-dead");
+		expect(prompt2).toContain("local-board.md");
+		expect(prompt2).not.toContain(`【私有小黑板 ${assignment} · rev`);
+		expect(prompt2.length).toBeLessThan(prompt1.length);
+		await h.settle("alice");
+
+		// Board revision changed -> full digest again.
+		await h.use("alice", "local_board", {
+			action: "upsert",
+			assignment_id: assignment,
+			kind: "fact",
+			key: "second-fact",
+			content: "new fact",
+		});
+		await h.post("@alice 第三轮");
+		const prompt3 = h.session("alice").prompts.at(-1) ?? "";
+		expect(prompt3).toContain(`【私有小黑板 ${assignment} · rev`);
+		expect(prompt3).toContain("second-fact");
+		await h.settle("alice");
+
+		// Compaction resets context: next wake injects full digest even if unchanged.
+		await h.post("@alice 第四轮");
+		const working = h.session("alice");
+		working.emit({ type: "compaction_start", reason: "threshold" });
+		working.emit({ type: "compaction_end", reason: "threshold", aborted: false, willRetry: true });
+		await drain();
+		expect(working.customMessages.some((message) => message.customType === "swarm-local-board-digest")).toBe(true);
+		await h.settle("alice");
+		await h.post("@alice 第五轮");
+		const prompt4 = h.session("alice").prompts.at(-1) ?? "";
+		expect(prompt4).toContain(`【私有小黑板 ${assignment} · rev`);
+		expect(prompt4).toContain("second-fact");
+		expect(prompt4).not.toContain("【私有小黑板 · 未变更】");
+		await h.settle("alice");
+
+		// Unchanged after a full post-compaction wake -> pointer resumes.
+		await h.post("@alice 第六轮");
+		const prompt5 = h.session("alice").prompts.at(-1) ?? "";
+		expect(prompt5).toContain("【私有小黑板 · 未变更】");
+		await h.settle("alice");
+	});
+
+	test("checkpoint pending notice includes up to 5 compact unread post lines without claiming deliveries", async () => {
+		const h = await setup();
+		await addWaiting(h, "alice");
+		const assignment = await assignTo(h, "alice", "pending excerpts");
+		await h.use("alice", "local_board", {
+			action: "upsert",
+			assignment_id: assignment,
+			kind: "fact",
+			key: "seed",
+			content: "seed fact",
+		});
+		await h.post("@alice 开始排查");
+		const working = h.session("alice");
+		await vi.waitFor(() => expect(working.isStreaming).toBe(true));
+		for (let index = 1; index <= 6; index += 1) {
+			await h.post(`@alice 指令 ${index} ${"很长的正文".repeat(40)}`);
+		}
+		const entry = h.internals.live.get(h.engineId) as EngineLiveInternals;
+		const hook = h.internals.createLocalBoardCheckpointHook(entry, h.member("alice").id);
+		const result = hook({
+			toolEndsSinceLocalBoard: 12,
+			toolEndsSinceCheckpoint: 12,
+			elapsedMs: 60_000,
+			checkpointsSent: 0,
+			writesThisTurn: 0,
+		});
+		expect(result).toBeDefined();
+		const text = result?.text ?? "";
+		expect(text).toContain("当前有 6 条黑板新通知尚未送达");
+		expect(text).toContain(`swarm_read_board(after_seq=${h.member("alice").lastPostSeq ?? 0})`);
+		expect(text).toContain("@coordinator:");
+		expect(text).toContain("指令 6");
+		expect(text).not.toContain("指令 1");
+		const noticeLines = text.split("\n").filter((line) => line.startsWith("- #"));
+		expect(noticeLines).toHaveLength(5);
+		for (const line of noticeLines) {
+			expect(line.length).toBeLessThanOrEqual(120);
+			expect(line).toContain("@coordinator:");
+		}
+		expect(text.length).toBeLessThanOrEqual(700);
+		// Read-only: deliveries stay pending and are not claimed or acked.
+		const pending = h.internals.store.listPendingDeliveries(h.member("alice").id);
+		expect(pending).toHaveLength(6);
+		expect(pending.every((delivery) => delivery.status === "pending")).toBe(true);
+		await h.settle("alice");
+	});
+
+	test("checkpoint stays <=700 chars with multiple owned boards and keeps the primary mirror path", async () => {
+		const h = await setup();
+		await addWaiting(h, "alice", "executor", { workspace: "alice-ws" });
+		const first = await assignTo(h, "alice", "first owned");
+		const second = await assignTo(h, "alice", "second owned");
+		const longContent = "evidence line ".repeat(30).trim();
+		await h.use("alice", "local_board", {
+			action: "upsert",
+			assignment_id: first,
+			kind: "fact",
+			key: "first-fact",
+			content: "first owned fact",
+		});
+		await h.use("alice", "local_board", {
+			action: "upsert",
+			assignment_id: second,
+			kind: "fact",
+			key: "second-a",
+			content: longContent,
+		});
+		await h.use("alice", "local_board", {
+			action: "upsert",
+			assignment_id: second,
+			kind: "fact",
+			key: "second-b",
+			content: longContent,
+		});
+		await h.post("@alice 开始排查");
+		const working = h.session("alice");
+		await vi.waitFor(() => expect(working.isStreaming).toBe(true));
+		// Change the primary board after the wake digest so the checkpoint builds a full digest.
+		await h.use("alice", "local_board", {
+			action: "upsert",
+			assignment_id: second,
+			kind: "fact",
+			key: "fresh-after-wake",
+			content: longContent,
+		});
+		const entry = h.internals.live.get(h.engineId) as EngineLiveInternals;
+		const hook = h.internals.createLocalBoardCheckpointHook(entry, h.member("alice").id);
+		const result = hook({
+			toolEndsSinceLocalBoard: 12,
+			toolEndsSinceCheckpoint: 12,
+			elapsedMs: 60_000,
+			checkpointsSent: 0,
+			writesThisTurn: 1,
+		});
+		expect(result).toBeDefined();
+		const text = result?.text ?? "";
+		expect(text.length).toBeLessThanOrEqual(700);
+		expect(text).toContain("【私有小黑板检查点 #1】");
+		expect(text).toContain(`【私有小黑板 ${second} · rev`);
+		expect(text).toContain("fresh-after-wake");
+		const mirrorTail = `${engineWorkspaceSegment(h.engineId)}/members/alice-ws/.swarm/local-board.md`;
+		expect(text).toContain("镜像:");
+		expect(text).toContain(mirrorTail);
+		// Secondary-board index lines are omitted from the tight checkpoint budget.
+		expect(text).not.toContain(`- ${first}「first owned」 rev`);
+		await h.settle("alice");
+	});
+
+	test("Verifier compactions never emit local-board status notes or digest injection in Arm B", async () => {
+		const h = await setup();
+		await addWaiting(h, "vera", "verifier");
+		await h.post("@vera 复核");
+		const working = h.session("vera");
+		await vi.waitFor(() => expect(working.isStreaming).toBe(true));
+		working.emit({ type: "compaction_start", reason: "threshold" });
+		working.emit({ type: "compaction_end", reason: "threshold", aborted: false, willRetry: true });
+		await drain();
+		expect(
+			working.customMessages.filter((message) => message.customType === "swarm-local-board-digest"),
+		).toHaveLength(0);
+		const events = h.internals.store.listEvents(h.member("vera").id);
+		expect(
+			events.some(
+				(event: SentinelEngineEvent) =>
+					event.kind === "status" &&
+					((event.note ?? "").includes("私有小黑板") || (event.note ?? "").includes("上下文压缩")),
+			),
+		).toBe(false);
+		await h.settle("vera");
+	});
+
+	test("all-fail local_board batch returns isError with per-item errors; deleteEngine clears mirror caches", async () => {
+		const h = await setup();
+		await addWaiting(h, "alice");
+		const assignment = await assignTo(h, "alice", "all fail batch");
+		const result = await h.use("alice", "local_board", {
+			action: "upsert",
+			items: [
+				{ kind: "fact", key: "bad-empty", content: "" },
+				{ kind: "fact", key: "bad-status", content: "x", status: "blocked" },
+			],
+		});
+		expect(result.isError).toBe(true);
+		expect(result.text).toContain("已写入 0");
+		expect(result.text).toContain("items[0]");
+		expect(result.text).toContain("items[1]");
+		const board = h.internals.store.getLocalBoard(h.engineId, h.member("alice").id, assignment);
+		expect(board?.facts).toEqual([]);
+		expect(board?.revision ?? 1).toBe(1);
+		await h.settle("alice");
+
+		const internals = h.internals as unknown as {
+			localBoardMirrorPaths: Map<string, unknown>;
+			localBoardMirrorMetadata: Map<string, unknown>;
+			localBoardMirrorDirty: Set<string>;
+			mirrorSignatures: Map<string, string>;
+		};
+		const prefix = `${h.engineId}:`;
+		expect([...internals.localBoardMirrorPaths.keys()].some((key) => key.startsWith(prefix))).toBe(true);
+		expect([...internals.mirrorSignatures.keys()].some((key) => key.includes(h.member("alice").id))).toBe(true);
+		await h.use("alice", "local_board", {
+			action: "upsert",
+			assignment_id: assignment,
+			kind: "fact",
+			key: "dirty",
+			content: "dirty value",
+		});
+		expect([...internals.localBoardMirrorDirty].some((key) => key.startsWith(prefix))).toBe(true);
+		await h.manager.deleteEngine(h.engineId);
+		expect([...internals.localBoardMirrorPaths.keys()].some((key) => key.startsWith(prefix))).toBe(false);
+		expect([...internals.localBoardMirrorMetadata.keys()].some((key) => key.startsWith(prefix))).toBe(false);
+		expect([...internals.localBoardMirrorDirty].some((key) => key.startsWith(prefix))).toBe(false);
+		expect([...internals.mirrorSignatures.keys()].some((key) => key.includes(h.engineId))).toBe(false);
+	});
+});
+
+describe("local board runtime switch (Arm A vs Arm B)", () => {
+	test("localBoard=false removes the tool, prompts, mirrors, storage, fork seeds and compaction wiring while Arm B keeps them", async () => {
+		const h = await setup({ capabilities: { localBoard: false } });
+		expect(h.board().capabilities.localBoard).toBe(false);
+
+		await addWaiting(h, "alice", "executor", { workspace: "alice-ws" });
+		const aliceAssignment = await assignTo(h, "alice", "alice 的分工");
+		await h.post("@alice 继续排查");
+		const aliceOptions = [...h.tasks].reverse().find((ask) => ask.memberId === h.member("alice").id);
+		if (!aliceOptions) throw new Error("@alice never acquired a session");
+
+		// No local_board tool, no sub-agent local-board view, and no role append text.
+		expect(aliceOptions.memberTools.map((tool) => tool.name)).not.toContain("local_board");
+		expect(aliceOptions.subagentLocalBoardPrompt).toBeUndefined();
+		expect(aliceOptions.subagentLocalBoardTools).toBeUndefined();
+		expect(aliceOptions.appendPrompt).not.toContain("local_board");
+		expect(aliceOptions.appendPrompt).not.toContain("私有小黑板");
+		expect(aliceOptions.appendPrompt).not.toContain("local-board");
+
+		// Every wake prompt stays free of local-board text.
+		for (const prompt of h.session("alice").prompts) {
+			expect(prompt).not.toContain("local_board");
+			expect(prompt).not.toContain("私有小黑板");
+			expect(prompt).not.toContain("local-board");
+		}
+
+		// Operator read returns nothing and no rows or mirror files exist.
+		expect(h.manager.localBoardsForMember(h.member("alice").id)).toEqual([]);
+		expect(h.internals.store.listLocalBoardsForAssignment(h.engineId, aliceAssignment)).toEqual([]);
+		expect(localBoardRowCount(h.internals.store)).toBe(0);
+		const files = readdirSync(h.dir, { recursive: true, encoding: "utf8" }) as string[];
+		expect(files.filter((file) => file.toLowerCase().includes("local-board"))).toEqual([]);
+
+		// Compaction skips mirror sync, status notes, and digest re-injection.
+		const working = h.session("alice");
+		working.emit({ type: "compaction_start", reason: "threshold" });
+		working.emit({ type: "compaction_end", reason: "threshold", aborted: false, willRetry: true });
+		await drain();
+		expect(working.customMessages.some((message) => message.customType === "swarm-local-board-digest")).toBe(false);
+		const events = h.internals.store.listEvents(h.member("alice").id);
+		expect(
+			events.some(
+				(event: SentinelEngineEvent) => event.kind === "status" && (event.note ?? "").includes("上下文压缩"),
+			),
+		).toBe(false);
+
+		// Timeout conclude prompt keeps the submit instruction but drops local-board text.
+		const concludePrompt = h.internals.buildTimeoutConcludePrompt(h.board(), h.member("alice"));
+		expect(concludePrompt).toContain("swarm_submit_artifact");
+		expect(concludePrompt).not.toContain("local_board");
+		expect(concludePrompt).not.toContain("私有小黑板");
+		expect(concludePrompt).not.toContain("local-board");
+		await h.settle("alice");
+
+		// fork_from seeds no snapshot row and writes no mirror.
+		await addWaiting(h, "child", "executor", { fork_from: "alice" });
+		expect(h.manager.localBoardsForMember(h.member("child").id)).toEqual([]);
+		expect(localBoardRowCount(h.internals.store)).toBe(0);
+		const filesAfterFork = readdirSync(h.dir, { recursive: true, encoding: "utf8" }) as string[];
+		expect(filesAfterFork.filter((file) => file.toLowerCase().includes("local-board"))).toEqual([]);
+
+		// Arm B with localBoard=true keeps the default wiring.
+		const armB = await setup({ capabilities: { localBoard: true } });
+		await addWaiting(armB, "bob");
+		const bobOptions = [...armB.tasks].reverse().find((ask) => ask.memberId === armB.member("bob").id);
+		if (!bobOptions) throw new Error("@bob never acquired a session");
+		expect(bobOptions.memberTools.map((tool) => tool.name)).toContain("local_board");
+		expect(bobOptions.appendPrompt).toContain("local_board");
+		expect(bobOptions.subagentLocalBoardPrompt).toContain("私有小黑板");
+		expect(bobOptions.subagentLocalBoardTools?.some((tool) => tool.name === "local_board")).toBe(true);
 	});
 });

@@ -48,7 +48,7 @@ const readSchema = Type.Object({
 	ids: Type.Array(Type.String({ minLength: 1 }), {
 		minItems: 1,
 		maxItems: MAX_BATCH_IDS,
-		description: `Card ids from playbook_search or from a 【知识库提示】, e.g. ["fastjson"]. One call reads up to ${MAX_BATCH_IDS}.`,
+		description: `Card ids from <available_playbooks>, playbook_search or a 【知识库提示】, e.g. ["fastjson"]. One call reads up to ${MAX_BATCH_IDS}.`,
 	}),
 });
 
@@ -58,6 +58,8 @@ export interface PlaybookToolSource {
 	list(): SentinelPlaybook[];
 	/** The body of one card, or null when its file is gone. */
 	read(id: string): string | null;
+	/** Called after a successful read with the ids actually returned (best-effort; errors are swallowed). */
+	onRead?(ids: string[]): void;
 }
 
 interface SearchDetails {
@@ -176,6 +178,13 @@ export function createPlaybookTools(source: PlaybookToolSource): ToolDefinition[
 			if (missing.length > 0) notes.push(`未找到：${missing.join("、")}（用 playbook_search 确认 id）。`);
 			if (omitted.length > 0)
 				notes.push(`本次未返回：${omitted.join("、")}（一次能带的正文总量有限，请单独读取）。`);
+			if (returned.length > 0 && source.onRead) {
+				try {
+					source.onRead(returned);
+				} catch {
+					// Read tracking is advisory; never fail the read tool.
+				}
+			}
 			return {
 				content: [{ type: "text", text: [sections.join("\n\n---\n\n"), ...notes].join("\n\n") }],
 				details: { ok: true, ids: returned, missing, omitted },

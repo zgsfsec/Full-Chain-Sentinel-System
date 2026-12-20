@@ -3722,6 +3722,12 @@ export interface SentinelSwarmLocalBoardItem {
 	content: string;
 	createdAt: number;
 	updatedAt: number;
+	/** Intent only: `blocked` waits on the facts named in `requires`; omitted reads as `open`. */
+	status?: "open" | "blocked";
+	/** Intent only: fact keys this intent waits on (max 8, normalized). Omitted reads as empty. */
+	requires?: string[];
+	/** Provenance: manual (omitted), auto-captured by the engine, or inherited via fork/transfer. */
+	source?: "manual" | "auto" | "fork";
 }
 
 /**
@@ -3868,6 +3874,8 @@ export interface SentinelEngineCapabilities {
 	ios: boolean;
 	/** Worker sessions may read the project's credentials through the credential tools. */
 	credentials: boolean;
+	/** Private per-executor local blackboard (local_board tool + digest + mirror). Defaults true. */
+	localBoard: boolean;
 }
 
 export type SentinelTeamGoalStatus = "active" | "completed" | "blocked";

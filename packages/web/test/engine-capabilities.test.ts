@@ -2,10 +2,11 @@
  * Tool capabilities chosen when an engineering run is created.
  *
  * A member session mounts the Android toolset, the iOS toolset and the credential
- * tools only when its run was created with them. The switches are fixed for the
- * run: a row written before they existed reads as all off, a value that is not a
- * boolean is refused at creation, and a doctrine may suggest the defaults a new
- * run starts with.
+ * tools only when its run was created with them, and the private local
+ * blackboard unless its run turned `localBoard` off. The switches are fixed for
+ * the run: a row written before they existed reads the three toolsets off and
+ * localBoard on, a value that is not a boolean is refused at creation, and a
+ * doctrine may suggest the defaults a new run starts with.
  */
 
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -40,10 +41,11 @@ const limits: SentinelEngineLimits = {
 	timeLimitMin: null,
 	maxRetries: 0,
 };
-const ALL_OFF: SentinelEngineCapabilities = { droid: false, ios: false, credentials: false };
+const ALL_OFF: SentinelEngineCapabilities = { droid: false, ios: false, credentials: false, localBoard: true };
 const cleanups: (() => void)[] = [];
 
 afterEach(() => {
+	vi.unstubAllEnvs();
 	vi.restoreAllMocks();
 	for (const cleanup of cleanups.splice(0).reverse()) cleanup();
 });
@@ -57,7 +59,7 @@ function tempDir(prefix: string): string {
 // ---------------------------------------------------------------------------
 // Storage
 
-test("capabilities round-trip through the store, and an omitted value is all off", () => {
+test("capabilities round-trip through the store; omitted toolsets are off while localBoard defaults on", () => {
 	const dir = tempDir("sentinel-capabilities-store-");
 	const store = new EngineStore(join(dir, "engines.db"));
 	cleanups.push(() => store.close());
@@ -73,15 +75,30 @@ test("capabilities round-trip through the store, and an omitted value is all off
 	const on = store.createEngine({
 		...base,
 		name: "开了两项",
-		capabilities: { droid: true, ios: false, credentials: true },
+		capabilities: { droid: true, ios: false, credentials: true, localBoard: true },
 	});
-	expect(store.getEngine(on.id)?.capabilities).toEqual({ droid: true, ios: false, credentials: true });
+	expect(store.getEngine(on.id)?.capabilities).toEqual({
+		droid: true,
+		ios: false,
+		credentials: true,
+		localBoard: true,
+	});
 
 	const off = store.createEngine({ ...base, name: "什么都没开" });
 	expect(store.getEngine(off.id)?.capabilities).toEqual(ALL_OFF);
+
+	vi.stubEnv("SENTINEL_SWARM_LOCAL_BOARD", "off");
+	const envOff = store.createEngine({ ...base, name: "环境关闭小黑板" });
+	expect(store.getEngine(envOff.id)?.capabilities).toEqual({ ...ALL_OFF, localBoard: false });
+	const explicitOn = store.createEngine({
+		...base,
+		name: "显式开启小黑板",
+		capabilities: { droid: false, ios: false, credentials: false, localBoard: true },
+	});
+	expect(store.getEngine(explicitOn.id)?.capabilities).toEqual(ALL_OFF);
 });
 
-test("a database written before capabilities existed reads as all off", () => {
+test("a database written before capabilities existed reads toolsets off and localBoard on", () => {
 	const dir = tempDir("sentinel-capabilities-legacy-");
 	const path = join(dir, "legacy.db");
 	const legacy = openSqliteDatabase(path);
@@ -114,9 +131,60 @@ test("a database written before capabilities existed reads as all off", () => {
 	expect(migrated.getEngine("engine-legacy")?.goal).toBeNull();
 });
 
+test("an engine row whose stored capabilities predate localBoard reads localBoard on", () => {
+	const dir = tempDir("sentinel-capabilities-legacy-local-board-");
+	const path = join(dir, "engines.db");
+	const store = new EngineStore(path);
+	const created = store.createEngine({
+		projectId: "p1",
+		projectName: "P",
+		name: "旧行",
+		targets: [{ target: "t" }],
+		doctrines: [],
+		limits,
+		gateMode: "auto",
+		capabilities: { droid: true, ios: false, credentials: true, localBoard: false },
+	});
+	store.close();
+
+	const raw = openSqliteDatabase(path);
+	raw.prepare("UPDATE engines SET capabilities = ? WHERE id = ?").run(
+		JSON.stringify({ droid: true, ios: false, credentials: true }),
+		created.id,
+	);
+	raw.close();
+
+	const reopened = new EngineStore(path);
+	cleanups.push(() => reopened.close());
+	vi.stubEnv("SENTINEL_SWARM_LOCAL_BOARD", "0");
+	expect(reopened.getEngine(created.id)?.capabilities).toEqual({
+		droid: true,
+		ios: false,
+		credentials: true,
+		localBoard: true,
+	});
+});
+
 test("only a real boolean true turns a switch on", () => {
-	const junk = { droid: "true", ios: 1, credentials: true } as unknown as Partial<SentinelEngineCapabilities>;
-	expect(normalizeCapabilities(junk)).toEqual({ droid: false, ios: false, credentials: true });
+	const junk = {
+		droid: "true",
+		ios: 1,
+		credentials: true,
+		localBoard: "off",
+	} as unknown as Partial<SentinelEngineCapabilities>;
+	expect(normalizeCapabilities(junk)).toEqual({ droid: false, ios: false, credentials: true, localBoard: true });
+	expect(normalizeCapabilities(junk, { localBoardDefault: false })).toEqual({
+		droid: false,
+		ios: false,
+		credentials: true,
+		localBoard: false,
+	});
+	expect(normalizeCapabilities({ localBoard: false })).toEqual({
+		droid: false,
+		ios: false,
+		credentials: false,
+		localBoard: false,
+	});
 	expect(normalizeCapabilities(null)).toEqual(ALL_OFF);
 	expect(normalizeCapabilities(undefined)).toEqual(ALL_OFF);
 });
@@ -164,7 +232,12 @@ test("a run keeps the capabilities it was created with, and a non-boolean switch
 	cleanups.push(() => engines.dispose());
 
 	const engine = await engines.createEngine(project(dir), createInput({ droid: true, ios: true, credentials: false }));
-	expect(engines.getEngine(engine.id)?.capabilities).toEqual({ droid: true, ios: true, credentials: false });
+	expect(engines.getEngine(engine.id)?.capabilities).toEqual({
+		droid: true,
+		ios: true,
+		credentials: false,
+		localBoard: true,
+	});
 
 	const plain = await engines.createEngine(project(dir), createInput());
 	expect(engines.getEngine(plain.id)?.capabilities).toEqual(ALL_OFF);
@@ -172,7 +245,39 @@ test("a run keeps the capabilities it was created with, and a non-boolean switch
 	// A switch that is not a boolean is a malformed producer input, not "off".
 	const malformed = { droid: "yes" } as unknown as SentinelEngineCreateInput["capabilities"];
 	await expect(engines.createEngine(project(dir), createInput(malformed))).rejects.toThrow("工程能力开关格式错误");
+	const malformedLocalBoard = { localBoard: "off" } as unknown as SentinelEngineCreateInput["capabilities"];
+	await expect(engines.createEngine(project(dir), createInput(malformedLocalBoard))).rejects.toThrow(
+		"工程能力开关格式错误",
+	);
 	expect(engines.listEngines()).toHaveLength(2);
+});
+
+test("localBoard can be turned off explicitly and honors the creation-time env fallback", async () => {
+	const dir = tempDir("sentinel-capabilities-local-board-create-");
+	const engines = manager(dir);
+	cleanups.push(() => engines.dispose());
+
+	const explicitOff = await engines.createEngine(project(dir), createInput({ localBoard: false }));
+	expect(engines.getEngine(explicitOff.id)?.capabilities).toEqual({ ...ALL_OFF, localBoard: false });
+
+	vi.stubEnv("SENTINEL_SWARM_LOCAL_BOARD", "off");
+	const envOff = await engines.createEngine(project(dir), createInput());
+	expect(engines.getEngine(envOff.id)?.capabilities).toEqual({ ...ALL_OFF, localBoard: false });
+
+	// An explicit boolean wins over the env fallback.
+	const explicitOn = await engines.createEngine(project(dir), createInput({ localBoard: true }));
+	expect(engines.getEngine(explicitOn.id)?.capabilities).toEqual(ALL_OFF);
+
+	vi.stubEnv("SENTINEL_SWARM_LOCAL_BOARD", "true");
+	const envOn = await engines.createEngine(project(dir), createInput());
+	expect(engines.getEngine(envOn.id)?.capabilities).toEqual(ALL_OFF);
+
+	// Existing engines are never retroactively flipped by changing the env.
+	vi.stubEnv("SENTINEL_SWARM_LOCAL_BOARD", "0");
+	expect(engines.getEngine(envOn.id)?.capabilities.localBoard).toBe(true);
+	expect(engines.getEngine(explicitOn.id)?.capabilities.localBoard).toBe(true);
+	expect(engines.getEngine(explicitOff.id)?.capabilities.localBoard).toBe(false);
+	expect(engines.getEngine(envOff.id)?.capabilities.localBoard).toBe(false);
 });
 
 // ---------------------------------------------------------------------------
@@ -236,7 +341,7 @@ test("a member is woken with the capabilities and the gate its run was created w
 		doctrines: [],
 		gateMode: "auto",
 		limits,
-		capabilities: { droid: true, ios: false, credentials: true },
+		capabilities: { droid: true, ios: false, credentials: true, localBoard: true },
 	});
 	seed.close();
 
@@ -275,7 +380,7 @@ test("a member is woken with the capabilities and the gate its run was created w
 
 	await vi.waitFor(() => expect(acquire).toHaveBeenCalledOnce());
 	expect(acquire.mock.calls[0]?.[0]).toMatchObject({
-		capabilities: { droid: true, ios: false, credentials: true },
+		capabilities: { droid: true, ios: false, credentials: true, localBoard: true },
 		gateMode: "auto",
 		engineId: engine.id,
 		memberId: recon.id,
@@ -349,7 +454,7 @@ test("a member session mounts only the toolsets its run's capabilities allow, an
 	const vault = await runtime.acquireMemberSession({
 		...options,
 		memberId: "recon-vault",
-		capabilities: { droid: false, ios: false, credentials: true },
+		capabilities: { droid: false, ios: false, credentials: true, localBoard: true },
 	});
 	expect(vault.session.getActiveToolNames()).toEqual(expect.arrayContaining([...CREDENTIAL_TOOL_NAMES]));
 	expect(mount(DROID_TOOL_NAMES, vault.session.getActiveToolNames())).toEqual([]);
@@ -359,7 +464,7 @@ test("a member session mounts only the toolsets its run's capabilities allow, an
 	const mobile = await runtime.acquireMemberSession({
 		...options,
 		memberId: "recon-mobile",
-		capabilities: { droid: true, ios: true, credentials: false },
+		capabilities: { droid: true, ios: true, credentials: false, localBoard: true },
 	});
 	const mobileTools = mobile.session.getActiveToolNames();
 	expect(mobileTools).toEqual(expect.arrayContaining([...DROID_TOOL_NAMES, ...IOS_TOOL_NAMES]));

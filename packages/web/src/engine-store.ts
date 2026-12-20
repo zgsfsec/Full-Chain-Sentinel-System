@@ -66,13 +66,24 @@ import {
 } from "./swarm-board.ts";
 import { normalizeTeamGoal } from "./swarm-goal.ts";
 import {
+	applyLocalBoardBatch as applyLocalBoardBatchOnBoard,
 	buildForkLocalBoardSnapshot,
 	clearLocalBoardOnBoard,
 	cloneForkSnapshotForAssignment,
+	cloneLocalBoardForCarryForward,
+	cloneLocalBoardItem,
 	concludeLocalBoardIntentOnBoard,
 	createEmptyLocalBoard,
 	LOCAL_BOARD_FORK_SCOPE,
+	LOCAL_BOARD_MAX_GOAL_CHARS,
+	LOCAL_BOARD_MAX_ORIGIN_CHARS,
+	type LocalBoardBatchInputItem,
+	type LocalBoardBatchResult,
+	type LocalBoardIntentStatus,
+	type LocalBoardItemSource,
+	type LocalBoardUpsertOptions,
 	normalizeLocalBoardGoal,
+	normalizeStoredLocalBoardItems,
 	removeLocalBoardItemOnBoard,
 	upsertLocalBoardItemOnBoard,
 } from "./swarm-local-board.ts";
@@ -791,7 +802,9 @@ export class EngineStore {
 		const id = `engine-${randomUUID()}`;
 		const status = input.status ?? "running";
 		const startedAt = input.startedAt ?? (status === "scheduled" ? null : now);
-		const capabilities = normalizeCapabilities(input.capabilities);
+		const capabilities = normalizeCapabilities(input.capabilities, {
+			localBoardDefault: localBoardEnvDefault(),
+		});
 		const presetIds = input.presetIds ?? [];
 		const presetOptional = input.presetOptional ?? true;
 		const reportTemplate = input.reportTemplate ?? null;
@@ -2090,8 +2103,9 @@ export class EngineStore {
 	/**
 	 * Read the board for one (member, assignment), creating it on first use. If
 	 * this member was forked from another member, the pending fork snapshot is
-	 * copied into the first assignment board and consumed, so boards are
-	 * independent (copy-on-write) and later assignments never share data.
+	 * copied into each new assignment board while the fork snapshot exists, and
+	 * the snapshot is consumed on the member's first local-board write so boards
+	 * stay independent (copy-on-write) and later assignments never share data.
 	 */
 	ensureLocalBoard(input: {
 		engineId: string;
@@ -2099,7 +2113,7 @@ export class EngineStore {
 		assignmentId: string;
 		goal: string;
 		origin: string;
-	}): { board: SentinelSwarmLocalBoard; created: boolean; inheritedFrom?: string } {
+	}): { board: SentinelSwarmLocalBoard; created: boolean; inheritedFrom?: string; carriedFrom?: string } {
 		return this.inTransaction(() => {
 			const existing = this.getLocalBoard(input.engineId, input.memberId, input.assignmentId);
 			if (existing) return { board: existing, created: false };
@@ -2118,10 +2132,41 @@ export class EngineStore {
 					now,
 				});
 				this.insertLocalBoardRow(cloned);
-				this.db
-					.prepare("DELETE FROM swarm_local_boards WHERE engine_id = ? AND member_id = ? AND assignment_id = ?")
-					.run(input.engineId, input.memberId, LOCAL_BOARD_FORK_SCOPE);
+				// Keep the snapshot row until the first local-board write so every
+				// assignment of a forked member gets its own copy-on-write seed.
 				return { board: cloned, created: true, inheritedFrom: sourceMemberName };
+			}
+			// Same-member carry-forward: a new assignment's empty board is seeded
+			// copy-on-write from this member's most recent non-empty active/settled
+			// board (skipping cancelled assignments and the pending fork scope).
+			const assignments = new Map(
+				this.listAssignments(input.engineId)
+					.filter((assignment) => assignment.ownerMemberId === input.memberId && assignment.status !== "cancelled")
+					.map((assignment) => [assignment.id, assignment]),
+			);
+			const carrySource = this.listLocalBoardsForMember(input.engineId, input.memberId)
+				.filter(
+					(board) =>
+						board.assignmentId !== LOCAL_BOARD_FORK_SCOPE &&
+						board.assignmentId !== input.assignmentId &&
+						assignments.has(board.assignmentId) &&
+						board.facts.length + board.intents.length + board.deadEnds.length + board.hints.length > 0,
+				)
+				.sort(
+					(a, b) =>
+						b.updatedAt - a.updatedAt ||
+						(assignments.get(b.assignmentId)?.seq ?? 0) - (assignments.get(a.assignmentId)?.seq ?? 0),
+				)[0];
+			if (carrySource) {
+				const cloned = cloneLocalBoardForCarryForward(carrySource, {
+					memberId: input.memberId,
+					assignmentId: input.assignmentId,
+					goal: input.goal,
+					origin: input.origin,
+					now,
+				});
+				this.insertLocalBoardRow(cloned);
+				return { board: cloned, created: true, carriedFrom: carrySource.assignmentId };
 			}
 			const board = createEmptyLocalBoard({
 				engineId: input.engineId,
@@ -2158,6 +2203,12 @@ export class EngineStore {
 		return snapshot;
 	}
 
+	private consumeLocalBoardForkSnapshot(engineId: string, memberId: string): void {
+		this.db
+			.prepare("DELETE FROM swarm_local_boards WHERE engine_id = ? AND member_id = ? AND assignment_id = ?")
+			.run(engineId, memberId, LOCAL_BOARD_FORK_SCOPE);
+	}
+
 	upsertLocalBoardItem(input: {
 		engineId: string;
 		memberId: string;
@@ -2167,10 +2218,27 @@ export class EngineStore {
 		kind: SentinelSwarmLocalBoardItemKind;
 		key: string;
 		content: string;
+		status?: LocalBoardIntentStatus;
+		requires?: string[];
+		source?: LocalBoardItemSource;
 	}): SentinelSwarmLocalBoard {
-		return this.upsertLocalBoardItems({
-			...input,
-			items: [{ kind: input.kind, key: input.key, content: input.content }],
+		return this.inTransaction(() => {
+			const initial = this.ensureLocalBoard(input).board;
+			const next = upsertLocalBoardItemOnBoard(
+				initial,
+				{
+					kind: input.kind,
+					key: input.key,
+					content: input.content,
+					...(input.status !== undefined ? { status: input.status } : {}),
+					...(input.requires !== undefined ? { requires: input.requires } : {}),
+					...(input.source !== undefined ? { source: input.source } : {}),
+				},
+				Date.now(),
+			);
+			this.consumeLocalBoardForkSnapshot(input.engineId, input.memberId);
+			this.saveLocalBoard(next);
+			return next;
 		});
 	}
 
@@ -2181,21 +2249,51 @@ export class EngineStore {
 		assignmentId: string;
 		goal: string;
 		origin: string;
-		items: ReadonlyArray<{ kind: SentinelSwarmLocalBoardItemKind; key: string; content: string }>;
+		items: ReadonlyArray<{
+			kind: SentinelSwarmLocalBoardItemKind;
+			key: string;
+			content: string;
+			status?: LocalBoardIntentStatus;
+			requires?: string[];
+			source?: LocalBoardItemSource;
+		}>;
 	}): SentinelSwarmLocalBoard {
 		return this.inTransaction(() => {
 			const initial = this.ensureLocalBoard(input).board;
 			const now = Date.now();
-			let next = initial;
-			for (const item of input.items) {
-				next = upsertLocalBoardItemOnBoard(next, item, now);
+			const result = applyLocalBoardBatchOnBoard(
+				initial,
+				input.items.map((item) => ({ ...item, op: "upsert" as const })),
+				now,
+			);
+			const failed = result.results.find((item) => !item.ok);
+			if (failed) throw new Error(failed.error ?? "批量写入私有小黑板失败");
+			if (result.applied > 0) {
+				this.consumeLocalBoardForkSnapshot(input.engineId, input.memberId);
+				this.saveLocalBoard(result.board);
 			}
-			if (input.items.length > 0) {
-				// One atomic batch counts as one revision bump.
-				next = { ...next, revision: initial.revision + 1, updatedAt: now };
-				this.saveLocalBoard(next);
+			return result.board;
+		});
+	}
+
+	/** Apply a mixed batch of upsert/remove/conclude items with per-item results. */
+	applyLocalBoardBatch(input: {
+		engineId: string;
+		memberId: string;
+		assignmentId: string;
+		goal: string;
+		origin: string;
+		items: readonly LocalBoardBatchInputItem[];
+		options?: LocalBoardUpsertOptions;
+	}): LocalBoardBatchResult {
+		return this.inTransaction(() => {
+			const initial = this.ensureLocalBoard(input).board;
+			const result = applyLocalBoardBatchOnBoard(initial, input.items, Date.now(), input.options);
+			if (result.applied > 0) {
+				this.consumeLocalBoardForkSnapshot(input.engineId, input.memberId);
+				this.saveLocalBoard(result.board);
 			}
-			return next;
+			return result;
 		});
 	}
 
@@ -2211,7 +2309,10 @@ export class EngineStore {
 		return this.inTransaction(() => {
 			const { board } = this.ensureLocalBoard(input);
 			const result = removeLocalBoardItemOnBoard(board, { kind: input.kind, key: input.key });
-			if (result.changed) this.saveLocalBoard(result.board);
+			if (result.changed) {
+				this.consumeLocalBoardForkSnapshot(input.engineId, input.memberId);
+				this.saveLocalBoard(result.board);
+			}
 			return result;
 		});
 	}
@@ -2226,15 +2327,22 @@ export class EngineStore {
 		intentKey: string;
 		factKey?: string;
 		content: string;
+		source?: LocalBoardItemSource;
 	}): SentinelSwarmLocalBoard {
 		return this.inTransaction(() => {
 			const initial = this.ensureLocalBoard(input).board;
 			const now = Date.now();
 			const next = concludeLocalBoardIntentOnBoard(
 				initial,
-				{ intentKey: input.intentKey, factKey: input.factKey, content: input.content },
+				{
+					intentKey: input.intentKey,
+					factKey: input.factKey,
+					content: input.content,
+					...(input.source !== undefined ? { source: input.source } : {}),
+				},
 				now,
 			);
+			this.consumeLocalBoardForkSnapshot(input.engineId, input.memberId);
 			this.saveLocalBoard(next);
 			return next;
 		});
@@ -2251,6 +2359,7 @@ export class EngineStore {
 		return this.inTransaction(() => {
 			const { board } = this.ensureLocalBoard(input);
 			const next = clearLocalBoardOnBoard(board, input.kind);
+			this.consumeLocalBoardForkSnapshot(input.engineId, input.memberId);
 			this.saveLocalBoard(next);
 			return next;
 		});
@@ -2274,8 +2383,57 @@ export class EngineStore {
 				revision: board.revision + 1,
 				updatedAt: now,
 			};
+			this.consumeLocalBoardForkSnapshot(input.engineId, input.memberId);
 			this.saveLocalBoard(next);
 			return next;
+		});
+	}
+
+	/**
+	 * Copy an assignment board from one member to a new owner when the new
+	 * owner has no non-empty board for that assignment yet. The source row is
+	 * kept for audit.
+	 */
+	copyLocalBoardForAssignment(input: {
+		engineId: string;
+		fromMemberId: string;
+		toMemberId: string;
+		assignmentId: string;
+		origin: string;
+		goal?: string;
+	}): SentinelSwarmLocalBoard | undefined {
+		if (input.fromMemberId === input.toMemberId) return undefined;
+		return this.inTransaction(() => {
+			const source = this.getLocalBoard(input.engineId, input.fromMemberId, input.assignmentId);
+			if (!source) return undefined;
+			const existing = this.getLocalBoard(input.engineId, input.toMemberId, input.assignmentId);
+			const existingEmpty =
+				!existing ||
+				(existing.facts.length === 0 &&
+					existing.intents.length === 0 &&
+					existing.deadEnds.length === 0 &&
+					existing.hints.length === 0);
+			if (!existingEmpty) return existing;
+			const now = Date.now();
+			const origin = `${input.origin}；transfer 继承自 ${input.fromMemberId}（独立副本）`.slice(
+				0,
+				LOCAL_BOARD_MAX_ORIGIN_CHARS,
+			);
+			const cloned: SentinelSwarmLocalBoard = {
+				...source,
+				memberId: input.toMemberId,
+				goal: (input.goal?.trim() || existing?.goal || source.goal).slice(0, LOCAL_BOARD_MAX_GOAL_CHARS),
+				origin,
+				facts: source.facts.map((item) => cloneLocalBoardItem(item, { source: "fork" })),
+				intents: source.intents.map((item) => cloneLocalBoardItem(item, { source: "fork" })),
+				deadEnds: source.deadEnds.map((item) => cloneLocalBoardItem(item, { source: "fork" })),
+				hints: source.hints.map((item) => cloneLocalBoardItem(item, { source: "fork" })),
+				revision: (existing?.revision ?? source.revision) + 1,
+				createdAt: existing?.createdAt ?? now,
+				updatedAt: now,
+			};
+			this.insertLocalBoardRow(cloned);
+			return cloned;
 		});
 	}
 
@@ -2569,10 +2727,10 @@ function localBoardFromRow(row: LocalBoardRow): SentinelSwarmLocalBoard {
 		assignmentId: row.assignment_id,
 		goal: row.goal ?? "",
 		origin: row.origin ?? "",
-		facts: parseJson<SentinelSwarmLocalBoardItem[]>(row.facts, []),
-		intents: parseJson<SentinelSwarmLocalBoardItem[]>(row.intents, []),
-		deadEnds: parseJson<SentinelSwarmLocalBoardItem[]>(row.dead_ends, []),
-		hints: parseJson<SentinelSwarmLocalBoardItem[]>(row.hints, []),
+		facts: normalizeStoredLocalBoardItems("fact", parseJson<SentinelSwarmLocalBoardItem[]>(row.facts, [])),
+		intents: normalizeStoredLocalBoardItems("intent", parseJson<SentinelSwarmLocalBoardItem[]>(row.intents, [])),
+		deadEnds: normalizeStoredLocalBoardItems("dead_end", parseJson<SentinelSwarmLocalBoardItem[]>(row.dead_ends, [])),
+		hints: normalizeStoredLocalBoardItems("hint", parseJson<SentinelSwarmLocalBoardItem[]>(row.hints, [])),
 		revision: Number(row.revision ?? 1),
 		createdAt: row.created_at,
 		updatedAt: row.updated_at,
@@ -2590,13 +2748,25 @@ function gateModeFromRow(raw: unknown): SentinelEngineGateMode {
 	return "auto";
 }
 
+/**
+ * Process-wide default for `capabilities.localBoard` at engine creation time.
+ * `0`/`false`/`off` turn the private local blackboard off; anything else,
+ * including unset, leaves it on. Existing rows are never re-read through this.
+ */
+export function localBoardEnvDefault(): boolean {
+	const raw = process.env.SENTINEL_SWARM_LOCAL_BOARD?.trim().toLowerCase();
+	return !(raw === "0" || raw === "false" || raw === "off");
+}
+
 export function normalizeCapabilities(
 	value: Partial<SentinelEngineCapabilities> | null | undefined,
+	options: { localBoardDefault?: boolean } = {},
 ): SentinelEngineCapabilities {
 	return {
 		droid: value?.droid === true,
 		ios: value?.ios === true,
 		credentials: value?.credentials === true,
+		localBoard: typeof value?.localBoard === "boolean" ? value.localBoard : (options.localBoardDefault ?? true),
 	};
 }
 

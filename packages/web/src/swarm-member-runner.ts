@@ -15,6 +15,7 @@
 import { type AgentSessionEvent, LOOP_GUARD_CUSTOM_TYPE, type SessionManager } from "@earendil-works/pi-coding-agent";
 import { addUsage, diffUsage, emptyUsage } from "./goal.ts";
 import { t } from "./i18n.ts";
+import { isSwarmPlaybookMetaTool, SWARM_PLAYBOOK_CUE_CUSTOM_TYPE } from "./playbook-swarm.ts";
 import type { SentinelEngineEvent, SentinelGoalUsage, SentinelSwarmMember } from "./protocol.ts";
 import { messageText } from "./transcript.ts";
 
@@ -53,18 +54,96 @@ export interface SwarmTurnOutcome {
 
 export type MemberEventStep = Omit<SentinelEngineEvent, "seq">;
 
+export interface LocalBoardCompactionDigest {
+	text: string;
+	signature: string;
+}
+
+export interface LocalBoardDigestInjectionResult {
+	signature: string;
+	chars: number;
+	retried: boolean;
+	ok: boolean;
+	error?: string;
+}
+
+export interface LocalBoardCheckpointInput {
+	toolEndsSinceLocalBoard: number;
+	toolEndsSinceCheckpoint: number;
+	elapsedMs: number;
+	checkpointsSent: number;
+	writesThisTurn: number;
+	boardSignature?: string;
+}
+
+export interface LocalBoardCheckpointResult {
+	text: string;
+	signature?: string;
+	details?: unknown;
+}
+
+export interface SwarmPlaybookCueInput {
+	toolName: string;
+	args: unknown;
+	result: unknown;
+	isError?: boolean;
+	toolCallId?: string;
+	parentToolCallId?: string;
+	cuesSentThisTurn: number;
+	now: number;
+}
+
+export interface SwarmPlaybookCueResult {
+	text: string;
+	signature?: string;
+	details?: unknown;
+	note?: string;
+	customType?: string;
+}
+
+export function isLocalBoardWriteAction(action: string | undefined): boolean {
+	return (
+		action === "upsert" || action === "conclude" || action === "remove" || action === "clear" || action === "set_goal"
+	);
+}
+
+const CHECKPOINT_TOOL_THRESHOLD = 12;
+const CHECKPOINT_TIME_THRESHOLD_MS = 4 * 60_000;
+const CHECKPOINT_TIME_MIN_TOOL_ENDS = 2;
+const CHECKPOINT_WATCHDOG_INTERVAL_MS = 60_000;
+const CHECKPOINT_WATCHDOG_TIME_THRESHOLD_MS = 6 * 60_000;
+const CHECKPOINT_COOLDOWN_MS = 6 * 60_000;
+const CHECKPOINT_MAX_PER_TURN = 4;
+
 export interface SwarmMemberRunnerHooks {
 	onSessionReady(sessionId: string): void;
 	onEvent(event: MemberEventStep): void;
 	onProgress(usage: SentinelGoalUsage): void;
 	/** Context compaction about to run: sync the workspace mirror and record a status event. */
 	onCompactionStart?(reason: string): void;
+	/** Context compaction finished, for metrics/status notes. */
+	onCompactionEnd?(reason: string, aborted: boolean, durationMs: number): void;
 	/** Compact local-board digest to re-inject into the session once compaction ends. */
-	localBoardDigestForCompaction?(): string | undefined;
+	localBoardDigestForCompaction?(): LocalBoardCompactionDigest | undefined;
+	/** Reported after a compaction digest injection attempt (success or failure). */
+	onLocalBoardDigestInjected?(result: LocalBoardDigestInjectionResult): void;
+	/** Mid-turn checkpoint decision hook; returns text to steer into the session. */
+	localBoardCheckpoint?(input: LocalBoardCheckpointInput): LocalBoardCheckpointResult | undefined;
+	/**
+	 * Event-driven playbook cue hook called on each non-nested tool end. The
+	 * engine hook owns card matching, read/hinted dedupe and cooldown; the runner
+	 * owns per-turn counting and delivery as a steer custom message.
+	 */
+	playbookCue?(input: SwarmPlaybookCueInput): SwarmPlaybookCueResult | undefined;
 }
 
-export const EXECUTOR_APPEND_PROMPT = [
-	"你是全链哨兵 Swarm 工程团队的具名执行者（Executor）。所有成员共享同一块公开黑板，通过 @名称 / @分组 / @all 协作。",
+const EXECUTOR_LOCAL_BOARD_LINE =
+	"- 每个分工有仅你可见的私有小黑板：用 local_board 按 key 记录 fact/intent/dead_end/hint（可 items 批量；intent 可选 status/requires；事实后续线索写 `=> next1, next2`；收尾前刷新，完成 intent 用 conclude）；工作区 .swarm/local-board.md 是只读镜像。";
+
+const EXECUTOR_CLOSING_LINE =
+	"- 对纯知会广播不需要回复「收到」；完成本轮动作后直接结束回复进入等待态（等待不消耗 token）。";
+
+const EXECUTOR_INSTRUCTIONS = [
 	"工作纪律：",
 	"- 严格在协调者公开分工规定的目标范围和禁止事项内工作；授权不明或可能泄露机密/改变系统配置时停止相关动作，并在黑板向 @coordinator 报告阻塞，不猜测授权。",
 	"- 原始工具输出保存在你自己的会话与证据文件中；在黑板发言时只写关键发现、进度、问题和结构化 evidence_refs，不要整段粘贴冗长日志。",
@@ -74,8 +153,19 @@ export const EXECUTOR_APPEND_PROMPT = [
 	"- 收到验证者的返工要求时，直接在本会话继续补充证据或修正结论，再调用 swarm_submit_artifact 提交新版本（返工仍在原分工提交，不要用派生代替返工）。",
 	"- 如果某个成果或复核延伸出新的独立工作，可调用 swarm_derive_assignment 派生子分工：必须且只能提供 source_artifact_id 或 source_review_id 之一，并写清 title 和 objective。执行者派生由你自己负责；验证者派生会自动归来源成果作者。新分工继承来源分工的对象、目标、范围、事项类型和复核要求，不继承验收标准；你不能新建对象或扩大范围，需要跨对象处理时 @coordinator。",
 	"- 你不能添加/移除团队成员；如果当前会话挂载了 spawn_agent，可用于你职责范围内的局部并行子任务（如并行检索模块或单点探测，不进入全局黑板且共享你的预算）；需要跨方向协作时在黑板 @对应成员 或 @coordinator。",
-	"- 每个分工有仅你可见的私有小黑板：用 local_board 工具按 key 记录事实（fact）、未完成方向（intent）、已排除死路（dead_end）和线索（hint）；一次发现多条时用 items 批量写入以减少调用，只为下一步直接候选写 intent（不要为每个提示端点各写一条）；事实的后续引导写在描述尾部 `=> next1, next2`，摘要会保留该尾部。长日志写入工作区文件再引用路径，不要粘贴大段内容。私有小黑板不广播、不唤醒成员；工作区 .swarm/local-board.md 是完整只读镜像，本地子代理也可只读查看。收尾提交、上下文压缩或切换分工前，先用 local_board 刷新关键事实与未完成 intent，避免后续轮次或子代理重复探索死路。某条 intent 已完成时用 action=conclude 一步写入结论事实并关闭该 intent。",
-	"- 对纯知会广播不需要回复「收到」；完成本轮动作后直接结束回复进入等待态（等待不消耗 token）。",
+];
+
+export const EXECUTOR_APPEND_PROMPT = [
+	"你是全链哨兵 Swarm 工程团队的具名执行者（Executor）。所有成员共享同一块公开黑板，通过 @名称 / @分组 / @all 协作。",
+	...EXECUTOR_INSTRUCTIONS,
+	EXECUTOR_LOCAL_BOARD_LINE,
+	EXECUTOR_CLOSING_LINE,
+].join("\n");
+
+const EXECUTOR_APPEND_PROMPT_NO_LOCAL_BOARD = [
+	"你是全链哨兵 Swarm 工程团队的具名执行者（Executor）。所有成员共享同一块公开黑板，通过 @名称 / @分组 / @all 协作。",
+	...EXECUTOR_INSTRUCTIONS,
+	EXECUTOR_CLOSING_LINE,
 ].join("\n");
 
 export const VERIFIER_APPEND_PROMPT = [
@@ -89,8 +179,7 @@ export const VERIFIER_APPEND_PROMPT = [
 	"- 你不能添加/移除成员，也不能派生子代理；核查完毕后结束本轮回复进入等待态。",
 ].join("\n");
 
-export const TEAM_EXECUTOR_APPEND_PROMPT = [
-	"你是蜂群团队的具名执行者（Executor）。所有成员共享同一块公开黑板，通过 @名称 / @分组 / @all 协作。",
+const TEAM_EXECUTOR_INSTRUCTIONS = [
 	"工作纪律：",
 	"- 严格在协调者公开分工规定的范围和禁止事项内工作；遇到权限不明、可能泄露敏感信息或改变系统状态时停止相关动作，并在黑板向 @coordinator 报告阻塞，不猜测授权。",
 	"- 原始工具输出保存在你自己的会话与证据文件中；在黑板发言时只写关键发现、进度、问题和结构化 evidence_refs，不要整段粘贴冗长日志。",
@@ -99,9 +188,30 @@ export const TEAM_EXECUTOR_APPEND_PROMPT = [
 	"- 收到验证者的返工要求时，直接在本会话继续补充证据或修正结论，再调用 swarm_submit_artifact 提交新版本（返工仍在原分工提交，不要用派生代替返工）。",
 	"- 如果某个成果或复核延伸出新的独立工作，可调用 swarm_derive_assignment 派生子分工：必须且只能提供 source_artifact_id 或 source_review_id 之一，并写清 title 和 objective。执行者派生由你自己负责；验证者派生会自动归来源成果作者。新分工继承来源分工的对象、目标、范围、事项类型和复核要求，不继承验收标准；你不能新建对象或扩大范围，需要跨对象处理时 @coordinator。",
 	"- 你不能添加/移除团队成员；如果当前会话挂载了 spawn_agent，可用于你职责范围内的局部并行子任务（如并行检索模块或单点探测，不进入全局黑板且共享你的预算）；需要跨方向协作时在黑板 @对应成员 或 @coordinator。",
-	"- 每个分工有仅你可见的私有小黑板：用 local_board 工具按 key 记录事实（fact）、未完成方向（intent）、已排除死路（dead_end）和线索（hint）；一次发现多条时用 items 批量写入以减少调用，只为下一步直接候选写 intent（不要为每个提示端点各写一条）；事实的后续引导写在描述尾部 `=> next1, next2`，摘要会保留该尾部。长日志写入工作区文件再引用路径，不要粘贴大段内容。私有小黑板不广播、不唤醒成员；工作区 .swarm/local-board.md 是完整只读镜像，本地子代理也可只读查看。收尾提交、上下文压缩或切换分工前，先用 local_board 刷新关键事实与未完成 intent，避免后续轮次或子代理重复探索死路。某条 intent 已完成时用 action=conclude 一步写入结论事实并关闭该 intent。",
-	"- 对纯知会广播不需要回复「收到」；完成本轮动作后直接结束回复进入等待态（等待不消耗 token）。",
+];
+
+export const TEAM_EXECUTOR_APPEND_PROMPT = [
+	"你是蜂群团队的具名执行者（Executor）。所有成员共享同一块公开黑板，通过 @名称 / @分组 / @all 协作。",
+	...TEAM_EXECUTOR_INSTRUCTIONS,
+	EXECUTOR_LOCAL_BOARD_LINE,
+	EXECUTOR_CLOSING_LINE,
 ].join("\n");
+
+const TEAM_EXECUTOR_APPEND_PROMPT_NO_LOCAL_BOARD = [
+	"你是蜂群团队的具名执行者（Executor）。所有成员共享同一块公开黑板，通过 @名称 / @分组 / @all 协作。",
+	...TEAM_EXECUTOR_INSTRUCTIONS,
+	EXECUTOR_CLOSING_LINE,
+].join("\n");
+
+/**
+ * Executor role append prompt. With the local board disabled the private
+ * local-board paragraph is dropped so no `local_board` tool text reaches the
+ * model in pure big-blackboard mode.
+ */
+export function executorAppendPrompt(team: boolean, localBoardEnabled: boolean): string {
+	if (team) return localBoardEnabled ? TEAM_EXECUTOR_APPEND_PROMPT : TEAM_EXECUTOR_APPEND_PROMPT_NO_LOCAL_BOARD;
+	return localBoardEnabled ? EXECUTOR_APPEND_PROMPT : EXECUTOR_APPEND_PROMPT_NO_LOCAL_BOARD;
+}
 
 export const TEAM_VERIFIER_APPEND_PROMPT = [
 	"你是蜂群团队的独立验证者（Verifier）。你的职责是独立审查原始证据，验证执行者提交的候选成果，并对每个成果版本给出客观复核结论。",
@@ -144,8 +254,11 @@ export class SwarmMemberTurnRunner {
 	private releaseSession: (() => void) | undefined;
 	private unsubscribe: () => void = () => {};
 	private toolStartTimes = new Map<string, number>();
+	private toolArgsByCallId = new Map<string, unknown>();
 	private subagentUsage: SentinelGoalUsage = emptyUsage();
 	private timeLimitTimer: NodeJS.Timeout | undefined;
+	private checkpointTimer: NodeJS.Timeout | undefined;
+	private compactionStartedAt: number | undefined;
 	private cancelled = false;
 	private cancelReason: string | undefined;
 	/** Set when the time limit, not a caller, stopped the turn. */
@@ -153,6 +266,16 @@ export class SwarmMemberTurnRunner {
 	/** True while a turn is open, so a turn that never started reports no end status. */
 	private turnOpen = false;
 	private settled = false;
+	private toolEndsSinceLocalBoard = 0;
+	private toolEndsSinceCheckpoint = 0;
+	private lastActivityAt = 0;
+	private lastCheckpointAt = 0;
+	private checkpointsSent = 0;
+	private writesThisTurn = 0;
+	private playbookCuesSent = 0;
+	private cueBlockedParentCallIds = new Set<string>();
+	private localBoardActionByCallId = new Map<string, string>();
+	private localBoardSignature: string | undefined;
 	private resolveTurn: ((outcome: SwarmTurnOutcome) => void) | undefined;
 
 	constructor(
@@ -184,6 +307,17 @@ export class SwarmMemberTurnRunner {
 
 	/** Execute one wake turn against the member's persistent session and wait until settled. */
 	async runTurn(promptText: string): Promise<SwarmTurnOutcome> {
+		this.toolEndsSinceLocalBoard = 0;
+		this.toolEndsSinceCheckpoint = 0;
+		this.lastActivityAt = Date.now();
+		this.lastCheckpointAt = 0;
+		this.checkpointsSent = 0;
+		this.writesThisTurn = 0;
+		this.playbookCuesSent = 0;
+		this.cueBlockedParentCallIds.clear();
+		this.toolArgsByCallId.clear();
+		this.localBoardActionByCallId.clear();
+		this.localBoardSignature = undefined;
 		if (this.cancelled) {
 			return {
 				kind: this.timedOut ? "time_limit_exhausted" : "aborted",
@@ -236,6 +370,7 @@ export class SwarmMemberTurnRunner {
 			this.resolveTurn = resolve;
 			this.turnOpen = true;
 			this.unsubscribe = acquired.session.subscribe((event) => this.onEvent(event));
+			this.armCheckpointWatchdog();
 			this.armTimeLimit();
 			this.push({ kind: "status", status: "running", note: `成员 @${this.member.name} 开始本轮执行` });
 
@@ -257,6 +392,7 @@ export class SwarmMemberTurnRunner {
 		this.cancelReason = reason;
 		if (this.settled) return;
 		if (this.timeLimitTimer) clearTimeout(this.timeLimitTimer);
+		this.clearCheckpointWatchdog();
 		try {
 			if (this.session && !this.session.isIdle) {
 				await this.session.abort();
@@ -297,11 +433,32 @@ export class SwarmMemberTurnRunner {
 			}
 			this.hooks.onProgress(this.currentUsage());
 		} else if (event.type === "tool_execution_start") {
-			if (event.toolCallId) this.toolStartTimes.set(event.toolCallId, Date.now());
+			if (event.parentToolCallId && isSwarmPlaybookMetaTool(event.toolName)) {
+				this.cueBlockedParentCallIds.add(event.parentToolCallId);
+			}
+			if (event.toolCallId) {
+				this.toolStartTimes.set(event.toolCallId, Date.now());
+				this.toolArgsByCallId.set(event.toolCallId, event.args);
+			}
+			if (event.toolName === "local_board" && event.toolCallId && !event.parentToolCallId) {
+				const action = (event.args as { action?: unknown } | undefined)?.action;
+				this.localBoardActionByCallId.set(event.toolCallId, typeof action === "string" ? action : "unknown");
+			}
 			this.push({ kind: "tool_start", toolName: event.toolName, toolCallId: event.toolCallId, args: event.args });
 		} else if (event.type === "tool_execution_end") {
 			const startedAt = event.toolCallId ? this.toolStartTimes.get(event.toolCallId) : undefined;
-			if (event.toolCallId) this.toolStartTimes.delete(event.toolCallId);
+			const toolArgs = event.toolCallId ? this.toolArgsByCallId.get(event.toolCallId) : undefined;
+			if (event.toolCallId) {
+				this.toolStartTimes.delete(event.toolCallId);
+				this.toolArgsByCallId.delete(event.toolCallId);
+			}
+			if (event.parentToolCallId && isSwarmPlaybookMetaTool(event.toolName)) {
+				this.cueBlockedParentCallIds.add(event.parentToolCallId);
+			}
+			const blockedByNestedMeta =
+				!event.parentToolCallId &&
+				event.toolCallId !== undefined &&
+				this.cueBlockedParentCallIds.delete(event.toolCallId);
 			this.push({
 				kind: "tool_end",
 				toolName: event.toolName,
@@ -310,31 +467,208 @@ export class SwarmMemberTurnRunner {
 				output: toolResultText(event.result),
 				...(startedAt !== undefined ? { durationMs: Math.max(0, Date.now() - startedAt) } : {}),
 			});
+			this.onToolExecutionEndForLocalBoardCheckpoint(event);
+			if (!blockedByNestedMeta) this.maybeRunPlaybookCue(event, toolArgs);
 		} else if (event.type === "compaction_start") {
+			this.compactionStartedAt = Date.now();
 			this.hooks.onCompactionStart?.(event.reason);
 		} else if (event.type === "compaction_end") {
-			if (!event.aborted) {
-				const digest = this.hooks.localBoardDigestForCompaction?.();
-				const session = this.session;
-				if (digest && session?.sendCustomMessage) {
-					void session
-						.sendCustomMessage(
-							{
-								customType: "swarm-local-board-digest",
-								content: digest,
-								display: false,
-								details: { kind: "compaction-local-board-digest" },
-							},
-							{ deliverAs: "steer" },
-						)
-						.catch(() => {
-							// Best-effort injection; the system prompt digest and mirror file remain authoritative.
-						});
-				}
-			}
+			const durationMs =
+				this.compactionStartedAt !== undefined ? Math.max(0, Date.now() - this.compactionStartedAt) : 0;
+			this.compactionStartedAt = undefined;
+			this.hooks.onCompactionEnd?.(event.reason, event.aborted === true, durationMs);
+			if (!event.aborted) void this.reinjectLocalBoardDigest();
 		} else if (event.type === "agent_settled") {
 			this.onAgentSettled(event.aborted);
 		}
+	}
+
+	private onToolExecutionEndForLocalBoardCheckpoint(event: {
+		toolName: string;
+		toolCallId?: string;
+		isError?: boolean;
+		parentToolCallId?: string;
+	}): void {
+		if (event.parentToolCallId) return;
+		const now = Date.now();
+		const action = event.toolCallId ? this.localBoardActionByCallId.get(event.toolCallId) : undefined;
+		if (event.toolCallId) this.localBoardActionByCallId.delete(event.toolCallId);
+		if (event.toolName === "local_board" && event.isError !== true) {
+			this.toolEndsSinceLocalBoard = 0;
+			this.lastActivityAt = now;
+			if (isLocalBoardWriteAction(action)) this.writesThisTurn += 1;
+			return;
+		}
+		this.toolEndsSinceLocalBoard += 1;
+		this.toolEndsSinceCheckpoint += 1;
+		this.maybeRunLocalBoardCheckpoint(now);
+	}
+
+	private maybeRunPlaybookCue(
+		event: {
+			toolName: string;
+			toolCallId?: string;
+			isError?: boolean;
+			result?: unknown;
+			parentToolCallId?: string;
+		},
+		args: unknown,
+	): void {
+		const hook = this.hooks.playbookCue;
+		if (!hook) return;
+		if (event.parentToolCallId) return;
+		const session = this.session;
+		if (!session || !session.sendCustomMessage) return;
+		if (!this.turnOpen || this.settled || this.cancelled || !session.isStreaming) return;
+		const now = Date.now();
+		let cue: SwarmPlaybookCueResult | undefined;
+		try {
+			cue = hook({
+				toolName: event.toolName,
+				args,
+				result: event.result,
+				isError: event.isError === true,
+				...(event.toolCallId ? { toolCallId: event.toolCallId } : {}),
+				...(event.parentToolCallId ? { parentToolCallId: event.parentToolCallId } : {}),
+				cuesSentThisTurn: this.playbookCuesSent,
+				now,
+			});
+		} catch {
+			return;
+		}
+		if (!cue || typeof cue.text !== "string" || !cue.text.trim()) return;
+		this.playbookCuesSent += 1;
+		try {
+			const sent = session.sendCustomMessage(
+				{
+					customType: cue.customType ?? SWARM_PLAYBOOK_CUE_CUSTOM_TYPE,
+					content: cue.text,
+					display: false,
+					...(cue.details !== undefined ? { details: cue.details } : {}),
+				},
+				{ deliverAs: "steer" },
+			);
+			if (sent && typeof sent.catch === "function") void sent.catch(() => {});
+		} catch {
+			// Best-effort mid-turn cue; never interrupt the tool loop.
+		}
+		this.push({
+			kind: "status",
+			status: "running",
+			note: cue.note ?? `打法卡提示已注入（${event.toolName}）`,
+		});
+	}
+
+	private maybeRunLocalBoardCheckpoint(now: number): void {
+		const hook = this.hooks.localBoardCheckpoint;
+		const session = this.session;
+		if (!hook || !session?.sendCustomMessage) return;
+		if (!this.turnOpen || this.settled || this.cancelled || !session.isStreaming) return;
+		if (this.checkpointsSent >= CHECKPOINT_MAX_PER_TURN) return;
+		const elapsedMs = Math.max(0, now - this.lastActivityAt);
+		const toolTriggered = this.toolEndsSinceCheckpoint >= CHECKPOINT_TOOL_THRESHOLD;
+		const timeTriggered =
+			elapsedMs >= CHECKPOINT_TIME_THRESHOLD_MS && this.toolEndsSinceCheckpoint >= CHECKPOINT_TIME_MIN_TOOL_ENDS;
+		// Wall-clock watchdog: fires even while a single long/hung tool is running
+		// with zero completed tool ends; the steer is delivered once it returns.
+		const watchdogTriggered = elapsedMs >= CHECKPOINT_WATCHDOG_TIME_THRESHOLD_MS;
+		if (!toolTriggered && !timeTriggered && !watchdogTriggered) return;
+		if (this.lastCheckpointAt !== 0 && now - this.lastCheckpointAt < CHECKPOINT_COOLDOWN_MS) return;
+		const toolEndsWithoutUpdate = this.toolEndsSinceLocalBoard;
+		const input: LocalBoardCheckpointInput = {
+			toolEndsSinceLocalBoard: toolEndsWithoutUpdate,
+			toolEndsSinceCheckpoint: this.toolEndsSinceCheckpoint,
+			elapsedMs,
+			checkpointsSent: this.checkpointsSent,
+			writesThisTurn: this.writesThisTurn,
+			...(this.localBoardSignature !== undefined ? { boardSignature: this.localBoardSignature } : {}),
+		};
+		let result: LocalBoardCheckpointResult | undefined;
+		try {
+			result = hook(input);
+		} catch {
+			return;
+		}
+		if (!result || typeof result.text !== "string" || !result.text.trim()) return;
+		const checkpointNumber = this.checkpointsSent + 1;
+		this.checkpointsSent = checkpointNumber;
+		this.lastCheckpointAt = now;
+		this.toolEndsSinceCheckpoint = 0;
+		this.toolEndsSinceLocalBoard = 0;
+		this.lastActivityAt = now;
+		if (result.signature !== undefined) this.localBoardSignature = result.signature;
+		const details = result.details ?? {
+			kind: "mid-turn-local-board-checkpoint",
+			checkpoint: checkpointNumber,
+			toolEnds: input.toolEndsSinceCheckpoint,
+			elapsedMs: input.elapsedMs,
+			toolEndsSinceLocalBoard: toolEndsWithoutUpdate,
+			reason: toolTriggered ? "tool_threshold" : timeTriggered ? "time_threshold" : "wall_clock",
+		};
+		try {
+			const sent = session.sendCustomMessage(
+				{
+					customType: "swarm-local-board-checkpoint",
+					content: result.text,
+					display: false,
+					details,
+				},
+				{ deliverAs: "steer" },
+			);
+			if (sent && typeof sent.catch === "function") void sent.catch(() => {});
+		} catch {
+			// Best-effort mid-turn injection; never interrupt the tool loop.
+		}
+		this.push({
+			kind: "status",
+			status: "running",
+			note: `私有小黑板检查点 #${checkpointNumber} 已注入（${toolEndsWithoutUpdate} 次工具调用未更新）`,
+		});
+	}
+
+	/**
+	 * Re-inject the current local-board digest after compaction. Dedupe is done
+	 * by the hook (signature changes since the last wake injection); the send is
+	 * awaited with one retry and reported through `onLocalBoardDigestInjected`.
+	 */
+	private async reinjectLocalBoardDigest(): Promise<void> {
+		const digest = this.hooks.localBoardDigestForCompaction?.();
+		if (!digest || !digest.text.trim()) return;
+		const session = this.session;
+		if (!session?.sendCustomMessage) return;
+		const options = session.isStreaming ? { deliverAs: "steer" as const } : { triggerTurn: false };
+		let lastError: unknown;
+		for (let attempt = 0; attempt < 2; attempt += 1) {
+			try {
+				await session.sendCustomMessage(
+					{
+						customType: "swarm-local-board-digest",
+						content: digest.text,
+						display: false,
+						details: { kind: "compaction-local-board-digest", signature: digest.signature },
+					},
+					options,
+				);
+				// Coordinate checkpoint dedupe with the newly injected compaction digest.
+				this.localBoardSignature = digest.signature;
+				this.hooks.onLocalBoardDigestInjected?.({
+					signature: digest.signature,
+					chars: digest.text.length,
+					retried: attempt > 0,
+					ok: true,
+				});
+				return;
+			} catch (error) {
+				lastError = error;
+			}
+		}
+		this.hooks.onLocalBoardDigestInjected?.({
+			signature: digest.signature,
+			chars: digest.text.length,
+			retried: true,
+			ok: false,
+			error: errorText(lastError),
+		});
 	}
 
 	private onAgentSettled(aborted: boolean): void {
@@ -407,6 +741,24 @@ export class SwarmMemberTurnRunner {
 		this.timeLimitTimer.unref?.();
 	}
 
+	private armCheckpointWatchdog(): void {
+		if (this.checkpointTimer || !this.hooks.localBoardCheckpoint) return;
+		this.checkpointTimer = setInterval(() => {
+			try {
+				this.maybeRunLocalBoardCheckpoint(Date.now());
+			} catch {
+				// A watchdog tick must never break the turn.
+			}
+		}, CHECKPOINT_WATCHDOG_INTERVAL_MS);
+		this.checkpointTimer.unref?.();
+	}
+
+	private clearCheckpointWatchdog(): void {
+		if (!this.checkpointTimer) return;
+		clearInterval(this.checkpointTimer);
+		this.checkpointTimer = undefined;
+	}
+
 	private finishTurn(outcome: SwarmTurnOutcome): void {
 		if (this.settled) return;
 		this.settled = true;
@@ -429,6 +781,7 @@ export class SwarmMemberTurnRunner {
 	}
 
 	private cleanup(): void {
+		this.clearCheckpointWatchdog();
 		this.unsubscribe();
 		this.unsubscribe = () => {};
 		const release = this.releaseSession;

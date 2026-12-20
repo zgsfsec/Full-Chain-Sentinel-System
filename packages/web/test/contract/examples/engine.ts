@@ -35,6 +35,9 @@ const sampleLocalBoard = {
 		{
 			key: "sso-bypass",
 			content: "验证 SSO 回调是否复用 state",
+			status: "blocked" as const,
+			requires: ["login-endpoint"],
+			source: "manual" as const,
 			createdAt: 1763973000000,
 			updatedAt: 1763973001000,
 		},
@@ -293,6 +296,7 @@ const sampleEngine = {
 		droid: false,
 		ios: false,
 		credentials: true,
+		localBoard: true,
 	},
 	createdAt: 1763973000000,
 	startedAt: 1763973000000,
@@ -386,6 +390,7 @@ export const client = {
 				droid: false,
 				ios: false,
 				credentials: true,
+				localBoard: false,
 			},
 			schedule: {
 				timezone: "text",

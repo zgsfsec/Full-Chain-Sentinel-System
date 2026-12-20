@@ -22,10 +22,15 @@ import {
 	classifyModelError,
 	EXECUTOR_APPEND_PROMPT,
 	errorText,
+	executorAppendPrompt,
+	type LocalBoardCheckpointInput,
+	type LocalBoardDigestInjectionResult,
 	type MemberEventStep,
 	parseTargetLines,
+	type SwarmMemberRunnerHooks,
 	type SwarmMemberSession,
 	SwarmMemberTurnRunner,
+	TEAM_EXECUTOR_APPEND_PROMPT,
 	VERIFIER_APPEND_PROMPT,
 } from "../src/swarm-member-runner.ts";
 
@@ -65,6 +70,12 @@ class FakeSession implements SwarmMemberSession {
 	onAbort: (() => void) | undefined;
 	/** A promise `abort()` waits for, to hold an abort in flight. */
 	abortGate: Promise<unknown> = Promise.resolve();
+	customMessages: Array<{
+		message: { customType: string; content: string; display?: boolean; details?: unknown };
+		options?: { triggerTurn?: boolean; deliverAs?: "steer" | "followUp" | "nextTurn" };
+	}> = [];
+	sendFailuresRemaining = 0;
+	sendAttempts = 0;
 	private rejectPrompt: (error: Error) => void = () => {};
 	private promptPromise: Promise<unknown> = Promise.resolve();
 	private handlers = new Set<(event: AgentSessionEvent) => void>();
@@ -102,6 +113,18 @@ class FakeSession implements SwarmMemberSession {
 		this.abortCount += 1;
 		this.onAbort?.();
 		await this.abortGate;
+	}
+
+	async sendCustomMessage(
+		message: { customType: string; content: string; display?: boolean; details?: unknown },
+		options?: { triggerTurn?: boolean; deliverAs?: "steer" | "followUp" | "nextTurn" },
+	): Promise<void> {
+		this.sendAttempts += 1;
+		if (this.sendFailuresRemaining > 0) {
+			this.sendFailuresRemaining -= 1;
+			throw new Error("custom message failed");
+		}
+		this.customMessages.push({ message, ...(options ? { options } : {}) });
 	}
 }
 
@@ -144,6 +167,7 @@ function wake(
 		timeLimitMin?: number | null;
 		baseline?: SentinelGoalUsage;
 		sessionId?: string;
+		hooks?: Partial<SwarmMemberRunnerHooks>;
 	} = {},
 ): Harness {
 	const session = new FakeSession();
@@ -169,6 +193,7 @@ function wake(
 			onSessionReady: (sessionId) => void harness.ready.push(sessionId),
 			onEvent: (event) => void harness.events.push(event),
 			onProgress: (usage) => void harness.progress.push(usage),
+			...options.hooks,
 		},
 		{ tokenLimit: options.tokenLimit ?? null, timeLimitMin: options.timeLimitMin ?? null },
 		options.baseline,
@@ -252,8 +277,25 @@ describe("pure helpers", () => {
 		expect(EXECUTOR_APPEND_PROMPT).toContain("swarm_submit_artifact");
 		expect(EXECUTOR_APPEND_PROMPT).toContain("提交成果不等于已确认");
 		expect(EXECUTOR_APPEND_PROMPT).toContain("等待不消耗 token");
+		expect(EXECUTOR_APPEND_PROMPT).toContain("local_board");
+		expect(EXECUTOR_APPEND_PROMPT).toContain("items");
+		expect(EXECUTOR_APPEND_PROMPT).toContain("status/requires");
+		expect(EXECUTOR_APPEND_PROMPT).toContain("=> next1, next2");
+		expect(EXECUTOR_APPEND_PROMPT).toContain("conclude");
 		expect(VERIFIER_APPEND_PROMPT).toContain("swarm_submit_review");
 		expect(VERIFIER_APPEND_PROMPT).toContain("严禁复核自己提交的成果");
+	});
+
+	test("executorAppendPrompt drops the local-board paragraph when localBoard is off", () => {
+		expect(executorAppendPrompt(false, true)).toBe(EXECUTOR_APPEND_PROMPT);
+		expect(executorAppendPrompt(true, true)).toBe(TEAM_EXECUTOR_APPEND_PROMPT);
+		for (const team of [false, true]) {
+			const prompt = executorAppendPrompt(team, false);
+			expect(prompt).not.toContain("local_board");
+			expect(prompt).not.toContain("私有小黑板");
+			expect(prompt).not.toContain("local-board");
+			expect(prompt).toContain("等待不消耗 token");
+		}
 	});
 });
 
@@ -811,5 +853,616 @@ describe("event shape", () => {
 			expect(event.at).toBe(1_000);
 			expect("seq" in event).toBe(false);
 		}
+	});
+});
+
+describe("compaction local-board digest injection", () => {
+	test("re-injects changed digest with retry, delivery options, abort skip and failure reporting", async () => {
+		const compactionStarts: string[] = [];
+		const compactionEnds: Array<{ reason: string; aborted: boolean; durationMs: number }> = [];
+		const injected: LocalBoardDigestInjectionResult[] = [];
+		let digest: { text: string; signature: string } | undefined = {
+			text: "【私有小黑板】fact-a",
+			signature: "sig-1",
+		};
+		const h = wake({
+			hooks: {
+				onCompactionStart: (reason) => compactionStarts.push(reason),
+				onCompactionEnd: (reason, aborted, durationMs) => compactionEnds.push({ reason, aborted, durationMs }),
+				localBoardDigestForCompaction: () => digest,
+				onLocalBoardDigestInjected: (result) => injected.push(result),
+			},
+		});
+		h.session.sendFailuresRemaining = 1;
+		const turn = h.runner.runTurn("wake up");
+		await vi.waitFor(() => expect(h.session.prompts).toEqual(["wake up"]));
+
+		h.session.emit({ type: "compaction_start", reason: "threshold" });
+		h.session.emit({ type: "compaction_end", reason: "threshold", aborted: false, willRetry: false });
+		await vi.waitFor(() => expect(h.session.customMessages).toHaveLength(1));
+		expect(compactionStarts).toEqual(["threshold"]);
+		expect(compactionEnds).toHaveLength(1);
+		expect(compactionEnds[0]).toMatchObject({ reason: "threshold", aborted: false });
+		expect(compactionEnds[0]?.durationMs ?? -1).toBeGreaterThanOrEqual(0);
+		expect(h.session.sendAttempts).toBe(2);
+		expect(h.session.customMessages[0]).toMatchObject({
+			message: { customType: "swarm-local-board-digest", content: "【私有小黑板】fact-a", display: false },
+			options: { deliverAs: "steer" },
+		});
+		expect(injected.at(-1)).toMatchObject({ signature: "sig-1", retried: true, ok: true });
+
+		// Idle session uses triggerTurn:false instead of steer.
+		h.session.isStreaming = false;
+		digest = { text: "【私有小黑板】fact-b", signature: "sig-2" };
+		h.session.emit({ type: "compaction_start", reason: "threshold" });
+		h.session.emit({ type: "compaction_end", reason: "threshold", aborted: false, willRetry: false });
+		await vi.waitFor(() => expect(h.session.customMessages).toHaveLength(2));
+		expect(h.session.customMessages[1]?.options).toEqual({ triggerTurn: false });
+
+		// Aborted compaction still fires the end hook but never injects.
+		digest = { text: "【私有小黑板】fact-c", signature: "sig-3" };
+		h.session.emit({ type: "compaction_start", reason: "threshold" });
+		h.session.emit({ type: "compaction_end", reason: "overflow", aborted: true, willRetry: false });
+		await Promise.resolve();
+		expect(compactionEnds.at(-1)).toMatchObject({ reason: "overflow", aborted: true });
+		expect(h.session.customMessages).toHaveLength(2);
+		expect(injected).toHaveLength(2);
+
+		// Two failures exhaust the single retry and report the error once.
+		digest = { text: "【私有小黑板】fact-d", signature: "sig-4" };
+		h.session.sendFailuresRemaining = 2;
+		const attemptsBefore = h.session.sendAttempts;
+		h.session.emit({ type: "compaction_start", reason: "threshold" });
+		h.session.emit({ type: "compaction_end", reason: "threshold", aborted: false, willRetry: false });
+		await vi.waitFor(() => expect(injected.at(-1)?.ok).toBe(false));
+		expect(h.session.sendAttempts - attemptsBefore).toBe(2);
+		expect(injected.at(-1)).toMatchObject({ signature: "sig-4", retried: true, ok: false });
+		expect(injected.at(-1)?.error).toContain("custom message failed");
+
+		// Empty digest skips sending entirely.
+		digest = undefined;
+		h.session.emit({ type: "compaction_start", reason: "threshold" });
+		h.session.emit({ type: "compaction_end", reason: "threshold", aborted: false, willRetry: false });
+		await Promise.resolve();
+		expect(h.session.sendAttempts - attemptsBefore).toBe(2);
+
+		settle(h.session);
+		expect((await turn).kind).toBe("completed");
+	});
+});
+
+describe("mid-turn local-board checkpoint", () => {
+	function emitTool(
+		session: FakeSession,
+		id: string,
+		options: {
+			toolName?: string;
+			action?: string;
+			isError?: boolean;
+			parentToolCallId?: string;
+		} = {},
+	): void {
+		const toolName = options.toolName ?? "bash";
+		const parent = options.parentToolCallId ? { parentToolCallId: options.parentToolCallId } : {};
+		if (toolName === "local_board") {
+			session.emit({
+				type: "tool_execution_start",
+				toolCallId: id,
+				toolName,
+				args: { action: options.action ?? "upsert" },
+				...parent,
+			});
+		}
+		session.emit({
+			type: "tool_execution_end",
+			toolCallId: id,
+			toolName,
+			result: { content: [] },
+			isError: options.isError === true,
+			...parent,
+		});
+	}
+
+	async function startTurn(h: Harness): Promise<{ turn: ReturnType<SwarmMemberTurnRunner["runTurn"]> }> {
+		const turn = h.runner.runTurn("wake");
+		await vi.advanceTimersByTimeAsync(0);
+		expect(h.session.prompts).toHaveLength(1);
+		return { turn };
+	}
+
+	test("fires at 12 tool ends and not 11, injects steer with details and a status note", async () => {
+		vi.useFakeTimers();
+		const inputs: LocalBoardCheckpointInput[] = [];
+		const h = wake({
+			hooks: {
+				localBoardCheckpoint: (input) => {
+					inputs.push(input);
+					const checkpoint = input.checkpointsSent + 1;
+					return {
+						text: `checkpoint-${checkpoint}`,
+						signature: `sig-${checkpoint}`,
+						details: { custom: checkpoint },
+					};
+				},
+			},
+		});
+		const { turn } = await startTurn(h);
+		for (let i = 0; i < 11; i += 1) emitTool(h.session, `c${i}`);
+		expect(inputs).toHaveLength(0);
+		expect(h.session.customMessages).toHaveLength(0);
+		expect(statusNotes(h).some((note) => note.includes("私有小黑板检查点"))).toBe(false);
+
+		emitTool(h.session, "c11");
+		expect(inputs).toEqual([
+			{
+				toolEndsSinceLocalBoard: 12,
+				toolEndsSinceCheckpoint: 12,
+				elapsedMs: 0,
+				checkpointsSent: 0,
+				writesThisTurn: 0,
+			},
+		]);
+		expect(h.session.customMessages).toHaveLength(1);
+		expect(h.session.customMessages[0]).toMatchObject({
+			message: {
+				customType: "swarm-local-board-checkpoint",
+				content: "checkpoint-1",
+				display: false,
+				details: { custom: 1 },
+			},
+			options: { deliverAs: "steer" },
+		});
+		expect(statusNotes(h).at(-1)).toBe("私有小黑板检查点 #1 已注入（12 次工具调用未更新）");
+		settle(h.session);
+		await turn;
+	});
+
+	test("time threshold needs 4 minutes and 2 tool ends; cooldown is 6 minutes; caps at 4 per turn", async () => {
+		vi.useFakeTimers();
+		const inputs: LocalBoardCheckpointInput[] = [];
+		const h = wake({
+			hooks: {
+				localBoardCheckpoint: (input) => {
+					inputs.push(input);
+					const checkpoint = input.checkpointsSent + 1;
+					return { text: `cp-${checkpoint}`, signature: `sig-${checkpoint}` };
+				},
+			},
+		});
+		const { turn } = await startTurn(h);
+		await vi.advanceTimersByTimeAsync(4 * 60_000);
+		emitTool(h.session, "t1");
+		expect(inputs).toHaveLength(0);
+		emitTool(h.session, "t2");
+		expect(inputs).toHaveLength(1);
+		expect(inputs[0]).toMatchObject({
+			toolEndsSinceLocalBoard: 2,
+			toolEndsSinceCheckpoint: 2,
+			elapsedMs: 240_000,
+			checkpointsSent: 0,
+		});
+		// Cooldown: 12 more tool ends right away do not inject again.
+		for (let i = 0; i < 12; i += 1) emitTool(h.session, `cool-${i}`);
+		expect(inputs).toHaveLength(1);
+		await vi.advanceTimersByTimeAsync(6 * 60_000);
+		emitTool(h.session, "after-cooldown");
+		expect(inputs).toHaveLength(2);
+		expect(inputs[1]).toMatchObject({ checkpointsSent: 1, boardSignature: "sig-1" });
+
+		// Two more checkpoints reach the per-turn max of 4; a fifth is refused.
+		for (let k = 0; k < 2; k += 1) {
+			await vi.advanceTimersByTimeAsync(6 * 60_000);
+			for (let i = 0; i < 12; i += 1) emitTool(h.session, `more-${k}-${i}`);
+		}
+		expect(inputs.map((input) => input.checkpointsSent)).toEqual([0, 1, 2, 3]);
+		await vi.advanceTimersByTimeAsync(6 * 60_000);
+		for (let i = 0; i < 12; i += 1) emitTool(h.session, `extra-${i}`);
+		expect(inputs).toHaveLength(4);
+		expect(h.session.customMessages).toHaveLength(4);
+		settle(h.session);
+		await turn;
+	});
+
+	test("successful local_board resets unupdated count and counts writes; errors count as ends; nested events are ignored", async () => {
+		vi.useFakeTimers();
+		const inputs: LocalBoardCheckpointInput[] = [];
+		const h = wake({
+			hooks: {
+				localBoardCheckpoint: (input) => {
+					inputs.push(input);
+					const checkpoint = input.checkpointsSent + 1;
+					return { text: `cp-${checkpoint}`, signature: `sig-${checkpoint}` };
+				},
+			},
+		});
+		const { turn } = await startTurn(h);
+		// Nested local_board write (parentToolCallId) is ignored entirely.
+		emitTool(h.session, "nested-lb", {
+			toolName: "local_board",
+			action: "upsert",
+			parentToolCallId: "parent-1",
+		});
+		for (let i = 0; i < 5; i += 1) emitTool(h.session, `n${i}`);
+		emitTool(h.session, "lb-write", { toolName: "local_board", action: "upsert" });
+		for (let i = 0; i < 7; i += 1) emitTool(h.session, `m${i}`);
+		expect(inputs).toHaveLength(1);
+		expect(inputs[0]).toMatchObject({
+			toolEndsSinceLocalBoard: 7,
+			toolEndsSinceCheckpoint: 12,
+			writesThisTurn: 1,
+		});
+
+		// An errored local_board call counts as a tool end, does not reset or count as a write.
+		// After the 6 minute cooldown the wall-clock watchdog fires with those 3 tool ends counted.
+		emitTool(h.session, "e1");
+		emitTool(h.session, "e2");
+		emitTool(h.session, "lb-error", { toolName: "local_board", action: "upsert", isError: true });
+		expect(inputs).toHaveLength(1);
+		await vi.advanceTimersByTimeAsync(6 * 60_000);
+		expect(inputs).toHaveLength(2);
+		expect(inputs[1]).toMatchObject({
+			toolEndsSinceLocalBoard: 3,
+			toolEndsSinceCheckpoint: 3,
+			writesThisTurn: 1,
+		});
+		settle(h.session);
+		await turn;
+	});
+
+	test("skips sends without a hook, while non-streaming, settled/cancelled, or without sendCustomMessage", async () => {
+		vi.useFakeTimers();
+		const plain = wake();
+		const { turn: plainTurn } = await startTurn(plain);
+		for (let i = 0; i < 12; i += 1) emitTool(plain.session, `p${i}`);
+		expect(plain.session.customMessages).toHaveLength(0);
+		settle(plain.session);
+		await plainTurn;
+
+		const streaming = wake({
+			hooks: { localBoardCheckpoint: () => ({ text: "cp", signature: "s" }) },
+		});
+		streaming.session.isStreaming = false;
+		const { turn: streamingTurn } = await startTurn(streaming);
+		streaming.session.isStreaming = false;
+		for (let i = 0; i < 12; i += 1) emitTool(streaming.session, `s${i}`);
+		expect(streaming.session.customMessages).toHaveLength(0);
+		streaming.session.isStreaming = true;
+		emitTool(streaming.session, "s-ready");
+		expect(streaming.session.customMessages).toHaveLength(1);
+		settle(streaming.session);
+		await streamingTurn;
+
+		const noMethod = wake({
+			hooks: { localBoardCheckpoint: () => ({ text: "cp", signature: "s" }) },
+		});
+		const { turn: noMethodTurn } = await startTurn(noMethod);
+		(noMethod.session as unknown as { sendCustomMessage?: unknown }).sendCustomMessage = undefined;
+		for (let i = 0; i < 12; i += 1) emitTool(noMethod.session, `x${i}`);
+		expect(noMethod.session.customMessages).toHaveLength(0);
+		settle(noMethod.session);
+		await noMethodTurn;
+
+		const cancelled = wake({
+			hooks: { localBoardCheckpoint: () => ({ text: "cp", signature: "s" }) },
+		});
+		const { turn: cancelledTurn } = await startTurn(cancelled);
+		await cancelled.runner.abort("stop");
+		for (let i = 0; i < 12; i += 1) emitTool(cancelled.session, `z${i}`);
+		expect(cancelled.session.customMessages).toHaveLength(0);
+		await cancelledTurn;
+
+		const settled = wake({
+			hooks: { localBoardCheckpoint: () => ({ text: "cp", signature: "s" }) },
+		});
+		const { turn: settledTurn } = await startTurn(settled);
+		settle(settled.session);
+		await settledTurn;
+		for (let i = 0; i < 12; i += 1) emitTool(settled.session, `q${i}`);
+		expect(settled.session.customMessages).toHaveLength(0);
+	});
+
+	test("swallows a rejected checkpoint send", async () => {
+		vi.useFakeTimers();
+		const h = wake({
+			hooks: { localBoardCheckpoint: () => ({ text: "cp", signature: "s" }) },
+		});
+		const { turn } = await startTurn(h);
+		h.session.sendFailuresRemaining = 1;
+		for (let i = 0; i < 12; i += 1) emitTool(h.session, `r${i}`);
+		await Promise.resolve();
+		expect(h.session.sendAttempts).toBe(1);
+		expect(h.session.customMessages).toHaveLength(0);
+		expect(statusNotes(h).at(-1)).toBe("私有小黑板检查点 #1 已注入（12 次工具调用未更新）");
+		settle(h.session);
+		await turn;
+	});
+
+	test("wall-clock watchdog fires after 6 minutes even with zero tool ends, respects cooldown/cap, and clears on settle", async () => {
+		vi.useFakeTimers();
+		const inputs: LocalBoardCheckpointInput[] = [];
+		const h = wake({
+			hooks: {
+				localBoardCheckpoint: (input) => {
+					inputs.push(input);
+					const checkpoint = input.checkpointsSent + 1;
+					return { text: `cp-${checkpoint}`, signature: `sig-${checkpoint}` };
+				},
+			},
+		});
+		const { turn } = await startTurn(h);
+		// A single long/hung tool: no tool ends at all.
+		await vi.advanceTimersByTimeAsync(5 * 60_000);
+		expect(inputs).toHaveLength(0);
+		expect(h.session.customMessages).toHaveLength(0);
+		await vi.advanceTimersByTimeAsync(60_000);
+		expect(inputs).toHaveLength(1);
+		expect(inputs[0]).toMatchObject({
+			toolEndsSinceLocalBoard: 0,
+			toolEndsSinceCheckpoint: 0,
+			elapsedMs: 6 * 60_000,
+			checkpointsSent: 0,
+		});
+		expect(h.session.customMessages).toHaveLength(1);
+		expect(h.session.customMessages[0]?.message.details).toMatchObject({
+			kind: "mid-turn-local-board-checkpoint",
+			checkpoint: 1,
+			toolEnds: 0,
+			elapsedMs: 6 * 60_000,
+			reason: "wall_clock",
+		});
+		expect(h.session.customMessages[0]?.options).toEqual({ deliverAs: "steer" });
+		expect(statusNotes(h).at(-1)).toBe("私有小黑板检查点 #1 已注入（0 次工具调用未更新）");
+
+		// Cooldown: at 6 minutes after the first checkpoint the next watchdog tick fires.
+		await vi.advanceTimersByTimeAsync(5 * 60_000);
+		expect(inputs).toHaveLength(1);
+		await vi.advanceTimersByTimeAsync(60_000);
+		expect(inputs).toHaveLength(2);
+		expect(inputs[1]?.checkpointsSent).toBe(1);
+
+		// Settling clears the watchdog interval: advancing far past the cap never fires again.
+		settle(h.session);
+		await turn;
+		await vi.advanceTimersByTimeAsync(30 * 60_000);
+		expect(inputs).toHaveLength(2);
+		expect(h.session.customMessages).toHaveLength(2);
+	});
+
+	test("time threshold still needs 4 minutes and 2 tool ends (watchdog does not fire at 4 minutes with 0 tools)", async () => {
+		vi.useFakeTimers();
+		const inputs: LocalBoardCheckpointInput[] = [];
+		const h = wake({
+			hooks: {
+				localBoardCheckpoint: (input) => {
+					inputs.push(input);
+					return { text: `cp-${input.checkpointsSent + 1}`, signature: `sig-${input.checkpointsSent + 1}` };
+				},
+			},
+		});
+		const { turn } = await startTurn(h);
+		await vi.advanceTimersByTimeAsync(4 * 60_000);
+		expect(inputs).toHaveLength(0);
+		emitTool(h.session, "one");
+		expect(inputs).toHaveLength(0);
+		// Two completed tool ends at >=4 minutes satisfy the time trigger.
+		emitTool(h.session, "two");
+		expect(inputs).toHaveLength(1);
+		expect(inputs[0]).toMatchObject({ toolEndsSinceLocalBoard: 2, toolEndsSinceCheckpoint: 2 });
+		settle(h.session);
+		await turn;
+	});
+
+	test("a successful compaction digest updates the boardSignature passed to the next checkpoint", async () => {
+		vi.useFakeTimers();
+		const inputs: LocalBoardCheckpointInput[] = [];
+		const h = wake({
+			hooks: {
+				localBoardDigestForCompaction: () => ({ text: "digest-1", signature: "sig-digest" }),
+				localBoardCheckpoint: (input) => {
+					inputs.push(input);
+					const checkpoint = input.checkpointsSent + 1;
+					return { text: `cp-${checkpoint}`, signature: `sig-cp-${checkpoint}` };
+				},
+			},
+		});
+		const { turn } = await startTurn(h);
+		h.session.emit({ type: "compaction_start", reason: "threshold" });
+		h.session.emit({ type: "compaction_end", reason: "threshold", aborted: false, willRetry: false });
+		await vi.advanceTimersByTimeAsync(0);
+		expect(h.session.customMessages.some((item) => item.message.customType === "swarm-local-board-digest")).toBe(
+			true,
+		);
+		for (let i = 0; i < 12; i += 1) emitTool(h.session, `c${i}`);
+		expect(inputs).toHaveLength(1);
+		expect(inputs[0]?.boardSignature).toBe("sig-digest");
+
+		await vi.advanceTimersByTimeAsync(6 * 60_000);
+		for (let i = 0; i < 2; i += 1) emitTool(h.session, `c2-${i}`);
+		expect(inputs).toHaveLength(2);
+		expect(inputs[1]?.boardSignature).toBe("sig-cp-1");
+		settle(h.session);
+		await turn;
+	});
+});
+
+describe("playbook cue hook", () => {
+	test("receives tool start args, skips nested tool events and delivers a steer custom message", async () => {
+		const inputs: Array<{ toolName: string; args: unknown; result: unknown; cuesSentThisTurn: number }> = [];
+		const h = wake({
+			hooks: {
+				playbookCue: (input) => {
+					inputs.push(input);
+					return {
+						text: `cue-${input.cuesSentThisTurn}`,
+						details: { cards: ["jwt-auth-audit"] },
+					};
+				},
+			},
+		});
+		const turn = h.runner.runTurn("wake");
+		await vi.waitFor(() => expect(h.session.prompts).toHaveLength(1));
+		h.session.isStreaming = true;
+
+		h.session.emit({
+			type: "tool_execution_start",
+			toolCallId: "c1",
+			toolName: "bash",
+			args: { command: "curl target" },
+		});
+		h.session.emit({
+			type: "tool_execution_end",
+			toolCallId: "c1",
+			toolName: "bash",
+			result: { content: [{ type: "text", text: "probe-cue-jwt" }] },
+			isError: false,
+		});
+		expect(inputs).toHaveLength(1);
+		expect(inputs[0]).toMatchObject({
+			toolName: "bash",
+			args: { command: "curl target" },
+			cuesSentThisTurn: 0,
+		});
+		expect(h.session.customMessages).toHaveLength(1);
+		expect(h.session.customMessages[0]?.message).toMatchObject({
+			customType: "swarm-playbook-cue",
+			content: "cue-0",
+			display: false,
+			details: { cards: ["jwt-auth-audit"] },
+		});
+		expect(h.session.customMessages[0]?.options).toEqual({ deliverAs: "steer" });
+
+		// Nested sub-agent tool events are ignored before the hook is called.
+		h.session.emit({
+			type: "tool_execution_start",
+			toolCallId: "p1",
+			toolName: "bash",
+			args: { command: "nested" },
+			parentToolCallId: "parent",
+		});
+		h.session.emit({
+			type: "tool_execution_end",
+			toolCallId: "p1",
+			toolName: "bash",
+			result: { content: [{ type: "text", text: "probe-cue-spa" }] },
+			isError: false,
+			parentToolCallId: "parent",
+		});
+		expect(inputs).toHaveLength(1);
+		expect(h.session.customMessages).toHaveLength(1);
+
+		// Non-streaming sessions do not receive cues.
+		h.session.isStreaming = false;
+		h.session.emit({
+			type: "tool_execution_start",
+			toolCallId: "c2",
+			toolName: "bash",
+			args: {},
+		});
+		h.session.emit({
+			type: "tool_execution_end",
+			toolCallId: "c2",
+			toolName: "bash",
+			result: { content: [{ type: "text", text: "probe-cue-zip" }] },
+			isError: false,
+		});
+		expect(inputs).toHaveLength(1);
+		expect(h.session.customMessages).toHaveLength(1);
+
+		// A rejected send is swallowed and the running count still advances.
+		h.session.isStreaming = true;
+		h.session.sendFailuresRemaining = 1;
+		h.session.emit({
+			type: "tool_execution_start",
+			toolCallId: "c3",
+			toolName: "bash",
+			args: {},
+		});
+		h.session.emit({
+			type: "tool_execution_end",
+			toolCallId: "c3",
+			toolName: "bash",
+			result: { content: [{ type: "text", text: "probe-cue-zip" }] },
+			isError: false,
+		});
+		expect(inputs).toHaveLength(2);
+		expect(h.session.customMessages).toHaveLength(1);
+
+		// Sessions without sendCustomMessage are safe (no throw).
+		(h.session as unknown as { sendCustomMessage?: unknown }).sendCustomMessage = undefined;
+		h.session.emit({
+			type: "tool_execution_start",
+			toolCallId: "c4",
+			toolName: "bash",
+			args: {},
+		});
+		h.session.emit({
+			type: "tool_execution_end",
+			toolCallId: "c4",
+			toolName: "bash",
+			result: { content: [{ type: "text", text: "probe-cue-log4j" }] },
+			isError: false,
+		});
+		expect(inputs).toHaveLength(2);
+		expect(h.session.customMessages).toHaveLength(1);
+
+		settle(h.session);
+		await turn;
+	});
+
+	test("skips parent codemode cues when nested playbook/local-board/swarm meta tools ran", async () => {
+		const inputs: string[] = [];
+		const h = wake({
+			hooks: {
+				playbookCue: (input) => {
+					inputs.push(input.toolName);
+					return { text: `cue-${inputs.length}` };
+				},
+			},
+		});
+		const turn = h.runner.runTurn("wake");
+		await vi.waitFor(() => expect(h.session.prompts).toHaveLength(1));
+		h.session.isStreaming = true;
+		const emitStart = (toolCallId: string, toolName: string, parentToolCallId?: string) =>
+			h.session.emit({
+				type: "tool_execution_start",
+				toolCallId,
+				toolName,
+				args: {},
+				...(parentToolCallId ? { parentToolCallId } : {}),
+			});
+		const emitEnd = (toolCallId: string, toolName: string, parentToolCallId?: string) =>
+			h.session.emit({
+				type: "tool_execution_end",
+				toolCallId,
+				toolName,
+				result: { content: [{ type: "text", text: "probe-cue-jwt" }] },
+				isError: false,
+				...(parentToolCallId ? { parentToolCallId } : {}),
+			});
+
+		for (const [parentId, nestedTool] of [
+			["cm-read", "playbook_read"],
+			["cm-search", "playbook_search"],
+			["cm-local", "local_board"],
+			["cm-board", "swarm_read_board"],
+		] as const) {
+			emitStart(parentId, "codemode");
+			emitStart(`${parentId}-nested`, nestedTool, parentId);
+			emitEnd(`${parentId}-nested`, nestedTool, parentId);
+			emitEnd(parentId, "codemode");
+		}
+		expect(inputs).toHaveLength(0);
+		expect(h.session.customMessages).toHaveLength(0);
+
+		// Non-meta nested tools do not suppress the parent codemode cue.
+		emitStart("cm-bash", "codemode");
+		emitStart("cm-bash-nested", "bash", "cm-bash");
+		emitEnd("cm-bash-nested", "bash", "cm-bash");
+		emitEnd("cm-bash", "codemode");
+		expect(inputs).toEqual(["codemode"]);
+		expect(h.session.customMessages).toHaveLength(1);
+
+		settle(h.session);
+		await turn;
 	});
 });

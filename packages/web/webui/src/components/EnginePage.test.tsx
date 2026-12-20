@@ -11,6 +11,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test } from "vitest";
 import type { SentinelEngine, SentinelEngineTask, SentinelEngineTaskStatus } from "../types.ts";
 import {
+	capabilitiesForCreate,
 	composeTeamBrief,
 	CreateEngineForm,
 	EnginePage,
@@ -69,7 +70,7 @@ function fixtureEngine(
 		presetOptional: true,
 		limits: { concurrency: 2, roundLimit: 10, tokenLimit: null, timeLimitMin: null, maxRetries: 1 },
 		gateMode: "auto",
-		capabilities: { droid: false, ios: false, credentials: false },
+		capabilities: { droid: false, ios: false, credentials: false, localBoard: true },
 		createdAt: 0,
 		startedAt: 0,
 		endedAt: null,
@@ -99,6 +100,17 @@ test("an empty board says the history left no task record, whatever the run's st
 		expect(html).toContain("这份历史没有留下任务记录。");
 		expect(html).not.toContain("engine-workspace-task__abort");
 	}
+});
+
+test("engine_create payload omits localBoard so the server env default applies", () => {
+	const payload = capabilitiesForCreate({
+		droid: true,
+		ios: false,
+		credentials: true,
+		localBoard: true,
+	});
+	expect(payload).toEqual({ droid: true, ios: false, credentials: true });
+	expect("localBoard" in payload).toBe(false);
 });
 
 test("the board names the template the final report follows, and the kind of report it makes", () => {

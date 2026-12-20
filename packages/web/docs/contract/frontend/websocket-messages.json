@@ -4431,7 +4431,8 @@
 						"capabilities": {
 							"droid": false,
 							"ios": false,
-							"credentials": true
+							"credentials": true,
+							"localBoard": false
 						},
 						"schedule": {
 							"timezone": "text",
@@ -10491,7 +10492,8 @@
 						"capabilities": {
 							"droid": false,
 							"ios": false,
-							"credentials": true
+							"credentials": true,
+							"localBoard": true
 						},
 						"createdAt": 1763973000000,
 						"startedAt": 1763973000000,
@@ -10951,7 +10953,7 @@
 			},
 			"engine_local_board": {
 				"domain": "engine",
-				"description": "一个执行者的私有小黑板集合，只读。每个分工一块板：`assignmentId` 是所属分工，`goal` 是这块板的短目标，`origin` 是来源说明，`facts`（事实）、`intents`（待探索意图）、`deadEnds`（死路）、`hints`（线索）是四组条目，每条有稳定的 `key`、`content` 和创建/更新时间；`revision` 每次写入递增。板本身只有该分工的负责执行者能读写（其本地子代理只读），这里只供控制台展示。",
+				"description": "一个执行者的私有小黑板集合，只读。每个分工一块板：`assignmentId` 是所属分工，`goal` 是这块板的短目标，`origin` 是来源说明，`facts`（事实）、`intents`（待探索意图）、`deadEnds`（死路）、`hints`（线索）是四组条目，每条有稳定的 `key`、`content` 和创建/更新时间，并可带可选的 `source` 来源标记（`\"manual\"` 手动写入、`\"auto\"` 引擎自动捕获、`\"fork\"` 来自 fork 或负责人转移的继承副本）；`intents` 条目还可带可选的 `status`（`\"open\"` 或 `\"blocked\"`）与 `requires`（最多 8 个它等待的事实 key，旧数据缺省读作 `open` 与空数组）；写事实或死路会自动关闭同 key 的意图，写事实时命中的 `requires` 会自动解除并在全部满足时重新打开意图。`revision` 每次写入递增。板本身只有该分工的负责执行者能读写（其本地子代理只读），这里只供控制台展示。",
 				"fields": "`memberId`：string；`boards`：SentinelSwarmLocalBoard[]",
 				"sentWhen": "回复 `engine_local_board` 时，只发给发出消息的连接",
 				"schema": {
@@ -10979,6 +10981,11 @@
 								{
 									"key": "sso-bypass",
 									"content": "验证 SSO 回调是否复用 state",
+									"status": "blocked",
+									"requires": [
+										"login-endpoint"
+									],
+									"source": "manual",
 									"createdAt": 1763973000000,
 									"updatedAt": 1763973001000
 								}
@@ -11058,7 +11065,8 @@
 							"capabilities": {
 								"droid": false,
 								"ios": false,
-								"credentials": true
+								"credentials": true,
+								"localBoard": true
 							},
 							"createdAt": 1763973000000,
 							"startedAt": 1763973000000,
@@ -20898,6 +20906,10 @@
 				"ios": {
 					"type": "boolean",
 					"description": "Worker sessions mount the iOS toolset; independent of Android."
+				},
+				"localBoard": {
+					"type": "boolean",
+					"description": "Private per-executor local blackboard (local_board tool + digest + mirror). Defaults true."
 				}
 			}
 		},
@@ -30138,7 +30150,7 @@
 				},
 				"capabilities": {
 					"$ref": "#/$defs/Partial__SentinelEngineCapabilities",
-					"description": "What the run's member sessions may mount; every omitted switch is off."
+					"description": "What the run's member sessions may mount. `droid`, `ios` and `credentials` default off when omitted; `localBoard` defaults on (or to `SENTINEL_SWARM_LOCAL_BOARD` when set) when omitted."
 				},
 				"doctrines": {
 					"type": "array",
@@ -31156,12 +31168,17 @@
 				"ios": {
 					"type": "boolean",
 					"description": "Worker sessions mount the iOS toolset; independent of Android."
+				},
+				"localBoard": {
+					"type": "boolean",
+					"description": "Private per-executor local blackboard (local_board tool + digest + mirror). Defaults true."
 				}
 			},
 			"required": [
 				"droid",
 				"ios",
-				"credentials"
+				"credentials",
+				"localBoard"
 			]
 		},
 		"SentinelTeamGoal": {
@@ -32594,6 +32611,28 @@
 				},
 				"key": {
 					"type": "string"
+				},
+				"requires": {
+					"type": "array",
+					"description": "Intent only: fact keys this intent waits on (max 8, normalized). Omitted reads as empty.",
+					"items": {
+						"type": "string"
+					}
+				},
+				"source": {
+					"description": "Provenance: manual (omitted), auto-captured by the engine, or fork (inherited via fork or owner transfer).",
+					"enum": [
+						"auto",
+						"fork",
+						"manual"
+					]
+				},
+				"status": {
+					"description": "Intent only: `blocked` waits on the facts named in `requires`; omitted reads as `open`.",
+					"enum": [
+						"open",
+						"blocked"
+					]
 				},
 				"updatedAt": {
 					"type": "number"

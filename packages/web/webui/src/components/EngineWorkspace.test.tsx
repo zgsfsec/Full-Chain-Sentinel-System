@@ -31,7 +31,7 @@ function engine(over: Partial<SentinelEngine> = {}): SentinelEngine {
 		presetOptional: true,
 		limits: { concurrency: 2, roundLimit: 10, tokenLimit: null, timeLimitMin: null, maxRetries: 1 },
 		gateMode: "auto",
-		capabilities: { droid: false, ios: false, credentials: false },
+		capabilities: { droid: false, ios: false, credentials: false, localBoard: true },
 		createdAt: 0,
 		startedAt: 0,
 		endedAt: null,

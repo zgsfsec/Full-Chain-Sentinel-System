@@ -2082,6 +2082,12 @@ export interface SentinelSwarmLocalBoardItem {
 	content: string;
 	createdAt: number;
 	updatedAt: number;
+	/** Intent only: `blocked` waits on the facts named in `requires`; omitted reads as `open`. */
+	status?: "open" | "blocked";
+	/** Intent only: fact keys this intent waits on (max 8, normalized). Omitted reads as empty. */
+	requires?: string[];
+	/** Provenance: manual (omitted), auto-captured by the engine, or fork (inherited via fork or owner transfer). */
+	source?: "manual" | "auto" | "fork";
 }
 
 /**
@@ -2275,6 +2281,8 @@ export interface SentinelEngineCapabilities {
 	ios: boolean;
 	/** Worker sessions may read the project's credentials through the credential tools. */
 	credentials: boolean;
+	/** Private per-executor local blackboard (local_board tool + digest + mirror). Defaults true. */
+	localBoard: boolean;
 }
 
 /** An engineering run: Swarm team (new) or read-only legacy commander run. */
@@ -4285,7 +4293,9 @@ export interface SentinelEngineCreateInput {
 	/** Defaults to `auto` when omitted. */
 	gateMode?: SentinelEngineGateMode;
 	/**
-	 * What the run's member sessions may mount; every omitted switch is off.
+	 * What the run's member sessions may mount. `droid`, `ios` and `credentials`
+	 * default off when omitted; `localBoard` defaults on (or to
+	 * `SENTINEL_SWARM_LOCAL_BOARD` when set) when omitted.
 	 */
 	capabilities?: Partial<SentinelEngineCapabilities>;
 	/** When set, the engine is saved as scheduled instead of starting immediately. */

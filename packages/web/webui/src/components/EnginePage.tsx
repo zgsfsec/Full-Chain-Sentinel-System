@@ -332,6 +332,22 @@ function doctrineCapabilities(doctrine: SentinelDoctrineView | undefined): Senti
 		droid: doctrine?.defaultCapabilities?.droid === true,
 		ios: doctrine?.defaultCapabilities?.ios === true,
 		credentials: doctrine?.defaultCapabilities?.credentials === true,
+		localBoard: true,
+	};
+}
+
+/**
+ * The create payload omits `localBoard` so the server applies its default
+ * (`SENTINEL_SWARM_LOCAL_BOARD` fallback, otherwise on) instead of the UI
+ * forcing it on.
+ */
+export function capabilitiesForCreate(
+	capabilities: SentinelEngineCapabilities,
+): Partial<SentinelEngineCapabilities> {
+	return {
+		droid: capabilities.droid,
+		ios: capabilities.ios,
+		credentials: capabilities.credentials,
 	};
 }
 
@@ -2040,7 +2056,7 @@ export function CreateEngineForm(props: {
 	/** What the run's members may mount; the picked doctrine decides the starting point. A team starts with none. */
 	const [capabilities, setCapabilities] = useState<SentinelEngineCapabilities>(() =>
 		team
-			? { droid: false, ios: false, credentials: false }
+			? { droid: false, ios: false, credentials: false, localBoard: true }
 			: doctrineCapabilities(
 					props.doctrines.find(
 						(doctrine) =>
@@ -2241,7 +2257,7 @@ export function CreateEngineForm(props: {
 					presetOptional,
 					limits,
 					gateMode,
-					capabilities,
+					capabilities: capabilitiesForCreate(capabilities),
 					schedule: parsed.schedule,
 				}
 			: {
@@ -2253,7 +2269,9 @@ export function CreateEngineForm(props: {
 					presetOptional,
 					limits,
 					gateMode,
-					capabilities: props.securityCheck ? { droid: false, ios: false, credentials: false } : capabilities,
+					capabilities: props.securityCheck
+						? capabilitiesForCreate({ droid: false, ios: false, credentials: false, localBoard: true })
+						: capabilitiesForCreate(capabilities),
 					schedule: parsed.schedule,
 				};
 		if (!props.securityCheck) {
@@ -3098,6 +3116,7 @@ function DoctrineManager(props: {
 		droid: false,
 		ios: false,
 		credentials: false,
+		localBoard: true,
 	});
 	const [creating, setCreating] = useState(false);
 	const [saving, setSaving] = useState(false);
@@ -3128,7 +3147,7 @@ function DoctrineManager(props: {
 			setText("");
 			setNameHint("");
 			setTargetsHint("");
-			setDefaultCapabilities({ droid: false, ios: false, credentials: false });
+			setDefaultCapabilities({ droid: false, ios: false, credentials: false, localBoard: true });
 		} catch (cause) {
 			setError(cause instanceof Error ? cause.message : String(cause));
 		} finally {

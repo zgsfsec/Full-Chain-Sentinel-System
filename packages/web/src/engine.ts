@@ -42,7 +42,7 @@ import {
 	normalizeSchedule,
 	SCHEDULE_START_GRACE_MS,
 } from "./engine-schedule.ts";
-import { EngineStore, isEngineGateMode, normalizeCapabilities } from "./engine-store.ts";
+import { EngineStore, isEngineGateMode, localBoardEnvDefault, normalizeCapabilities } from "./engine-store.ts";
 import { type EngineSubmission, prepareSubmissionInput, submissionBrief } from "./engine-submission.ts";
 import { resolveJudgeEndpoint } from "./gatekeeper.ts";
 import { t } from "./i18n.ts";
@@ -52,6 +52,34 @@ import { resolveLibraryRole } from "./model-library.ts";
 import { buildModelingBrief, modelingRecordLine } from "./modeling.ts";
 import { hasEnabledNotifyChannel, sendNotifications } from "./notify.ts";
 import { readNotifyConfig } from "./notify-config.ts";
+import { matchPlaybookCues } from "./playbook-cue.ts";
+import {
+	buildSwarmPlaybookIndex,
+	fitPlaybookCueMessage,
+	formatPlaybookCheckpointIndex,
+	formatWakePlaybooksPrompt,
+	isSwarmPlaybookMetaTool,
+	playbookCardIdsSignature,
+	playbookCueHintContent,
+	playbookCueHintKey,
+	playbookReadFactContent,
+	playbookReadFactKey,
+	resolveSwarmPlaybookMode,
+	type SentinelSwarmPlaybookMode,
+	SWARM_PLAYBOOK_CUE_CUSTOM_TYPE,
+	selectPlaybooksForWake,
+	swarmPlaybookCheckpointEnabled,
+	swarmPlaybookCoordinatorToolsEnabled,
+	swarmPlaybookCueEnabled,
+	swarmPlaybookCueToolAllowed,
+	swarmPlaybookIndexEnabled,
+	swarmPlaybookIndexOptions,
+	swarmPlaybookRuntimeOptions,
+	swarmPlaybookToolsEnabled,
+	swarmPlaybookWakeEnabled,
+} from "./playbook-swarm.ts";
+import { createPlaybookTools } from "./playbook-tool.ts";
+import { enabledPlaybooks, readPlaybookText } from "./playbooks.ts";
 import { findPreset, listEnabledPresets, listPresets, presetBriefLines } from "./presets.ts";
 import { listProjects, projectContainerRoot } from "./projects.ts";
 import type {
@@ -82,6 +110,7 @@ import { reportTemplatePrompt, resolveReportTemplate } from "./report-templates.
 import type { AnyReportTemplateSnapshot } from "./report-types.ts";
 import { engineWorkspaceSegment, type MemberSessionOptions } from "./sentinel-session.ts";
 import { createConsoleSessionResources } from "./session-resources.ts";
+import { toolCallTexts } from "./supervisor-digest.ts";
 import {
 	artifactKindLabel,
 	assignmentKindLabel,
@@ -116,20 +145,28 @@ import {
 	formatLocalBoardDigest,
 	formatLocalBoardJson,
 	formatLocalBoardMarkdown,
+	formatLocalBoardPointer,
+	LOCAL_BOARD_DIGEST_MAX_CHARS,
 	LOCAL_BOARD_FORK_SCOPE,
+	LOCAL_BOARD_MULTI_BOARD_MAX_CHARS,
+	LOCAL_BOARD_SECONDARY_INDEX_MAX_CHARS,
 	localBoardDefaultsForAssignment,
 } from "./swarm-local-board.ts";
 import {
 	type AcquireMemberSession,
 	classifyModelError,
-	EXECUTOR_APPEND_PROMPT,
 	errorText,
+	executorAppendPrompt,
+	isLocalBoardWriteAction,
+	type LocalBoardCheckpointInput,
+	type LocalBoardCheckpointResult,
 	lastAssistantError,
 	parseTargetLines,
 	type SwarmMemberSession,
 	SwarmMemberTurnRunner,
+	type SwarmPlaybookCueInput,
+	type SwarmPlaybookCueResult,
 	type SwarmTurnOutcome,
-	TEAM_EXECUTOR_APPEND_PROMPT,
 	TEAM_VERIFIER_APPEND_PROMPT,
 	VERIFIER_APPEND_PROMPT,
 } from "./swarm-member-runner.ts";
@@ -149,6 +186,15 @@ type LiveSession = Awaited<ReturnType<typeof createAgentSession>>["session"];
 
 /** Total members running a turn across all engines at once; protects the shared container. */
 const GLOBAL_MEMBER_CONCURRENCY = 8;
+/** Mid-turn local-board checkpoint injection kill switch (default on when local board is on). */
+function localBoardCheckpointEnvEnabled(): boolean {
+	const raw = process.env.SENTINEL_SWARM_LOCAL_BOARD_CHECKPOINT?.trim().toLowerCase();
+	return !(raw === "0" || raw === "false" || raw === "off");
+}
+const LOCAL_BOARD_CHECKPOINT_MAX_CHARS = 700;
+const LOCAL_BOARD_CHECKPOINT_PENDING_BLOCK_CHARS = 380;
+const LOCAL_BOARD_CHECKPOINT_POST_LINES = 5;
+const LOCAL_BOARD_HYGIENE_TOOL_END_THRESHOLD = 20;
 /** Quiet rounds in a row with no work in flight before pausing for the operator. */
 const MAX_QUIET_NUDGES = 3;
 /** Upper bound on active (non-removed) members in one Swarm team. */
@@ -265,6 +311,38 @@ interface EngineLive {
 	reportSettled: boolean;
 	/** Per-member last `@all` timestamp to prevent broadcast ping-pong loops. */
 	lastBroadcastAt: Map<string, number>;
+	/** Member id -> assignment id bound to the member's current wake turn. */
+	activeAssignmentByMember: Map<string, string>;
+	/** Member id -> local-board digest signature last injected (wake prompt or compaction). */
+	lastLocalBoardDigestSignature: Map<string, string>;
+	/** Members whose session was compacted since the last wake, forcing the next wake to inject a full digest. */
+	localBoardCompactionReset: Set<string>;
+	/** Member id -> highest post seq delivered by the latest wake prompt (for checkpoint unread excerpts). */
+	lastClaimedPostSeqByMember: Map<string, number>;
+	/** Member id -> one-line board-hygiene note to append to the next wake prompt. */
+	pendingLocalBoardHygiene: Map<string, string>;
+	/** Member/coordinator id -> playbook card ids already hinted (cue dedupe). */
+	playbookHinted: Map<string, Set<string>>;
+	/** Member/coordinator id -> playbook card ids already read. */
+	playbookRead: Map<string, Set<string>>;
+	/** Engine-wide playbook card ids already read by any member of this engine. */
+	playbookTeamRead: Set<string>;
+	/** Whether playbookTeamRead was lazily seeded from persisted local-board read facts. */
+	playbookTeamReadSeeded: boolean;
+	/** Member/coordinator id -> timestamp of the last injected playbook cue (cooldown). */
+	playbookCueLastAt: Map<string, number>;
+	/** Member id -> persisted playbook hint/read local-board keys, seeded lazily after restart. */
+	playbookBoardKeys: Map<string, { hints: Set<string>; reads: Set<string> }>;
+	/** Member/coordinator id -> last wake-index signature (suppresses repeat injection). */
+	playbookWakeSignature: Map<string, string>;
+	/** Member/coordinator id -> card ids rendered in the session's opening skills/hybrid index. */
+	playbookSystemIndexIds: Map<string, Set<string>>;
+	/** Coordinator tool call id -> args captured at tool_execution_start. */
+	coordinatorToolArgs: Map<string, unknown>;
+	/** Coordinator parent call ids whose nested events invoked playbook/local-board/swarm meta tools. */
+	coordinatorNestedMetaParents: Set<string>;
+	/** Member/coordinator id -> cues injected in the current coordinator turn. */
+	playbookCueTurnCount: Map<string, number>;
 }
 
 /** Whether an engine currently has work in flight (blocks container stop). */
@@ -294,6 +372,15 @@ export class EngineManager {
 	private readonly live = new Map<string, EngineLive>();
 	/** Last signature written per mirror file path; unchanged mirrors are skipped. */
 	private readonly mirrorSignatures = new Map<string, string>();
+	/** Per-member mirror metadata signature used to skip DB reads and rewrites. */
+	private readonly localBoardMirrorMetadata = new Map<string, string>();
+	/** Cached mirror display paths per member. */
+	private readonly localBoardMirrorPaths = new Map<
+		string,
+		{ primaryMirrorPath: string | null; boardMirrorPaths: Record<string, string> }
+	>();
+	/** Members whose local-board mirror needs a lazy flush on wake/compaction/turn end. */
+	private readonly localBoardMirrorDirty = new Set<string>();
 	private modelRuntime: ModelRuntime | undefined;
 	private modelRuntimePromise: Promise<ModelRuntime> | undefined;
 	private modelRuntimeDirty = false;
@@ -530,7 +617,7 @@ export class EngineManager {
 		input: SentinelEngineCreateInput,
 		submission?: EngineSubmission,
 	): Promise<SentinelEngine> {
-		for (const key of ["droid", "ios", "credentials"] as const) {
+		for (const key of ["droid", "ios", "credentials", "localBoard"] as const) {
 			const value = input.capabilities?.[key];
 			if (value !== undefined && typeof value !== "boolean") throw new Error(t("工程能力开关格式错误"));
 		}
@@ -575,7 +662,9 @@ export class EngineManager {
 			presetOptional: input.presetOptional,
 			limits,
 			gateMode,
-			capabilities: normalizeCapabilities(input.capabilities),
+			capabilities: normalizeCapabilities(input.capabilities, {
+				localBoardDefault: localBoardEnvDefault(),
+			}),
 			status: schedule ? "scheduled" : "running",
 			startedAt: schedule ? null : Date.now(),
 			schedule,
@@ -714,6 +803,11 @@ export class EngineManager {
 		if (project) {
 			rmSync(engineWorkspaceHostRoot(project.cwd, id), { recursive: true, force: true });
 		}
+		this.clearLocalBoardEngineCaches(id);
+		entry.playbookTeamRead.clear();
+		entry.playbookTeamReadSeeded = false;
+		entry.playbookSystemIndexIds.clear();
+		entry.coordinatorNestedMetaParents.clear();
 		this.live.delete(id);
 		this.store.deleteEngine(id);
 		this.armScheduler();
@@ -1338,6 +1432,7 @@ export class EngineManager {
 			entry.memberPromises.delete(initialMember.id);
 			entry.runners.delete(initialMember.id);
 			entry.workingTelemetry.delete(initialMember.id);
+			entry.activeAssignmentByMember.delete(initialMember.id);
 			this.syncStallTimer();
 			if (!this.disposed) {
 				this.schedule();
@@ -1360,6 +1455,7 @@ export class EngineManager {
 
 			const claimed = this.store.claimPendingDeliveries(memberId);
 			if (claimed.deliveries.length === 0) {
+				entry.activeAssignmentByMember.delete(memberId);
 				if (member.status === "working" || member.stateReason !== "idle") {
 					this.store.updateMember(memberId, { status: "waiting", stateReason: "idle", stateDetail: null });
 					entry.engine = this.store.getEngine(entry.engine.id) ?? entry.engine;
@@ -1373,6 +1469,8 @@ export class EngineManager {
 				this.store.ackDeliveries(claimedIds);
 				continue;
 			}
+			const claimedPostSeq = claimed.posts.reduce((max, post) => Math.max(max, post.seq), 0);
+			entry.lastClaimedPostSeqByMember.set(memberId, claimedPostSeq);
 
 			this.store.updateMember(memberId, { status: "working", stateReason: "working", stateDetail: null });
 			const turnStartedAt = Date.now();
@@ -1401,17 +1499,61 @@ export class EngineManager {
 			if (runtimeState.resumeKind !== null) {
 				this.store.setMemberRuntimeState(memberId, { resumeKind: null });
 			}
+			const ownedAssignments = this.store
+				.listAssignments(entry.engine.id)
+				.filter((assignment) => assignment.ownerMemberId === memberId && assignment.status !== "cancelled");
+			const wakePost = [...claimed.posts]
+				.reverse()
+				.find(
+					(post) =>
+						post.assignmentId && ownedAssignments.some((assignment) => assignment.id === post.assignmentId),
+				);
+			const wakeAssignmentId =
+				wakePost?.assignmentId ?? this.defaultOwnedAssignment(entry.engine.id, memberId, "")?.id ?? null;
+			if (wakeAssignmentId) entry.activeAssignmentByMember.set(memberId, wakeAssignmentId);
+			else entry.activeAssignmentByMember.delete(memberId);
+			const wakeAssignment = wakeAssignmentId
+				? ownedAssignments.find((assignment) => assignment.id === wakeAssignmentId)
+				: undefined;
+			const localBoardOn = this.localBoardEnabled(entry.engine);
+			const hygieneNote =
+				freshMember.role === "executor" && localBoardOn
+					? (entry.pendingLocalBoardHygiene.get(memberId) ?? null)
+					: null;
+			if (hygieneNote) entry.pendingLocalBoardHygiene.delete(memberId);
+			const wakeLocalBoardSignature =
+				freshMember.role === "executor" && localBoardOn && wakeAssignmentId
+					? this.localBoardDigestSignature(entry.engine, freshMember, wakeAssignmentId)
+					: undefined;
+			const wakeDigestUnchanged =
+				wakeLocalBoardSignature !== undefined &&
+				!entry.localBoardCompactionReset.has(memberId) &&
+				entry.lastLocalBoardDigestSignature.get(memberId) === wakeLocalBoardSignature;
+			const localBoardSection =
+				freshMember.role === "executor" && localBoardOn
+					? this.localBoardPromptSection(entry.engine, freshMember, {
+							note: "本轮唤醒：先核对未完成 intent 与 dead_end，再继续探索；有新事实/死路时用 local_board 刷新。",
+							activeAssignmentId: wakeAssignmentId,
+							pointerOnly: wakeDigestUnchanged,
+						})
+					: undefined;
+			const localBoardPrompt = localBoardSection
+				? hygieneNote
+					? `${localBoardSection}\n${hygieneNote}`
+					: localBoardSection
+				: undefined;
+			const playbookMode = resolveSwarmPlaybookMode();
+			const playbookWake = this.memberPlaybookWakePrompt(entry, freshMember, wakeAssignmentId, playbookMode);
+			const playbookWakeSignature = playbookWake?.signature;
 
 			const promptText = [
 				`工程「${entry.engine.name}」· 你是 @${freshMember.name}（${freshMember.role === "verifier" ? "验证者" : "执行者"}）。`,
 				...this.memberWorkspacePromptLines(entry.engine, freshMember.workspace),
-				...(freshMember.role === "executor"
-					? [
-							this.localBoardPromptSection(entry.engine, freshMember, {
-								note: "本轮唤醒：先核对未完成 intent 与 dead_end，再继续探索；有新事实/死路时用 local_board 刷新。",
-							}) ?? "",
-						].filter(Boolean)
+				...(freshMember.role === "executor" && wakeAssignment
+					? [`当前分工：${wakeAssignment.id}「${wakeAssignment.title}」`]
 					: []),
+				...(localBoardPrompt ? [localBoardPrompt] : []),
+				...(playbookWake ? [playbookWake.text] : []),
 				buildWakePrompt({
 					member: freshMember,
 					posts: claimed.posts,
@@ -1420,6 +1562,18 @@ export class EngineManager {
 				}),
 			].join("\n\n");
 
+			const trackLocalBoardHygiene = freshMember.role === "executor" && localBoardOn;
+			let turnToolEnds = 0;
+			let turnLocalBoardWrites = 0;
+			const turnLocalBoardActions = new Map<string, string>();
+			let postSeqBefore = 0;
+			if (trackLocalBoardHygiene) {
+				try {
+					postSeqBefore = this.store.countPosts(entry.engine.id);
+				} catch {
+					// Best-effort hygiene tracking; never block the wake.
+				}
+			}
 			const runner = new SwarmMemberTurnRunner(
 				freshMember,
 				this.buildMemberAcquire(entry, freshMember),
@@ -1427,30 +1581,90 @@ export class EngineManager {
 					onSessionReady: (sessionId) => {
 						this.store.updateMember(memberId, { sessionId });
 						entry.engine = this.store.getEngine(entry.engine.id) ?? entry.engine;
+						if (wakeLocalBoardSignature) {
+							entry.lastLocalBoardDigestSignature.set(memberId, wakeLocalBoardSignature);
+							entry.localBoardCompactionReset.delete(memberId);
+						}
 						this.hooks.onChange(entry.engine);
 					},
-					onEvent: (event) => this.pushMemberEvent(entry, memberId, event),
+					onEvent: (event) => {
+						this.pushMemberEvent(entry, memberId, event);
+						if (!trackLocalBoardHygiene) return;
+						if (event.kind === "tool_start" && event.toolName === "local_board" && event.toolCallId) {
+							const action = (event.args as { action?: unknown } | undefined)?.action;
+							turnLocalBoardActions.set(event.toolCallId, typeof action === "string" ? action : "unknown");
+						} else if (event.kind === "tool_end") {
+							turnToolEnds += 1;
+							const action = event.toolCallId ? turnLocalBoardActions.get(event.toolCallId) : undefined;
+							if (event.toolCallId) turnLocalBoardActions.delete(event.toolCallId);
+							if (
+								event.toolName === "local_board" &&
+								event.isError !== true &&
+								isLocalBoardWriteAction(action)
+							) {
+								turnLocalBoardWrites += 1;
+							}
+						}
+					},
 					onProgress: (usage) => {
 						this.store.updateMember(memberId, { usage });
 						entry.engine = this.store.getEngine(entry.engine.id) ?? entry.engine;
 						this.hooks.onChange(entry.engine);
 					},
 					onCompactionStart: (reason) => {
-						this.syncMemberLocalBoardMirrors(entry.engine.id, memberId);
+						if (freshMember.role !== "executor" || !this.localBoardEnabled(entry.engine)) return;
+						// A compaction resets the session context: the next wake/reinjection must carry a full digest.
+						entry.lastLocalBoardDigestSignature.delete(memberId);
+						entry.localBoardCompactionReset.add(memberId);
+						this.syncMemberLocalBoardMirrors(entry.engine.id, memberId, { force: true });
 						this.pushMemberEvent(entry, memberId, {
 							kind: "status",
 							status: "running",
-							note: `上下文压缩（${reason}）：执行者私有小黑板镜像已同步`,
+							note: `上下文压缩（${reason}）：私有小黑板镜像已同步`,
+							at: Date.now(),
+						});
+					},
+					onCompactionEnd: (reason, aborted, durationMs) => {
+						if (freshMember.role !== "executor" || !this.localBoardEnabled(entry.engine)) return;
+						this.pushMemberEvent(entry, memberId, {
+							kind: "status",
+							status: "running",
+							note: `上下文压缩结束（${reason}${aborted ? "，已中止" : ""}，${durationMs}ms）`,
 							at: Date.now(),
 						});
 					},
 					localBoardDigestForCompaction: () => {
+						if (freshMember.role !== "executor" || !this.localBoardEnabled(entry.engine)) return undefined;
 						const engineNow = this.store.getEngine(entry.engine.id) ?? entry.engine;
 						const memberNow = this.store.getMember(memberId) ?? freshMember;
-						return this.localBoardPromptSection(engineNow, memberNow, {
-							note: "上下文刚经过压缩：以下是你的私有小黑板当前摘要（完整快照见镜像文件）。继续前先核对未完成 intent 与 dead_end；若发现缺失，先调用 local_board 刷新再继续。",
+						const activeAssignmentId = entry.activeAssignmentByMember.get(memberId) ?? null;
+						const signature = this.localBoardDigestSignature(engineNow, memberNow, activeAssignmentId);
+						if (entry.lastLocalBoardDigestSignature.get(memberId) === signature) return undefined;
+						const text = this.localBoardPromptSection(engineNow, memberNow, {
+							note: "上下文已压缩：当前私有小黑板摘要（完整镜像见文件）；继续前核对未完成 intent 与 dead_end。",
+							activeAssignmentId,
+						});
+						return text ? { text, signature } : undefined;
+					},
+					onLocalBoardDigestInjected: ({ signature, ok, error }) => {
+						if (freshMember.role !== "executor") return;
+						if (ok) {
+							entry.lastLocalBoardDigestSignature.set(memberId, signature);
+							return;
+						}
+						this.pushMemberEvent(entry, memberId, {
+							kind: "status",
+							status: "running",
+							note: `上下文压缩后重注入私有小黑板失败：${error ?? "未知错误"}`,
+							at: Date.now(),
 						});
 					},
+					...(freshMember.role === "executor" && localBoardOn
+						? { localBoardCheckpoint: this.createLocalBoardCheckpointHook(entry, memberId) }
+						: {}),
+					...(swarmPlaybookCueEnabled(playbookMode)
+						? { playbookCue: this.createPlaybookCueHook(entry, memberId, "member") }
+						: {}),
 				},
 				{
 					tokenLimit: entry.engine.limits.tokenLimit,
@@ -1473,7 +1687,16 @@ export class EngineManager {
 			} finally {
 				if (entry.runners.get(memberId) === runner) entry.runners.delete(memberId);
 				entry.workingTelemetry.delete(memberId);
+				this.flushLocalBoardMirrorsIfDirty(entry.engine.id, memberId);
 				this.syncStallTimer();
+			}
+
+			if (trackLocalBoardHygiene) {
+				this.recordLocalBoardTurnHygiene(entry, memberId, {
+					toolEnds: turnToolEnds,
+					localBoardWrites: turnLocalBoardWrites,
+					newPosts: this.countMemberPostsSince(entry.engine.id, memberId, postSeqBefore),
+				});
 			}
 
 			if (this.disposed || entry.deleting) return;
@@ -1511,6 +1734,7 @@ export class EngineManager {
 
 			if (outcome.kind === "completed") {
 				this.store.ackDeliveries(claimedIds);
+				if (playbookWakeSignature) entry.playbookWakeSignature.set(memberId, playbookWakeSignature);
 				this.store.setMemberRuntimeState(memberId, { errorStreak: 0 });
 				this.store.updateMember(memberId, {
 					usage: outcome.usage,
@@ -1605,6 +1829,7 @@ export class EngineManager {
 				}
 				// Only this turn was cut: the member stays wakeable for new notifications.
 				this.store.ackDeliveries(claimedIds);
+				if (playbookWakeSignature) entry.playbookWakeSignature.set(memberId, playbookWakeSignature);
 				const finalUsage = conclude?.usage ?? outcome.usage;
 				const finalSessionId = conclude?.sessionId ?? outcome.sessionId;
 				if (conclude?.kind === "token_budget_exhausted") {
@@ -1691,16 +1916,20 @@ export class EngineManager {
 					item.status !== "cancelled" && (item.ownerMemberId === member.id || item.verifierMemberId === member.id),
 			)
 			.slice(0, 8);
+		const localBoardOn = this.localBoardEnabled(engine);
+		const executorLine = localBoardOn
+			? "- 执行者：先用 local_board（action=upsert）把本轮关键事实（fact）、已排除死路（dead_end）和未完成方向（intent）刷新到当前分工的私有小黑板（未记录的可补一条 intent 或 fact 指向证据位置；已完成的 intent 用 action=conclude 结案），再调用 swarm_submit_artifact 提交当前候选成果（assignment_id 用下面列出的分工 id）；conclusion 写清已确认发现、未完成点与证据位置，没找到、条件不足或失败也如实写明，evidence_refs 指向已有证据。"
+			: "- 执行者：调用 swarm_submit_artifact 提交当前候选成果（assignment_id 用下面列出的分工 id）；conclusion 写清已确认发现、未完成点与证据位置，没找到、条件不足或失败也如实写明，evidence_refs 指向已有证据。";
 		const lines = [
 			`工程「${engine.name}」· 你是 @${member.name}（${role}）。你本轮已超出单轮时间上限，现在只做收尾，不再继续探索。`,
 			"收尾要求：",
 			"- 立即停止新的探索、命令和等待；只总结本轮已经得到的结果。",
-			"- 执行者：先用 local_board（action=upsert）把本轮关键事实（fact）、已排除死路（dead_end）和未完成方向（intent）刷新到当前分工的私有小黑板（未记录的可补一条 intent 或 fact 指向证据位置；已完成的 intent 用 action=conclude 结案），再调用 swarm_submit_artifact 提交当前候选成果（assignment_id 用下面列出的分工 id）；conclusion 写清已确认发现、未完成点与证据位置，没找到、条件不足或失败也如实写明，evidence_refs 指向已有证据。",
+			executorLine,
 			"- 验证者：如果有等待复核的成果，信息足够就调用 swarm_submit_review 给出结论；否则在黑板说明还缺什么。",
 			"- 没有可提交的分工或无法调用上述工具时，调用 swarm_post 发一条收尾消息，写清关键发现、未完成点与证据位置。",
 			"- 不要调用其他工具，不要继续执行任务；提交后立即结束回复。",
 		];
-		if (member.role === "executor") {
+		if (member.role === "executor" && localBoardOn) {
 			const localBoardSection = this.localBoardPromptSection(engine, member, {
 				note: "收尾前请先完成私有小黑板 flush（fact / dead_end / 未完成 intent），降低后续续跑或压缩后的信息丢失。",
 			});
@@ -1753,21 +1982,55 @@ export class EngineManager {
 					this.hooks.onChange(entry.engine);
 				},
 				onCompactionStart: (reason) => {
-					this.syncMemberLocalBoardMirrors(entry.engine.id, member.id);
+					if (latestMember.role !== "executor" || !this.localBoardEnabled(entry.engine)) return;
+					entry.lastLocalBoardDigestSignature.delete(member.id);
+					entry.localBoardCompactionReset.add(member.id);
+					this.syncMemberLocalBoardMirrors(entry.engine.id, member.id, { force: true });
 					this.pushMemberEvent(entry, member.id, {
 						kind: "status",
 						status: "running",
-						note: `收尾阶段上下文压缩（${reason}）：执行者私有小黑板镜像已同步`,
+						note: `收尾阶段上下文压缩（${reason}）：私有小黑板镜像已同步`,
+						at: Date.now(),
+					});
+				},
+				onCompactionEnd: (reason, aborted, durationMs) => {
+					if (latestMember.role !== "executor" || !this.localBoardEnabled(entry.engine)) return;
+					this.pushMemberEvent(entry, member.id, {
+						kind: "status",
+						status: "running",
+						note: `收尾阶段上下文压缩结束（${reason}${aborted ? "，已中止" : ""}，${durationMs}ms）`,
 						at: Date.now(),
 					});
 				},
 				localBoardDigestForCompaction: () => {
+					if (latestMember.role !== "executor" || !this.localBoardEnabled(entry.engine)) return undefined;
 					const engineNow = this.store.getEngine(entry.engine.id) ?? entry.engine;
 					const memberNow = this.store.getMember(member.id) ?? latestMember;
-					return this.localBoardPromptSection(engineNow, memberNow, {
-						note: "上下文刚经过压缩：以下是收尾阶段的私有小黑板摘要；提交前先核对未完成 intent 与 dead_end。",
+					const activeAssignmentId = entry.activeAssignmentByMember.get(member.id) ?? null;
+					const signature = this.localBoardDigestSignature(engineNow, memberNow, activeAssignmentId);
+					if (entry.lastLocalBoardDigestSignature.get(member.id) === signature) return undefined;
+					const text = this.localBoardPromptSection(engineNow, memberNow, {
+						note: "上下文已压缩：当前收尾阶段私有小黑板摘要；提交前核对未完成 intent 与 dead_end。",
+						activeAssignmentId,
+					});
+					return text ? { text, signature } : undefined;
+				},
+				onLocalBoardDigestInjected: ({ signature, ok, error }) => {
+					if (latestMember.role !== "executor") return;
+					if (ok) {
+						entry.lastLocalBoardDigestSignature.set(member.id, signature);
+						return;
+					}
+					this.pushMemberEvent(entry, member.id, {
+						kind: "status",
+						status: "running",
+						note: `收尾阶段压缩后重注入私有小黑板失败：${error ?? "未知错误"}`,
+						at: Date.now(),
 					});
 				},
+				...(latestMember.role === "executor" && this.localBoardEnabled(engine)
+					? { localBoardCheckpoint: this.createLocalBoardCheckpointHook(entry, member.id) }
+					: {}),
 			},
 			{ tokenLimit: engine.limits.tokenLimit, timeLimitMin: concludeLimit },
 			baselineUsage,
@@ -1784,6 +2047,7 @@ export class EngineManager {
 			};
 		} finally {
 			if (entry.runners.get(member.id) === runner) entry.runners.delete(member.id);
+			this.flushLocalBoardMirrorsIfDirty(entry.engine.id, member.id);
 		}
 	}
 
@@ -1881,13 +2145,33 @@ export class EngineManager {
 
 	// --- Private per-executor local board ------------------------------------
 
-	private defaultOwnedAssignment(engineId: string, memberId: string): SentinelSwarmAssignment | undefined {
-		const owned = this.store.listAssignments(engineId).filter((item) => item.ownerMemberId === memberId);
+	private localBoardEnabled(engine: SentinelEngine): boolean {
+		return engine.capabilities.localBoard !== false;
+	}
+
+	private defaultOwnedAssignment(
+		engineId: string,
+		memberId: string,
+		preferredId?: string | null,
+		engineAssignments?: readonly SentinelSwarmAssignment[],
+	): SentinelSwarmAssignment | undefined {
+		const owned = (engineAssignments ? [...engineAssignments] : this.store.listAssignments(engineId)).filter(
+			(item) => item.ownerMemberId === memberId,
+		);
 		if (owned.length === 0) return undefined;
+		const preferred =
+			preferredId !== undefined
+				? preferredId
+				: (this.live.get(engineId)?.activeAssignmentByMember.get(memberId) ?? null);
+		if (preferred) {
+			const picked = owned.find((item) => item.id === preferred && item.status !== "cancelled");
+			if (picked) return picked;
+		}
 		const activeStatuses = new Set(["assigned", "in_progress", "rework_required", "insufficient_evidence"]);
-		const active = owned.filter((item) => activeStatuses.has(item.status)).sort((a, b) => b.seq - a.seq);
+		const nonCancelled = owned.filter((item) => item.status !== "cancelled");
+		const active = nonCancelled.filter((item) => activeStatuses.has(item.status)).sort((a, b) => b.seq - a.seq);
 		if (active[0]) return active[0];
-		return [...owned].sort((a, b) => b.seq - a.seq)[0];
+		return [...nonCancelled].sort((a, b) => b.seq - a.seq)[0] ?? [...owned].sort((a, b) => b.seq - a.seq)[0];
 	}
 
 	private resolveOwnedAssignment(
@@ -1909,6 +2193,305 @@ export class EngineManager {
 		const pick = this.defaultOwnedAssignment(engineId, member.id);
 		if (!pick) return { error: "你当前没有归属的分工，无法访问私有小黑板" };
 		return { assignment: pick };
+	}
+
+	private localBoardDigestSignature(
+		engine: SentinelEngine,
+		member: SentinelSwarmMember,
+		activeAssignmentId?: string | null,
+	): string {
+		const owned = engine.assignments.filter(
+			(assignment) => assignment.ownerMemberId === member.id && assignment.status !== "cancelled",
+		);
+		const ownedIds = new Set(owned.map((assignment) => assignment.id));
+		const boards = this.store
+			.listLocalBoardsForMember(engine.id, member.id)
+			.filter((board) => board.assignmentId !== LOCAL_BOARD_FORK_SCOPE && ownedIds.has(board.assignmentId))
+			.sort((a, b) => a.assignmentId.localeCompare(b.assignmentId));
+		const preferred =
+			activeAssignmentId ??
+			this.live.get(engine.id)?.activeAssignmentByMember.get(member.id) ??
+			this.defaultOwnedAssignment(engine.id, member.id, undefined, engine.assignments)?.id ??
+			"";
+		return [
+			member.id,
+			preferred,
+			...[...owned]
+				.sort((a, b) => a.id.localeCompare(b.id))
+				.map((assignment) => `${assignment.id}:${assignment.title}:${assignment.status}`),
+			...boards.map(
+				(board) =>
+					`${board.assignmentId}:${board.revision}:${board.updatedAt}:${board.facts.length}:${board.intents.length}:${board.deadEnds.length}:${board.hints.length}`,
+			),
+		].join("|");
+	}
+
+	private localBoardMirrorPathFor(
+		engine: SentinelEngine,
+		member: SentinelSwarmMember,
+		activeAssignmentId?: string | null,
+	): string | null {
+		const cacheKey = this.localBoardMirrorKey(engine.id, member.id);
+		const paths = this.localBoardMirrorPaths.get(cacheKey) ?? this.localBoardMirrorPathInfo(engine, member);
+		const primaryId = this.defaultOwnedAssignment(
+			engine.id,
+			member.id,
+			activeAssignmentId !== undefined ? activeAssignmentId : undefined,
+			engine.assignments,
+		)?.id;
+		return paths?.primaryMirrorPath ?? (primaryId ? paths?.boardMirrorPaths[primaryId] : undefined) ?? null;
+	}
+
+	private compactLocalBoardNoticePostLine(post: SentinelSwarmPost, maxLength: number): string {
+		const author = post.authorName.length > 24 ? `${post.authorName.slice(0, 23)}…` : post.authorName;
+		const prefix = `- #${post.seq} @${author}: `;
+		if (prefix.length >= maxLength) return prefix.slice(0, maxLength);
+		const body = post.body.replace(/\s+/g, " ").trim();
+		const room = maxLength - prefix.length;
+		const excerpt = body.length > room ? `${body.slice(0, Math.max(0, room - 1))}…` : body;
+		return `${prefix}${excerpt}`;
+	}
+
+	/**
+	 * Read-only compact block of unread/pending posts for a mid-turn checkpoint.
+	 * Never claims, delivers, or acks deliveries; the member can inspect them now.
+	 */
+	private localBoardPendingNoticeBlock(
+		engine: SentinelEngine,
+		member: SentinelSwarmMember,
+		maxChars: number,
+	): string | null {
+		let pendingCount = 0;
+		let posts: SentinelSwarmPost[] = [];
+		try {
+			const pending = this.store.listPendingDeliveries(member.id);
+			pendingCount = pending.length;
+			const claimedSeq = this.live.get(engine.id)?.lastClaimedPostSeqByMember.get(member.id) ?? 0;
+			const baseline = Math.max(member.lastPostSeq ?? 0, claimedSeq);
+			const unread = this.store
+				.listPosts(engine.id, { afterSeq: baseline, limit: 200 })
+				.filter((post) => post.authorMemberId !== member.id);
+			const byId = new Map<string, SentinelSwarmPost>();
+			for (const post of unread) byId.set(post.id, post);
+			for (const delivery of pending) {
+				const post = this.store.getPost(delivery.postId);
+				if (post && post.authorMemberId !== member.id) byId.set(post.id, post);
+			}
+			posts = [...byId.values()].sort((a, b) => a.seq - b.seq);
+		} catch {
+			return null;
+		}
+		const total = Math.max(pendingCount, posts.length);
+		if (total <= 0) return null;
+		const header = `当前有 ${total} 条黑板新通知尚未送达（本轮结束后送达）；也可现在调用 swarm_read_board(after_seq=${member.lastPostSeq ?? 0}) 查看：`;
+		const selected = posts.slice(-LOCAL_BOARD_CHECKPOINT_POST_LINES);
+		if (selected.length === 0 || maxChars <= header.length + 12) return header;
+		const perLineLimit = Math.max(
+			18,
+			Math.min(120, Math.floor((maxChars - header.length - 1) / selected.length) - 1),
+		);
+		const lines = [header];
+		let used = header.length;
+		for (const post of selected) {
+			const line = this.compactLocalBoardNoticePostLine(post, perLineLimit);
+			if (used + 1 + line.length > maxChars) break;
+			lines.push(line);
+			used += 1 + line.length;
+		}
+		return lines.join("\n");
+	}
+
+	private createLocalBoardCheckpointHook(
+		entry: EngineLive,
+		memberId: string,
+	): (input: LocalBoardCheckpointInput) => LocalBoardCheckpointResult | undefined {
+		return (input) => {
+			if (!localBoardCheckpointEnvEnabled()) return undefined;
+			let engineNow: SentinelEngine | undefined;
+			let memberNow: SentinelSwarmMember | undefined;
+			try {
+				engineNow = this.store.getEngine(entry.engine.id) ?? entry.engine;
+				memberNow = this.store.getMember(memberId);
+			} catch {
+				return undefined;
+			}
+			if (!engineNow || !memberNow || memberNow.role !== "executor" || memberNow.status === "removed") {
+				return undefined;
+			}
+			if (!this.localBoardEnabled(engineNow)) return undefined;
+			const activeAssignmentId = entry.activeAssignmentByMember.get(memberId) ?? null;
+			const signature = this.localBoardDigestSignature(engineNow, memberNow, activeAssignmentId);
+			const lastKnown = entry.lastLocalBoardDigestSignature.get(memberId) ?? input.boardSignature;
+			const unchanged = lastKnown !== undefined && lastKnown === signature;
+			const checkpointNumber = input.checkpointsSent + 1;
+			const toolEnds = input.toolEndsSinceLocalBoard;
+			const minutes = Math.max(1, Math.round(input.elapsedMs / 60_000));
+			const pendingBlock =
+				this.localBoardPendingNoticeBlock(engineNow, memberNow, LOCAL_BOARD_CHECKPOINT_PENDING_BLOCK_CHARS) ?? "";
+			const pendingSuffix = pendingBlock ? `\n${pendingBlock}` : "";
+			const playbookMode = resolveSwarmPlaybookMode();
+			let playbookBlock = "";
+			if (swarmPlaybookCheckpointEnabled(playbookMode)) {
+				const runtime = swarmPlaybookRuntimeOptions();
+				const allCards = enabledPlaybooks(this.agentDir);
+				const query = this.playbookWakeQuery(engineNow, memberNow, activeAssignmentId);
+				const selected = selectPlaybooksForWake(allCards, query, runtime.maxCards);
+				playbookBlock = formatPlaybookCheckpointIndex(selected, runtime.checkpointMaxChars, allCards.length);
+			}
+			const playbookSuffix = playbookBlock ? `\n${playbookBlock}` : "";
+			const maxCheckpointChars = LOCAL_BOARD_CHECKPOINT_MAX_CHARS;
+			const composeCheckpoint = (
+				instructionText: string,
+				sectionText: string,
+				includePending: boolean,
+				includePlaybook: boolean,
+			): string =>
+				[instructionText, sectionText, includePending ? pendingBlock : "", includePlaybook ? playbookBlock : ""]
+					.filter((part) => part.length > 0)
+					.join("\n");
+			const fitCheckpointText = (instructionText: string, sectionText: string): string => {
+				// Drop pending excerpts first, then keep the compact playbook index before
+				// dropping it; the mirror-bearing section stays intact when space is tight.
+				const candidates = [
+					composeCheckpoint(instructionText, sectionText, true, true),
+					composeCheckpoint(instructionText, sectionText, false, true),
+					...(playbookBlock ? [composeCheckpoint(instructionText, "", false, true)] : []),
+					composeCheckpoint(instructionText, sectionText, false, false),
+				];
+				for (const candidate of candidates) {
+					if (candidate.length <= maxCheckpointChars) return candidate;
+				}
+				const fallbackParts = [sectionText, pendingBlock, playbookBlock].filter((part) => part.length > 0);
+				return fallbackParts.find((part) => part.length <= maxCheckpointChars) ?? sectionText;
+			};
+			const progress =
+				toolEnds > 0
+					? `本轮已连续执行 ${toolEnds} 次工具调用（约 ${minutes} 分钟）未更新私有小黑板。`
+					: `本轮已连续执行约 ${minutes} 分钟未更新私有小黑板（期间没有新的工具调用结束）。`;
+			const instruction = `【私有小黑板检查点 #${checkpointNumber}】${progress}继续当前推进，先核对未完成 intent/已排除 dead_end，用 local_board 记录新事实/死路/下一步方向（可 items 批量），已完成 intent 用 conclude；长日志写文件引用路径。`;
+			let text: string;
+			if (unchanged) {
+				const mirrorPath = this.localBoardMirrorPathFor(engineNow, memberNow, activeAssignmentId);
+				const nudge = `私有小黑板自上次摘要后无新变更；继续推进，有新事实/死路/方向时用 local_board 刷新${mirrorPath ? `；完整只读镜像：${mirrorPath}` : ""}。`;
+				text = fitCheckpointText(instruction, nudge);
+			} else {
+				const sectionBudget = Math.max(
+					120,
+					maxCheckpointChars - instruction.length - 2 - pendingSuffix.length - playbookSuffix.length,
+				);
+				const section = this.localBoardPromptSection(engineNow, memberNow, {
+					maxChars: Math.min(maxCheckpointChars, sectionBudget),
+					activeAssignmentId,
+					includeSecondary: false,
+				});
+				if (!section && !playbookBlock) return undefined;
+				const candidates = [
+					composeCheckpoint(instruction, section ?? "", true, true),
+					composeCheckpoint(instruction, section ?? "", false, true),
+					...(playbookBlock ? [composeCheckpoint(instruction, "", false, true)] : []),
+					composeCheckpoint(instruction, section ?? "", false, false),
+				];
+				const fitted = candidates.find((candidate) => candidate.length <= maxCheckpointChars);
+				if (fitted) {
+					text = fitted;
+				} else {
+					const fullSection = this.localBoardPromptSection(engineNow, memberNow, {
+						maxChars: Math.max(120, maxCheckpointChars - instruction.length - 2),
+						activeAssignmentId,
+						includeSecondary: false,
+					});
+					text = fitCheckpointText(instruction, fullSection || section || "");
+				}
+			}
+			entry.lastLocalBoardDigestSignature.set(memberId, signature);
+			return {
+				text,
+				signature,
+				details: {
+					kind: "mid-turn-local-board-checkpoint",
+					checkpoint: checkpointNumber,
+					toolEnds,
+					elapsedMs: input.elapsedMs,
+					unchanged,
+				},
+			};
+		};
+	}
+
+	private countMemberPostsSince(engineId: string, memberId: string, afterSeq: number): number {
+		try {
+			return this.store
+				.listPosts(engineId, { afterSeq, limit: 500 })
+				.filter((post) => post.authorMemberId === memberId).length;
+		} catch {
+			return 0;
+		}
+	}
+
+	private recordLocalBoardTurnHygiene(
+		entry: EngineLive,
+		memberId: string,
+		stats: { toolEnds: number; localBoardWrites: number; newPosts: number },
+	): void {
+		if (this.disposed || entry.deleting) return;
+		try {
+			const engine = this.store.getEngine(entry.engine.id) ?? entry.engine;
+			if (!this.localBoardEnabled(engine)) return;
+			const member = this.store.getMember(memberId);
+			if (!member || member.role !== "executor" || member.status === "removed") return;
+		} catch {
+			return;
+		}
+		if (
+			stats.toolEnds >= LOCAL_BOARD_HYGIENE_TOOL_END_THRESHOLD &&
+			stats.localBoardWrites === 0 &&
+			stats.newPosts === 0
+		) {
+			entry.pendingLocalBoardHygiene.set(
+				memberId,
+				`上一轮执行 ${stats.toolEnds} 次工具调用但未更新私有小黑板，请先补录 fact/dead_end/intent。`,
+			);
+		}
+	}
+
+	private localBoardMirrorKey(engineId: string, memberId: string): string {
+		return `${engineId}:${memberId}`;
+	}
+
+	/** Drop per-engine mirror caches when an engine is deleted so memory does not grow forever. */
+	private clearLocalBoardEngineCaches(engineId: string): void {
+		const prefix = `${engineId}:`;
+		for (const map of [this.localBoardMirrorMetadata, this.localBoardMirrorPaths]) {
+			for (const key of [...map.keys()]) {
+				if (key.startsWith(prefix)) map.delete(key);
+			}
+		}
+		for (const key of [...this.localBoardMirrorDirty]) {
+			if (key.startsWith(prefix)) this.localBoardMirrorDirty.delete(key);
+		}
+		const engine = this.store.getEngine(engineId);
+		const memberIds = (engine?.members ?? []).map((member) => member.id);
+		const segment = engineWorkspaceSegment(engineId);
+		const engineMarkers = [engineId, `/engines/${segment}/`, `\\engines\\${segment}\\`];
+		for (const hostPath of [...this.mirrorSignatures.keys()]) {
+			if (
+				engineMarkers.some((marker) => hostPath.includes(marker)) ||
+				memberIds.some((memberId) => hostPath.includes(memberId))
+			) {
+				this.mirrorSignatures.delete(hostPath);
+			}
+		}
+	}
+
+	private markLocalBoardMirrorDirty(engineId: string, memberId: string): void {
+		this.localBoardMirrorDirty.add(this.localBoardMirrorKey(engineId, memberId));
+	}
+
+	private flushLocalBoardMirrorsIfDirty(engineId: string, memberId: string): void {
+		const key = this.localBoardMirrorKey(engineId, memberId);
+		if (this.localBoardMirrorDirty.has(key)) {
+			this.syncMemberLocalBoardMirrors(engineId, memberId, { force: true });
+		}
 	}
 
 	private ensureMemberLocalBoard(
@@ -1962,6 +2545,33 @@ export class EngineManager {
 		return containerPathFor(`/work/${rel}`, project.containerRoot ?? "/work");
 	}
 
+	private localBoardMirrorPathInfo(
+		engine: SentinelEngine,
+		member: SentinelSwarmMember,
+	): { primaryMirrorPath: string | null; boardMirrorPaths: Record<string, string> } | null {
+		const layout = this.localBoardLayout(engine, member);
+		if (!layout) return null;
+		return this.localBoardMirrorPathInfoForLayout(engine, layout);
+	}
+
+	private localBoardMirrorPathInfoForLayout(
+		engine: SentinelEngine,
+		layout: { project: SentinelProjectInfo; primaryMd: string; perAssignmentDir: string },
+	): { primaryMirrorPath: string | null; boardMirrorPaths: Record<string, string> } {
+		const boardMirrorPaths: Record<string, string> = {};
+		for (const assignment of engine.assignments) {
+			const safeId = assignment.id.replace(/[^a-zA-Z0-9_-]+/g, "-") || "assignment";
+			boardMirrorPaths[assignment.id] = this.localBoardDisplayPath(
+				layout.project,
+				join(layout.perAssignmentDir, `${safeId}.md`),
+			);
+		}
+		return {
+			primaryMirrorPath: this.localBoardDisplayPath(layout.project, layout.primaryMd),
+			boardMirrorPaths,
+		};
+	}
+
 	/**
 	 * Write a mirror file atomically, skipping it when the same content signature
 	 * was already written and the file still exists. Keeps repeated prompt builds
@@ -1987,22 +2597,71 @@ export class EngineManager {
 	/**
 	 * Write the readable workspace mirror for a member's private boards and return
 	 * display paths (host path for a local executor, container path otherwise).
+	 * v4 memoizes per member and only flushes when dirty, forced, or the mirror
+	 * files are missing; tool operations mark dirty and wake/compaction/turn-end
+	 * flush lazily.
 	 */
 	private syncMemberLocalBoardMirrors(
 		engineId: string,
 		memberId: string,
+		options: { force?: boolean; ensureFiles?: boolean; lazy?: boolean } = {},
 	): { primaryMirrorPath: string | null; boardMirrorPaths: Record<string, string> } {
-		const engine = this.store.getEngine(engineId);
-		const member = this.store.getMember(memberId);
-		if (!engine || !member || member.role !== "executor") return { primaryMirrorPath: null, boardMirrorPaths: {} };
+		let engine: SentinelEngine | undefined;
+		let member: SentinelSwarmMember | undefined;
+		try {
+			engine = this.store.getEngine(engineId);
+			member = this.store.getMember(memberId);
+		} catch {
+			// Engine teardown may close the store before the wake loop's finally runs.
+			return { primaryMirrorPath: null, boardMirrorPaths: {} };
+		}
+		if (!engine || !member || member.role !== "executor" || !this.localBoardEnabled(engine)) {
+			return { primaryMirrorPath: null, boardMirrorPaths: {} };
+		}
 		const layout = this.localBoardLayout(engine, member);
 		if (!layout) return { primaryMirrorPath: null, boardMirrorPaths: {} };
-		const boards = this.store
-			.listLocalBoardsForMember(engineId, memberId)
-			.filter((board) => board.assignmentId !== LOCAL_BOARD_FORK_SCOPE);
+		const cacheKey = this.localBoardMirrorKey(engineId, memberId);
 		const assignmentTitles: Record<string, string> = {};
 		for (const assignment of engine.assignments) assignmentTitles[assignment.id] = assignment.title;
-		const boardMirrorPaths: Record<string, string> = {};
+		const metadataSig = [
+			member.name,
+			engine.name,
+			member.workspace ?? "",
+			...[...engine.assignments]
+				.sort((a, b) => a.id.localeCompare(b.id))
+				.map((assignment) => `${assignment.id}:${assignment.title}`),
+			this.defaultOwnedAssignment(engineId, memberId, undefined, engine.assignments)?.id ?? "",
+		].join("\u0000");
+		const dirty = this.localBoardMirrorDirty.has(cacheKey);
+		const filesExist = existsSync(layout.primaryMd) && existsSync(layout.primaryJson);
+		const cachedPaths = this.localBoardMirrorPaths.get(cacheKey);
+		const cachedMetadata = this.localBoardMirrorMetadata.get(cacheKey);
+		const needsInitialSync = cachedMetadata === undefined;
+		const shouldFlush =
+			options.force === true ||
+			(dirty && options.lazy !== true) ||
+			needsInitialSync ||
+			(options.ensureFiles === true && !filesExist);
+		if (!shouldFlush) {
+			const result = cachedPaths ?? this.localBoardMirrorPathInfoForLayout(engine, layout);
+			this.localBoardMirrorPaths.set(cacheKey, result);
+			return result;
+		}
+		// Memoized fast path: unchanged metadata and clean boards with existing
+		// mirror files skip the DB list, formatting and writes entirely.
+		if (!dirty && !needsInitialSync && cachedMetadata === metadataSig && filesExist) {
+			const result = cachedPaths ?? this.localBoardMirrorPathInfoForLayout(engine, layout);
+			this.localBoardMirrorPaths.set(cacheKey, result);
+			return result;
+		}
+		let boards: SentinelSwarmLocalBoard[];
+		try {
+			boards = this.store
+				.listLocalBoardsForMember(engineId, memberId)
+				.filter((board) => board.assignmentId !== LOCAL_BOARD_FORK_SCOPE);
+		} catch {
+			return { primaryMirrorPath: null, boardMirrorPaths: {} };
+		}
 		const boardSignature = (board: SentinelSwarmLocalBoard): string =>
 			[
 				member.name,
@@ -2012,6 +2671,8 @@ export class EngineManager {
 				board.revision,
 				board.updatedAt,
 			].join("\u0000");
+		const boardMirrorPaths: Record<string, string> = {};
+		const formattedByAssignment = new Map<string, { md: string; json: string; displayPath: string }>();
 		try {
 			mkdirSync(layout.perAssignmentDir, { recursive: true });
 			for (const board of boards) {
@@ -2019,50 +2680,53 @@ export class EngineManager {
 				const mdPath = join(layout.perAssignmentDir, `${safeId}.md`);
 				const jsonPath = join(layout.perAssignmentDir, `${safeId}.json`);
 				const signature = boardSignature(board);
-				this.writeMirrorIfChanged(
-					mdPath,
-					formatLocalBoardMarkdown([board], {
-						memberName: member.name,
-						engineName: engine.name,
-						assignmentTitles,
-					}),
-					signature,
-				);
-				this.writeMirrorIfChanged(
-					jsonPath,
-					formatLocalBoardJson([board], { memberName: member.name, engineName: engine.name }),
-					signature,
-				);
-				boardMirrorPaths[board.assignmentId] = this.localBoardDisplayPath(layout.project, mdPath);
+				const md = formatLocalBoardMarkdown([board], {
+					memberName: member.name,
+					engineName: engine.name,
+					assignmentTitles,
+				});
+				const json = formatLocalBoardJson([board], { memberName: member.name, engineName: engine.name });
+				this.writeMirrorIfChanged(mdPath, md, signature);
+				this.writeMirrorIfChanged(jsonPath, json, signature);
+				const displayPath = this.localBoardDisplayPath(layout.project, mdPath);
+				boardMirrorPaths[board.assignmentId] = displayPath;
+				formattedByAssignment.set(board.assignmentId, { md, json, displayPath });
 			}
-			const primaryAssignmentId = this.defaultOwnedAssignment(engineId, memberId)?.id;
+			const primaryAssignmentId = this.defaultOwnedAssignment(engineId, memberId, undefined, engine.assignments)?.id;
 			const primaryBoard =
 				(primaryAssignmentId ? boards.find((board) => board.assignmentId === primaryAssignmentId) : undefined) ??
 				[...boards].sort((a, b) => b.updatedAt - a.updatedAt)[0];
 			const primarySignature = primaryBoard
 				? boardSignature(primaryBoard)
 				: [member.name, engine.name, "none"].join("\u0000");
+			const primaryFormatted = primaryBoard ? formattedByAssignment.get(primaryBoard.assignmentId) : undefined;
 			this.writeMirrorIfChanged(
 				layout.primaryMd,
-				formatLocalBoardMarkdown(primaryBoard ? [primaryBoard] : [], {
-					memberName: member.name,
-					engineName: engine.name,
-					assignmentTitles,
-				}),
+				primaryFormatted?.md ??
+					formatLocalBoardMarkdown(primaryBoard ? [primaryBoard] : [], {
+						memberName: member.name,
+						engineName: engine.name,
+						assignmentTitles,
+					}),
 				primarySignature,
 			);
 			this.writeMirrorIfChanged(
 				layout.primaryJson,
-				formatLocalBoardJson(primaryBoard ? [primaryBoard] : [], {
-					memberName: member.name,
-					engineName: engine.name,
-				}),
+				primaryFormatted?.json ??
+					formatLocalBoardJson(primaryBoard ? [primaryBoard] : [], {
+						memberName: member.name,
+						engineName: engine.name,
+					}),
 				primarySignature,
 			);
-			return {
+			const result = {
 				primaryMirrorPath: this.localBoardDisplayPath(layout.project, layout.primaryMd),
 				boardMirrorPaths,
 			};
+			this.localBoardMirrorPaths.set(cacheKey, result);
+			this.localBoardMirrorMetadata.set(cacheKey, metadataSig);
+			this.localBoardMirrorDirty.delete(cacheKey);
+			return result;
 		} catch {
 			// Mirror writing is best-effort; the SQLite board stays authoritative.
 			return { primaryMirrorPath: null, boardMirrorPaths };
@@ -2070,17 +2734,25 @@ export class EngineManager {
 	}
 
 	/**
-	 * Compact prompt section for one executor: unfinished intents, dead ends,
-	 * hints and recent facts from its own boards, plus the mirror path. Bounded
-	 * (~1.5k chars total) so wake, startup and conclude prompts stay small.
+	 * Compact v4 prompt section for one executor: the active assignment board
+	 * gets the full digest (recency-ordered, content+leads, clipped key index,
+	 * actionable overflow pointers); other owned active boards get one compact
+	 * index line each within the hard multi-board cap.
 	 */
 	private localBoardPromptSection(
 		engine: SentinelEngine,
 		member: SentinelSwarmMember,
-		options: { note?: string; maxChars?: number } = {},
+		options: {
+			note?: string;
+			maxChars?: number;
+			activeAssignmentId?: string | null;
+			pointerOnly?: boolean;
+			includeSecondary?: boolean;
+		} = {},
 	): string | undefined {
+		if (!this.localBoardEnabled(engine)) return undefined;
 		if (member.role !== "executor") return undefined;
-		const synced = this.syncMemberLocalBoardMirrors(engine.id, member.id);
+		const synced = this.syncMemberLocalBoardMirrors(engine.id, member.id, { force: true });
 		const owned = engine.assignments.filter(
 			(assignment) => assignment.ownerMemberId === member.id && assignment.status !== "cancelled",
 		);
@@ -2088,47 +2760,76 @@ export class EngineManager {
 		const boards = this.store
 			.listLocalBoardsForMember(engine.id, member.id)
 			.filter((board) => board.assignmentId !== LOCAL_BOARD_FORK_SCOPE && ownedIds.has(board.assignmentId));
-		const primaryId = this.defaultOwnedAssignment(engine.id, member.id)?.id;
-		const ordered = [...boards].sort((a, b) => {
-			if (a.assignmentId === primaryId) return -1;
-			if (b.assignmentId === primaryId) return 1;
-			return b.updatedAt - a.updatedAt;
-		});
-		const mirrorHint = synced.primaryMirrorPath ? `完整只读镜像：${synced.primaryMirrorPath}` : "";
-		if (ordered.length === 0) {
-			const lines = [
-				"【执行者私有小黑板（隔离）】当前分工暂无记录。可用 local_board（kind=fact|intent|dead_end|hint）按 key 记录关键事实、未完成方向与已排除死路；长日志写入工作区文件再引用路径。",
-			];
-			if (mirrorHint) lines.push(mirrorHint);
-			if (options.note) lines.push(options.note);
-			return lines.join("\n");
-		}
-		const titles = new Map(owned.map((assignment) => [assignment.id, assignment.title]));
-		const budgetTotal = options.maxChars ?? 1500;
-		let remaining = budgetTotal;
-		const sections: string[] = [];
-		for (const board of ordered) {
-			if (remaining < 550) break;
-			const mirrorPath = synced.boardMirrorPaths[board.assignmentId] ?? synced.primaryMirrorPath;
-			const digest = formatLocalBoardDigest(board, {
-				mirrorPath,
-				assignmentTitle: titles.get(board.assignmentId),
-				note: sections.length === 0 ? options.note : undefined,
-				maxChars: Math.min(1400, remaining),
+		const primaryId = this.defaultOwnedAssignment(
+			engine.id,
+			member.id,
+			options.activeAssignmentId !== undefined ? options.activeAssignmentId : undefined,
+			engine.assignments,
+		)?.id;
+		const primaryBoard =
+			(primaryId ? boards.find((board) => board.assignmentId === primaryId) : undefined) ??
+			[...boards].sort((a, b) => b.updatedAt - a.updatedAt)[0];
+		if (options.pointerOnly === true) {
+			const mirrorPath =
+				synced.primaryMirrorPath ?? (primaryBoard ? synced.boardMirrorPaths[primaryBoard.assignmentId] : null);
+			const otherBoardsCount = primaryBoard
+				? boards.filter((board) => board.assignmentId !== primaryBoard.assignmentId).length
+				: Math.max(0, boards.length - 1);
+			return formatLocalBoardPointer({
+				board: primaryBoard,
+				mirrorPath: mirrorPath ?? null,
+				otherBoardsCount,
 			});
-			if (sections.length > 0 && digest.length > remaining) break;
-			sections.push(digest);
-			remaining -= digest.length + 2;
 		}
-		if (mirrorHint && !sections.some((section) => section.includes(mirrorHint))) sections.push(mirrorHint);
-		return sections.join("\n\n").slice(0, budgetTotal + 200);
+		if (!primaryBoard) {
+			const path = (primaryId ? synced.boardMirrorPaths[primaryId] : undefined) ?? synced.primaryMirrorPath ?? null;
+			return `【私有小黑板】空；用 local_board（items 批量）记录 fact/dead_end/intent${path ? `；镜像:${path}` : ""}`;
+		}
+		const budgetTotal = options.maxChars ?? LOCAL_BOARD_DIGEST_MAX_CHARS;
+		const primaryMirrorPath = synced.primaryMirrorPath ?? synced.boardMirrorPaths[primaryBoard.assignmentId];
+		const primaryText = formatLocalBoardDigest(primaryBoard, {
+			mirrorPath: primaryMirrorPath,
+			note: options.note,
+			maxChars: budgetTotal,
+		});
+		if (options.includeSecondary === false) return primaryText;
+		const titles = new Map(owned.map((assignment) => [assignment.id, assignment.title]));
+		const others = boards
+			.filter((board) => board.assignmentId !== primaryBoard.assignmentId)
+			.sort((a, b) => b.updatedAt - a.updatedAt);
+		const hardCap = Math.min(LOCAL_BOARD_MULTI_BOARD_MAX_CHARS, budgetTotal + LOCAL_BOARD_SECONDARY_INDEX_MAX_CHARS);
+		let remaining = Math.min(LOCAL_BOARD_SECONDARY_INDEX_MAX_CHARS, hardCap - primaryText.length - 2);
+		const secondaryLines: string[] = [];
+		for (const board of others) {
+			const rawTitle = titles.get(board.assignmentId) ?? "";
+			const title = rawTitle.length > 24 ? `${rawTitle.slice(0, 23)}…` : rawTitle;
+			const allItems = [...board.facts, ...board.intents, ...board.deadEnds, ...board.hints];
+			const latest = [...allItems].sort((a, b) => b.updatedAt - a.updatedAt)[0];
+			const line = `- ${board.assignmentId}${title ? `「${title}」` : ""} rev ${board.revision} F/I/D/H=${board.facts.length}/${board.intents.length}/${board.deadEnds.length}/${board.hints.length} 最新:${latest?.key ?? "（空）"}`;
+			if (line.length > remaining) break;
+			secondaryLines.push(line);
+			remaining -= line.length + 1;
+		}
+		const parts = [primaryText, ...(secondaryLines.length > 0 ? [secondaryLines.join("\n")] : [])];
+		let text = parts.join("\n\n");
+		if (text.length > hardCap) {
+			// Never slice the primary digest/mirror path; only clip the secondary tail when possible.
+			text = primaryText.length >= hardCap ? primaryText : `${text.slice(0, Math.max(0, hardCap - 1))}…`;
+		}
+		return text;
 	}
 
-	/** Short system-prompt pointer for reopened sessions; the wake prompt carries the digest. */
+	/** Short system-prompt pointer; the wake prompt carries the current digest. */
 	private localBoardAppendPointer(engine: SentinelEngine, member: SentinelSwarmMember): string {
-		const synced = this.syncMemberLocalBoardMirrors(engine.id, member.id);
-		const path = synced.primaryMirrorPath ?? "（暂无，写入后生成）";
-		return `【执行者私有小黑板（仅本执行者可见）】本轮摘要见本轮用户提示；用 local_board（action=get/upsert/conclude/remove/clear/set_goal）读写，完整只读镜像：${path}；收尾/上下文压缩前先刷新关键事实与未完成 intent，已完成的 intent 用 conclude 结案并写入事实。`;
+		if (!this.localBoardEnabled(engine)) return "";
+		const key = this.localBoardMirrorKey(engine.id, member.id);
+		const paths = this.localBoardMirrorPaths.get(key) ?? this.localBoardMirrorPathInfo(engine, member);
+		const primaryId = this.defaultOwnedAssignment(engine.id, member.id, undefined, engine.assignments)?.id;
+		const path =
+			(primaryId ? paths?.boardMirrorPaths[primaryId] : undefined) ??
+			paths?.primaryMirrorPath ??
+			"（暂无，写入后生成）";
+		return `【私有小黑板】本轮摘要见本轮用户提示；用 local_board 读写（get 支持 kind/limit/since_revision），完整只读镜像：${path}；收尾/压缩前先刷新关键事实与未完成 intent。`;
 	}
 
 	/** Port bound to one executor member; enforces ownership on every assignment-scoped call. */
@@ -2145,6 +2846,7 @@ export class EngineManager {
 			if (!live || live.status === "removed") return { error: "成员已移除，不能访问私有小黑板" };
 			if (live.role !== "executor") return { error: "只有执行者拥有私有小黑板" };
 			const engine = this.store.getEngine(entry.engine.id) ?? entry.engine;
+			if (!this.localBoardEnabled(engine)) return { error: "该工程未启用私有小黑板" };
 			if (this.disposed || entry.deleting || engine.status !== "running") {
 				return { error: "工程未在运行中，不能访问私有小黑板" };
 			}
@@ -2158,8 +2860,10 @@ export class EngineManager {
 			assignmentId: string,
 			board: SentinelSwarmLocalBoard,
 			extra?: Partial<SwarmLocalBoardResult>,
+			mutated = false,
 		): SwarmLocalBoardResult => {
-			const synced = this.syncMemberLocalBoardMirrors(engineId, memberIdValue);
+			if (mutated) this.markLocalBoardMirrorDirty(engineId, memberIdValue);
+			const synced = this.syncMemberLocalBoardMirrors(engineId, memberIdValue, { ensureFiles: true, lazy: true });
 			return {
 				board,
 				mirrorPath: synced.boardMirrorPaths[assignmentId] ?? synced.primaryMirrorPath,
@@ -2190,8 +2894,11 @@ export class EngineManager {
 						kind: input.kind,
 						key: input.key,
 						content: input.content,
+						...(input.status !== undefined ? { status: input.status } : {}),
+						...(input.requires !== undefined ? { requires: input.requires } : {}),
+						...(input.source !== undefined ? { source: input.source } : {}),
 					});
-					return finish(ctx.engine.id, ctx.member.id, ctx.assignment.id, board);
+					return finish(ctx.engine.id, ctx.member.id, ctx.assignment.id, board, undefined, true);
 				} catch (error) {
 					return fail(errorText(error));
 				}
@@ -2211,7 +2918,38 @@ export class EngineManager {
 						origin: defaults.origin,
 						items: input.items,
 					});
-					return finish(ctx.engine.id, ctx.member.id, ctx.assignment.id, board);
+					return finish(ctx.engine.id, ctx.member.id, ctx.assignment.id, board, undefined, true);
+				} catch (error) {
+					return fail(errorText(error));
+				}
+			},
+			applyLocalBoardBatch: (input) => {
+				const ctx = resolve(input.assignmentId);
+				if (ctx.error || !ctx.member || !ctx.assignment || !ctx.engine) return fail(ctx.error ?? "未知错误");
+				if (ctx.assignment.status === "cancelled")
+					return fail(`分工 ${ctx.assignment.id} 已取消，不能写入私有小黑板`);
+				const defaults = localBoardDefaultsForAssignment(ctx.assignment, ctx.member.name);
+				try {
+					const result = this.store.applyLocalBoardBatch({
+						engineId: ctx.engine.id,
+						memberId: ctx.member.id,
+						assignmentId: ctx.assignment.id,
+						goal: defaults.goal,
+						origin: defaults.origin,
+						items: input.items,
+					});
+					return finish(
+						ctx.engine.id,
+						ctx.member.id,
+						ctx.assignment.id,
+						result.board,
+						{
+							results: result.results,
+							evicted: result.evicted,
+							applied: result.applied,
+						},
+						result.applied > 0,
+					);
 				} catch (error) {
 					return fail(errorText(error));
 				}
@@ -2232,8 +2970,9 @@ export class EngineManager {
 						intentKey: input.intentKey,
 						factKey: input.factKey,
 						content: input.content,
+						...(input.source !== undefined ? { source: input.source } : {}),
 					});
-					return finish(ctx.engine.id, ctx.member.id, ctx.assignment.id, board);
+					return finish(ctx.engine.id, ctx.member.id, ctx.assignment.id, board, undefined, true);
 				} catch (error) {
 					return fail(errorText(error));
 				}
@@ -2254,9 +2993,14 @@ export class EngineManager {
 						kind: input.kind,
 						key: input.key,
 					});
-					return finish(ctx.engine.id, ctx.member.id, ctx.assignment.id, result.board, {
-						changed: result.changed,
-					});
+					return finish(
+						ctx.engine.id,
+						ctx.member.id,
+						ctx.assignment.id,
+						result.board,
+						{ changed: result.changed },
+						result.changed,
+					);
 				} catch (error) {
 					return fail(errorText(error));
 				}
@@ -2276,7 +3020,7 @@ export class EngineManager {
 						origin: defaults.origin,
 						kind: input.kind,
 					});
-					return finish(ctx.engine.id, ctx.member.id, ctx.assignment.id, board);
+					return finish(ctx.engine.id, ctx.member.id, ctx.assignment.id, board, undefined, true);
 				} catch (error) {
 					return fail(errorText(error));
 				}
@@ -2296,7 +3040,7 @@ export class EngineManager {
 						origin: defaults.origin,
 						nextGoal: input.goal,
 					});
-					return finish(ctx.engine.id, ctx.member.id, ctx.assignment.id, board);
+					return finish(ctx.engine.id, ctx.member.id, ctx.assignment.id, board, undefined, true);
 				} catch (error) {
 					return fail(errorText(error));
 				}
@@ -2311,9 +3055,478 @@ export class EngineManager {
 		const owner = this.store.getMember(assignment.ownerMemberId);
 		if (!owner || owner.role !== "executor" || owner.status === "removed") return;
 		const engine = this.store.getEngine(engineId);
-		if (!engine) return;
+		if (!engine || !this.localBoardEnabled(engine)) return;
 		this.ensureMemberLocalBoard(engine, owner, assignment);
-		this.syncMemberLocalBoardMirrors(engineId, owner.id);
+		this.markLocalBoardMirrorDirty(engineId, owner.id);
+		this.syncMemberLocalBoardMirrors(engineId, owner.id, { force: true });
+	}
+
+	/** Best-effort auto-capture of an artifact/finding fact into an executor's active local board. */
+	private captureLocalBoardFact(
+		entry: EngineLive,
+		member: SentinelSwarmMember,
+		capture: { key: string; content: string; assignmentId?: string | null },
+	): void {
+		if (!this.localBoardEnabled(entry.engine)) return;
+		try {
+			const liveMember = this.store.getMember(member.id);
+			if (!liveMember || liveMember.role !== "executor" || liveMember.status === "removed") return;
+			const engine = this.store.getEngine(entry.engine.id) ?? entry.engine;
+			if (!this.localBoardEnabled(engine)) return;
+			const preferred =
+				capture.assignmentId !== undefined
+					? capture.assignmentId
+					: (entry.activeAssignmentByMember.get(member.id) ?? null);
+			const resolved = this.resolveOwnedAssignment(engine.id, liveMember, preferred);
+			if (resolved.error || !resolved.assignment) return;
+			const assignment = resolved.assignment;
+			if (assignment.status === "cancelled") return;
+			const defaults = localBoardDefaultsForAssignment(assignment, liveMember.name);
+			this.store.upsertLocalBoardItem({
+				engineId: engine.id,
+				memberId: liveMember.id,
+				assignmentId: assignment.id,
+				goal: defaults.goal,
+				origin: defaults.origin,
+				kind: "fact",
+				key: capture.key,
+				content: capture.content,
+				source: "auto",
+			});
+			this.markLocalBoardMirrorDirty(engine.id, liveMember.id);
+		} catch {
+			// Best-effort capture must never fail the primary tool call.
+		}
+	}
+
+	/** Best-effort auto-capture of a playbook hint/read item into an executor's active local board. */
+	private recordPlaybookLocalBoardItem(
+		entry: EngineLive,
+		member: SentinelSwarmMember,
+		kind: "hint" | "fact",
+		key: string,
+		content: string,
+	): void {
+		try {
+			const target = this.playbookLocalBoardTarget(entry, member);
+			if (!target) return;
+			this.store.upsertLocalBoardItem({
+				engineId: target.engine.id,
+				memberId: target.member.id,
+				assignmentId: target.assignment.id,
+				goal: target.defaults.goal,
+				origin: target.defaults.origin,
+				kind,
+				key,
+				content,
+				source: "auto",
+			});
+			this.markLocalBoardMirrorDirty(target.engine.id, target.member.id);
+		} catch {
+			// Best-effort playbook bookkeeping must never fail the primary tool call.
+		}
+	}
+
+	private removePlaybookLocalBoardHint(entry: EngineLive, member: SentinelSwarmMember, key: string): void {
+		try {
+			const target = this.playbookLocalBoardTarget(entry, member);
+			if (!target) return;
+			const result = this.store.removeLocalBoardItem({
+				engineId: target.engine.id,
+				memberId: target.member.id,
+				assignmentId: target.assignment.id,
+				goal: target.defaults.goal,
+				origin: target.defaults.origin,
+				kind: "hint",
+				key,
+			});
+			if (result.changed) this.markLocalBoardMirrorDirty(target.engine.id, target.member.id);
+		} catch {
+			// Best-effort cleanup; the read fact still prevents a repeat cue.
+		}
+	}
+
+	private playbookLocalBoardTarget(
+		entry: EngineLive,
+		member: SentinelSwarmMember,
+	):
+		| {
+				engine: SentinelEngine;
+				member: SentinelSwarmMember;
+				assignment: SentinelSwarmAssignment;
+				defaults: { goal: string; origin: string };
+		  }
+		| undefined {
+		const engineNow = this.store.getEngine(entry.engine.id) ?? entry.engine;
+		if (!this.localBoardEnabled(engineNow)) return undefined;
+		const liveMember = this.store.getMember(member.id) ?? member;
+		if (liveMember.role !== "executor" || liveMember.status === "removed") return undefined;
+		const preferred = entry.activeAssignmentByMember.get(liveMember.id) ?? null;
+		const resolved = this.resolveOwnedAssignment(engineNow.id, liveMember, preferred);
+		if (resolved.error || !resolved.assignment) return undefined;
+		if (resolved.assignment.status === "cancelled") return undefined;
+		return {
+			engine: engineNow,
+			member: liveMember,
+			assignment: resolved.assignment,
+			defaults: localBoardDefaultsForAssignment(resolved.assignment, liveMember.name),
+		};
+	}
+
+	/** Record which cards a member/coordinator read; active modes persist executor reads on the local board. */
+	private handlePlaybookRead(entry: EngineLive, targetId: string, ids: readonly string[]): void {
+		if (ids.length === 0) return;
+		try {
+			const mode = resolveSwarmPlaybookMode();
+			if (!swarmPlaybookToolsEnabled(mode)) return;
+			const read = entry.playbookRead.get(targetId) ?? new Set<string>();
+			const hinted = entry.playbookHinted.get(targetId);
+			for (const id of ids) {
+				read.add(id);
+				hinted?.delete(id);
+				entry.playbookTeamRead.add(id);
+			}
+			entry.playbookRead.set(targetId, read);
+			const engineNow = this.store.getEngine(entry.engine.id) ?? entry.engine;
+			if (!this.localBoardEnabled(engineNow)) return;
+			const member = this.store.getMember(targetId);
+			if (!member || member.role !== "executor" || member.status === "removed") return;
+			const cards = new Map(enabledPlaybooks(this.agentDir).map((card) => [card.id, card]));
+			for (const id of ids) {
+				const card = cards.get(id);
+				const factKey = playbookReadFactKey(id);
+				const hintKey = playbookCueHintKey(id);
+				this.recordPlaybookLocalBoardItem(
+					entry,
+					member,
+					"fact",
+					factKey,
+					playbookReadFactContent(card?.name ?? id, card?.when ?? ""),
+				);
+				this.removePlaybookLocalBoardHint(entry, member, hintKey);
+				const persisted = entry.playbookBoardKeys.get(targetId);
+				if (persisted) {
+					persisted.reads.add(factKey);
+					persisted.hints.delete(hintKey);
+				}
+			}
+		} catch {
+			// Read tracking is advisory; never fail the read tool.
+		}
+	}
+
+	private playbookWakeQuery(
+		engine: SentinelEngine,
+		member: SentinelSwarmMember,
+		activeAssignmentId?: string | null,
+	): string {
+		const assignments = this.store
+			.listAssignments(engine.id)
+			.filter(
+				(assignment) =>
+					assignment.status !== "cancelled" &&
+					(assignment.ownerMemberId === member.id || assignment.verifierMemberId === member.id),
+			);
+		const preferred = activeAssignmentId
+			? assignments.find((assignment) => assignment.id === activeAssignmentId)
+			: undefined;
+		const active = preferred ?? [...assignments].sort((a, b) => b.updatedAt - a.updatedAt)[0] ?? undefined;
+		if (!active) return "";
+		return [active.title, active.objective, active.target ?? "", active.scopeRules, ...active.criteria].join("\n");
+	}
+
+	private latestRelatedAssignmentId(engine: SentinelEngine, member: SentinelSwarmMember): string | null {
+		const related = this.store
+			.listAssignments(engine.id)
+			.filter(
+				(assignment) =>
+					assignment.status !== "cancelled" &&
+					(assignment.ownerMemberId === member.id || assignment.verifierMemberId === member.id),
+			)
+			.sort((a, b) => b.updatedAt - a.updatedAt);
+		return related[0]?.id ?? null;
+	}
+
+	private memberPlaybookSystemQuery(entry: EngineLive, engine: SentinelEngine, member: SentinelSwarmMember): string {
+		const activeAssignmentId =
+			entry.activeAssignmentByMember.get(member.id) ?? this.latestRelatedAssignmentId(engine, member);
+		return this.playbookWakeQuery(engine, member, activeAssignmentId);
+	}
+
+	private memberPlaybookWakePrompt(
+		entry: EngineLive,
+		member: SentinelSwarmMember,
+		activeAssignmentId: string | null,
+		mode: SentinelSwarmPlaybookMode,
+	): { text: string; signature: string } | undefined {
+		if (!swarmPlaybookWakeEnabled(mode)) return undefined;
+		if (member.role !== "executor" && member.role !== "verifier") return undefined;
+		const cards = enabledPlaybooks(this.agentDir);
+		if (cards.length === 0) return undefined;
+		const runtime = swarmPlaybookRuntimeOptions();
+		const effectiveAssignmentId = activeAssignmentId ?? this.latestRelatedAssignmentId(entry.engine, member);
+		const query = this.playbookWakeQuery(entry.engine, member, effectiveAssignmentId);
+		const selected = selectPlaybooksForWake(cards, query, runtime.wakeTopK);
+		const block = formatWakePlaybooksPrompt(cards, {
+			query,
+			wakeTopK: runtime.wakeTopK,
+			maxCards: runtime.maxCards,
+			maxChars: runtime.maxChars,
+		});
+		if (!block) return undefined;
+		const signature = `${effectiveAssignmentId ?? ""}:${playbookCardIdsSignature(selected)}`;
+		if (runtime.wakeRepeat !== 1 && entry.playbookWakeSignature.get(member.id) === signature) return undefined;
+		return { text: block, signature };
+	}
+
+	private coordinatorPlaybookQuery(engine: SentinelEngine, posts?: readonly SentinelSwarmPost[]): string {
+		const parts: string[] = [];
+		if (engine.brief) parts.push(engine.brief);
+		for (const target of engine.targets) parts.push(target.target, target.note ?? "");
+		const assignments = this.store.listAssignments(engine.id).filter((item) => item.status !== "cancelled");
+		const postAssignmentIds = new Set(
+			(posts ?? [])
+				.map((post) => post.assignmentId)
+				.filter((id): id is string => typeof id === "string" && id.length > 0),
+		);
+		const relevant =
+			postAssignmentIds.size > 0
+				? assignments.filter((assignment) => postAssignmentIds.has(assignment.id))
+				: assignments.slice(-6);
+		for (const assignment of relevant) {
+			parts.push(
+				assignment.title,
+				assignment.objective,
+				assignment.target ?? "",
+				assignment.scopeRules,
+				...assignment.criteria,
+			);
+		}
+		return parts.join("\n");
+	}
+
+	private coordinatorPlaybookWakeBlock(
+		entry: EngineLive,
+		query: string,
+	): { text: string; signature: string } | undefined {
+		const mode = resolveSwarmPlaybookMode();
+		if (!swarmPlaybookWakeEnabled(mode)) return undefined;
+		const cards = enabledPlaybooks(this.agentDir);
+		if (cards.length === 0) return undefined;
+		const runtime = swarmPlaybookRuntimeOptions();
+		const selected = selectPlaybooksForWake(cards, query, runtime.wakeTopK);
+		const block = formatWakePlaybooksPrompt(cards, {
+			query,
+			wakeTopK: runtime.wakeTopK,
+			maxCards: runtime.maxCards,
+			maxChars: runtime.maxChars,
+		});
+		if (!block) return undefined;
+		const coordId = coordinatorOf(entry.engine)?.id ?? "coordinator";
+		const signature = playbookCardIdsSignature(selected);
+		if (runtime.wakeRepeat !== 1 && entry.playbookWakeSignature.get(coordId) === signature) return undefined;
+		return { text: block, signature };
+	}
+
+	private commitCoordinatorPlaybookWakeSignature(entry: EngineLive, signature: string): void {
+		const coordId = coordinatorOf(entry.engine)?.id ?? "coordinator";
+		entry.playbookWakeSignature.set(coordId, signature);
+	}
+
+	/** Persisted playbook hint/read keys across a member's local boards (survives engine restart). */
+	private playbookPersistedBoardKeys(
+		entry: EngineLive,
+		targetId: string,
+	): { hints: Set<string>; reads: Set<string> } | undefined {
+		const cached = entry.playbookBoardKeys.get(targetId);
+		if (cached) return cached;
+		try {
+			const engineNow = this.store.getEngine(entry.engine.id) ?? entry.engine;
+			if (!this.localBoardEnabled(engineNow)) return undefined;
+			const member = this.store.getMember(targetId);
+			if (!member || member.role !== "executor") return undefined;
+			const boards = this.store.listLocalBoardsForMember(engineNow.id, targetId);
+			const hints = new Set<string>();
+			const reads = new Set<string>();
+			for (const board of boards) {
+				for (const item of board.hints) hints.add(item.key);
+				for (const item of board.facts) reads.add(item.key);
+			}
+			const loaded = { hints, reads };
+			entry.playbookBoardKeys.set(targetId, loaded);
+			return loaded;
+		} catch {
+			return undefined;
+		}
+	}
+
+	/** Lazily seed the engine-wide team read registry from persisted local-board read facts. */
+	private ensurePlaybookTeamRead(entry: EngineLive, engine: SentinelEngine): Set<string> {
+		if (!entry.playbookTeamReadSeeded) {
+			entry.playbookTeamReadSeeded = true;
+			try {
+				if (this.localBoardEnabled(engine)) {
+					const cards = enabledPlaybooks(this.agentDir);
+					if (cards.length > 0) {
+						const factKeys = new Set<string>();
+						const members = this.store.getEngine(engine.id)?.members ?? engine.members;
+						for (const member of members) {
+							if (member.role !== "executor") continue;
+							for (const board of this.store.listLocalBoardsForMember(engine.id, member.id)) {
+								for (const item of board.facts) factKeys.add(item.key);
+							}
+						}
+						if (factKeys.size > 0) {
+							for (const card of cards) {
+								if (factKeys.has(playbookReadFactKey(card.id))) entry.playbookTeamRead.add(card.id);
+							}
+						}
+					}
+				}
+			} catch {
+				// Best-effort seeding; in-memory reads still suppress repeat cues.
+			}
+		}
+		return entry.playbookTeamRead;
+	}
+
+	/**
+	 * Executor/verifier/coordinator cue hook: matches top-level tool output
+	 * against enabled cards after read/hinted dedupe and cooldown, records a
+	 * local-board hint for executors when the local board is on, and returns the
+	 * compact steer payload for the runner/coordinator caller to deliver.
+	 */
+	private createPlaybookCueHook(
+		entry: EngineLive,
+		targetId: string,
+		targetKind: "member" | "coordinator",
+	): (input: SwarmPlaybookCueInput) => SwarmPlaybookCueResult | undefined {
+		return (input) => {
+			const mode = resolveSwarmPlaybookMode();
+			if (!swarmPlaybookCueEnabled(mode)) return undefined;
+			if (input.parentToolCallId) return undefined;
+			if (!swarmPlaybookCueToolAllowed(input.toolName)) return undefined;
+			const runtime = swarmPlaybookRuntimeOptions();
+			if (input.cuesSentThisTurn >= runtime.cueMaxPerTurn) return undefined;
+			const lastAt = entry.playbookCueLastAt.get(targetId);
+			if (lastAt !== undefined && input.now - lastAt < runtime.cueCooldownMs) return undefined;
+			const cards = enabledPlaybooks(this.agentDir);
+			if (cards.length === 0) return undefined;
+			const engineNow = this.store.getEngine(entry.engine.id) ?? entry.engine;
+			const read = entry.playbookRead.get(targetId);
+			const hinted = entry.playbookHinted.get(targetId);
+			const teamRead = this.ensurePlaybookTeamRead(entry, engineNow);
+			const persisted = this.playbookPersistedBoardKeys(entry, targetId);
+			const isSuppressed = (id: string): boolean =>
+				read?.has(id) === true ||
+				hinted?.has(id) === true ||
+				teamRead.has(id) ||
+				persisted?.reads.has(playbookReadFactKey(id)) === true ||
+				persisted?.hints.has(playbookCueHintKey(id)) === true;
+			const matches = matchPlaybookCues(toolCallTexts({ args: input.args, result: input.result }), cards)
+				.filter((cue) => !isSuppressed(cue.playbook.id))
+				.slice(0, 2);
+			if (matches.length === 0) return undefined;
+			const indexedIds = mode === "hybrid" ? new Set(entry.playbookSystemIndexIds.get(targetId) ?? []) : undefined;
+			const fitted = fitPlaybookCueMessage(matches, {
+				toolName: input.toolName,
+				...(indexedIds ? { indexedIds } : {}),
+			});
+			if (!fitted.text || fitted.cues.length === 0) return undefined;
+			const included = fitted.cues;
+			const ids = included.map((cue) => cue.playbook.id);
+			entry.playbookCueLastAt.set(targetId, input.now);
+			const nextHinted = new Set(hinted ?? []);
+			for (const id of ids) nextHinted.add(id);
+			entry.playbookHinted.set(targetId, nextHinted);
+			if (targetKind === "member") {
+				if (this.localBoardEnabled(engineNow)) {
+					const member = this.store.getMember(targetId);
+					if (member && member.role === "executor" && member.status !== "removed") {
+						for (const cue of included) {
+							const hintKey = playbookCueHintKey(cue.playbook.id);
+							this.recordPlaybookLocalBoardItem(
+								entry,
+								member,
+								"hint",
+								hintKey,
+								playbookCueHintContent(cue.playbook.name, cue.playbook.when),
+							);
+							persisted?.hints.add(hintKey);
+						}
+					}
+				}
+			}
+			return {
+				text: fitted.text,
+				signature: ids.join(","),
+				details: {
+					kind: "swarm-playbook-cue",
+					cards: ids,
+					triggerTool: input.toolName,
+					...(mode === "hybrid"
+						? { indexed: ids.length > 0 && ids.every((id) => indexedIds?.has(id) === true) }
+						: {}),
+				},
+				note: `打法卡提示已注入：${ids.join("、")}`,
+			};
+		};
+	}
+
+	private maybeInjectCoordinatorPlaybookCue(
+		entry: EngineLive,
+		coordId: string,
+		input: {
+			toolName: string;
+			toolCallId: string;
+			args: unknown;
+			result: unknown;
+			isError: boolean;
+			parentToolCallId?: string;
+		},
+	): void {
+		const session = entry.coordinator;
+		if (!session || typeof session.sendCustomMessage !== "function") return;
+		if (input.parentToolCallId) return;
+		if (typeof session.isStreaming === "boolean" && !session.isStreaming) return;
+		const hook = this.createPlaybookCueHook(entry, coordId, "coordinator");
+		const turnCount = entry.playbookCueTurnCount.get(coordId) ?? 0;
+		let cue: SwarmPlaybookCueResult | undefined;
+		try {
+			cue = hook({
+				toolName: input.toolName,
+				args: input.args,
+				result: input.result,
+				isError: input.isError,
+				toolCallId: input.toolCallId,
+				...(input.parentToolCallId ? { parentToolCallId: input.parentToolCallId } : {}),
+				cuesSentThisTurn: turnCount,
+				now: Date.now(),
+			});
+		} catch {
+			return;
+		}
+		if (!cue || !cue.text.trim()) return;
+		entry.playbookCueTurnCount.set(coordId, turnCount + 1);
+		try {
+			const sent = session.sendCustomMessage(
+				{
+					customType: cue.customType ?? SWARM_PLAYBOOK_CUE_CUSTOM_TYPE,
+					content: cue.text,
+					display: false,
+					...(cue.details !== undefined ? { details: cue.details } : {}),
+				},
+				{ deliverAs: "steer" },
+			);
+			if (sent && typeof sent.catch === "function") void sent.catch(() => {});
+		} catch {
+			// Best-effort mid-turn cue; never interrupt the coordinator loop.
+		}
+		this.pushCoordinatorEvent(entry, {
+			kind: "status",
+			status: "running",
+			note: cue.note ?? `打法卡提示已注入（${input.toolName}）`,
+		});
 	}
 
 	private noteMemberYield(entry: EngineLive, memberId: string): void {
@@ -2328,28 +3541,37 @@ export class EngineManager {
 			const latestEngine = this.store.getEngine(entry.engine.id) ?? entry.engine;
 			const latestMember = this.store.getMember(member.id) ?? member;
 			const memberRole = latestMember.role === "verifier" ? "verifier" : "executor";
+			const playbookMode = resolveSwarmPlaybookMode();
+			const playbookIndexEnabled = swarmPlaybookIndexEnabled(playbookMode);
+			const playbookQuery = playbookIndexEnabled
+				? this.memberPlaybookSystemQuery(entry, latestEngine, latestMember)
+				: "";
+			const playbookIndexResult = playbookIndexEnabled
+				? buildSwarmPlaybookIndex(enabledPlaybooks(this.agentDir), playbookQuery, swarmPlaybookIndexOptions())
+				: undefined;
+			const playbookIndex = playbookIndexResult?.text ?? "";
+			if (playbookIndexResult) {
+				entry.playbookSystemIndexIds.set(latestMember.id, new Set(playbookIndexResult.ids));
+			} else {
+				entry.playbookSystemIndexIds.delete(latestMember.id);
+			}
 			// The operator controls each engineering role's model in settings; members just follow their role.
 			const roleModel = resolveLibraryRole(this.agentDir, memberRole);
 			const forkFromSessionId =
 				!input.reopen && !input.memberSessionId ? (entry.pendingForkSessions.get(latestMember.id) ?? null) : null;
-			const localBoardSection =
-				memberRole === "executor"
-					? this.localBoardPromptSection(latestEngine, latestMember, {
-							note: "会话启动/续跑：以下为分配给你的私有小黑板摘要（隔离于全局黑板）；完整快照见镜像文件，收尾或压缩前先刷新关键事实与未完成 intent。",
-						})
-					: undefined;
-			// On a reopened session the wake prompt carries the full digest, so the
-			// system prompt only keeps a short pointer + mirror path to avoid
-			// repeating ~1.5k of the same text twice per turn.
-			const firstMemberSession = !input.reopen && !input.memberSessionId;
-			const appendLocalBoardSection =
-				memberRole === "executor"
-					? firstMemberSession
-						? localBoardSection
-						: this.localBoardAppendPointer(latestEngine, latestMember)
-					: undefined;
+			const localBoardOn = memberRole === "executor" && this.localBoardEnabled(latestEngine);
+			const localBoardSection = localBoardOn
+				? this.localBoardPromptSection(latestEngine, latestMember, {
+						note: "会话启动/续跑：以下为分配给你的私有小黑板摘要（隔离于全局黑板）；完整快照见镜像文件。",
+					})
+				: undefined;
+			// v4 keeps the system prompt to a stable short pointer; the wake prompt
+			// owns the current digest so first starts do not duplicate it.
+			const appendLocalBoardSection = localBoardOn
+				? this.localBoardAppendPointer(latestEngine, latestMember)
+				: undefined;
 			const subagentLocalBoardPrompt =
-				memberRole === "executor" && localBoardSection
+				localBoardOn && localBoardSection
 					? `${localBoardSection}\n子代理只读规则：你只能通过 local_board action=get 只读查看父执行者的私有小黑板与镜像文件；新的发现、死路或线索请写入最终结果返回给父执行者确认，不要声称已写入。`
 					: undefined;
 			const options: MemberSessionOptions = {
@@ -2358,13 +3580,11 @@ export class EngineManager {
 				memberId: latestMember.id,
 				memberRole,
 				appendPrompt: [
-					latestEngine.kind === "team"
-						? memberRole === "verifier"
+					memberRole === "verifier"
+						? latestEngine.kind === "team"
 							? TEAM_VERIFIER_APPEND_PROMPT
-							: TEAM_EXECUTOR_APPEND_PROMPT
-						: memberRole === "verifier"
-							? VERIFIER_APPEND_PROMPT
-							: EXECUTOR_APPEND_PROMPT,
+							: VERIFIER_APPEND_PROMPT
+						: executorAppendPrompt(latestEngine.kind === "team", this.localBoardEnabled(latestEngine)),
 					...(appendLocalBoardSection ? [appendLocalBoardSection] : []),
 					...(latestMember.workspace
 						? [
@@ -2372,6 +3592,7 @@ export class EngineManager {
 							]
 						: []),
 					...(submission ? [submissionBrief(project, latestEngine.id, submission)] : []),
+					...(playbookIndex ? [playbookIndex] : []),
 				].join("\n\n"),
 				presetId: latestMember.presetId,
 				workspace: latestMember.workspace,
@@ -2386,12 +3607,15 @@ export class EngineManager {
 				},
 				gateMode: latestEngine.gateMode,
 				capabilities: latestEngine.capabilities,
+				playbookMode,
+				...(playbookIndexEnabled ? { playbookIndexQuery: playbookQuery } : {}),
+				onPlaybookRead: (ids) => this.handlePlaybookRead(entry, latestMember.id, ids),
 				memberSessionId: input.memberSessionId,
 				...(forkFromSessionId ? { forkFromSessionId } : {}),
 				reopen: input.reopen,
 				memberTools: this.createMemberSwarmTools(entry, latestMember),
 				...(subagentLocalBoardPrompt ? { subagentLocalBoardPrompt } : {}),
-				...(memberRole === "executor"
+				...(localBoardOn
 					? {
 							subagentLocalBoardTools: [
 								createLocalBoardTool(this.createMemberLocalBoardPort(entry, latestMember.id), {
@@ -2408,6 +3632,13 @@ export class EngineManager {
 					this.hooks.onChange(entry.engine);
 					input.onFinding();
 				},
+				...(localBoardOn
+					? {
+							onLocalBoardCapture: (capture: { key: string; content: string }) => {
+								this.captureLocalBoardFact(entry, latestMember, capture);
+							},
+						}
+					: {}),
 				...(input.onSubagentUsage ? { onSubagentUsage: input.onSubagentUsage } : {}),
 			};
 			const acquired = await this.acquireMemberSession(options);
@@ -2567,7 +3798,9 @@ export class EngineManager {
 					assignmentId: assignment.id,
 				});
 				this.schedule();
-				this.ensureLocalBoardForAssignment(entry.engine.id, assignment.id);
+				if (this.localBoardEnabled(entry.engine)) {
+					this.ensureLocalBoardForAssignment(entry.engine.id, assignment.id);
+				}
 				return { assignment, owner, post };
 			} catch (error) {
 				return { error: errorText(error) };
@@ -2639,7 +3872,9 @@ export class EngineManager {
 		return createSwarmExecutorTools({
 			...common,
 			deriveAssignment,
-			localBoard: this.createMemberLocalBoardPort(entry, member.id),
+			localBoard: this.localBoardEnabled(entry.engine)
+				? this.createMemberLocalBoardPort(entry, member.id)
+				: undefined,
 			submitArtifact: async (input) => {
 				if (this.disposed || entry.deleting || entry.engine.status !== "running") {
 					return { error: "工程未在运行中，不能提交成果" };
@@ -2693,6 +3928,14 @@ export class EngineManager {
 						artifactId: artifact.id,
 					});
 					this.schedule();
+					if (this.localBoardEnabled(entry.engine)) {
+						const refs = artifact.evidenceRefs.map((ref) => ref.ref).join(", ");
+						this.captureLocalBoardFact(entry, liveMember, {
+							assignmentId: assignment.id,
+							key: `artifact-${assignment.id}`,
+							content: `v${artifact.version} ${artifact.kind}: ${artifact.summary.slice(0, 240)} | evidence:${refs.slice(0, 120)}`,
+						});
+					}
 					return { artifact, post };
 				} catch (error) {
 					return { error: errorText(error) };
@@ -2967,7 +4210,7 @@ export class EngineManager {
 				if (forkResolved.sessionId) {
 					entry.pendingForkSessions.set(member.id, forkResolved.sessionId);
 				}
-				if (forkResolved.sourceMemberId) {
+				if (forkResolved.sourceMemberId && this.localBoardEnabled(entry.engine)) {
 					this.store.seedLocalBoardForkSnapshot({
 						engineId: entry.engine.id,
 						memberId: member.id,
@@ -3222,7 +4465,7 @@ export class EngineManager {
 							createdByHandle.set(plan.handle, member);
 						}
 						for (const plan of planned) {
-							if (!plan.forkSourceMemberId) continue;
+							if (!plan.forkSourceMemberId || !this.localBoardEnabled(entry.engine)) continue;
 							const member = createdByHandle.get(plan.handle);
 							if (!member) continue;
 							this.store.seedLocalBoardForkSnapshot({
@@ -3325,8 +4568,10 @@ export class EngineManager {
 					}
 				}
 				emitPublishedPosts(committed.published);
-				for (const assignment of committed.assignments) {
-					this.ensureLocalBoardForAssignment(entry.engine.id, assignment.id);
+				if (this.localBoardEnabled(entry.engine)) {
+					for (const assignment of committed.assignments) {
+						this.ensureLocalBoardForAssignment(entry.engine.id, assignment.id);
+					}
 				}
 				this.schedule();
 				return {
@@ -3355,6 +4600,13 @@ export class EngineManager {
 				if (runner) await runner.abort(`协调者移除成员：${reason}`);
 				entry.pendingForkSessions.delete(target.id);
 				entry.workingTelemetry.delete(target.id);
+				entry.playbookHinted.delete(target.id);
+				entry.playbookRead.delete(target.id);
+				entry.playbookCueLastAt.delete(target.id);
+				entry.playbookBoardKeys.delete(target.id);
+				entry.playbookWakeSignature.delete(target.id);
+				entry.playbookSystemIndexIds.delete(target.id);
+				entry.playbookCueTurnCount.delete(target.id);
 				this.store.releaseMemberLocks(target.id);
 				const coord = coordinator();
 				this.publishPost(entry, {
@@ -3488,7 +4740,9 @@ export class EngineManager {
 					return { error: errorText(error) };
 				}
 				emitPublishedPosts([{ post: issued.post, deliveries: issued.deliveries }]);
-				this.ensureLocalBoardForAssignment(entry.engine.id, issued.assignment.id);
+				if (this.localBoardEnabled(entry.engine)) {
+					this.ensureLocalBoardForAssignment(entry.engine.id, issued.assignment.id);
+				}
 				this.schedule();
 				return { assignment: issued.assignment, post: issued.post };
 			},
@@ -3561,7 +4815,19 @@ export class EngineManager {
 					return saved;
 				});
 				if (updated) {
-					if (nextOwnerForLocks) this.ensureLocalBoardForAssignment(entry.engine.id, existing.id);
+					if (nextOwnerForLocks && this.localBoardEnabled(entry.engine)) {
+						const defaults = localBoardDefaultsForAssignment(updated, nextOwnerForLocks.name);
+						this.store.copyLocalBoardForAssignment({
+							engineId: entry.engine.id,
+							fromMemberId: existing.ownerMemberId,
+							toMemberId: nextOwnerForLocks.id,
+							assignmentId: existing.id,
+							origin: defaults.origin,
+							goal: defaults.goal,
+						});
+						this.ensureLocalBoardForAssignment(entry.engine.id, existing.id);
+						this.markLocalBoardMirrorDirty(entry.engine.id, nextOwnerForLocks.id);
+					}
 					this.publishPost(entry, {
 						authorMemberId: coord.id,
 						authorName: coord.name,
@@ -3883,14 +5149,23 @@ export class EngineManager {
 		const engine = this.store.getEngine(entry.engine.id) ?? entry.engine;
 		const team = engine.kind === "team";
 		const finishLabel = team && !engine.reportTemplate ? "最终结论" : "总报告";
-		await this.promptCoordinator(
-			entry,
+		let prompt =
 			kind === "initial"
 				? team
 					? `蜂群「${engine.name}」已启动。请先阅读任务说明，调用 swarm_goal_set 从任务说明提炼一个明确 Goal 和逐条可验收标准（不要编造任务说明之外的要求），再使用 swarm_add_member / swarm_spawn_group 组建具名执行者与独立验证者团队、发布公开分工，然后直接结束本轮等待成员在黑板汇报。`
 					: `Swarm 工程「${engine.name}」已启动。请先阅读目标清单与指挥思路，调用 swarm_goal_set 从目标清单与指挥思路提炼一个明确 Goal 和逐条可验收标准（不要编造范围之外的要求），再使用 swarm_add_member / swarm_spawn_group 组建具名执行者与独立验证者团队、发布公开分工，然后直接结束本轮等待成员在黑板汇报。`
-				: buildSwarmResumePrompt(engine, finishLabel),
-		);
+				: buildSwarmResumePrompt(engine, finishLabel);
+		let wakeSignature: string | undefined;
+		if (swarmPlaybookWakeEnabled(resolveSwarmPlaybookMode())) {
+			const block = this.coordinatorPlaybookWakeBlock(entry, this.coordinatorPlaybookQuery(engine));
+			if (block) {
+				prompt = `${prompt}\n\n${block.text}`;
+				wakeSignature = block.signature;
+			}
+		}
+		if ((await this.promptCoordinator(entry, prompt)) && wakeSignature) {
+			this.commitCoordinatorPlaybookWakeSignature(entry, wakeSignature);
+		}
 	}
 
 	private async ensureCoordinator(entry: EngineLive, kind: "initial" | "resume"): Promise<void> {
@@ -3936,12 +5211,36 @@ export class EngineManager {
 			kind,
 			modeling.list(),
 		);
+		const coord = coordinatorOf(entry.engine);
+		const playbookMode = resolveSwarmPlaybookMode();
+		const coordinatorPlaybookIndexResult = swarmPlaybookIndexEnabled(playbookMode)
+			? buildSwarmPlaybookIndex(
+					enabledPlaybooks(this.agentDir),
+					this.coordinatorPlaybookQuery(entry.engine),
+					swarmPlaybookIndexOptions(),
+				)
+			: undefined;
+		const coordinatorPlaybookIndex = coordinatorPlaybookIndexResult?.text ?? "";
+		const coordinatorKey = coord?.id ?? "coordinator";
+		if (coordinatorPlaybookIndexResult) {
+			entry.playbookSystemIndexIds.set(coordinatorKey, new Set(coordinatorPlaybookIndexResult.ids));
+		} else {
+			entry.playbookSystemIndexIds.delete(coordinatorKey);
+		}
+		const coordinatorPlaybookTools = swarmPlaybookCoordinatorToolsEnabled(playbookMode)
+			? createPlaybookTools({
+					list: () => enabledPlaybooks(this.agentDir),
+					read: (id) => readPlaybookText(this.agentDir, id),
+					onRead: (ids) => this.handlePlaybookRead(entry, coord?.id ?? "coordinator", ids),
+				})
+			: [];
 		const { resourceLoader, settingsManager } = createConsoleSessionResources({
 			cwd: project.cwd,
 			agentDir: this.agentDir,
 			appendSystemPrompt: [
 				brief,
 				...(submission ? [submissionBrief(project, entry.engine.id, submission, true)] : []),
+				...(coordinatorPlaybookIndex ? [coordinatorPlaybookIndex] : []),
 			],
 		});
 		await resourceLoader.reload();
@@ -3956,9 +5255,13 @@ export class EngineManager {
 			settingsManager,
 			// Coordinator gets zero technical execution tools (no bash, read, edit, write).
 			baseToolsOverride: {},
-			excludeTools: COORDINATOR_EXCLUDED_TOOLS,
+			excludeTools:
+				playbookMode === "off"
+					? [...COORDINATOR_EXCLUDED_TOOLS, "playbook_search", "playbook_read"]
+					: COORDINATOR_EXCLUDED_TOOLS,
 			customTools: [
 				...coordinatorTools,
+				...coordinatorPlaybookTools,
 				// The modeling and vulnerability-hub readers belong to engagements; a
 				// generic team only gets the project tools its members were given.
 				...(entry.engine.kind === "team"
@@ -3990,9 +5293,9 @@ export class EngineManager {
 			return;
 		}
 		entry.coordinator = created.session;
+		entry.coordinatorNestedMetaParents.clear();
 		entry.coordinatorUnsubscribe = created.session.subscribe((event) => this.onCoordinatorEvent(entry, event));
 		await created.session.bindExtensions({});
-		const coord = coordinatorOf(entry.engine);
 		if (coord) {
 			this.store.updateMember(coord.id, { sessionId: sessionManager.getSessionId() });
 		}
@@ -4018,10 +5321,24 @@ export class EngineManager {
 			posts: claimed.posts,
 			assignments: this.store.listAssignments(entry.engine.id),
 		});
+		let promptText = text;
+		let wakeSignature: string | undefined;
+		if (swarmPlaybookWakeEnabled(resolveSwarmPlaybookMode())) {
+			const block = this.coordinatorPlaybookWakeBlock(
+				entry,
+				this.coordinatorPlaybookQuery(entry.engine, claimed.posts),
+			);
+			if (block) {
+				promptText = `${promptText}\n\n${block.text}`;
+				wakeSignature = block.signature;
+			}
+		}
 		// A coordinator whose model call failed keeps its notifications: they are what
 		// the next controlled attempt delivers.
-		if (await this.promptCoordinator(entry, text)) this.store.ackDeliveries(ids);
-		else this.store.requeueDeliveries(ids);
+		if (await this.promptCoordinator(entry, promptText)) {
+			if (wakeSignature) this.commitCoordinatorPlaybookWakeSignature(entry, wakeSignature);
+			this.store.ackDeliveries(ids);
+		} else this.store.requeueDeliveries(ids);
 	}
 
 	/**
@@ -4302,6 +5619,12 @@ export class EngineManager {
 	}
 
 	private onCoordinatorEvent(entry: EngineLive, event: AgentSessionEvent): void {
+		const coordId = coordinatorOf(entry.engine)?.id ?? "coordinator";
+		if (event.type === "agent_start") {
+			entry.playbookCueTurnCount.set(coordId, 0);
+			entry.coordinatorNestedMetaParents.clear();
+			return;
+		}
 		if (event.type === "message_end") {
 			if ((event.message as { role?: string }).role !== "assistant") return;
 			for (const block of messageBlocks(event.message)) {
@@ -4311,6 +5634,10 @@ export class EngineManager {
 					this.pushCoordinatorEvent(entry, { kind: "thinking", text: block.thinking });
 			}
 		} else if (event.type === "tool_execution_start") {
+			if (event.parentToolCallId && isSwarmPlaybookMetaTool(event.toolName)) {
+				entry.coordinatorNestedMetaParents.add(event.parentToolCallId);
+			}
+			if (event.toolCallId) entry.coordinatorToolArgs.set(event.toolCallId, event.args);
 			this.pushCoordinatorEvent(entry, {
 				kind: "tool_start",
 				toolName: event.toolName,
@@ -4318,6 +5645,15 @@ export class EngineManager {
 				args: event.args,
 			});
 		} else if (event.type === "tool_execution_end") {
+			const args = event.toolCallId ? entry.coordinatorToolArgs.get(event.toolCallId) : undefined;
+			if (event.toolCallId) entry.coordinatorToolArgs.delete(event.toolCallId);
+			if (event.parentToolCallId && isSwarmPlaybookMetaTool(event.toolName)) {
+				entry.coordinatorNestedMetaParents.add(event.parentToolCallId);
+			}
+			const blockedByNestedMeta =
+				!event.parentToolCallId &&
+				event.toolCallId !== undefined &&
+				entry.coordinatorNestedMetaParents.delete(event.toolCallId);
 			this.pushCoordinatorEvent(entry, {
 				kind: "tool_end",
 				toolName: event.toolName,
@@ -4325,6 +5661,16 @@ export class EngineManager {
 				isError: event.isError,
 				output: toolResultText(event.result),
 			});
+			if (!blockedByNestedMeta) {
+				this.maybeInjectCoordinatorPlaybookCue(entry, coordId, {
+					toolName: event.toolName,
+					toolCallId: event.toolCallId,
+					args,
+					result: event.result,
+					isError: event.isError,
+					...(event.parentToolCallId ? { parentToolCallId: event.parentToolCallId } : {}),
+				});
+			}
 		}
 	}
 
@@ -4567,6 +5913,22 @@ export class EngineManager {
 			nudges: 0,
 			reportSettled: engine.status === "completed",
 			lastBroadcastAt: new Map(),
+			activeAssignmentByMember: new Map(),
+			lastLocalBoardDigestSignature: new Map(),
+			localBoardCompactionReset: new Set(),
+			lastClaimedPostSeqByMember: new Map(),
+			pendingLocalBoardHygiene: new Map(),
+			playbookHinted: new Map(),
+			playbookRead: new Map(),
+			playbookTeamRead: new Set(),
+			playbookTeamReadSeeded: false,
+			playbookCueLastAt: new Map(),
+			playbookBoardKeys: new Map(),
+			playbookWakeSignature: new Map(),
+			playbookSystemIndexIds: new Map(),
+			coordinatorToolArgs: new Map(),
+			coordinatorNestedMetaParents: new Set(),
+			playbookCueTurnCount: new Map(),
 		};
 	}
 

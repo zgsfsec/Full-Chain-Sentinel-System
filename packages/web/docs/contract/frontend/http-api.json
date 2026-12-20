@@ -9338,7 +9338,8 @@
 										"defaultCapabilities": {
 											"credentials": true,
 											"droid": true,
-											"ios": true
+											"ios": true,
+											"localBoard": true
 										},
 										"id": "item-1",
 										"name": "示例名称",
@@ -9351,7 +9352,8 @@
 										"defaultCapabilities": {
 											"credentials": true,
 											"droid": true,
-											"ios": true
+											"ios": true,
+											"localBoard": true
 										},
 										"id": "item-2",
 										"name": "示例名称",
@@ -17255,6 +17257,10 @@
 					"ios": {
 						"description": "Worker sessions mount the iOS toolset; independent of Android.",
 						"type": "boolean"
+					},
+					"localBoard": {
+						"description": "Private per-executor local blackboard (local_board tool + digest + mirror). Defaults true.",
+						"type": "boolean"
 					}
 				}
 			},
@@ -17983,7 +17989,7 @@
 								"$ref": "#/components/schemas/Partial__SentinelEngineCapabilities"
 							}
 						],
-						"description": "What the run's member sessions may mount; every omitted switch is off."
+						"description": "What the run's member sessions may mount. `droid`, `ios` and `credentials` default off when omitted; `localBoard` defaults on (or to `SENTINEL_SWARM_LOCAL_BOARD` when set) when omitted."
 					},
 					"gateMode": {
 						"description": "Defaults to `auto` when omitted.",

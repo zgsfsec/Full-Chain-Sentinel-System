@@ -51,8 +51,13 @@ import {
 	teamGoalStatusLabel,
 } from "./swarm-goal.ts";
 import {
+	LOCAL_BOARD_ITEM_KINDS,
 	LOCAL_BOARD_LIMITS,
+	LOCAL_BOARD_MAX_INTENT_REQUIRES,
 	LOCAL_BOARD_MAX_ITEM_CHARS,
+	type LocalBoardBatchInputItem,
+	type LocalBoardBatchItemResult,
+	type LocalBoardEvictedItem,
 	localBoardItemsFor,
 	localBoardKindLabel,
 } from "./swarm-local-board.ts";
@@ -230,22 +235,45 @@ export interface SwarmLocalBoardResult {
 	board?: SentinelSwarmLocalBoard;
 	mirrorPath?: string | null;
 	changed?: boolean;
+	results?: LocalBoardBatchItemResult[];
+	evicted?: LocalBoardEvictedItem[];
+	applied?: number;
 	error?: string;
 }
 
 /** Private per-executor board operations; bound to one owning executor by the engine. */
 export interface SwarmLocalBoardPort {
-	readLocalBoard(input: { assignmentId?: string | null }): MaybePromise<SwarmLocalBoardResult>;
+	readLocalBoard(input: {
+		assignmentId?: string | null;
+		kind?: SentinelSwarmLocalBoardItemKind;
+		limit?: number;
+		sinceRevision?: number;
+	}): MaybePromise<SwarmLocalBoardResult>;
 	upsertLocalBoardItem(input: {
 		assignmentId?: string | null;
 		kind: SentinelSwarmLocalBoardItemKind;
 		key: string;
 		content: string;
+		status?: "open" | "blocked";
+		requires?: string[];
+		source?: "manual" | "auto" | "fork";
 	}): MaybePromise<SwarmLocalBoardResult>;
 	/** Optional atomic batch upsert (one revision bump / mirror sync). */
 	upsertLocalBoardItems?(input: {
 		assignmentId?: string | null;
-		items: ReadonlyArray<{ kind: SentinelSwarmLocalBoardItemKind; key: string; content: string }>;
+		items: ReadonlyArray<{
+			kind: SentinelSwarmLocalBoardItemKind;
+			key: string;
+			content: string;
+			status?: "open" | "blocked";
+			requires?: string[];
+			source?: "manual" | "auto" | "fork";
+		}>;
+	}): MaybePromise<SwarmLocalBoardResult>;
+	/** Optional mixed batch (upsert/remove/conclude) with per-item results. */
+	applyLocalBoardBatch?(input: {
+		assignmentId?: string | null;
+		items: ReadonlyArray<LocalBoardBatchInputItem>;
 	}): MaybePromise<SwarmLocalBoardResult>;
 	/** Close one intent and record its resulting fact atomically. */
 	concludeLocalBoardIntent(input: {
@@ -253,6 +281,9 @@ export interface SwarmLocalBoardPort {
 		intentKey: string;
 		factKey?: string;
 		content: string;
+		status?: "open" | "blocked";
+		requires?: string[];
+		source?: "manual" | "auto" | "fork";
 	}): MaybePromise<SwarmLocalBoardResult>;
 	removeLocalBoardItem(input: {
 		assignmentId?: string | null;
@@ -1519,21 +1550,42 @@ function createSwarmDeriveTool(port: SwarmDerivePort): ToolDefinition {
 	});
 }
 
-function formatLocalBoardFull(board: SentinelSwarmLocalBoard, mirrorPath?: string | null): string {
+function formatLocalBoardFull(
+	board: SentinelSwarmLocalBoard,
+	mirrorPath?: string | null,
+	options: { kind?: SentinelSwarmLocalBoardItemKind; limit?: number; sinceRevision?: number } = {},
+): string {
+	if (options.sinceRevision !== undefined && board.revision <= options.sinceRevision) {
+		return `【私有小黑板】分工 ${board.assignmentId} · rev ${board.revision}（自 rev ${options.sinceRevision} 无新变更）`;
+	}
 	const lines = [
 		`【私有小黑板】分工 ${board.assignmentId} · rev ${board.revision}`,
 		`目标：${board.goal || "（未设置）"}`,
 		`来源：${board.origin || "（无）"}`,
 		`更新时间：${new Date(board.updatedAt).toISOString()}`,
 	];
-	for (const kind of ["intent", "dead_end", "hint", "fact"] as const) {
-		const items = localBoardItemsFor(board, kind);
-		lines.push("", `${localBoardKindLabel(kind)}（${items.length}）：`);
+	const kinds = options.kind ? [options.kind] : (["intent", "dead_end", "hint", "fact"] as const);
+	for (const kind of kinds) {
+		const allItems = localBoardItemsFor(board, kind);
+		const items =
+			options.limit !== undefined && options.limit > 0 && allItems.length > options.limit
+				? [...allItems].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, options.limit)
+				: allItems;
+		lines.push("", `${localBoardKindLabel(kind)}（${allItems.length}）：`);
 		if (items.length === 0) {
 			lines.push("- （无）");
 			continue;
 		}
-		for (const item of items) lines.push(`- [${kind}:${item.key}] ${item.content}`);
+		for (const item of items) {
+			const meta: string[] = [];
+			if (kind === "intent") {
+				meta.push(`status=${item.status === "blocked" ? "blocked" : "open"}`);
+				if (item.requires && item.requires.length > 0) meta.push(`requires=${item.requires.join(",")}`);
+			}
+			if (item.source) meta.push(`source=${item.source}`);
+			const suffix = meta.length > 0 ? ` {${meta.join(", ")}}` : "";
+			lines.push(`- [${kind}:${item.key}]${suffix} ${item.content}`);
+		}
 	}
 	if (mirrorPath) lines.push("", `完整镜像文件：${mirrorPath}`);
 	lines.push(
@@ -1554,6 +1606,14 @@ const LocalBoardKindSchema = Type.Union([
 	Type.Literal("hint"),
 ]);
 
+const LocalBoardItemKindSchema = Type.Union(
+	[Type.Literal("fact"), Type.Literal("intent"), Type.Literal("dead_end"), Type.Literal("hint")],
+	{
+		description:
+			"Item kind; upsert/remove inherit the top-level kind when omitted, and remove without any kind matches by key across fact/intent/dead_end/hint.",
+	},
+);
+
 /**
  * Build the private `local_board` tool. The parent executor gets full read/write;
  * a local sub-agent gets the same tool name in read-only mode so it can inspect
@@ -1566,7 +1626,7 @@ export function createLocalBoardTool(port: SwarmLocalBoardPort, options: { readO
 		label: "Private local blackboard",
 		description: readOnly
 			? "Read-only view of the parent executor's private local blackboard (isolated per member and assignment). Use it to avoid repeating known dead ends; return any new findings to the parent executor, which alone may write."
-			: "Read and update your private local blackboard, isolated per assignment and visible only to you (and read-only to your local sub-agents). Stores keyed fact / intent (unfinished direction) / dead_end (ruled-out path) / hint entries, bounded in size. It never posts to the global blackboard and never wakes anyone. Keep each entry short; write long logs to workspace files and reference their paths. For facts whose follow-up leads matter, put them at the end as `=> next1, next2`. Use `items` to batch several upserts in one call; only record intents for direct next candidates, not every hinted endpoint. When an intent is finished, use action=conclude with its key and the fact content to close it and record the resulting fact in one call; fact_key defaults to the intent key.",
+			: "Record confirmed facts and dead ends immediately on your private local board (per assignment, visible only to you; local sub-agents read-only). Use items for atomic batches (op: upsert|remove|conclude); batch items inherit top-level kind when omitted, and remove without kind matches the key across fact/intent/dead_end/hint. Put fact follow-up leads after => next1, next2; action=conclude closes a finished intent and records its fact (fact_key defaults to the intent key). Keyed fact/intent/dead_end/hint with LRU caps; intents accept optional status (open|blocked) and requires (up to 8 fact keys, auto-unblocked on fact writes); writing a fact/dead_end auto-closes a same-key intent; get supports kind, limit, since_revision. Keep entries short and reference workspace files; .swarm/local-board.md mirror is read-only.",
 		parameters: Type.Object({
 			action: Type.Union([
 				Type.Literal("get"),
@@ -1601,17 +1661,52 @@ export function createLocalBoardTool(port: SwarmLocalBoardPort, options: { readO
 					description: `Concise entry text (max ${LOCAL_BOARD_MAX_ITEM_CHARS} chars). Reference workspace files for long logs.`,
 				}),
 			),
+			status: Type.Optional(
+				Type.Union([Type.Literal("open"), Type.Literal("blocked")], {
+					description: "Intent only: open (ready) or blocked (waiting on requires).",
+				}),
+			),
+			requires: Type.Optional(
+				Type.Array(Type.String({ maxLength: 64 }), {
+					maxItems: LOCAL_BOARD_MAX_INTENT_REQUIRES,
+					description: "Intent only: fact keys this intent waits on; auto-unblocked when those facts are written.",
+				}),
+			),
+			limit: Type.Optional(
+				Type.Integer({
+					minimum: 1,
+					maximum: 200,
+					description: "get: maximum items shown per kind (most recent first).",
+				}),
+			),
+			since_revision: Type.Optional(
+				Type.Integer({
+					minimum: 0,
+					description: "get: return a short no-change line when nothing changed after this revision.",
+				}),
+			),
 			items: Type.Optional(
 				Type.Array(
 					Type.Object({
-						kind: LocalBoardKindSchema,
+						op: Type.Optional(
+							Type.Union([Type.Literal("upsert"), Type.Literal("remove"), Type.Literal("conclude")], {
+								description: "Batch operation (defaults to upsert / the top-level action).",
+							}),
+						),
+						kind: Type.Optional(LocalBoardItemKindSchema),
 						key: Type.String({ maxLength: 64 }),
-						content: Type.String({ maxLength: LOCAL_BOARD_MAX_ITEM_CHARS }),
+						content: Type.Optional(Type.String({ maxLength: LOCAL_BOARD_MAX_ITEM_CHARS })),
+						fact_key: Type.Optional(Type.String({ maxLength: 64 })),
+						status: Type.Optional(Type.Union([Type.Literal("open"), Type.Literal("blocked")])),
+						requires: Type.Optional(
+							Type.Array(Type.String({ maxLength: 64 }), { maxItems: LOCAL_BOARD_MAX_INTENT_REQUIRES }),
+						),
 					}),
 					{
 						minItems: 1,
-						maxItems: 20,
-						description: "Batch upsert entries in one call (action=upsert); each item needs kind, key, content.",
+						maxItems: 40,
+						description:
+							"Batch operations in one call; invalid items are skipped and valid items still apply (one revision bump). Items inherit top-level kind when omitted; remove without any kind removes the first matching key in fact/intent/dead_end/hint order.",
 					},
 				),
 			),
@@ -1625,10 +1720,24 @@ export function createLocalBoardTool(port: SwarmLocalBoardPort, options: { readO
 			});
 			const assignmentId = params.assignment_id?.trim() || null;
 			if (params.action === "get") {
-				const res = await port.readLocalBoard({ assignmentId });
+				const res = await port.readLocalBoard({
+					assignmentId,
+					...(params.kind ? { kind: params.kind } : {}),
+					...(params.limit !== undefined ? { limit: params.limit } : {}),
+					...(params.since_revision !== undefined ? { sinceRevision: params.since_revision } : {}),
+				});
 				if (res.error || !res.board) return fail(`读取私有小黑板失败：${res.error ?? "未知错误"}`);
 				return {
-					content: [{ type: "text", text: formatLocalBoardFull(res.board, res.mirrorPath) }],
+					content: [
+						{
+							type: "text",
+							text: formatLocalBoardFull(res.board, res.mirrorPath, {
+								...(params.kind ? { kind: params.kind } : {}),
+								...(params.limit !== undefined ? { limit: params.limit } : {}),
+								...(params.since_revision !== undefined ? { sinceRevision: params.since_revision } : {}),
+							}),
+						},
+					],
 					details: undefined,
 				};
 			}
@@ -1663,6 +1772,154 @@ export function createLocalBoardTool(port: SwarmLocalBoardPort, options: { readO
 					details: undefined,
 				};
 			}
+			if (params.items && params.items.length > 0) {
+				const defaultOp: LocalBoardBatchInputItem["op"] =
+					params.action === "remove" || params.action === "conclude" ? params.action : "upsert";
+				const items: LocalBoardBatchInputItem[] = params.items.map((item) => {
+					const op = item.op ?? defaultOp;
+					const inheritedKind = op === "upsert" || op === "remove" ? params.kind : undefined;
+					const itemKind = item.kind ?? inheritedKind;
+					return {
+						op,
+						...(itemKind ? { kind: itemKind } : {}),
+						key: item.key.trim(),
+						...(item.content !== undefined ? { content: item.content.trim() } : {}),
+						...(item.fact_key ? { factKey: item.fact_key.trim() } : {}),
+						...(item.status ? { status: item.status } : {}),
+						...(item.requires ? { requires: item.requires } : {}),
+					};
+				});
+				let board: SentinelSwarmLocalBoard | undefined;
+				let mirrorPath: string | null | undefined;
+				let results: LocalBoardBatchItemResult[] = [];
+				let evicted: LocalBoardEvictedItem[] = [];
+				let appliedCount = 0;
+				if (port.applyLocalBoardBatch) {
+					const res = await port.applyLocalBoardBatch({ assignmentId, items });
+					if (res.error || !res.board) return fail(`批量写入私有小黑板失败：${res.error ?? "未知错误"}`);
+					board = res.board;
+					mirrorPath = res.mirrorPath;
+					results = res.results ?? [];
+					evicted = res.evicted ?? [];
+					appliedCount = res.applied ?? results.filter((item) => item.ok).length;
+				} else if (
+					port.upsertLocalBoardItems &&
+					items.every((item) => (item.op ?? "upsert") === "upsert" && item.kind && item.content !== undefined)
+				) {
+					const plain = items.map((item) => ({
+						kind: item.kind as SentinelSwarmLocalBoardItemKind,
+						key: item.key,
+						content: item.content as string,
+						...(item.status ? { status: item.status } : {}),
+						...(item.requires ? { requires: item.requires } : {}),
+					}));
+					const res = await port.upsertLocalBoardItems({ assignmentId, items: plain });
+					if (res.error || !res.board) return fail(`批量写入私有小黑板失败：${res.error ?? "未知错误"}`);
+					board = res.board;
+					mirrorPath = res.mirrorPath;
+					results = items.map((_, index) => ({ index, ok: true, op: "upsert" as const }));
+					appliedCount = res.applied ?? items.length;
+				} else {
+					let lastRes: SwarmLocalBoardResult = {};
+					for (const [index, item] of items.entries()) {
+						const op = item.op ?? "upsert";
+						try {
+							if (op === "remove") {
+								if (item.kind) {
+									lastRes = await port.removeLocalBoardItem({ assignmentId, kind: item.kind, key: item.key });
+								} else {
+									// No item/top-level kind: remove the first matching key across kinds in deterministic order.
+									let removed = false;
+									let lastError: string | undefined;
+									for (const candidateKind of LOCAL_BOARD_ITEM_KINDS) {
+										const attempt = await port.removeLocalBoardItem({
+											assignmentId,
+											kind: candidateKind,
+											key: item.key,
+										});
+										if (attempt.error) {
+											lastError = attempt.error;
+											continue;
+										}
+										lastRes = attempt;
+										if (attempt.changed !== false) {
+											removed = true;
+											break;
+										}
+									}
+									if (!removed) {
+										throw new Error(
+											lastError ??
+												`remove 未找到 key「${item.key}」（无 kind 时按 fact/intent/dead_end/hint 顺序查找）；如需指定类型请传 kind（remove 需要 kind：fact|intent|dead_end|hint）`,
+										);
+									}
+								}
+							} else if (op === "conclude") {
+								if (!item.content) throw new Error("conclude 需要非空 content");
+								lastRes = await port.concludeLocalBoardIntent({
+									assignmentId,
+									intentKey: item.key,
+									factKey: item.factKey,
+									content: item.content,
+								});
+							} else {
+								if (!item.kind)
+									throw new Error("upsert 缺少 kind（fact|intent|dead_end|hint）：请在 item 或顶层 kind 指定");
+								if (!item.content) throw new Error("upsert 需要非空 content");
+								lastRes = await port.upsertLocalBoardItem({
+									assignmentId,
+									kind: item.kind,
+									key: item.key,
+									content: item.content,
+									...(item.status ? { status: item.status } : {}),
+									...(item.requires ? { requires: item.requires } : {}),
+								});
+							}
+							if (lastRes.error) throw new Error(lastRes.error);
+							results.push({
+								index,
+								ok: true,
+								op,
+								...(typeof lastRes.changed === "boolean" ? { changed: lastRes.changed } : {}),
+							});
+							if (!(op === "remove" && lastRes.changed === false)) appliedCount += 1;
+						} catch (error) {
+							results.push({
+								index,
+								ok: false,
+								op,
+								error: error instanceof Error ? error.message : String(error),
+							});
+						}
+					}
+					if (lastRes.board) {
+						board = lastRes.board;
+						mirrorPath = lastRes.mirrorPath;
+					}
+				}
+				if (!board) return fail("批量写入私有小黑板失败：没有任何条目成功");
+				const okCount = results.filter((item) => item.ok).length;
+				const failed = results.filter((item) => !item.ok);
+				if (appliedCount === 0) {
+					const lines = [
+						`批量写入私有小黑板失败：没有任何条目生效（已写入 0，跳过 ${failed.length}）（rev ${board.revision}）；当前 ${boardCountsText(board)}${mirrorPath ? `\n镜像：${mirrorPath}` : ""}`,
+					];
+					for (const item of failed) lines.push(`items[${item.index}]: ${item.error ?? "无效条目"}`);
+					if (failed.length === 0) lines.push("所有条目均未产生变更（例如移除的 key 不存在）。");
+					return fail(lines.join("\n"));
+				}
+				const lines = [
+					`已写入 ${okCount}，跳过 ${failed.length}（rev ${board.revision}）；当前 ${boardCountsText(board)}${mirrorPath ? `\n镜像：${mirrorPath}` : ""}`,
+				];
+				for (const item of failed) lines.push(`items[${item.index}]: ${item.error ?? "无效条目"}`);
+				if (evicted.length > 0) {
+					lines.push(`淘汰 ${evicted.length} 条：${evicted.map((item) => `${item.kind}:${item.key}`).join("、")}`);
+				}
+				return {
+					content: [{ type: "text", text: lines.join("\n") }],
+					details: undefined,
+				};
+			}
 			const kind = params.kind;
 			const key = params.key?.trim() ?? "";
 			if (params.action === "conclude") {
@@ -1692,43 +1949,11 @@ export function createLocalBoardTool(port: SwarmLocalBoardPort, options: { readO
 					details: undefined,
 				};
 			}
-			if (params.action === "upsert" && params.items && params.items.length > 0) {
-				const items = params.items.map((item) => ({
-					kind: item.kind,
-					key: item.key.trim(),
-					content: item.content.trim(),
-				}));
-				for (const [index, item] of items.entries()) {
-					if (!item.key) return fail(`items[${index}] 需要非空 key`);
-					if (!item.content) return fail(`items[${index}] 需要非空 content`);
-					if (item.content.length > LOCAL_BOARD_MAX_ITEM_CHARS) {
-						return fail(
-							`items[${index}] 内容超过 ${LOCAL_BOARD_MAX_ITEM_CHARS} 字符上限（当前 ${item.content.length} 字符）。请把详细日志写入工作区文件，只在此记录简短结论与文件路径引用。`,
-						);
-					}
-				}
-				let res: SwarmLocalBoardResult;
-				if (port.upsertLocalBoardItems) {
-					res = await port.upsertLocalBoardItems({ assignmentId, items });
-				} else {
-					res = {};
-					for (const item of items) {
-						res = await port.upsertLocalBoardItem({ assignmentId, ...item });
-						if (res.error) break;
-					}
-				}
-				if (res.error || !res.board) return fail(`批量写入私有小黑板失败：${res.error ?? "未知错误"}`);
-				return {
-					content: [
-						{
-							type: "text",
-							text: `已批量写入 ${items.length} 条（rev ${res.board.revision}）；当前 ${boardCountsText(res.board)}${res.mirrorPath ? `\n镜像：${res.mirrorPath}` : ""}`,
-						},
-					],
-					details: undefined,
-				};
+			if (!kind) {
+				return fail(
+					`${params.action} 需要 kind（fact|intent|dead_end|hint）；批量操作可用 items:[{op,kind,key,...}]`,
+				);
 			}
-			if (!kind) return fail(`${params.action} 需要 kind（fact|intent|dead_end|hint）`);
 			if (!key) return fail(`${params.action} 需要非空 key`);
 			if (params.action === "remove") {
 				const res = await port.removeLocalBoardItem({ assignmentId, kind, key });
@@ -1750,7 +1975,17 @@ export function createLocalBoardTool(port: SwarmLocalBoardPort, options: { readO
 					`单条内容超过 ${LOCAL_BOARD_MAX_ITEM_CHARS} 字符上限（当前 ${content.length} 字符）。请把详细日志写入工作区文件，只在此记录简短结论与文件路径引用。`,
 				);
 			}
-			const res = await port.upsertLocalBoardItem({ assignmentId, kind, key, content });
+			if (kind !== "intent" && (params.status !== undefined || params.requires !== undefined)) {
+				return fail("status/requires 仅适用于 intent 类型的条目");
+			}
+			const res = await port.upsertLocalBoardItem({
+				assignmentId,
+				kind,
+				key,
+				content,
+				...(params.status !== undefined ? { status: params.status } : {}),
+				...(params.requires !== undefined ? { requires: params.requires } : {}),
+			});
 			if (res.error || !res.board) return fail(`写入私有小黑板失败：${res.error ?? "未知错误"}`);
 			return {
 				content: [

@@ -231,6 +231,12 @@ import {
 	writePermissionsConfig,
 } from "./permissions.ts";
 import { playbookSignals } from "./playbook-cue.ts";
+import {
+	formatSwarmPlaybookIndexPrompt,
+	resolveSwarmPlaybookMode,
+	type SentinelSwarmPlaybookMode,
+	swarmPlaybookIndexOptions,
+} from "./playbook-swarm.ts";
 import { createPlaybookTools } from "./playbook-tool.ts";
 import {
 	deletePlaybook as deletePlaybookCard,
@@ -664,8 +670,16 @@ export interface MemberSessionOptions {
 	subagentLocalBoardPrompt?: string;
 	/** Extra read-only tools mounted for this executor's local sub-agents (e.g. read-only local_board). */
 	subagentLocalBoardTools?: ToolDefinition[];
+	/** Swarm playbook insertion mode resolved by the engine (falls back to env when omitted). */
+	playbookMode?: SentinelSwarmPlaybookMode;
+	/** Assignment/coordinator text used to rank the filtered Swarm playbook system index. */
+	playbookIndexQuery?: string;
+	/** Called after a successful `playbook_read` with the ids actually returned. */
+	onPlaybookRead?: (ids: string[]) => void;
 	/** A finding was submitted; the engine increments this member's vuln counter. */
 	onFinding(): void;
+	/** Best-effort capture of a submitted finding into the executor's active local board. */
+	onLocalBoardCapture?(capture: { key: string; content: string }): void;
 	/** Optional usage reporting callback for local sub-agents spawned by an executor member. */
 	onSubagentUsage?(usage: SentinelGoalUsage): void;
 }
@@ -1230,6 +1244,25 @@ export class SentinelRuntime {
 		// Plugins follow the same subset rule as tools: a plugin the main agent may
 		// not mount is not mountable by a sub-agent either.
 		const subagentPlugins = effectiveSubagentPlugins(permissionsConfig);
+		// Swarm playbook insertion is selected per console; ordinary conversations
+		// keep the existing tools-only behavior. `off` removes tools and text.
+		const taskPlaybookMode = task ? resolveSwarmPlaybookMode(task.playbookMode) : undefined;
+		const taskPlaybookTools =
+			task && taskPlaybookMode !== "off"
+				? createPlaybookTools({
+						list: () => enabledPlaybooks(this.agentDir),
+						read: (id) => readPlaybookText(this.agentDir, id),
+						...(task.onPlaybookRead ? { onRead: task.onPlaybookRead } : {}),
+					})
+				: [];
+		const subagentPlaybookPrompt =
+			task && (taskPlaybookMode === "skills" || taskPlaybookMode === "hybrid")
+				? formatSwarmPlaybookIndexPrompt(
+						enabledPlaybooks(this.agentDir),
+						task.playbookIndexQuery,
+						swarmPlaybookIndexOptions(),
+					) || undefined
+				: undefined;
 		// The preset text follows the identity text: a worker first learns that it
 		// is a worker, then what it is working as. A session without a preset passes
 		// nothing, which is exactly what every session did before presets existed.
@@ -1363,6 +1396,7 @@ export class SentinelRuntime {
 				getSource: () => (task ? memberSourceLabel(task.taskTitle) : "主代理"),
 				workDir: projectWorkDir,
 				onSubmit: task ? task.onFinding : () => this.noteGoalFinding(managed),
+				...(task?.onLocalBoardCapture ? { onLocalBoardCapture: task.onLocalBoardCapture } : {}),
 				...(retestIds ? { retestIds } : {}),
 			}),
 			...this.createAssetTools({
@@ -1376,7 +1410,7 @@ export class SentinelRuntime {
 			// The POC library is read-only reference; the switch controls both of
 			// its tools, and sub-agents inherit it through the subset rule.
 			...(!local && permissions.poc_read ? createPocTools({ store: this.pocs }) : []),
-			...this.playbookTools,
+			...(task ? taskPlaybookTools : this.playbookTools),
 			// Main conversations and engineering members read only their fixed session project.
 			...(mitmContext && permissions.mitm_read ? createMitmTools(mitmContext) : []),
 			...(assetPlatforms.length > 0
@@ -1459,6 +1493,7 @@ export class SentinelRuntime {
 										...appendSystemPrompt,
 										...(presetText ? [presetText] : []),
 										...(task?.subagentLocalBoardPrompt ? [task.subagentLocalBoardPrompt] : []),
+										...(subagentPlaybookPrompt ? [subagentPlaybookPrompt] : []),
 									],
 									subagentPlugins,
 									// The judge is told the call came from a sub-agent, the same
@@ -1483,6 +1518,7 @@ export class SentinelRuntime {
 										task ? `${memberSourceLabel(task.taskTitle)} · ${getSource()}` : getSource(),
 									workDir: projectWorkDir,
 									onSubmit: task ? task.onFinding : () => this.noteGoalFinding(managed),
+									...(task?.onLocalBoardCapture ? { onLocalBoardCapture: task.onLocalBoardCapture } : {}),
 									...(retestIds ? { retestIds } : {}),
 								}),
 							createAssetTools: (getSource) =>
@@ -1499,7 +1535,7 @@ export class SentinelRuntime {
 								}),
 							extraTools: [
 								...(!local && subagentPermissions.poc_read ? createPocTools({ store: this.pocs }) : []),
-								...this.playbookTools,
+								...(task ? taskPlaybookTools : this.playbookTools),
 								...(mitmContext && subagentPermissions.mitm_read ? createMitmTools(mitmContext) : []),
 								// A sub-agent shares the parent session's query budget, so a
 								// fan-out cannot spend the operator's quota faster than the
@@ -1540,6 +1576,7 @@ export class SentinelRuntime {
 						(name) => !retestIds || (name !== "vuln_list" && name !== "vuln_get"),
 					),
 					...localDisabledTools,
+					...(task && taskPlaybookMode === "off" ? ["playbook_search", "playbook_read"] : []),
 					...(task && task.memberRole !== "executor" ? ["spawn_agent"] : []),
 				]),
 			],
@@ -2063,6 +2100,8 @@ export class SentinelRuntime {
 		scopeFilters?: () => SentinelVulnFilters;
 		/** A record was created, so a running goal can count it as its own finding. */
 		onSubmit: () => void;
+		/** Best-effort hook copying a submitted finding into an executor's local board. */
+		onLocalBoardCapture?: (capture: { key: string; content: string }) => void;
 		/** The findings this conversation was opened to retest; absent for every other conversation. */
 		retestIds?: readonly string[] | null;
 	}): ToolDefinition[] {
@@ -2112,6 +2151,17 @@ export class SentinelRuntime {
 			onChange: () => this.hooks.onVulnChange(),
 			onSubmit: (vuln) => {
 				options.onSubmit();
+				if (options.onLocalBoardCapture) {
+					try {
+						const summary = vuln.description.replace(/\s+/g, " ").trim().slice(0, 200);
+						options.onLocalBoardCapture({
+							key: `vuln-${vuln.label}`.slice(0, 64),
+							content: `${vuln.title} [${vuln.severity}/${vuln.status}] ${summary}`.slice(0, 500),
+						});
+					} catch {
+						// Best-effort capture must never fail the primary submission.
+					}
+				}
 				// A fresh submission queues for the reviewer LLM (hub layer; the main
 				// agent never waits for or sees the calibration) unless the operator
 				// turned automatic review off, in which case it is marked as not
