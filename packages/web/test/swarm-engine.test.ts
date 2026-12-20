@@ -27,6 +27,7 @@ import {
 	engineHasWorkInFlight,
 	MEMBER_STALL_HEARTBEAT_MS,
 	type RuntimeAcquireMemberSession,
+	TEAM_QUIET_RETRY_BASE_MS,
 } from "../src/engine.ts";
 import { EngineStore } from "../src/engine-store.ts";
 import type { EngineSubmission } from "../src/engine-submission.ts";
@@ -991,6 +992,98 @@ describe("team goal", () => {
 			pauseReason: "no-progress",
 		});
 		expect(run.coordinator.held()).toBe(0);
+	});
+
+	test("a silent Goal team retries after a backoff and pauses on the third empty round instead of stalling", async () => {
+		const h = await setup({
+			input: {
+				kind: "team",
+				brief: "整理接口文档",
+				reportTemplateId: undefined,
+				limits: { ...LIMITS, roundLimit: 10 },
+			},
+		});
+		const run = h.first;
+		await setGoal(h, run);
+		await h.endTurn(run); // opening nudge ends -> round 1
+		expect(h.board(run).goal).toMatchObject({ roundsUsed: 1, noProgressStreak: 0 });
+		expect(run.coordinator.prompts.at(-1)).toContain("【Goal 自动续跑】第 1/10 轮");
+
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+		await h.endTurn(run); // round 1 closes with no board change -> strike 1, delayed retry scheduled
+		expect(h.board(run).goal).toMatchObject({ roundsUsed: 1, noProgressStreak: 1 });
+		expect(run.coordinator.held()).toBe(0);
+		expect(run.coordinator.prompts.at(-1)).toContain("第 1/10 轮");
+
+		// The delayed retry starts round 2 instead of leaving the team silently running.
+		await vi.advanceTimersByTimeAsync(TEAM_QUIET_RETRY_BASE_MS);
+		await drain();
+		expect(run.coordinator.prompts.at(-1)).toContain("【Goal 自动续跑】第 2/10 轮");
+		expect(h.board(run).goal).toMatchObject({ roundsUsed: 2, noProgressStreak: 1 });
+		expect(run.coordinator.held()).toBe(1);
+
+		// Round 2 is empty again: strike 2, and the next retry waits twice as long.
+		await h.endTurn(run);
+		expect(h.board(run).goal).toMatchObject({ roundsUsed: 2, noProgressStreak: 2 });
+		expect(run.coordinator.held()).toBe(0);
+		await vi.advanceTimersByTimeAsync(TEAM_QUIET_RETRY_BASE_MS);
+		await drain();
+		expect(run.coordinator.held()).toBe(0);
+		expect(run.coordinator.prompts.at(-1)).toContain("第 2/10 轮");
+		await vi.advanceTimersByTimeAsync(TEAM_QUIET_RETRY_BASE_MS);
+		await drain();
+		expect(run.coordinator.prompts.at(-1)).toContain("【Goal 自动续跑】第 3/10 轮");
+		expect(h.board(run).goal).toMatchObject({ roundsUsed: 3, noProgressStreak: 2 });
+
+		// Round 3 is empty too: the fuse pauses the run and records why.
+		await h.endTurn(run);
+		const paused = h.board(run);
+		expect([paused.status, paused.pauseNote]).toEqual([
+			"paused",
+			"Goal 未达成且连续 3 轮没有任何新进展，蜂群已暂停等待操作员",
+		]);
+		expect(paused.goal).toMatchObject({
+			status: "active",
+			roundsUsed: 3,
+			noProgressStreak: 3,
+			pauseReason: "no-progress",
+		});
+		expect(run.coordinator.held()).toBe(0);
+	});
+
+	test("a delayed Goal retry can wake a waiting member when the coordinator posts to it", async () => {
+		const h = await setup({
+			input: {
+				kind: "team",
+				brief: "整理接口文档",
+				reportTemplateId: undefined,
+				limits: { ...LIMITS, roundLimit: 10 },
+			},
+		});
+		const run = h.first;
+		await addWaiting(h, run, "solver");
+		await setGoal(h, run);
+		await h.endTurn(run); // opening nudge ends -> round 1
+		expect(h.board(run).goal?.roundsUsed).toBe(1);
+		expect(h.session(run, "solver").prompts).toHaveLength(1);
+
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+		await h.endTurn(run); // round 1 closes with no board change -> delayed retry scheduled
+		expect(h.board(run).goal).toMatchObject({ roundsUsed: 1, noProgressStreak: 1 });
+		expect(run.coordinator.held()).toBe(0);
+		expect(h.session(run, "solver").prompts).toHaveLength(1);
+
+		await vi.advanceTimersByTimeAsync(TEAM_QUIET_RETRY_BASE_MS);
+		await drain();
+		expect(run.coordinator.prompts.at(-1)).toContain("【Goal 自动续跑】第 2/10 轮");
+
+		// The retried round posts to the waiting solver; the post wakes its session.
+		const posted = await h.post(run, "@solver 请继续排查，并把结论写到黑板。");
+		expect(posted.isError).toBe(false);
+		expect(h.session(run, "solver").prompts).toHaveLength(2);
+		expect(h.session(run, "solver").prompts[1]).toContain("请继续排查");
+		await h.endTurn(run);
+		expect(h.board(run).goal).toMatchObject({ roundsUsed: 2, noProgressStreak: 0 });
 	});
 
 	test("a manual pause keeps the rounds already used when the operator resumes", async () => {

@@ -222,6 +222,10 @@ const TIMEOUT_CONCLUDE_LIMIT_MIN = 3;
 export const MEMBER_STALL_HEARTBEAT_MS = 8 * 60_000;
 /** Periodic stall-monitor interval while any member is working. */
 const MEMBER_STALL_CHECK_INTERVAL_MS = 60_000;
+/** First delayed retry after a quiet Goal round that changed nothing (later strikes double it). */
+export const TEAM_QUIET_RETRY_BASE_MS = 15_000;
+/** Upper bound for the delayed quiet retry backoff. */
+export const TEAM_QUIET_RETRY_MAX_MS = 60_000;
 
 const NO_MODELING_RECORDS: ModelingReadPort = {
 	list: () => [],
@@ -307,6 +311,8 @@ interface EngineLive {
 	goalFingerprint: string | null;
 	/** Whether the last automatic Goal round changed board state (consumed by the next quiet check). */
 	goalRoundProgressed: boolean;
+	/** Delayed retry scheduled after a quiet Goal check that found no board change. */
+	quietRetryTimer?: NodeJS.Timeout;
 	nudges: number;
 	reportSettled: boolean;
 	/** Per-member last `@all` timestamp to prevent broadcast ping-pong loops. */
@@ -343,6 +349,12 @@ interface EngineLive {
 	coordinatorNestedMetaParents: Set<string>;
 	/** Member/coordinator id -> cues injected in the current coordinator turn. */
 	playbookCueTurnCount: Map<string, number>;
+}
+
+function clearQuietRetryTimer(entry: EngineLive): void {
+	if (!entry.quietRetryTimer) return;
+	clearTimeout(entry.quietRetryTimer);
+	entry.quietRetryTimer = undefined;
 }
 
 /** Whether an engine currently has work in flight (blocks container stop). */
@@ -737,6 +749,7 @@ export class EngineManager {
 			return;
 		}
 		if (entry.engine.status === "stopped") return;
+		clearQuietRetryTimer(entry);
 		this.disableActiveSchedule(entry, "manual");
 		this.store.setEngineStatus(id, "stopped", t("操作员终止"), Date.now());
 		entry.engine = this.store.getEngine(id) ?? entry.engine;
@@ -785,6 +798,7 @@ export class EngineManager {
 		const entry = this.live.get(id);
 		if (!entry) throw new Error(t("工程不存在"));
 		entry.deleting = true;
+		clearQuietRetryTimer(entry);
 		if (
 			entry.engine.architecture === "swarm" &&
 			(entry.engine.status === "running" || entry.engine.status === "paused")
@@ -949,6 +963,7 @@ export class EngineManager {
 			this.stallTimer = undefined;
 		}
 		for (const entry of this.live.values()) {
+			clearQuietRetryTimer(entry);
 			for (const runner of entry.runners.values()) runner.dispose();
 			entry.coordinatorUnsubscribe();
 			entry.coordinator?.dispose();
@@ -985,6 +1000,7 @@ export class EngineManager {
 		options: { fromCoordinatorTool?: boolean } = {},
 	): Promise<void> {
 		const id = entry.engine.id;
+		clearQuietRetryTimer(entry);
 		this.store.setEngineStatus(id, "paused", note, null);
 		entry.engine = this.store.getEngine(id) ?? entry.engine;
 		await this.stopMembers(entry, "paused", note, resumeKind);
@@ -1013,6 +1029,7 @@ export class EngineManager {
 
 	private async resumeEngineInternal(entry: EngineLive, onlyScheduled: boolean): Promise<void> {
 		const id = entry.engine.id;
+		clearQuietRetryTimer(entry);
 		this.store.setEngineStatus(id, "running", null, null);
 		entry.engine = this.store.getEngine(id) ?? entry.engine;
 		if (entry.engine.goal?.status === "active") {
@@ -4986,6 +5003,7 @@ export class EngineManager {
 						error: "归档期间工程被暂停过，本次提交未生效；工程已在运行，确认后请重新调用 swarm_finish。",
 					};
 				}
+				clearQuietRetryTimer(entry);
 				this.disableActiveSchedule(entry, "completed");
 				this.store.setEngineReport(entry.engine.id, report, result);
 				this.store.setEngineStatus(entry.engine.id, "completed", null, Date.now());
@@ -5351,6 +5369,7 @@ export class EngineManager {
 		text: string,
 		options?: { goalRound?: boolean },
 	): Promise<boolean> {
+		clearQuietRetryTimer(entry);
 		entry.pendingCoordinatorPrompts.push({ text, goalRound: options?.goalRound });
 		if (entry.coordinatorPromptInFlight) return true;
 		const lifecycle = entry.lifecycle;
@@ -5474,7 +5493,8 @@ export class EngineManager {
 	 * When the entire team is quiet (no working members, no pending deliveries)
 	 * and the run has not finished, nudge the coordinator once up to MAX_QUIET_NUDGES.
 	 */
-	private checkQuietTeam(entry: EngineLive, lifecycle: number): void {
+	private checkQuietTeam(entry: EngineLive, lifecycle: number, options: { retryEmpty?: boolean } = {}): void {
+		clearQuietRetryTimer(entry);
 		if (this.disposed || entry.deleting || entry.lifecycle !== lifecycle) return;
 		if (entry.reportSettled || entry.coordinatorPromptInFlight || entry.pendingCoordinatorPrompts.length > 0) return;
 		if (entry.engine.status !== "running") return;
@@ -5567,9 +5587,10 @@ export class EngineManager {
 			if (advance.action !== "continue") return;
 			const fingerprint = this.goalStateFingerprint(engine);
 			const hasNewState = entry.goalFingerprint === null || entry.goalFingerprint !== fingerprint;
-			if (!hasNewState && !entry.goalRoundProgressed) {
-				// A quiet team with no state change since the last check: do not spend a
-				// coordinator turn on nothing. Count the empty check and pause at the fuse.
+			if (!options.retryEmpty && !hasNewState && !entry.goalRoundProgressed) {
+				// A quiet team with no state change since the last check: count one empty
+				// round, then retry after a delay so the fuse keeps advancing instead of
+				// leaving the run silently active forever.
 				const stalled = recordTeamGoalRound(goal, false, Date.now());
 				const fuseHit = stalled.noProgressStreak >= TEAM_GOAL_NO_PROGRESS_LIMIT;
 				this.store.setEngineGoal(
@@ -5578,7 +5599,10 @@ export class EngineManager {
 				);
 				entry.engine = this.store.getEngine(engine.id) ?? entry.engine;
 				this.hooks.onChange(entry.engine);
-				if (!fuseHit) return;
+				if (!fuseHit) {
+					this.scheduleQuietRetry(entry, lifecycle, stalled.noProgressStreak);
+					return;
+				}
 				const note = team
 					? t("Goal 未达成且连续 {count} 轮没有任何新进展，蜂群已暂停等待操作员", {
 							count: TEAM_GOAL_NO_PROGRESS_LIMIT,
@@ -5616,6 +5640,28 @@ export class EngineManager {
 				? `Goal 已完成。${situation}请调用 swarm_finish 提交${finishLabel}。`
 				: `Goal 已上报阻塞（${goal.blocked?.reason ?? "未填写原因"}）。${situation}请调用 swarm_finish 提交${finishLabel}，写明阻塞原因与证据。`;
 		void this.promptCoordinator(entry, hint);
+	}
+
+	/**
+	 * Retry a quiet Goal round after a backoff even when the board has not changed.
+	 * The retry bypasses the no-change guard once so the coordinator receives a new
+	 * continuation prompt (and can wake waiting members) while the no-progress fuse
+	 * keeps counting toward TEAM_GOAL_NO_PROGRESS_LIMIT.
+	 */
+	private scheduleQuietRetry(entry: EngineLive, lifecycle: number, noProgressStreak: number): void {
+		clearQuietRetryTimer(entry);
+		if (this.disposed || entry.deleting || entry.lifecycle !== lifecycle) return;
+		const delay = Math.min(
+			TEAM_QUIET_RETRY_BASE_MS * 2 ** Math.max(0, noProgressStreak - 1),
+			TEAM_QUIET_RETRY_MAX_MS,
+		);
+		const timer = setTimeout(() => {
+			if (entry.quietRetryTimer === timer) entry.quietRetryTimer = undefined;
+			if (this.disposed || entry.deleting || entry.lifecycle !== lifecycle) return;
+			this.checkQuietTeam(entry, lifecycle, { retryEmpty: true });
+		}, delay);
+		timer.unref?.();
+		entry.quietRetryTimer = timer;
 	}
 
 	private onCoordinatorEvent(entry: EngineLive, event: AgentSessionEvent): void {
@@ -5781,6 +5827,7 @@ export class EngineManager {
 	}
 
 	private async stopCoordinator(entry: EngineLive): Promise<void> {
+		clearQuietRetryTimer(entry);
 		entry.lifecycle += 1;
 		entry.pendingCoordinatorPrompts = [];
 		const coordinator = entry.coordinator;
@@ -5807,6 +5854,7 @@ export class EngineManager {
 	 * the abort settles.
 	 */
 	private stopCoordinatorAfterSettle(entry: EngineLive): void {
+		clearQuietRetryTimer(entry);
 		entry.lifecycle += 1;
 		entry.pendingCoordinatorPrompts = [];
 		const coordinator = entry.coordinator;
