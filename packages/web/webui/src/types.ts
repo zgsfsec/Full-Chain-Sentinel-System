@@ -3546,9 +3546,38 @@ export type SentinelSwarmMemberStateReason =
 	| "removed"
 	| "stopped";
 
+/** Lifecycle of one hive partition inside a multi-hive Swarm run. */
+export type SentinelSwarmHiveStatus = "open" | "closed";
+
+/**
+ * One partition of a multi-hive Swarm run (多蜂巢分区). Each hive owns its
+ * members, blackboard posts, objects, assignments, artifacts, reviews and
+ * coordinator Goal. The coordinator sees every hive; a member only reads and
+ * is woken inside its own hive.
+ */
+export interface SentinelSwarmHive {
+	id: string;
+	engineId: string;
+	/** Monotonic 1-based creation order inside the engine. */
+	seq: number;
+	name: string;
+	/** Normalized name used to resolve hive references case-insensitively. */
+	handle: string;
+	description: string | null;
+	status: SentinelSwarmHiveStatus;
+	/** Coordinator-only Goal of this hive; null before it is set. */
+	goal: SentinelTeamGoal | null;
+	closedAt: number | null;
+	closeNote: string | null;
+	createdAt: number;
+	updatedAt: number;
+}
+
 export interface SentinelSwarmMember {
 	id: string;
 	engineId: string;
+	/** Hive partition this member belongs to; null when multi-hive is off and for the coordinator. */
+	hiveId?: string | null;
 	role: SentinelSwarmMemberRole;
 	name: string;
 	handle: string;
@@ -3597,6 +3626,8 @@ export interface SentinelSwarmEvidenceRef {
 export interface SentinelSwarmPost {
 	id: string;
 	engineId: string;
+	/** Hive partition this post belongs to; null for engine-level notices and non-hive runs. */
+	hiveId?: string | null;
 	seq: number;
 	authorMemberId: string | null;
 	authorName: string;
@@ -3630,6 +3661,8 @@ export type SentinelSwarmObjectSource = "target" | "assignment" | "tool" | "manu
 export interface SentinelSwarmObject {
 	id: string;
 	engineId: string;
+	/** Hive partition this object belongs to; null for engine-level targets and non-hive runs. */
+	hiveId?: string | null;
 	/** Open vocabulary, e.g. general, host, service, repository, document, account. */
 	kind: string;
 	label: string;
@@ -3654,6 +3687,8 @@ export type SentinelSwarmAssignmentStatus =
 export interface SentinelSwarmAssignment {
 	id: string;
 	engineId: string;
+	/** Hive partition this assignment belongs to; null for non-hive runs. */
+	hiveId?: string | null;
 	seq: number;
 	title: string;
 	objective: string;
@@ -3688,6 +3723,8 @@ export type SentinelSwarmArtifactKind = "general" | "finding" | "profile" | "rec
 export interface SentinelSwarmArtifact {
 	id: string;
 	engineId: string;
+	/** Hive partition inherited from its assignment; null for non-hive runs. */
+	hiveId?: string | null;
 	assignmentId: string;
 	version: number;
 	kind: SentinelSwarmArtifactKind;
@@ -3705,6 +3742,8 @@ export type SentinelSwarmReviewVerdict = "approved" | "rework_required" | "insuf
 export interface SentinelSwarmReview {
 	id: string;
 	engineId: string;
+	/** Hive partition inherited from its assignment; null for non-hive runs. */
+	hiveId?: string | null;
 	assignmentId: string;
 	artifactId: string;
 	artifactVersion: number;
@@ -3719,6 +3758,8 @@ export interface SentinelSwarmReview {
 
 export interface SentinelSwarmResourceLock {
 	engineId: string;
+	/** Hive of the member or assignment holding the lock; null for non-hive runs. */
+	hiveId?: string | null;
 	resourceKey: string;
 	ownerMemberId: string;
 	ownerName: string;
@@ -3889,6 +3930,8 @@ export interface SentinelEngineCapabilities {
 	credentials: boolean;
 	/** Private per-executor local blackboard (local_board tool + digest + mirror). Defaults true. */
 	localBoard: boolean;
+	/** Multi-hive partitioning (多蜂巢分区): members, posts, objects, assignments and Goals are isolated per hive. Defaults false. */
+	hives: boolean;
 }
 
 export type SentinelTeamGoalStatus = "active" | "completed" | "blocked";
@@ -3947,6 +3990,8 @@ export interface SentinelEngine {
 	brief: string | null;
 	/** Coordinator-only persistent Goal of a Swarm run; null before extraction or for a legacy run. */
 	goal: SentinelTeamGoal | null;
+	/** Multi-hive partitions of this run; empty when capability off or none created yet. */
+	hives?: SentinelSwarmHive[];
 	submissionSource?: string;
 	projectId: string;
 	projectName: string;

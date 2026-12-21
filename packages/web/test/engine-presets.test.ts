@@ -181,7 +181,7 @@ describe("buildCoordinatorBrief", () => {
 			presetOptional,
 			limits: { concurrency: 1, roundLimit: 3, tokenLimit: null, timeLimitMin: null, maxRetries: 1 },
 			gateMode: "auto",
-			capabilities: { droid: false, ios: false, credentials: false, localBoard: true },
+			capabilities: { droid: false, ios: false, credentials: false, localBoard: true, hives: false },
 			createdAt: 1,
 			startedAt: 1,
 			endedAt: null,

@@ -2,8 +2,10 @@
  * Pure blackboard helpers: mention parsing, handle normalization, prompt formatting,
  * and restart-recovery detection for unconfirmed external write tool calls.
  *
- * Mentions (`@name`, `@group`, `@all`) decide notification recipients, never visibility:
- * every member in the swarm can read every post on the shared blackboard.
+ * Mentions (`@name`, `@group`, `@all`) decide notification recipients. In a classic
+ * run every member can read every post; in a multi-hive run each member only reads
+ * and is notified inside its own hive (plus the coordinator), so mentions never
+ * cross a hive boundary.
  */
 
 import type {
@@ -13,12 +15,14 @@ import type {
 	SentinelSwarmAssignment,
 	SentinelSwarmAuthorRole,
 	SentinelSwarmEvidenceRef,
+	SentinelSwarmHive,
 	SentinelSwarmMember,
 	SentinelSwarmMention,
 	SentinelSwarmObject,
 	SentinelSwarmPost,
 	SentinelSwarmReview,
 } from "./protocol.ts";
+import { normalizeTeamGoalRoundLimit, teamGoalPauseLabel, teamGoalStatusLabel } from "./swarm-goal.ts";
 
 /** Tools whose unclosed execution across a process restart must be verified before retrying. */
 const EXTERNAL_WRITE_TOOLS = new Set([
@@ -272,13 +276,14 @@ export function normalizeSwarmObjectKey(label: string, ref?: string | null): str
 	return (ref?.trim() || label.trim()).replace(/\s+/g, " ").toLowerCase().replace(/\/+$/, "").trim();
 }
 
-export function formatPostLine(post: SentinelSwarmPost): string {
+export function formatPostLine(post: SentinelSwarmPost, options: { hiveName?: string | null } = {}): string {
 	const mentions = post.mentions.length > 0 ? ` → ${post.mentions.map((item) => item.raw).join(" ")}` : "";
+	const hive = options.hiveName ? ` [蜂巢：${options.hiveName}]` : "";
 	const refs =
 		post.evidenceRefs.length > 0
 			? `\n  证据引用：${post.evidenceRefs.map((ref) => `[${ref.kind}] ${ref.label ? `${ref.label}: ` : ""}${ref.ref}`).join("；")}`
 			: "";
-	return `#${post.seq} [${AUTHOR_ROLE_LABELS[post.authorRole]} @${post.authorName}${mentions}] (${post.kind})\n${post.body}${refs}`;
+	return `#${post.seq}${hive} [${AUTHOR_ROLE_LABELS[post.authorRole]} @${post.authorName}${mentions}] (${post.kind})\n${post.body}${refs}`;
 }
 
 export function formatSwarmRoster(members: readonly SentinelSwarmMember[]): string {
@@ -472,9 +477,90 @@ export function formatSwarmConclusionDigest(
 	return lines.join("\n");
 }
 
+/** Per-hive counts used by the coordinator's hive overview (overview never leaks other hives to a member). */
+export interface SwarmHiveSummary {
+	hive: SentinelSwarmHive;
+	memberCount: number;
+	openAssignmentCount: number;
+	settledAssignmentCount: number;
+	artifactCount: number;
+	reviewCount: number;
+	postCount: number;
+}
+
+/** Build per-hive summaries from the engine's full records. */
+export function buildSwarmHiveSummaries(input: {
+	hives: readonly SentinelSwarmHive[];
+	members: readonly SentinelSwarmMember[];
+	assignments: readonly SentinelSwarmAssignment[];
+	artifacts: readonly SentinelSwarmArtifact[];
+	reviews: readonly SentinelSwarmReview[];
+	posts: readonly SentinelSwarmPost[];
+	/** Optional per-hive post counts when callers do not load every post. */
+	postCounts?: ReadonlyMap<string, number>;
+}): SwarmHiveSummary[] {
+	return input.hives.map((hive) => {
+		const members = input.members.filter((member) => member.hiveId === hive.id && member.status !== "removed");
+		const assignments = input.assignments.filter((assignment) => (assignment.hiveId ?? null) === hive.id);
+		const settled = assignments.filter((assignment) => isSettledForBoard(assignment)).length;
+		return {
+			hive,
+			memberCount: members.length,
+			openAssignmentCount: assignments.length - settled,
+			settledAssignmentCount: settled,
+			artifactCount: input.artifacts.filter((artifact) => (artifact.hiveId ?? null) === hive.id).length,
+			reviewCount: input.reviews.filter((review) => (review.hiveId ?? null) === hive.id).length,
+			postCount:
+				input.postCounts?.get(hive.id) ?? input.posts.filter((post) => (post.hiveId ?? null) === hive.id).length,
+		};
+	});
+}
+
+/** Coordinator-facing overview of every hive: status, Goal, counts and close notes. */
+export function formatSwarmHiveOverview(summaries: readonly SwarmHiveSummary[], roundLimit: number): string {
+	if (summaries.length === 0) {
+		return "（尚无蜂巢；多蜂巢模式下请先调用 swarm_hive_create 创建蜂巢）";
+	}
+	const limit = normalizeTeamGoalRoundLimit(roundLimit);
+	return summaries
+		.map((summary) => {
+			const hive = summary.hive;
+			const statusLabel = hive.status === "closed" ? "已结案" : "进行中";
+			const lines = [
+				`- [${statusLabel}] ${hive.id} 蜂巢 #${hive.seq}「${hive.name}」(handle: ${hive.handle}) — 成员 ${summary.memberCount}，未结案分工 ${summary.openAssignmentCount}（已结案 ${summary.settledAssignmentCount}），成果 ${summary.artifactCount}，复核 ${summary.reviewCount}，消息 ${summary.postCount}`,
+			];
+			if (hive.description) lines.push(`  说明：${compactDigestText(hive.description)}`);
+			if (hive.goal) {
+				const pause = hive.goal.pauseReason ? `，上次暂停：${teamGoalPauseLabel(hive.goal.pauseReason)}` : "";
+				lines.push(
+					`  Goal：${teamGoalStatusLabel(hive.goal.status)} · ${hive.goal.roundsUsed}/${limit} 轮${pause} · 目标：${compactDigestText(hive.goal.objective)}`,
+				);
+				if (hive.goal.progress.done.length > 0) {
+					lines.push(`  已完成：${hive.goal.progress.done.map(compactDigestText).join("；")}`);
+				}
+				if (hive.goal.progress.todo.length > 0) {
+					lines.push(`  待办：${hive.goal.progress.todo.map(compactDigestText).join("；")}`);
+				}
+				if (hive.goal.progress.blockers.length > 0) {
+					lines.push(`  阻塞：${hive.goal.progress.blockers.map(compactDigestText).join("；")}`);
+				}
+				if (hive.goal.completion) lines.push(`  完成结论：${compactDigestText(hive.goal.completion.summary)}`);
+				if (hive.goal.blocked) lines.push(`  阻塞原因：${compactDigestText(hive.goal.blocked.reason)}`);
+			} else {
+				lines.push("  Goal：未设置");
+			}
+			if (hive.closeNote) lines.push(`  结案说明：${compactDigestText(hive.closeNote)}`);
+			return lines.join("\n");
+		})
+		.join("\n");
+}
+
 /** Build the wake message handed to a member when pending board notifications arrive. */
 export function buildWakePrompt(input: {
 	member: SentinelSwarmMember;
+	hiveName?: string | null;
+	/** Per-hive names for a reader that sees posts from several hives (the coordinator). */
+	hiveNames?: ReadonlyMap<string, string>;
 	posts: readonly SentinelSwarmPost[];
 	assignments: readonly SentinelSwarmAssignment[];
 	unconfirmedWrites?: ReadonlyArray<{ toolCallId: string; toolName: string; at: number }>;
@@ -488,9 +574,16 @@ export function buildWakePrompt(input: {
 			"",
 		);
 	}
+	if (input.hiveName) {
+		lines.push(
+			`你所在蜂巢：「${input.hiveName}」。本巢的黑板消息、成员、对象、分工与成果只在本巢内可见，不会与其他蜂巢互通。`,
+			"",
+		);
+	}
 	lines.push(`黑板上有 ${input.posts.length} 条发给你的新通知（按工程内序号排序）：`, "");
 	for (const post of input.posts) {
-		lines.push(formatPostLine(post), "");
+		const hiveName = input.hiveName ?? (post.hiveId ? (input.hiveNames?.get(post.hiveId) ?? null) : null);
+		lines.push(formatPostLine(post, { hiveName }), "");
 	}
 	const mine = input.assignments.filter(
 		(item) =>

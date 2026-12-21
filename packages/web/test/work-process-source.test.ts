@@ -67,7 +67,7 @@ function engine(memberSessionId: string | null): SentinelEngine {
 		presetOptional: true,
 		limits: { concurrency: 2, roundLimit: 1, tokenLimit: null, timeLimitMin: null, maxRetries: 1 },
 		gateMode: "auto",
-		capabilities: { droid: false, ios: false, credentials: false, localBoard: true },
+		capabilities: { droid: false, ios: false, credentials: false, localBoard: true, hives: false },
 		createdAt: 1,
 		startedAt: 2,
 		endedAt: null,

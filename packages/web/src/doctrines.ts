@@ -264,6 +264,7 @@ function normalizeDoctrine(doctrine: SentinelDoctrine): SentinelDoctrine {
 						droid: capabilities.droid === true,
 						ios: capabilities.ios === true,
 						credentials: capabilities.credentials === true,
+						hives: capabilities.hives === true,
 					},
 				}
 			: {}),
@@ -328,6 +329,7 @@ export function saveDoctrine(
 						droid: capabilities.droid === true,
 						ios: capabilities.ios === true,
 						credentials: capabilities.credentials === true,
+						hives: capabilities.hives === true,
 					},
 				}
 			: {}),

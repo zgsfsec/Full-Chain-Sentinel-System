@@ -83,6 +83,7 @@ import {
 	type SentinelSwarmAssignment,
 	type SentinelSwarmDelivery,
 	type SentinelSwarmDeliveryStatus,
+	type SentinelSwarmHive,
 	type SentinelSwarmMember,
 	type SentinelSwarmObject,
 	type SentinelSwarmPost,
@@ -104,6 +105,8 @@ export interface SwarmCanvasProps {
 	/** Whether the canvas tab is showing. A hidden canvas holds its last render. */
 	active?: boolean;
 	goal?: SentinelTeamGoal | null;
+	/** Multi-hive partitions; shown as per-hive status pills when the run uses them. */
+	hives?: readonly SentinelSwarmHive[];
 	roundLimit?: number;
 	members: readonly SentinelSwarmMember[];
 	objects?: readonly SentinelSwarmObject[];
@@ -198,6 +201,7 @@ const EDGE_TONES = [
 const NO_OFFSET: Offset = { dx: 0, dy: 0 };
 const NO_SIZES: Record<string, SwarmCanvasSize | undefined> = {};
 const NO_OBJECTS: readonly SentinelSwarmObject[] = [];
+const NO_HIVES: readonly SentinelSwarmHive[] = [];
 const NO_LOCKS: readonly SentinelSwarmResourceLock[] = [];
 const NO_DELIVERIES: readonly SentinelSwarmDelivery[] = [];
 const NO_VULNS: readonly SentinelVulnSummary[] = [];
@@ -301,6 +305,7 @@ export const SwarmCanvas = memo(
 	function SwarmCanvas({
 		engineId,
 		goal = null,
+		hives = NO_HIVES,
 		roundLimit = 0,
 		members,
 		objects = NO_OBJECTS,
@@ -1290,6 +1295,47 @@ export const SwarmCanvas = memo(
 						{locks.length > 0 && ` · ${t("锁 {count}", { count: locks.length })}`}
 						{working > 0 && <Tag color="processing">{t("{count} 个成员工作中", { count: working })}</Tag>}
 					</span>
+					{hives.length > 0 && (
+						<span className="swarm-canvas__hives">
+							{hives.map((hive) => {
+								const status =
+									hive.status === "closed"
+										? t("已结案")
+										: !hive.goal
+											? t("待设 Goal")
+											: hive.goal.status === "completed"
+												? t("Goal 完成")
+												: hive.goal.status === "blocked"
+													? t("Goal 阻塞")
+													: t("Goal {used}/{limit}", {
+															used: hive.goal.roundsUsed,
+															limit: roundLimit || 1,
+														});
+								return (
+									<Tooltip
+										key={hive.id}
+										title={[hive.name, status, hive.goal?.objective, hive.closeNote]
+											.filter(Boolean)
+											.join(" · ")}
+									>
+										<Tag
+											color={
+												hive.status === "closed"
+													? "default"
+													: hive.goal?.status === "active"
+														? "processing"
+														: hive.goal?.status === "completed"
+															? "success"
+															: "warning"
+											}
+										>
+											{t("蜂巢")} {hive.name} · {status}
+										</Tag>
+									</Tooltip>
+								);
+							})}
+						</span>
+					)}
 					{goal && (
 						<TeamGoalPill
 							goal={goal}
@@ -1530,6 +1576,7 @@ function sameSwarmCanvasProps(previous: SwarmCanvasProps, next: SwarmCanvasProps
 	return (
 		previous.active === next.active &&
 		previous.goal === next.goal &&
+		previous.hives === next.hives &&
 		previous.roundLimit === next.roundLimit &&
 		previous.members === next.members &&
 		previous.objects === next.objects &&

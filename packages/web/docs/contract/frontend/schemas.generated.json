@@ -6024,7 +6024,7 @@
 				},
 				"capabilities": {
 					"$ref": "#/$defs/Partial__SentinelEngineCapabilities",
-					"description": "What the run's member sessions may mount. `droid`, `ios` and `credentials` default off when omitted; `localBoard` defaults on (or to `SENTINEL_SWARM_LOCAL_BOARD` when set) when omitted."
+					"description": "What the run's member sessions may mount. `droid`, `ios`, `credentials` and `hives` default off when omitted; `localBoard` defaults on (or to `SENTINEL_SWARM_LOCAL_BOARD` when set) when omitted."
 				},
 				"gateMode": {
 					"description": "Defaults to `auto` when omitted.",
@@ -6702,6 +6702,10 @@
 				"droid": {
 					"type": "boolean",
 					"description": "Worker sessions mount the Android toolset (device, apk, frida, capture)."
+				},
+				"hives": {
+					"type": "boolean",
+					"description": "Multi-hive partitioning (多蜂巢分区): members, posts, objects, assignments and Goals are isolated per hive. Defaults false."
 				},
 				"ios": {
 					"type": "boolean",
@@ -10804,6 +10808,13 @@
 						}
 					]
 				},
+				"hives": {
+					"type": "array",
+					"description": "Hive partitions when multi-hive is enabled; empty otherwise and for legacy runs.",
+					"items": {
+						"$ref": "#/$defs/SentinelSwarmHive"
+					}
+				},
 				"id": {
 					"type": "string"
 				},
@@ -11015,6 +11026,10 @@
 					"type": "boolean",
 					"description": "Worker sessions mount the Android toolset (device, apk, frida, capture)."
 				},
+				"hives": {
+					"type": "boolean",
+					"description": "Multi-hive partitioning (多蜂巢分区): members, posts, objects, assignments and Goals are isolated per hive. Defaults false."
+				},
 				"ios": {
 					"type": "boolean",
 					"description": "Worker sessions mount the iOS toolset; independent of Android."
@@ -11028,7 +11043,8 @@
 				"droid",
 				"ios",
 				"credentials",
-				"localBoard"
+				"localBoard",
+				"hives"
 			]
 		},
 		"SentinelEngineCreateInput": {
@@ -11041,7 +11057,7 @@
 				},
 				"capabilities": {
 					"$ref": "#/$defs/Partial__SentinelEngineCapabilities",
-					"description": "What the run's member sessions may mount. `droid`, `ios` and `credentials` default off when omitted; `localBoard` defaults on (or to `SENTINEL_SWARM_LOCAL_BOARD` when set) when omitted."
+					"description": "What the run's member sessions may mount. `droid`, `ios`, `credentials` and `hives` default off when omitted; `localBoard` defaults on (or to `SENTINEL_SWARM_LOCAL_BOARD` when set) when omitted."
 				},
 				"doctrines": {
 					"type": "array",
@@ -17048,6 +17064,13 @@
 						"$ref": "#/$defs/SentinelSwarmEvidenceRef"
 					}
 				},
+				"hiveId": {
+					"type": [
+						"string",
+						"null"
+					],
+					"description": "Hive partition inherited from its assignment; null for non-hive runs."
+				},
 				"id": {
 					"type": "string"
 				},
@@ -17135,6 +17158,13 @@
 				},
 				"engineId": {
 					"type": "string"
+				},
+				"hiveId": {
+					"type": [
+						"string",
+						"null"
+					],
+					"description": "Hive partition this assignment belongs to; null for non-hive runs."
 				},
 				"id": {
 					"type": "string"
@@ -17408,6 +17438,88 @@
 				"ref"
 			]
 		},
+		"SentinelSwarmHive": {
+			"type": "object",
+			"description": "One partition of a multi-hive Swarm run (多蜂巢分区). Each hive owns its members, blackboard posts, objects, assignments, artifacts, reviews and coordinator Goal. The coordinator sees every hive; a member only reads and is woken inside its own hive. Project-level assets, vulnerabilities, credentials and authorization stay shared.",
+			"properties": {
+				"description": {
+					"type": [
+						"string",
+						"null"
+					]
+				},
+				"closedAt": {
+					"type": [
+						"number",
+						"null"
+					]
+				},
+				"closeNote": {
+					"type": [
+						"string",
+						"null"
+					]
+				},
+				"createdAt": {
+					"type": "number"
+				},
+				"engineId": {
+					"type": "string"
+				},
+				"goal": {
+					"description": "Coordinator-only Goal of this hive; null before it is set.",
+					"anyOf": [
+						{
+							"$ref": "#/$defs/SentinelTeamGoal"
+						},
+						{
+							"type": "null"
+						}
+					]
+				},
+				"handle": {
+					"type": "string",
+					"description": "Normalized name used to resolve hive references case-insensitively."
+				},
+				"id": {
+					"type": "string"
+				},
+				"name": {
+					"type": "string"
+				},
+				"seq": {
+					"type": "number",
+					"description": "Monotonic 1-based creation order inside the engine."
+				},
+				"status": {
+					"$ref": "#/$defs/SentinelSwarmHiveStatus"
+				},
+				"updatedAt": {
+					"type": "number"
+				}
+			},
+			"required": [
+				"id",
+				"engineId",
+				"seq",
+				"name",
+				"handle",
+				"description",
+				"status",
+				"goal",
+				"closedAt",
+				"closeNote",
+				"createdAt",
+				"updatedAt"
+			]
+		},
+		"SentinelSwarmHiveStatus": {
+			"description": "Lifecycle of one hive partition inside a multi-hive Swarm run.",
+			"enum": [
+				"open",
+				"closed"
+			]
+		},
 		"SentinelSwarmLocalBoard": {
 			"type": "object",
 			"description": "An executor's private local blackboard for one assignment. Isolated from the shared blackboard: never broadcast, never wakes members, and only readable by the owning executor and its local sub-agents.",
@@ -17542,6 +17654,13 @@
 				"handle": {
 					"type": "string",
 					"description": "Case-insensitive normalized mention handle, unique inside the engine."
+				},
+				"hiveId": {
+					"type": [
+						"string",
+						"null"
+					],
+					"description": "Hive partition this member belongs to; null when multi-hive is off and for the coordinator."
 				},
 				"id": {
 					"type": "string"
@@ -17729,6 +17848,13 @@
 				"engineId": {
 					"type": "string"
 				},
+				"hiveId": {
+					"type": [
+						"string",
+						"null"
+					],
+					"description": "Hive partition this object belongs to; null for engine-level targets and non-hive runs."
+				},
 				"id": {
 					"type": "string"
 				},
@@ -17824,6 +17950,13 @@
 						"$ref": "#/$defs/SentinelSwarmEvidenceRef"
 					}
 				},
+				"hiveId": {
+					"type": [
+						"string",
+						"null"
+					],
+					"description": "Hive partition this post belongs to; null for engine-level notices and non-hive runs."
+				},
 				"id": {
 					"type": "string"
 				},
@@ -17892,6 +18025,13 @@
 				"engineId": {
 					"type": "string"
 				},
+				"hiveId": {
+					"type": [
+						"string",
+						"null"
+					],
+					"description": "Hive of the member or assignment holding the lock; null for non-hive runs."
+				},
 				"ownerMemberId": {
 					"type": "string"
 				},
@@ -17935,6 +18075,13 @@
 				},
 				"engineId": {
 					"type": "string"
+				},
+				"hiveId": {
+					"type": [
+						"string",
+						"null"
+					],
+					"description": "Hive partition inherited from its assignment; null for non-hive runs."
 				},
 				"id": {
 					"type": "string"
@@ -29346,7 +29493,7 @@
 		}
 	},
 	"typesSource": {
-		"hash": "2156158512f7c868d89ee0e5e18ecc4ce827ddd9164f6183eaac7625652a03cd",
+		"hash": "bc579b24afbdcd03a6d603b0a39bd63a0060a0a4ac78df99de487383c777cc0b",
 		"files": [
 			"packages/agent/src/agent-loop.ts",
 			"packages/agent/src/agent.ts",

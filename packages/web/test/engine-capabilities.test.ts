@@ -41,7 +41,13 @@ const limits: SentinelEngineLimits = {
 	timeLimitMin: null,
 	maxRetries: 0,
 };
-const ALL_OFF: SentinelEngineCapabilities = { droid: false, ios: false, credentials: false, localBoard: true };
+const ALL_OFF: SentinelEngineCapabilities = {
+	droid: false,
+	ios: false,
+	credentials: false,
+	localBoard: true,
+	hives: false,
+};
 const cleanups: (() => void)[] = [];
 
 afterEach(() => {
@@ -75,13 +81,14 @@ test("capabilities round-trip through the store; omitted toolsets are off while 
 	const on = store.createEngine({
 		...base,
 		name: "开了两项",
-		capabilities: { droid: true, ios: false, credentials: true, localBoard: true },
+		capabilities: { droid: true, ios: false, credentials: true, localBoard: true, hives: false },
 	});
 	expect(store.getEngine(on.id)?.capabilities).toEqual({
 		droid: true,
 		ios: false,
 		credentials: true,
 		localBoard: true,
+		hives: false,
 	});
 
 	const off = store.createEngine({ ...base, name: "什么都没开" });
@@ -93,7 +100,7 @@ test("capabilities round-trip through the store; omitted toolsets are off while 
 	const explicitOn = store.createEngine({
 		...base,
 		name: "显式开启小黑板",
-		capabilities: { droid: false, ios: false, credentials: false, localBoard: true },
+		capabilities: { droid: false, ios: false, credentials: false, localBoard: true, hives: false },
 	});
 	expect(store.getEngine(explicitOn.id)?.capabilities).toEqual(ALL_OFF);
 });
@@ -143,7 +150,7 @@ test("an engine row whose stored capabilities predate localBoard reads localBoar
 		doctrines: [],
 		limits,
 		gateMode: "auto",
-		capabilities: { droid: true, ios: false, credentials: true, localBoard: false },
+		capabilities: { droid: true, ios: false, credentials: true, localBoard: false, hives: false },
 	});
 	store.close();
 
@@ -162,6 +169,7 @@ test("an engine row whose stored capabilities predate localBoard reads localBoar
 		ios: false,
 		credentials: true,
 		localBoard: true,
+		hives: false,
 	});
 });
 
@@ -172,18 +180,26 @@ test("only a real boolean true turns a switch on", () => {
 		credentials: true,
 		localBoard: "off",
 	} as unknown as Partial<SentinelEngineCapabilities>;
-	expect(normalizeCapabilities(junk)).toEqual({ droid: false, ios: false, credentials: true, localBoard: true });
+	expect(normalizeCapabilities(junk)).toEqual({
+		droid: false,
+		ios: false,
+		credentials: true,
+		localBoard: true,
+		hives: false,
+	});
 	expect(normalizeCapabilities(junk, { localBoardDefault: false })).toEqual({
 		droid: false,
 		ios: false,
 		credentials: true,
 		localBoard: false,
+		hives: false,
 	});
 	expect(normalizeCapabilities({ localBoard: false })).toEqual({
 		droid: false,
 		ios: false,
 		credentials: false,
 		localBoard: false,
+		hives: false,
 	});
 	expect(normalizeCapabilities(null)).toEqual(ALL_OFF);
 	expect(normalizeCapabilities(undefined)).toEqual(ALL_OFF);
@@ -237,6 +253,7 @@ test("a run keeps the capabilities it was created with, and a non-boolean switch
 		ios: true,
 		credentials: false,
 		localBoard: true,
+		hives: false,
 	});
 
 	const plain = await engines.createEngine(project(dir), createInput());
@@ -341,7 +358,7 @@ test("a member is woken with the capabilities and the gate its run was created w
 		doctrines: [],
 		gateMode: "auto",
 		limits,
-		capabilities: { droid: true, ios: false, credentials: true, localBoard: true },
+		capabilities: { droid: true, ios: false, credentials: true, localBoard: true, hives: false },
 	});
 	seed.close();
 
@@ -380,7 +397,7 @@ test("a member is woken with the capabilities and the gate its run was created w
 
 	await vi.waitFor(() => expect(acquire).toHaveBeenCalledOnce());
 	expect(acquire.mock.calls[0]?.[0]).toMatchObject({
-		capabilities: { droid: true, ios: false, credentials: true, localBoard: true },
+		capabilities: { droid: true, ios: false, credentials: true, localBoard: true, hives: false },
 		gateMode: "auto",
 		engineId: engine.id,
 		memberId: recon.id,
@@ -454,7 +471,7 @@ test("a member session mounts only the toolsets its run's capabilities allow, an
 	const vault = await runtime.acquireMemberSession({
 		...options,
 		memberId: "recon-vault",
-		capabilities: { droid: false, ios: false, credentials: true, localBoard: true },
+		capabilities: { droid: false, ios: false, credentials: true, localBoard: true, hives: false },
 	});
 	expect(vault.session.getActiveToolNames()).toEqual(expect.arrayContaining([...CREDENTIAL_TOOL_NAMES]));
 	expect(mount(DROID_TOOL_NAMES, vault.session.getActiveToolNames())).toEqual([]);
@@ -464,7 +481,7 @@ test("a member session mounts only the toolsets its run's capabilities allow, an
 	const mobile = await runtime.acquireMemberSession({
 		...options,
 		memberId: "recon-mobile",
-		capabilities: { droid: true, ios: true, credentials: false, localBoard: true },
+		capabilities: { droid: true, ios: true, credentials: false, localBoard: true, hives: false },
 	});
 	const mobileTools = mobile.session.getActiveToolNames();
 	expect(mobileTools).toEqual(expect.arrayContaining([...DROID_TOOL_NAMES, ...IOS_TOOL_NAMES]));
@@ -521,7 +538,7 @@ test("a custom doctrine keeps its hints and defaults, and clearing a hint remove
 	const stored = listDoctrines(dir).find((doctrine) => doctrine.id === id);
 	expect(stored?.nameHint).toBe("如：内网一批 Web 目标");
 	expect(stored?.targetsHint).toBe("10.0.0.1 这台是 Web 服务器");
-	expect(stored?.defaultCapabilities).toEqual({ droid: true, ios: false, credentials: false });
+	expect(stored?.defaultCapabilities).toEqual({ droid: true, ios: false, credentials: false, hives: false });
 
 	const cleared = saveDoctrine(dir, {
 		id,
@@ -533,11 +550,11 @@ test("a custom doctrine keeps its hints and defaults, and clearing a hint remove
 	});
 	expect(cleared.doctrine?.nameHint).toBeUndefined();
 	expect(cleared.doctrine?.targetsHint).toBeUndefined();
-	expect(cleared.doctrine?.defaultCapabilities).toEqual({ droid: false, ios: false, credentials: true });
+	expect(cleared.doctrine?.defaultCapabilities).toEqual({ droid: false, ios: false, credentials: true, hives: false });
 	const reread = listDoctrines(dir).find((doctrine) => doctrine.id === id);
 	expect(reread?.nameHint).toBeUndefined();
 	expect(reread?.targetsHint).toBeUndefined();
-	expect(reread?.defaultCapabilities).toEqual({ droid: false, ios: false, credentials: true });
+	expect(reread?.defaultCapabilities).toEqual({ droid: false, ios: false, credentials: true, hives: false });
 });
 
 test("a hand-edited doctrines file keeps only string hints and boolean switches", () => {
@@ -561,5 +578,5 @@ test("a hand-edited doctrines file keeps only string hints and boolean switches"
 	const custom = listDoctrines(dir).find((doctrine) => doctrine.id === "custom-1");
 	expect(custom?.nameHint).toBeUndefined();
 	expect(custom?.targetsHint).toBeUndefined();
-	expect(custom?.defaultCapabilities).toEqual({ droid: false, ios: true, credentials: false });
+	expect(custom?.defaultCapabilities).toEqual({ droid: false, ios: true, credentials: false, hives: false });
 });

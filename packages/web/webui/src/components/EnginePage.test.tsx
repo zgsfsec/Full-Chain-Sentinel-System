@@ -70,7 +70,7 @@ function fixtureEngine(
 		presetOptional: true,
 		limits: { concurrency: 2, roundLimit: 10, tokenLimit: null, timeLimitMin: null, maxRetries: 1 },
 		gateMode: "auto",
-		capabilities: { droid: false, ios: false, credentials: false, localBoard: true },
+		capabilities: { droid: false, ios: false, credentials: false, localBoard: true, hives: false },
 		createdAt: 0,
 		startedAt: 0,
 		endedAt: null,
@@ -108,9 +108,28 @@ test("engine_create payload omits localBoard so the server env default applies",
 		ios: false,
 		credentials: true,
 		localBoard: true,
+		hives: true,
 	});
-	expect(payload).toEqual({ droid: true, ios: false, credentials: true });
+	expect(payload).toEqual({ droid: true, ios: false, credentials: true, hives: true });
 	expect("localBoard" in payload).toBe(false);
+});
+
+test("the new engagement wizard offers the multi-hive partition switch", () => {
+	const html = renderToStaticMarkup(
+		createElement(CreateEngineForm, {
+			securityCheck: false,
+			doctrines: [],
+			presets: [],
+			hasProject: true,
+			project: null,
+			judgeAvailable: false,
+			onCancel: () => {},
+			onSubmit: () => {},
+			onSecurityCreated: () => {},
+		}),
+	);
+	expect(html).toContain("工具能力");
+	expect(html).toContain("多蜂巢分区");
 });
 
 test("the board names the template the final report follows, and the kind of report it makes", () => {

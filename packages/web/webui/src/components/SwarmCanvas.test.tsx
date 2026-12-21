@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test } from "vitest";
 import { ARTIFACT_V1, ARTIFACT_V2, ASSETS, ASSIGNMENT, AUDIT, BOARD, COORDINATOR, member, OBJECTS, post, RECON, REVIEW_V1, REVIEW_V2, TEAM, VULN, VULNS } from "../swarm-fixtures.ts";
+import type { SentinelSwarmHive, SentinelTeamGoal } from "../types.ts";
 import { SwarmCanvas } from "./SwarmCanvas.tsx";
 
 const noop = (): void => {};
@@ -16,6 +17,7 @@ function render(
 		locks?: Parameters<typeof SwarmCanvas>[0]["locks"];
 		deliveries?: Parameters<typeof SwarmCanvas>[0]["deliveries"];
 		goal?: Parameters<typeof SwarmCanvas>[0]["goal"];
+		hives?: readonly SentinelSwarmHive[];
 		roundLimit?: number;
 		vulns?: typeof VULNS;
 		assets?: typeof ASSETS;
@@ -32,6 +34,7 @@ function render(
 			locks={options.locks}
 			deliveries={options.deliveries}
 			goal={options.goal}
+			hives={options.hives}
 			roundLimit={options.roundLimit}
 			vulns={options.vulns}
 			assets={options.assets}
@@ -186,6 +189,48 @@ test("with no team and no board there is nothing to draw; a team that has not po
 	const quiet = render({ posts: [], assignments: [], artifacts: [], reviews: [] });
 	expect(quiet.match(/class="swarm-cc /g)).toHaveLength(3);
 	expect(quiet.match(/class="swarm-edge swarm-edge--/g)).toBeNull();
+});
+
+test("a hive-partitioned run shows one status pill per hive", () => {
+	const hive = (over: Partial<SentinelSwarmHive>): SentinelSwarmHive => ({
+		id: "hive-1",
+		engineId: "e1",
+		seq: 1,
+		name: "Web",
+		handle: "web",
+		description: null,
+		status: "open",
+		goal: null,
+		closedAt: null,
+		closeNote: null,
+		createdAt: 1,
+		updatedAt: 1,
+		...over,
+	});
+	const goal = (over: Partial<SentinelTeamGoal>): SentinelTeamGoal => ({
+		id: "goal-1",
+		objective: "把 Web 打进后台",
+		criteria: [],
+		status: "active",
+		roundsUsed: 2,
+		noProgressStreak: 0,
+		progress: { done: [], todo: [], blockers: [] },
+		createdAt: 1,
+		updatedAt: 1,
+		...over,
+	});
+	const html = render({
+		roundLimit: 5,
+		hives: [
+			hive({ id: "h1", seq: 1, name: "Web", goal: goal({ roundsUsed: 2 }) }),
+			hive({ id: "h2", seq: 2, name: "PWN", handle: "pwn" }),
+			hive({ id: "h3", seq: 3, name: "CTF", handle: "ctf", status: "closed", goal: goal({ status: "completed" }), closeNote: "已交付" }),
+		],
+	});
+	expect(html).toContain("蜂巢 Web · Goal 2/5");
+	expect(html).toContain("蜂巢 PWN · 待设 Goal");
+	expect(html).toContain("蜂巢 CTF · 已结案");
+	expect(render()).not.toContain("swarm-canvas__hives");
 });
 
 test("the controls are there: zoom and fit, tidy, search, filters by kind and role, the replay bar and the team panel", () => {

@@ -1854,10 +1854,40 @@ export type SentinelSwarmMemberStateReason =
 	| "removed"
 	| "stopped";
 
+/** Lifecycle of one hive partition inside a multi-hive Swarm run. */
+export type SentinelSwarmHiveStatus = "open" | "closed";
+
+/**
+ * One partition of a multi-hive Swarm run (多蜂巢分区). Each hive owns its
+ * members, blackboard posts, objects, assignments, artifacts, reviews and
+ * coordinator Goal. The coordinator sees every hive; a member only reads and
+ * is woken inside its own hive. Project-level assets, vulnerabilities,
+ * credentials and authorization stay shared.
+ */
+export interface SentinelSwarmHive {
+	id: string;
+	engineId: string;
+	/** Monotonic 1-based creation order inside the engine. */
+	seq: number;
+	name: string;
+	/** Normalized name used to resolve hive references case-insensitively. */
+	handle: string;
+	description: string | null;
+	status: SentinelSwarmHiveStatus;
+	/** Coordinator-only Goal of this hive; null before it is set. */
+	goal: SentinelTeamGoal | null;
+	closedAt: number | null;
+	closeNote: string | null;
+	createdAt: number;
+	updatedAt: number;
+}
+
 /** One named persistent member of a Swarm engineering run. */
 export interface SentinelSwarmMember {
 	id: string;
 	engineId: string;
+	/** Hive partition this member belongs to; null when multi-hive is off and for the coordinator. */
+	hiveId?: string | null;
 	role: SentinelSwarmMemberRole;
 	/** Display name shown on the board and in @mentions. */
 	name: string;
@@ -1916,6 +1946,8 @@ export interface SentinelSwarmEvidenceRef {
 export interface SentinelSwarmPost {
 	id: string;
 	engineId: string;
+	/** Hive partition this post belongs to; null for engine-level notices and non-hive runs. */
+	hiveId?: string | null;
 	/** Monotonic 1-based sequence number inside the engine. */
 	seq: number;
 	authorMemberId: string | null;
@@ -1959,6 +1991,8 @@ export type SentinelSwarmObjectSource = "target" | "assignment" | "tool" | "manu
 export interface SentinelSwarmObject {
 	id: string;
 	engineId: string;
+	/** Hive partition this object belongs to; null for engine-level targets and non-hive runs. */
+	hiveId?: string | null;
 	/** Open vocabulary, e.g. general, host, service, repository, document, account. */
 	kind: string;
 	label: string;
@@ -1987,6 +2021,8 @@ export type SentinelSwarmAssignmentStatus =
 export interface SentinelSwarmAssignment {
 	id: string;
 	engineId: string;
+	/** Hive partition this assignment belongs to; null for non-hive runs. */
+	hiveId?: string | null;
 	seq: number;
 	title: string;
 	objective: string;
@@ -2030,6 +2066,8 @@ export type SentinelSwarmArtifactKind = "general" | "finding" | "profile" | "rec
 export interface SentinelSwarmArtifact {
 	id: string;
 	engineId: string;
+	/** Hive partition inherited from its assignment; null for non-hive runs. */
+	hiveId?: string | null;
 	assignmentId: string;
 	/** 1-based version within the assignment; new versions supersede older ones. */
 	version: number;
@@ -2051,6 +2089,8 @@ export type SentinelSwarmReviewVerdict = "approved" | "rework_required" | "insuf
 export interface SentinelSwarmReview {
 	id: string;
 	engineId: string;
+	/** Hive partition inherited from its assignment; null for non-hive runs. */
+	hiveId?: string | null;
 	assignmentId: string;
 	artifactId: string;
 	artifactVersion: number;
@@ -2066,6 +2106,8 @@ export interface SentinelSwarmReview {
 /** Runtime-enforced exclusive lock over a shared account, device, target state, or output path. */
 export interface SentinelSwarmResourceLock {
 	engineId: string;
+	/** Hive of the member or assignment holding the lock; null for non-hive runs. */
+	hiveId?: string | null;
 	resourceKey: string;
 	ownerMemberId: string;
 	ownerName: string;
@@ -2283,6 +2325,8 @@ export interface SentinelEngineCapabilities {
 	credentials: boolean;
 	/** Private per-executor local blackboard (local_board tool + digest + mirror). Defaults true. */
 	localBoard: boolean;
+	/** Multi-hive partitioning (多蜂巢分区): members, posts, objects, assignments and Goals are isolated per hive. Defaults false. */
+	hives: boolean;
 }
 
 /** An engineering run: Swarm team (new) or read-only legacy commander run. */
@@ -2349,6 +2393,8 @@ export interface SentinelEngine {
 	reportVersions: { version: number; createdAt: number }[];
 	/** Explicit reproduction conclusion, when this run reproduces a security fix. */
 	reproduction?: CodeReproductionResult | null;
+	/** Hive partitions when multi-hive is enabled; empty otherwise and for legacy runs. */
+	hives?: SentinelSwarmHive[];
 	/** Swarm members; empty for legacy runs. */
 	members: SentinelSwarmMember[];
 	/** Swarm board objects; empty for legacy runs. */
@@ -4306,8 +4352,8 @@ export interface SentinelEngineCreateInput {
 	/** Defaults to `auto` when omitted. */
 	gateMode?: SentinelEngineGateMode;
 	/**
-	 * What the run's member sessions may mount. `droid`, `ios` and `credentials`
-	 * default off when omitted; `localBoard` defaults on (or to
+	 * What the run's member sessions may mount. `droid`, `ios`, `credentials`
+	 * and `hives` default off when omitted; `localBoard` defaults on (or to
 	 * `SENTINEL_SWARM_LOCAL_BOARD` when set) when omitted.
 	 */
 	capabilities?: Partial<SentinelEngineCapabilities>;

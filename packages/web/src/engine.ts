@@ -107,6 +107,7 @@ import type {
 	SentinelSwarmAuthorRole,
 	SentinelSwarmBoardSnapshot,
 	SentinelSwarmEvidenceRef,
+	SentinelSwarmHive,
 	SentinelSwarmLocalBoard,
 	SentinelSwarmLocalBoardItem,
 	SentinelSwarmMember,
@@ -123,14 +124,17 @@ import { toolCallTexts } from "./supervisor-digest.ts";
 import {
 	artifactKindLabel,
 	assignmentKindLabel,
+	buildSwarmHiveSummaries,
 	buildWakePrompt,
 	findUnconfirmedWriteTools,
 	formatSwarmAssignments,
 	formatSwarmConclusionDigest,
+	formatSwarmHiveOverview,
 	formatSwarmObjects,
 	formatSwarmRoster,
 	normalizeSwarmHandle,
 	parseSwarmMemberName,
+	type SwarmHiveSummary,
 } from "./swarm-board.ts";
 import {
 	advanceTeamGoal,
@@ -209,6 +213,8 @@ const LOCAL_BOARD_HYGIENE_TOOL_END_THRESHOLD = 20;
 const MAX_QUIET_NUDGES = 3;
 /** Upper bound on active (non-removed) members in one Swarm team. */
 const MAX_MEMBERS_PER_ENGINE = 32;
+/** Upper bound on hive partitions in one multi-hive Swarm team. */
+const MAX_HIVES_PER_ENGINE = 64;
 /** Recheck the clock at least this often, so sleep/clock changes cannot pin a stale timer. */
 const SCHEDULE_TIMER_MAX_MS = 60_000;
 /** Bound one scheduler pass; each action can make the next action immediately due. */
@@ -294,6 +300,8 @@ interface PendingCoordinatorPrompt {
 	text: string;
 	/** This turn is an automatic Goal continuation round; closing it updates the no-progress fuse. */
 	goalRound?: boolean;
+	/** Hive whose Goal round this prompt continues (multi-hive runs only). */
+	hiveId?: string;
 }
 
 interface MemberWorkingTelemetry {
@@ -325,6 +333,10 @@ interface EngineLive {
 	goalFingerprint: string | null;
 	/** Whether the last automatic Goal round changed board state (consumed by the next quiet check). */
 	goalRoundProgressed: boolean;
+	/** Multi-hive: per-hive board fingerprint captured before the current/last automatic Goal round. */
+	hiveGoalFingerprints: Map<string, string | null>;
+	/** Multi-hive: whether the last automatic Goal round changed that hive's board state. */
+	hiveGoalRoundProgressed: Map<string, boolean>;
 	/** Delayed retry scheduled after a quiet Goal check that found no board change. */
 	quietRetryTimer?: NodeJS.Timeout;
 	nudges: number;
@@ -608,7 +620,10 @@ export class EngineManager {
 			const label = engine.kind === "team" && !engine.reportTemplate ? "最终结论" : "总报告";
 			return { filename: `${engine.name}-${label}-v${version}.md`, markdown: report.markdown };
 		}
-		return buildSnapshotReport(engine);
+		const hivePostCounts = new Map(
+			(engine.hives ?? []).map((hive) => [hive.id, this.store.countPosts(engine.id, hive.id)]),
+		);
+		return buildSnapshotReport(engine, hivePostCounts);
 	}
 
 	memberSessionPath(memberId: string): string {
@@ -648,7 +663,7 @@ export class EngineManager {
 		input: SentinelEngineCreateInput,
 		submission?: EngineSubmission,
 	): Promise<SentinelEngine> {
-		for (const key of ["droid", "ios", "credentials", "localBoard"] as const) {
+		for (const key of ["droid", "ios", "credentials", "localBoard", "hives"] as const) {
 			const value = input.capabilities?.[key];
 			if (value !== undefined && typeof value !== "boolean") throw new Error(t("工程能力开关格式错误"));
 		}
@@ -917,6 +932,7 @@ export class EngineManager {
 			authorName: "operator",
 			authorRole: "operator",
 			kind: "steering",
+			hiveId: null,
 			body: `操作员追加了 ${targets.length} 个目标：\n${summary}`,
 			explicitMentions: ["coordinator"],
 		});
@@ -953,6 +969,7 @@ export class EngineManager {
 			authorName: "operator",
 			authorRole: "operator",
 			kind: "steering",
+			hiveId: null,
 			body: trimmed,
 			explicitMentions: [],
 		});
@@ -1061,9 +1078,19 @@ export class EngineManager {
 			this.store.setEngineGoal(id, resumeTeamGoal(entry.engine.goal, Date.now()));
 			entry.engine = this.store.getEngine(id) ?? entry.engine;
 		}
+		if (this.hivesEnabled(entry.engine)) {
+			for (const hive of entry.engine.hives ?? []) {
+				if (hive.goal?.status === "active") {
+					this.store.setHiveGoal(hive.id, resumeTeamGoal(hive.goal, Date.now()));
+				}
+			}
+			entry.engine = this.store.getEngine(id) ?? entry.engine;
+		}
 		entry.nudges = 0;
 		entry.goalFingerprint = null;
 		entry.goalRoundProgressed = false;
+		entry.hiveGoalFingerprints.clear();
+		entry.hiveGoalRoundProgressed.clear();
 
 		for (const member of this.store.listMembers(id)) {
 			if (member.role === "coordinator" || member.status === "removed") continue;
@@ -1092,6 +1119,7 @@ export class EngineManager {
 						authorName: "system",
 						authorRole: "system",
 						kind: "system",
+						hiveId: member.hiveId ?? null,
 						body: "【工程恢复】此前执行因暂停或服务重启中断，请从中断处继续你的分工。",
 						extraRecipientIds: [member.id],
 					});
@@ -1378,6 +1406,7 @@ export class EngineManager {
 			authorName: string;
 			authorRole: SentinelSwarmAuthorRole;
 			kind: SentinelSwarmPostKind;
+			hiveId?: string | null;
 			body: string;
 			explicitMentions?: readonly string[];
 			evidenceRefs?: readonly SentinelSwarmEvidenceRef[];
@@ -1514,6 +1543,15 @@ export class EngineManager {
 			}
 			const claimedPostSeq = claimed.posts.reduce((max, post) => Math.max(max, post.seq), 0);
 			entry.lastClaimedPostSeqByMember.set(memberId, claimedPostSeq);
+			const ownHive = member.hiveId ? this.store.getHive(member.hiveId) : undefined;
+			// A member only ever sees posts and assignments of its own hive; store delivery scoping
+			// already guarantees this, and this filter keeps the prompt safe even for legacy rows.
+			const memberPosts = member.hiveId
+				? claimed.posts.filter((post) => (post.hiveId ?? null) === member.hiveId)
+				: claimed.posts;
+			const memberAssignments = member.hiveId
+				? entry.engine.assignments.filter((item) => (item.hiveId ?? null) === member.hiveId)
+				: entry.engine.assignments;
 
 			this.store.updateMember(memberId, { status: "working", stateReason: "working", stateDetail: null });
 			const turnStartedAt = Date.now();
@@ -1589,7 +1627,7 @@ export class EngineManager {
 			const playbookWakeSignature = playbookWake?.signature;
 
 			const promptText = [
-				`工程「${entry.engine.name}」· 你是 @${freshMember.name}（${freshMember.role === "verifier" ? "验证者" : "执行者"}）。`,
+				`工程「${entry.engine.name}」· 你是 @${freshMember.name}（${freshMember.role === "verifier" ? "验证者" : "执行者"}）${ownHive ? ` · 蜂巢「${ownHive.name}」` : ""}。`,
 				...this.memberWorkspacePromptLines(entry.engine, freshMember.workspace),
 				...(freshMember.role === "executor" && wakeAssignment
 					? [`当前分工：${wakeAssignment.id}「${wakeAssignment.title}」`]
@@ -1598,8 +1636,9 @@ export class EngineManager {
 				...(playbookWake ? [playbookWake.text] : []),
 				buildWakePrompt({
 					member: freshMember,
-					posts: claimed.posts,
-					assignments: entry.engine.assignments,
+					hiveName: ownHive?.name ?? null,
+					posts: memberPosts,
+					assignments: memberAssignments,
 					unconfirmedWrites,
 				}),
 			].join("\n\n");
@@ -1611,7 +1650,7 @@ export class EngineManager {
 			let postSeqBefore = 0;
 			if (trackLocalBoardHygiene) {
 				try {
-					postSeqBefore = this.store.countPosts(entry.engine.id);
+					postSeqBefore = this.store.countPosts(entry.engine.id, freshMember.hiveId ?? null);
 				} catch {
 					// Best-effort hygiene tracking; never block the wake.
 				}
@@ -1807,6 +1846,7 @@ export class EngineManager {
 					authorName: "system",
 					authorRole: "system",
 					kind: "system",
+					hiveId: currentMember.hiveId ?? null,
 					body: `成员 @${currentMember.name} 遇到${outcome.kind === "quota_error" ? "额度/限流错误" : "模型错误"}，已保留待处理通知并停止自动重试：${outcome.detail ?? "未知原因"}。成员的模型由操作员在「设置 → 模型 → 工程角色分配」控制，协调者不能更换：可把分工转给其他成员，或发送新消息触发一次受控重试；需要时用 swarm_pause 暂停。`,
 					extraRecipientIds: coordinatorIdList(entry.engine),
 				});
@@ -1827,6 +1867,7 @@ export class EngineManager {
 					authorName: "system",
 					authorRole: "system",
 					kind: "system",
+					hiveId: currentMember.hiveId ?? null,
 					body: `成员 @${currentMember.name} 已用尽本工程的 token 预算并停止执行：${outcome.detail ?? "达到上限"}。该成员不再被唤醒，如需继续请换成员或调整分工。`,
 					extraRecipientIds: coordinatorIdList(entry.engine),
 				});
@@ -1891,6 +1932,7 @@ export class EngineManager {
 						authorName: "system",
 						authorRole: "system",
 						kind: "system",
+						hiveId: currentMember.hiveId ?? null,
 						body: `成员 @${currentMember.name} 已用尽本工程的 token 预算并停止执行：${conclude.detail ?? "达到上限"}。该成员不再被唤醒，如需继续请换成员或调整分工。`,
 						extraRecipientIds: coordinatorIdList(entry.engine),
 					});
@@ -1909,6 +1951,7 @@ export class EngineManager {
 					authorName: "system",
 					authorRole: "system",
 					kind: "system",
+					hiveId: currentMember.hiveId ?? null,
 					body: `成员 @${currentMember.name} 本轮超出单轮时间上限，已被中止并要求收尾提交，随后回到等待：${outcome.detail ?? "达到上限"}。需要继续时请重新 @ 提及该成员或调整分工。`,
 					extraRecipientIds: coordinatorIdList(entry.engine),
 				});
@@ -1944,6 +1987,7 @@ export class EngineManager {
 				authorName: "system",
 				authorRole: "system",
 				kind: "system",
+				hiveId: currentMember.hiveId ?? null,
 				body: `成员 @${currentMember.name} 连续 ${streak} 轮执行被中止，已停止自动唤醒并保留待处理通知：${outcome.detail ?? "未知原因"}。请检查该成员的会话，或发送新消息触发重试。`,
 				extraRecipientIds: coordinatorIdList(entry.engine),
 			});
@@ -2204,6 +2248,10 @@ export class EngineManager {
 
 	private verifiersEnabled(engine: SentinelEngine): boolean {
 		return engine.verifiersEnabled !== false;
+	}
+
+	private hivesEnabled(engine: SentinelEngine): boolean {
+		return engine.capabilities.hives === true;
 	}
 
 	private defaultOwnedAssignment(
@@ -3801,6 +3849,7 @@ export class EngineManager {
 		return async (input) => {
 			const latestEngine = this.store.getEngine(entry.engine.id) ?? entry.engine;
 			const latestMember = this.store.getMember(member.id) ?? member;
+			const memberHive = latestMember.hiveId ? this.store.getHive(latestMember.hiveId) : undefined;
 			const memberRole = latestMember.role === "verifier" ? "verifier" : "executor";
 			const playbookMode = resolveSwarmPlaybookMode();
 			const playbookIndexEnabled = swarmPlaybookIndexEnabled(playbookMode);
@@ -3857,6 +3906,11 @@ export class EngineManager {
 								this.localBoardEnabled(latestEngine),
 								this.verifiersEnabled(latestEngine),
 							),
+					...(memberHive
+						? [
+								`蜂巢隔离：你属于蜂巢「${memberHive.name}」。你只能读写本蜂巢的黑板消息、成员、对象、分工与成果；其他蜂巢对你不可见，也不能跨巢 @ 提及或协作。`,
+							]
+						: []),
 					...(appendLocalBoardSection ? [appendLocalBoardSection] : []),
 					...(latestMember.workspace
 						? [
@@ -3921,7 +3975,17 @@ export class EngineManager {
 	}
 
 	private createMemberSwarmTools(entry: EngineLive, member: SentinelSwarmMember): ToolDefinition[] {
+		// A member is bound to one hive for its whole life; a closed hive rejects writes.
+		const openHiveFor = (liveMember: SentinelSwarmMember): { hive?: SentinelSwarmHive; error?: string } => {
+			if (!this.hivesEnabled(this.store.getEngine(entry.engine.id) ?? entry.engine)) return {};
+			if (!liveMember.hiveId) return { error: "你当前未归属任何蜂巢，不能执行该操作" };
+			const hive = this.store.getHive(liveMember.hiveId);
+			if (!hive || hive.engineId !== entry.engine.id) return { error: "你所在的蜂巢不存在或不属于当前工程" };
+			if (hive.status !== "open") return { error: `蜂巢「${hive.name}」已结案，不能再执行该操作` };
+			return { hive };
+		};
 		const common: SwarmCommonPort = {
+			hivesEnabled: this.hivesEnabled(entry.engine),
 			post: async (input) => {
 				if (this.disposed || entry.deleting || entry.engine.status !== "running") {
 					return { error: "工程未在运行中，不能发布黑板消息" };
@@ -3930,6 +3994,8 @@ export class EngineManager {
 				if (!liveMember || liveMember.status === "removed") {
 					return { error: "你已被移出团队，不能再发帖" };
 				}
+				const hiveCheck = openHiveFor(liveMember);
+				if (hiveCheck.error) return { error: hiveCheck.error };
 				const wantsAll =
 					(input.mentions ?? []).some((token) => normalizeSwarmHandle(token) === "all") ||
 					/(^|[^a-zA-Z0-9._-])@all\b/i.test(input.body);
@@ -3946,6 +4012,7 @@ export class EngineManager {
 					authorName: liveMember.name,
 					authorRole: liveMember.role,
 					kind: input.kind ?? "message",
+					hiveId: liveMember.hiveId ?? null,
 					body: input.body,
 					explicitMentions: input.mentions,
 					evidenceRefs: input.evidenceRefs,
@@ -3953,7 +4020,10 @@ export class EngineManager {
 				this.schedule();
 				return { post };
 			},
-			readBoard: (input) => this.readBoardForTool(entry.engine.id, input),
+			readBoard: (input) =>
+				this.readBoardForTool(entry.engine.id, input, false, {
+					member: this.store.getMember(member.id) ?? member,
+				}),
 		};
 
 		const deriveAssignment = async (input: {
@@ -3970,6 +4040,9 @@ export class EngineManager {
 			if (liveMember.role !== "executor" && liveMember.role !== "verifier") {
 				return { error: "只有执行者和验证者可以派生分工" };
 			}
+			const hiveCheck = openHiveFor(liveMember);
+			if (hiveCheck.error) return { error: hiveCheck.error };
+			const memberHiveId = liveMember.hiveId ?? null;
 			const artifactId = input.sourceArtifactId?.trim() || null;
 			const reviewId = input.sourceReviewId?.trim() || null;
 			if ((!artifactId && !reviewId) || (artifactId && reviewId)) {
@@ -4002,6 +4075,9 @@ export class EngineManager {
 				if (!sourceArtifact || !sourceAssignment) {
 					return { error: "来源成果或来源分工不存在，不能派生" };
 				}
+				if ((sourceArtifact.hiveId ?? null) !== memberHiveId) {
+					return { error: "来源成果属于其他蜂巢或工程级记录，不能跨巢派生分工" };
+				}
 				let owner: SentinelSwarmMember | undefined;
 				if (liveMember.role === "executor") {
 					owner = liveMember;
@@ -4011,6 +4087,9 @@ export class EngineManager {
 						return {
 							error: `来源成果作者 @${sourceArtifact.authorName} 不是活跃执行者，不能作为派生分工负责人`,
 						};
+					}
+					if ((author.hiveId ?? null) !== memberHiveId) {
+						return { error: "来源成果作者不在本蜂巢，不能作为派生分工负责人" };
 					}
 					owner = author;
 				}
@@ -4022,7 +4101,10 @@ export class EngineManager {
 				if (
 					verifiersEnabled &&
 					verifier &&
-					(verifier.status === "removed" || verifier.role !== "verifier" || verifier.id === owner.id)
+					(verifier.status === "removed" ||
+						verifier.role !== "verifier" ||
+						verifier.id === owner.id ||
+						(verifier.hiveId ?? null) !== memberHiveId)
 				) {
 					verifier = undefined;
 				}
@@ -4031,6 +4113,7 @@ export class EngineManager {
 				}
 				const assignment = this.store.createAssignment({
 					engineId: entry.engine.id,
+					hiveId: memberHiveId,
 					title,
 					objective,
 					target: sourceAssignment.target,
@@ -4067,6 +4150,7 @@ export class EngineManager {
 					authorName: liveMember.name,
 					authorRole: liveMember.role,
 					kind: "assignment",
+					hiveId: assignment.hiveId ?? memberHiveId,
 					body,
 					explicitMentions: [owner.handle],
 					...(owner.id === liveMember.id ? { extraRecipientIds: [owner.id], allowSelfNotification: true } : {}),
@@ -4093,6 +4177,8 @@ export class EngineManager {
 					const liveMember = this.store.getMember(member.id);
 					if (!liveMember || liveMember.status === "removed") return { error: "成员已移除" };
 					if (liveMember.role !== "verifier") return { error: "只有验证者可以提交独立复核" };
+					const hiveCheck = openHiveFor(liveMember);
+					if (hiveCheck.error) return { error: hiveCheck.error };
 					try {
 						const { review, artifact, assignment } = this.store.submitReview({
 							engineId: entry.engine.id,
@@ -4128,6 +4214,7 @@ export class EngineManager {
 							authorName: liveMember.name,
 							authorRole: "verifier",
 							kind: "review",
+							hiveId: review.hiveId ?? assignment.hiveId ?? liveMember.hiveId ?? null,
 							body,
 							explicitMentions: targetMentions,
 							evidenceRefs: review.checkedEvidence,
@@ -4158,6 +4245,8 @@ export class EngineManager {
 				const liveMember = this.store.getMember(member.id);
 				if (!liveMember || liveMember.status === "removed") return { error: "成员已移除" };
 				if (liveMember.role !== "executor") return { error: "只有执行者可以提交候选成果" };
+				const hiveCheck = openHiveFor(liveMember);
+				if (hiveCheck.error) return { error: hiveCheck.error };
 				try {
 					const { artifact, assignment } = this.store.submitArtifact({
 						engineId: entry.engine.id,
@@ -4169,7 +4258,10 @@ export class EngineManager {
 						evidenceRefs: input.evidenceRefs,
 						kind: input.kind,
 					});
-					const members = this.store.listMembers(entry.engine.id);
+					const memberHiveId = liveMember.hiveId ?? null;
+					const members = this.store
+						.listMembers(entry.engine.id)
+						.filter((item) => (item.hiveId ?? null) === memberHiveId);
 					const verifiersEnabled = this.verifiersEnabled(entry.engine);
 					const assignedVerifier = verifiersEnabled
 						? assignment.verifierMemberId
@@ -4196,6 +4288,7 @@ export class EngineManager {
 						authorName: liveMember.name,
 						authorRole: "executor",
 						kind: "artifact",
+						hiveId: artifact.hiveId ?? assignment.hiveId ?? memberHiveId,
 						body: [
 							`【候选成果 v${artifact.version}】分工 ${assignment.id}「${assignment.title}」(${artifact.id})`,
 							`结论类型：${artifactKindLabel(artifact.kind)}`,
@@ -4225,12 +4318,15 @@ export class EngineManager {
 			acquireLock: async (resourceKey, assignmentId) => {
 				const liveMember = this.store.getMember(member.id);
 				if (!liveMember || liveMember.status === "removed") return { ok: false, error: "成员已移除" };
+				const hiveCheck = openHiveFor(liveMember);
+				if (hiveCheck.error) return { ok: false, error: hiveCheck.error };
 				const res = this.store.acquireResourceLock({
 					engineId: entry.engine.id,
 					resourceKey,
 					ownerMemberId: liveMember.id,
 					ownerName: liveMember.name,
 					assignmentId,
+					hiveId: liveMember.hiveId ?? null,
 				});
 				if (!res.ok) {
 					return {
@@ -4249,24 +4345,127 @@ export class EngineManager {
 
 	private readBoardForTool(
 		engineId: string,
-		input: { afterSeq?: number; limit?: number },
+		input: {
+			afterSeq?: number;
+			limit?: number;
+			author?: string;
+			kind?: SentinelSwarmPostKind;
+			assignmentId?: string;
+			artifactId?: string;
+			hive?: string;
+		},
 		includeGoal = false,
+		options: { member?: SentinelSwarmMember } = {},
 	): SwarmBoardReadResult {
 		const engine = this.store.getEngine(engineId);
+		const hiveMode = engine ? this.hivesEnabled(engine) : false;
+		const goalRoundLimit = normalizeTeamGoalRoundLimit(engine?.limits.roundLimit ?? 1);
+		const afterSeq = input.afterSeq ?? 0;
+		const limit = input.limit ?? 30;
+		const empty: Pick<
+			SwarmBoardReadResult,
+			"members" | "objects" | "assignments" | "artifacts" | "reviews" | "locks" | "posts"
+		> = {
+			members: [],
+			objects: [],
+			assignments: [],
+			artifacts: [],
+			reviews: [],
+			locks: [],
+			posts: [],
+		};
+		const scoped = (hive: SentinelSwarmHive, withGoal: boolean): SwarmBoardReadResult => ({
+			members: this.store.listMembersForHive(engineId, hive.id),
+			objects: this.store.listObjects(engineId, { hiveId: hive.id }),
+			assignments: this.store.listAssignments(engineId, { hiveId: hive.id }),
+			artifacts: this.store.listArtifacts(engineId, { hiveId: hive.id }),
+			reviews: this.store.listReviews(engineId, { hiveId: hive.id }),
+			locks: this.store.listResourceLocks(engineId, { hiveId: hive.id }),
+			posts: this.store.listPosts(engineId, { afterSeq, limit, hiveId: hive.id }),
+			hiveName: hive.name,
+			...(withGoal ? { goal: hive.goal ?? null, goalRoundLimit, hive } : {}),
+		});
+		if (options.member) {
+			if (!hiveMode) {
+				return {
+					members: this.store.listMembers(engineId),
+					objects: this.store.listObjects(engineId),
+					assignments: this.store.listAssignments(engineId),
+					artifacts: this.store.listArtifacts(engineId),
+					reviews: this.store.listReviews(engineId),
+					locks: this.store.listResourceLocks(engineId),
+					posts: this.store.listPosts(engineId, { afterSeq, limit }),
+				};
+			}
+			const memberHiveId = options.member.hiveId ?? null;
+			if (!memberHiveId) return { ...empty, error: "你当前未归属任何蜂巢，无法读取黑板" };
+			const hive = this.store.getHive(memberHiveId);
+			if (!hive || hive.engineId !== engineId) return { ...empty, error: "你所在的蜂巢不存在" };
+			return scoped(hive, false);
+		}
+		if (!hiveMode) {
+			if (input.hive?.trim()) {
+				return { ...empty, error: "当前工程未开启多蜂巢分区，不能使用 hive 参数" };
+			}
+			return {
+				members: this.store.listMembers(engineId),
+				objects: this.store.listObjects(engineId),
+				assignments: this.store.listAssignments(engineId),
+				artifacts: this.store.listArtifacts(engineId),
+				reviews: this.store.listReviews(engineId),
+				locks: this.store.listResourceLocks(engineId),
+				posts: this.store.listPosts(engineId, { afterSeq, limit }),
+				...(includeGoal ? { goal: engine?.goal ?? null, goalRoundLimit } : {}),
+			};
+		}
+		const requested = input.hive?.trim();
+		if (requested) {
+			const hive = this.store.findHive(engineId, requested);
+			if (!hive) {
+				const names = this.store.listHives(engineId).map((item) => item.name);
+				return {
+					...empty,
+					error: `蜂巢「${requested}」不存在${names.length > 0 ? `；现有蜂巢：${names.join("、")}` : "（尚未创建任何蜂巢）"}`,
+				};
+			}
+			return scoped(hive, includeGoal);
+		}
+		// A detail lookup without hive auto-locates the owning hive.
+		if (input.assignmentId) {
+			const assignment = this.store.getAssignment(input.assignmentId);
+			if (!assignment || assignment.engineId !== engineId) {
+				return { ...empty, error: `分工 ${input.assignmentId} 不存在或不属于当前工程` };
+			}
+			const hive = assignment.hiveId ? this.store.getHive(assignment.hiveId) : undefined;
+			if (!hive) return { ...empty, error: `分工 ${input.assignmentId} 不属于任何蜂巢` };
+			return scoped(hive, includeGoal);
+		}
+		if (input.artifactId) {
+			const artifact = this.store.getArtifact(input.artifactId);
+			if (!artifact || artifact.engineId !== engineId) {
+				return { ...empty, error: `成果 ${input.artifactId} 不存在或不属于当前工程` };
+			}
+			const hiveId = artifact.hiveId ?? this.store.getAssignment(artifact.assignmentId)?.hiveId ?? null;
+			const hive = hiveId ? this.store.getHive(hiveId) : undefined;
+			if (!hive) return { ...empty, error: `成果 ${input.artifactId} 不属于任何蜂巢` };
+			return scoped(hive, includeGoal);
+		}
+		const hives = this.store.listHives(engineId);
+		const hiveSummaries = buildSwarmHiveSummaries({
+			hives,
+			members: engine?.members ?? [],
+			assignments: engine?.assignments ?? [],
+			artifacts: engine?.artifacts ?? [],
+			reviews: engine?.reviews ?? [],
+			posts: [],
+			postCounts: new Map(hives.map((hive) => [hive.id, this.store.countPosts(engineId, hive.id)])),
+		});
 		return {
-			members: this.store.listMembers(engineId),
-			objects: this.store.listObjects(engineId),
-			assignments: this.store.listAssignments(engineId),
-			artifacts: this.store.listArtifacts(engineId),
-			reviews: this.store.listReviews(engineId),
-			locks: this.store.listResourceLocks(engineId),
-			posts: this.store.listPosts(engineId, { afterSeq: input.afterSeq ?? 0, limit: input.limit ?? 30 }),
-			...(includeGoal
-				? {
-						goal: engine?.goal ?? null,
-						goalRoundLimit: normalizeTeamGoalRoundLimit(engine?.limits.roundLimit ?? 1),
-					}
-				: {}),
+			...empty,
+			posts: this.store.listPosts(engineId, { afterSeq, limit, hiveId: null }),
+			hives,
+			hiveSummaries,
+			...(includeGoal ? { goalRoundLimit } : {}),
 		};
 	}
 
@@ -4286,6 +4485,54 @@ export class EngineManager {
 			entry.engine = this.store.getEngine(entry.engine.id) ?? entry.engine;
 			this.hooks.onChange(entry.engine);
 		};
+		const liveEngine = () => this.store.getEngine(entry.engine.id) ?? entry.engine;
+		// Resolve the hive a coordinator write targets. Legacy runs pass no hive;
+		// multi-hive runs require a reference when several hives exist.
+		const resolveHiveRef = (
+			reference: string | null | undefined,
+			opts: { requireOpen?: boolean } = {},
+		): { hive: SentinelSwarmHive | null; error?: string } => {
+			const engine = liveEngine();
+			const ref = reference?.trim();
+			if (!this.hivesEnabled(engine)) {
+				if (ref) return { hive: null, error: "当前工程未开启多蜂巢分区，不能使用 hive 参数" };
+				return { hive: null };
+			}
+			const hives = this.store.listHives(engine.id);
+			if (!ref) {
+				if (hives.length === 0) {
+					return { hive: null, error: "尚未创建任何蜂巢：请先调用 swarm_hive_create 创建蜂巢分区" };
+				}
+				if (hives.length === 1) {
+					const only = hives[0];
+					if (opts.requireOpen !== false && only.status === "closed") {
+						return { hive: null, error: `蜂巢「${only.name}」已结案，不能再执行该操作` };
+					}
+					return { hive: only };
+				}
+				return {
+					hive: null,
+					error: `当前有 ${hives.length} 个蜂巢（${hives.map((item) => item.name).join("、")}），请通过 hive 参数指定要操作的蜂巢`,
+				};
+			}
+			const found = this.store.findHive(engine.id, ref);
+			if (!found) {
+				return {
+					hive: null,
+					error: `蜂巢「${ref}」不存在；现有蜂巢：${hives.length > 0 ? hives.map((item) => item.name).join("、") : "（尚未创建）"}`,
+				};
+			}
+			if (opts.requireOpen !== false && found.status === "closed") {
+				return { hive: null, error: `蜂巢「${found.name}」已结案，不能再执行该操作` };
+			}
+			return { hive: found };
+		};
+		const requireHiveOpen = (hiveId: string): string | undefined => {
+			const fresh = this.store.getHive(hiveId);
+			if (!fresh) return "蜂巢不存在";
+			if (fresh.status !== "open") return `蜂巢「${fresh.name}」已结案，不能再执行该操作`;
+			return undefined;
+		};
 		// Shared by swarm_assign and swarm_spawn_group: creates the assignment row,
 		// claims exclusive resources bound to that assignment id, and records the
 		// public assignment post inside one SQLite transaction.
@@ -4301,6 +4548,7 @@ export class EngineManager {
 			scopeRules: string;
 			criteria: string[];
 			requiresReview: boolean;
+			hiveId?: string | null;
 			exclusiveResources?: string[];
 			sourceArtifactId?: string | null;
 			sourceReviewId?: string | null;
@@ -4310,8 +4558,10 @@ export class EngineManager {
 			deliveries: ReturnType<EngineStore["createPostAndDeliveries"]>["deliveries"];
 		} => {
 			return this.store.runInTransaction(() => {
+				const hiveId = input.hiveId ?? null;
 				const assignment = this.store.createAssignment({
 					engineId: entry.engine.id,
+					hiveId,
 					title: input.title,
 					objective: input.objective,
 					target: input.target,
@@ -4337,6 +4587,7 @@ export class EngineManager {
 						ownerMemberId: input.owner.id,
 						ownerName: input.owner.name,
 						assignmentId: assignment.id,
+						hiveId: assignment.hiveId ?? hiveId,
 					});
 					if (!res.ok) {
 						throw new Error(`独占资源「${key}」已被 @${res.holder.ownerName} 占用，请调整分工或等其释放`);
@@ -4364,6 +4615,7 @@ export class EngineManager {
 				].join("\n");
 				const { post, deliveries } = this.store.createPostAndDeliveries({
 					engineId: entry.engine.id,
+					hiveId: assignment.hiveId ?? hiveId,
 					authorMemberId: coord.id,
 					authorName: coord.name,
 					authorRole: "coordinator",
@@ -4400,6 +4652,121 @@ export class EngineManager {
 		return {
 			presetOptional: entry.engine.presetOptional,
 			verifiersEnabled: this.verifiersEnabled(entry.engine),
+			hivesEnabled: this.hivesEnabled(liveEngine()),
+			createHive: async (input) => {
+				const current = liveEngine();
+				if (!this.hivesEnabled(current)) {
+					return { error: "当前工程未开启多蜂巢分区，不能创建蜂巢" };
+				}
+				const name = input.name.trim();
+				if (!name) return { error: "蜂巢名称不能为空" };
+				if (name.length > 48) return { error: "蜂巢名称不能超过 48 个字符" };
+				if (this.store.listHives(current.id).length >= MAX_HIVES_PER_ENGINE) {
+					return { error: `蜂巢数量已达上限（${MAX_HIVES_PER_ENGINE} 个），请先结案不再需要的蜂巢` };
+				}
+				const err = await this.ensureExecution(entry, lifecycle);
+				if (err) return { error: err };
+				try {
+					const hive = this.store.createHive({
+						engineId: current.id,
+						name,
+						description: input.description ?? null,
+					});
+					entry.engine = this.store.getEngine(entry.engine.id) ?? entry.engine;
+					entry.nudges = 0;
+					this.hooks.onChange(entry.engine);
+					return { hive };
+				} catch (error) {
+					return { error: errorText(error) };
+				}
+			},
+			closeHive: async (input) => {
+				const current = liveEngine();
+				if (!this.hivesEnabled(current)) {
+					return { error: "当前工程未开启多蜂巢分区，不能结案蜂巢" };
+				}
+				const hive = this.store.findHive(current.id, input.hive);
+				if (!hive) return { error: `蜂巢「${input.hive}」不存在` };
+				if (hive.status === "closed") return { error: `蜂巢「${hive.name}」已结案` };
+				const roundLimit = normalizeTeamGoalRoundLimit(current.limits.roundLimit);
+				if (!hive.goal) {
+					return {
+						error: `蜂巢「${hive.name}」还没有 Goal：请先调用 swarm_goal_set（hive="${hive.name}"）设定 Goal，达成或上报阻塞后才能结案`,
+					};
+				}
+				if (hive.goal.status === "active") {
+					return {
+						error: `蜂巢「${hive.name}」的 Goal 尚未达成（自动续跑已用 ${hive.goal.roundsUsed}/${roundLimit} 轮）：请继续推进；满足全部验收标准后用 swarm_goal_complete（hive="${hive.name}"），确实无法推进时用 swarm_goal_blocked（hive="${hive.name}"），再结案`,
+					};
+				}
+				const assignments = current.assignments.filter((item) => (item.hiveId ?? null) === hive.id);
+				const unsettled = assignments.filter((assignment) => !assignmentSettled(assignment));
+				if (unsettled.length > 0) {
+					return {
+						error: `蜂巢「${hive.name}」还有 ${unsettled.length} 项必需分工未结案（${unsettled.map((a) => `${a.id}[${a.status}]`).join("、")}）：请等待${this.verifiersEnabled(current) ? "提交/独立复核通过" : "提交/确认"}，或用 swarm_update_assignment 明确取消`,
+					};
+				}
+				for (const assignment of assignments) {
+					if (assignment.status === "cancelled" || !assignment.requiresReview) continue;
+					if (!assignment.latestArtifactId) {
+						return { error: `蜂巢「${hive.name}」分工 ${assignment.id} 缺少候选成果版本，不能结案` };
+					}
+					const artifact = current.artifacts.find((item) => item.id === assignment.latestArtifactId);
+					const review = current.reviews.find(
+						(item) =>
+							item.artifactId === assignment.latestArtifactId &&
+							item.artifactVersion === artifact?.version &&
+							item.verdict === "approved" &&
+							item.verifierMemberId !== artifact?.authorMemberId,
+					);
+					if (!review) {
+						return {
+							error: `蜂巢「${hive.name}」分工 ${assignment.id} 的最新成果（v${artifact?.version ?? "?"}）尚无独立验证者的通过复核记录`,
+						};
+					}
+				}
+				const hiveMembers = current.members.filter((item) => item.hiveId === hive.id);
+				const workingMembers = hiveMembers.filter(
+					(item) =>
+						item.role !== "coordinator" && (item.status === "working" || entry.memberPromises.has(item.id)),
+				);
+				if (workingMembers.length > 0) {
+					return {
+						error: `蜂巢「${hive.name}」还有 ${workingMembers.length} 名成员正在执行（${workingMembers.map((m) => `@${m.name}`).join("、")}），请等他们完成或先移除`,
+					};
+				}
+				const coordId = coordinatorOf(current)?.id;
+				const pendingMembers = this.store
+					.listMembersWithPendingDeliveries(current.id)
+					.filter((memberId) => memberId !== coordId)
+					.map((memberId) => current.members.find((item) => item.id === memberId))
+					.filter((item): item is SentinelSwarmMember =>
+						Boolean(item && item.hiveId === hive.id && this.canWakeMember(item)),
+					);
+				if (pendingMembers.length > 0) {
+					return {
+						error: `蜂巢「${hive.name}」还有成员存在未处理的黑板通知（${pendingMembers.map((m) => `@${m.name}`).join("、")}），请等待处理完毕`,
+					};
+				}
+				const err = await this.ensureExecution(entry, lifecycle);
+				if (err) return { error: err };
+				const stillOpen = requireHiveOpen(hive.id);
+				if (stillOpen) return { error: stillOpen };
+				const closed = this.store.closeHive(hive.id, input.note ?? null);
+				if (!closed) return { error: `蜂巢「${hive.name}」结案失败` };
+				const coord = coordinator();
+				this.publishPost(entry, {
+					authorMemberId: coord.id,
+					authorName: coord.name,
+					authorRole: "coordinator",
+					kind: "system",
+					hiveId: hive.id,
+					body: `【蜂巢结案】「${closed.name}」已结案。${closed.closeNote ? `结案说明：${closed.closeNote}` : ""}`,
+				});
+				entry.nudges = 0;
+				this.hooks.onChange(entry.engine);
+				return { hive: closed };
+			},
 			readBoard: (input) => {
 				// Watching the board for member reports burns tokens; a mention wakes the
 				// coordinator. Reading one assignment or artifact is a lookup, not a poll.
@@ -4410,14 +4777,21 @@ export class EngineManager {
 				return this.readBoardForTool(entry.engine.id, input, true);
 			},
 			post: async (input) => {
+				const scope = resolveHiveRef(input.hive, { requireOpen: true });
+				if (scope.error) return { error: scope.error };
 				const err = await this.ensureExecution(entry, lifecycle);
 				if (err) return { error: err };
+				if (scope.hive) {
+					const closedError = requireHiveOpen(scope.hive.id);
+					if (closedError) return { error: closedError };
+				}
 				const coord = coordinator();
 				const post = this.publishPost(entry, {
 					authorMemberId: coord.id,
 					authorName: coord.name,
 					authorRole: "coordinator",
 					kind: input.kind ?? "message",
+					hiveId: scope.hive?.id ?? null,
 					body: input.body,
 					explicitMentions: input.mentions,
 					evidenceRefs: input.evidenceRefs,
@@ -4428,6 +4802,9 @@ export class EngineManager {
 			addMember: async (input) => {
 				const parsed = parseSwarmMemberName(input.name);
 				if ("error" in parsed) return { error: parsed.error };
+				const scope = resolveHiveRef(input.hive, { requireOpen: true });
+				if (scope.error) return { error: scope.error };
+				const hiveId = scope.hive?.id ?? null;
 				if (input.role === "verifier" && !this.verifiersEnabled(entry.engine)) {
 					return { error: "本工程已关闭独立验证者，不能添加验证者" };
 				}
@@ -4435,6 +4812,12 @@ export class EngineManager {
 				if (choice.error) return { error: choice.error };
 				const forkResolved = this.resolveForkSourceSession(entry.engine.id, input.forkFrom);
 				if (forkResolved.error) return { error: forkResolved.error };
+				if (forkResolved.sourceMemberId) {
+					const sourceMember = this.store.getMember(forkResolved.sourceMemberId);
+					if (!sourceMember || (sourceMember.hiveId ?? null) !== hiveId) {
+						return { error: `不能从其他蜂巢的成员 @${forkResolved.sourceName ?? ""} 分叉会话` };
+					}
+				}
 				const sourceCheck = this.validateWorkspaceSource(entry.engine, input.workspaceSource);
 				if (sourceCheck.error) return { error: sourceCheck.error };
 
@@ -4448,6 +4831,10 @@ export class EngineManager {
 				}
 				const err = await this.ensureExecution(entry, lifecycle);
 				if (err) return { error: err };
+				if (hiveId) {
+					const closedError = requireHiveOpen(hiveId);
+					if (closedError) return { error: closedError };
+				}
 
 				const workspaceSlug = input.workspace
 					? sanitizeWorkspaceSlug(input.workspace)
@@ -4463,6 +4850,7 @@ export class EngineManager {
 				const { member, post, deliveries } = this.store.runInTransaction(() => {
 					const createdMember = this.store.createMember({
 						engineId: entry.engine.id,
+						hiveId,
 						role: input.role,
 						name: parsed.name,
 						handle: parsed.handle,
@@ -4474,6 +4862,7 @@ export class EngineManager {
 					const coord = coordinator();
 					const createdPost = this.store.createPostAndDeliveries({
 						engineId: entry.engine.id,
+						hiveId,
 						authorMemberId: coord.id,
 						authorName: coord.name,
 						authorRole: "coordinator",
@@ -4526,6 +4915,9 @@ export class EngineManager {
 				if (!briefText && input.tasks.length === 0) {
 					return { error: "至少需要 brief 或 tasks 之一，否则新成员没有任何唤醒内容" };
 				}
+				const scope = resolveHiveRef(input.hive, { requireOpen: true });
+				if (scope.error) return { error: scope.error };
+				const hiveId = scope.hive?.id ?? null;
 				const verifiersEnabled = this.verifiersEnabled(entry.engine);
 				if (!verifiersEnabled) {
 					const verifierSpec = input.members.find((item) => item.role === "verifier");
@@ -4560,6 +4952,12 @@ export class EngineManager {
 					if (choice.error) return { error: choice.error };
 					const forkResolved = this.resolveForkSourceSession(entry.engine.id, spec.forkFrom);
 					if (forkResolved.error) return { error: forkResolved.error };
+					if (forkResolved.sourceMemberId) {
+						const sourceMember = this.store.getMember(forkResolved.sourceMemberId);
+						if (!sourceMember || (sourceMember.hiveId ?? null) !== hiveId) {
+							return { error: `不能从其他蜂巢的成员 @${forkResolved.sourceName ?? ""} 分叉会话` };
+						}
+					}
 					const workspaceSource = spec.workspaceSource?.trim() || null;
 					const sourceCheck = this.validateWorkspaceSource(entry.engine, workspaceSource);
 					if (sourceCheck.error) return { error: sourceCheck.error };
@@ -4638,6 +5036,11 @@ export class EngineManager {
 						if (ownerExisting.role !== "executor") {
 							return { error: `成员 @${ownerExisting.name} 不是执行者，不能作为分工负责人` };
 						}
+						if ((ownerExisting.hiveId ?? null) !== hiveId) {
+							return {
+								error: `第 ${index + 1} 项任务负责人 @${ownerExisting.name} 不在当前蜂巢${scope.hive ? `「${scope.hive.name}」` : ""}，不能跨巢分工`,
+							};
+						}
 					} else if (ownerPlanned.role !== "executor") {
 						return {
 							error: `第 ${index + 1} 项任务负责人 @${ownerPlanned.name} 是新加入的验证者，不能作为分工负责人`,
@@ -4656,6 +5059,11 @@ export class EngineManager {
 							if (verifierExisting.role !== "verifier") {
 								return { error: `成员 @${verifierExisting.name} 不是验证者角色` };
 							}
+							if ((verifierExisting.hiveId ?? null) !== hiveId) {
+								return {
+									error: `第 ${index + 1} 项任务验证者 @${verifierExisting.name} 不在当前蜂巢${scope.hive ? `「${scope.hive.name}」` : ""}，不能跨巢复核`,
+								};
+							}
 						} else if (verifierPlanned.role !== "verifier") {
 							return { error: `第 ${index + 1} 项任务验证者 @${verifierPlanned.name} 不是验证者角色` };
 						}
@@ -4673,6 +5081,11 @@ export class EngineManager {
 						const object = this.store.getObject(objectId);
 						if (!object || object.engineId !== entry.engine.id) {
 							return { error: `第 ${index + 1} 项任务：对象 ${objectId} 不存在或不属于当前工程` };
+						}
+						if ((object.hiveId ?? null) !== hiveId) {
+							return {
+								error: `第 ${index + 1} 项任务：对象 ${objectId} 不属于当前蜂巢${scope.hive ? `「${scope.hive.name}」` : ""}，不能跨巢使用`,
+							};
 						}
 					}
 					let target = task.target?.trim() || null;
@@ -4713,6 +5126,10 @@ export class EngineManager {
 				}
 				const err = await this.ensureExecution(entry, lifecycle);
 				if (err) return { error: err };
+				if (hiveId) {
+					const closedError = requireHiveOpen(hiveId);
+					if (closedError) return { error: closedError };
+				}
 				const workspacePathsByHandle = new Map<string, string>();
 				const createdHostDirs: string[] = [];
 				const project = this.projectOf(entry.engine);
@@ -4747,6 +5164,7 @@ export class EngineManager {
 						for (const plan of planned) {
 							const member = this.store.createMember({
 								engineId: entry.engine.id,
+								hiveId,
 								role: plan.role,
 								name: plan.name,
 								handle: plan.handle,
@@ -4800,6 +5218,7 @@ export class EngineManager {
 							lines.push("", briefText);
 							const createdBrief = this.store.createPostAndDeliveries({
 								engineId: entry.engine.id,
+								hiveId,
 								authorMemberId: coord.id,
 								authorName: coord.name,
 								authorRole: "coordinator",
@@ -4836,6 +5255,7 @@ export class EngineManager {
 									objective: task.objective,
 									target: task.target,
 									objectId: task.objectId,
+									hiveId,
 									kind: task.kind,
 									scopeRules: task.scopeRules,
 									criteria: task.criteria,
@@ -4908,16 +5328,25 @@ export class EngineManager {
 					authorName: coord.name,
 					authorRole: "coordinator",
 					kind: "system",
+					hiveId: target.hiveId ?? null,
 					body: `已永久移除成员 ${target.name}：${reason}`,
 				});
 				return { ok: true };
 			},
 			createObject: async (input) => {
+				const scope = resolveHiveRef(input.hive, { requireOpen: true });
+				if (scope.error) return { error: scope.error };
+				const hiveId = scope.hive?.id ?? null;
 				const err = await this.ensureExecution(entry, lifecycle);
 				if (err) return { error: err };
+				if (hiveId) {
+					const closedError = requireHiveOpen(hiveId);
+					if (closedError) return { error: closedError };
+				}
 				try {
 					const result = this.store.createObject({
 						engineId: entry.engine.id,
+						hiveId,
 						kind: input.kind,
 						label: input.label,
 						ref: input.ref ?? null,
@@ -4937,8 +5366,16 @@ export class EngineManager {
 				if (!existing || existing.engineId !== entry.engine.id) {
 					return { error: `对象 ${input.objectId} 不存在` };
 				}
+				if (existing.hiveId) {
+					const closedError = requireHiveOpen(existing.hiveId);
+					if (closedError) return { error: closedError };
+				}
 				const err = await this.ensureExecution(entry, lifecycle);
 				if (err) return { error: err };
+				if (existing.hiveId) {
+					const closedError = requireHiveOpen(existing.hiveId);
+					if (closedError) return { error: closedError };
+				}
 				try {
 					const object = this.store.updateObject(input.objectId, {
 						kind: input.kind,
@@ -4956,9 +5393,17 @@ export class EngineManager {
 				}
 			},
 			assign: async (input) => {
+				const scope = resolveHiveRef(input.hive, { requireOpen: true });
+				if (scope.error) return { error: scope.error };
+				const hiveId = scope.hive?.id ?? null;
 				const owner = this.findMember(entry.engine.id, input.owner);
 				if (!owner || owner.status === "removed") return { error: `负责人「${input.owner}」不存在或已移除` };
 				if (owner.role !== "executor") return { error: `成员 @${owner.name} 不是执行者，不能作为分工负责人` };
+				if ((owner.hiveId ?? null) !== hiveId) {
+					return {
+						error: `负责人 @${owner.name} 不在当前蜂巢${scope.hive ? `「${scope.hive.name}」` : ""}，不能跨巢分工`,
+					};
+				}
 
 				let verifier: SentinelSwarmMember | undefined;
 				const verifiersEnabled = this.verifiersEnabled(entry.engine);
@@ -4973,6 +5418,11 @@ export class EngineManager {
 					if (verifier.id === owner.id) {
 						return { error: "独立复核限制：验证者不能与负责人相同" };
 					}
+					if ((verifier.hiveId ?? null) !== hiveId) {
+						return {
+							error: `验证者 @${verifier.name} 不在当前蜂巢${scope.hive ? `「${scope.hive.name}」` : ""}，不能跨巢复核`,
+						};
+					}
 				}
 
 				const sourceArtifactId = input.sourceArtifactId?.trim() || null;
@@ -4986,23 +5436,38 @@ export class EngineManager {
 					if (!artifact || artifact.engineId !== entry.engine.id) {
 						return { error: `来源成果 ${sourceArtifactId} 不存在或不属于当前工程` };
 					}
+					if ((artifact.hiveId ?? null) !== hiveId) {
+						return { error: `来源成果 ${sourceArtifactId} 不属于当前蜂巢，不能跨巢派生分工` };
+					}
 					sourceAssignment = this.store.getAssignment(artifact.assignmentId);
 				} else if (sourceReviewId) {
 					const review = this.store.getReview(sourceReviewId);
 					if (!review || review.engineId !== entry.engine.id) {
 						return { error: `来源复核 ${sourceReviewId} 不存在或不属于当前工程` };
 					}
+					if ((review.hiveId ?? null) !== hiveId) {
+						return { error: `来源复核 ${sourceReviewId} 不属于当前蜂巢，不能跨巢派生分工` };
+					}
 					sourceAssignment = this.store.getAssignment(review.assignmentId);
 				}
 
 				const err = await this.ensureExecution(entry, lifecycle);
 				if (err) return { error: err };
+				if (hiveId) {
+					const closedError = requireHiveOpen(hiveId);
+					if (closedError) return { error: closedError };
+				}
 
 				let objectId = input.objectId?.trim() || null;
 				if (objectId) {
 					const object = this.store.getObject(objectId);
 					if (!object || object.engineId !== entry.engine.id) {
 						return { error: `对象 ${objectId} 不存在或不属于当前工程` };
+					}
+					if ((object.hiveId ?? null) !== hiveId) {
+						return {
+							error: `对象 ${objectId} 不属于当前蜂巢${scope.hive ? `「${scope.hive.name}」` : ""}，不能跨巢使用`,
+						};
 					}
 				} else if (sourceAssignment?.objectId) {
 					objectId = sourceAssignment.objectId;
@@ -5023,6 +5488,7 @@ export class EngineManager {
 						objective: input.objective,
 						target,
 						objectId,
+						hiveId,
 						kind,
 						scopeRules: input.scopeRules,
 						criteria: input.criteria,
@@ -5046,8 +5512,16 @@ export class EngineManager {
 				if (!existing || existing.engineId !== entry.engine.id) {
 					return { error: `分工 ${input.assignmentId} 不存在` };
 				}
+				if (existing.hiveId) {
+					const closedError = requireHiveOpen(existing.hiveId);
+					if (closedError) return { error: closedError };
+				}
 				const err = await this.ensureExecution(entry, lifecycle);
 				if (err) return { error: err };
+				if (existing.hiveId) {
+					const closedError = requireHiveOpen(existing.hiveId);
+					if (closedError) return { error: closedError };
+				}
 				const coord = coordinator();
 
 				if (input.cancelReason) {
@@ -5060,6 +5534,7 @@ export class EngineManager {
 						authorName: coord.name,
 						authorRole: "coordinator",
 						kind: "assignment",
+						hiveId: existing.hiveId ?? null,
 						body: `【分工取消】${existing.id}「${existing.title}」已取消：${input.cancelReason}`,
 						assignmentId: existing.id,
 					});
@@ -5073,6 +5548,9 @@ export class EngineManager {
 					const nextOwner = this.findMember(entry.engine.id, input.owner);
 					if (!nextOwner || nextOwner.status === "removed" || nextOwner.role !== "executor") {
 						return { error: `新负责人「${input.owner}」无效或不是活跃执行者` };
+					}
+					if ((nextOwner.hiveId ?? null) !== (existing.hiveId ?? null)) {
+						return { error: `新负责人 @${nextOwner.name} 不在该分工所属蜂巢，不能跨巢调整` };
 					}
 					patch.ownerMemberId = nextOwner.id;
 					patch.ownerName = nextOwner.name;
@@ -5094,6 +5572,9 @@ export class EngineManager {
 						}
 						if (nextVerifier.id === (patch.ownerMemberId ?? existing.ownerMemberId)) {
 							return { error: "独立复核限制：验证者不能与负责人相同" };
+						}
+						if ((nextVerifier.hiveId ?? null) !== (existing.hiveId ?? null)) {
+							return { error: `验证者 @${nextVerifier.name} 不在该分工所属蜂巢，不能跨巢调整` };
 						}
 						patch.verifierMemberId = nextVerifier.id;
 						patch.verifierName = nextVerifier.name;
@@ -5133,6 +5614,7 @@ export class EngineManager {
 						authorName: coord.name,
 						authorRole: "coordinator",
 						kind: "assignment",
+						hiveId: updated.hiveId ?? existing.hiveId ?? null,
 						body: `【分工调整】${updated.id}「${updated.title}」已更新（负责人：${updated.ownerName}${updated.verifierName ? `，验证者：${updated.verifierName}` : ""}）。`,
 						explicitMentions: notifyHandles,
 						assignmentId: updated.id,
@@ -5157,21 +5639,39 @@ export class EngineManager {
 				const latest = this.store.getEngine(entry.engine.id);
 				if (!latest) return { ok: false, error: "工程不存在" };
 				// A Swarm run's Goal is its finish gate: only proven completion or an explicit
-				// blocker report opens the final conclusion/report submission.
-				if (!latest.goal) {
-					return {
-						ok: false,
-						error:
-							latest.kind === "team"
-								? "蜂群还没有 Goal：请先调用 swarm_goal_set 从任务说明提炼目标与逐条验收标准，达成或上报阻塞后才能用 swarm_finish 收尾。"
-								: "工程还没有 Goal：请先调用 swarm_goal_set 从目标清单与指挥思路提炼目标与逐条验收标准，达成或上报阻塞后才能用 swarm_finish 收尾。",
-					};
-				}
-				if (latest.goal.status === "active") {
-					return {
-						ok: false,
-						error: `Goal 尚未达成（自动续跑已用 ${latest.goal.roundsUsed}/${normalizeTeamGoalRoundLimit(latest.limits.roundLimit)} 轮）：请继续推进；满足全部验收标准后用 swarm_goal_complete 逐条提交证据，确实无法推进时用 swarm_goal_blocked 上报阻塞。`,
-					};
+				// blocker report opens the final conclusion/report submission. In multi-hive
+				// mode every hive's Goal must be closed through swarm_hive_close first.
+				if (this.hivesEnabled(latest)) {
+					const hives = latest.hives ?? [];
+					if (hives.length === 0) {
+						return {
+							ok: false,
+							error: "多蜂巢模式还没有蜂巢：请先调用 swarm_hive_create 创建蜂巢、按巢设定 Goal 并完成分工，全部蜂巢结案后才能用 swarm_finish 收尾。",
+						};
+					}
+					const openHives = hives.filter((hive) => hive.status !== "closed");
+					if (openHives.length > 0) {
+						return {
+							ok: false,
+							error: `还有 ${openHives.length} 个蜂巢未结案（${openHives.map((hive) => hive.name).join("、")}）：请完成各巢 Goal、结清分工与独立复核，并用 swarm_hive_close 逐巢结案；全部蜂巢结案后才能用 swarm_finish 收尾。`,
+						};
+					}
+				} else {
+					if (!latest.goal) {
+						return {
+							ok: false,
+							error:
+								latest.kind === "team"
+									? "蜂群还没有 Goal：请先调用 swarm_goal_set 从任务说明提炼目标与逐条验收标准，达成或上报阻塞后才能用 swarm_finish 收尾。"
+									: "工程还没有 Goal：请先调用 swarm_goal_set 从目标清单与指挥思路提炼目标与逐条验收标准，达成或上报阻塞后才能用 swarm_finish 收尾。",
+						};
+					}
+					if (latest.goal.status === "active") {
+						return {
+							ok: false,
+							error: `Goal 尚未达成（自动续跑已用 ${latest.goal.roundsUsed}/${normalizeTeamGoalRoundLimit(latest.limits.roundLimit)} 轮）：请继续推进；满足全部验收标准后用 swarm_goal_complete 逐条提交证据，确实无法推进时用 swarm_goal_blocked 上报阻塞。`,
+						};
+					}
 				}
 				const workingMembers = latest.members.filter(
 					(member) =>
@@ -5309,24 +5809,60 @@ export class EngineManager {
 				}
 				return { ok: true, archived: reportTemplate !== null };
 			},
-			currentGoal: () => storedGoal(),
+			currentGoal: (hiveRef) => {
+				const engine = liveEngine();
+				if (!this.hivesEnabled(engine) || !hiveRef?.trim()) return storedGoal();
+				const hive = this.store.findHive(engine.id, hiveRef);
+				return hive?.goal ?? undefined;
+			},
+			goalState: (hiveRef) => {
+				const scope = resolveHiveRef(hiveRef, { requireOpen: true });
+				if (scope.error) return { goal: null, error: scope.error };
+				if (scope.hive) return { goal: scope.hive.goal ?? null };
+				return { goal: storedGoal() ?? null };
+			},
 			setGoal: async (input) => {
 				const before = this.store.getEngine(entry.engine.id);
 				if (!before) return { error: "工程不存在" };
-				const subjectLabel = before.kind === "team" ? "本蜂群" : "本工程";
-				if (before.goal) {
+				const scope = resolveHiveRef(input.hive, { requireOpen: true });
+				if (scope.error) return { error: scope.error };
+				const hiveId = scope.hive?.id ?? null;
+				const subjectLabel = scope.hive
+					? `蜂巢「${scope.hive.name}」`
+					: before.kind === "team"
+						? "本蜂群"
+						: "本工程";
+				const goalOf = () =>
+					hiveId
+						? (this.store.getHive(hiveId)?.goal ?? null)
+						: (this.store.getEngine(entry.engine.id)?.goal ?? null);
+				const existingGoal = goalOf();
+				if (existingGoal) {
 					return {
-						error: `${subjectLabel}已有 Goal（${teamGoalStatusLabel(before.goal.status)}），不能重复设定或覆盖；请围绕现有 Goal 推进。`,
+						error: `${subjectLabel}已有 Goal（${teamGoalStatusLabel(existingGoal.status)}），不能重复设定或覆盖；请围绕现有 Goal 推进。`,
 					};
 				}
 				const err = await this.ensureExecution(entry, lifecycle);
 				if (err) return { error: err };
-				const latest = this.store.getEngine(entry.engine.id);
-				if (!latest) return { error: "工程不存在" };
-				if (latest.goal) {
-					return {
-						error: `${subjectLabel}已有 Goal（${teamGoalStatusLabel(latest.goal.status)}），不能重复设定或覆盖；请围绕现有 Goal 推进。`,
-					};
+				if (hiveId) {
+					const freshHive = this.store.getHive(hiveId);
+					if (!freshHive) return { error: "蜂巢不存在" };
+					if (freshHive.status !== "open") {
+						return { error: `蜂巢「${freshHive.name}」已结案，不能再设定 Goal` };
+					}
+					if (freshHive.goal) {
+						return {
+							error: `${subjectLabel}已有 Goal（${teamGoalStatusLabel(freshHive.goal.status)}），不能重复设定或覆盖；请围绕现有 Goal 推进。`,
+						};
+					}
+				} else {
+					const latest = this.store.getEngine(entry.engine.id);
+					if (!latest) return { error: "工程不存在" };
+					if (latest.goal) {
+						return {
+							error: `${subjectLabel}已有 Goal（${teamGoalStatusLabel(latest.goal.status)}），不能重复设定或覆盖；请围绕现有 Goal 推进。`,
+						};
+					}
 				}
 				const objective = input.objective.trim();
 				if (!objective) return { error: "Goal 目标不能为空" };
@@ -5338,51 +5874,89 @@ export class EngineManager {
 					criteria,
 					at: Date.now(),
 				});
-				this.store.setEngineGoal(entry.engine.id, goal);
+				if (hiveId) {
+					this.store.setHiveGoal(hiveId, goal);
+					entry.hiveGoalFingerprints.delete(hiveId);
+					entry.hiveGoalRoundProgressed.delete(hiveId);
+				} else {
+					this.store.setEngineGoal(entry.engine.id, goal);
+					entry.goalFingerprint = null;
+					entry.goalRoundProgressed = false;
+				}
 				entry.engine = this.store.getEngine(entry.engine.id) ?? entry.engine;
-				entry.goalFingerprint = null;
-				entry.goalRoundProgressed = false;
 				entry.nudges = 0;
 				this.hooks.onChange(entry.engine);
 				return { goal };
 			},
 			goalProgress: async (input) => {
-				const existing = storedGoal();
+				const scope = resolveHiveRef(input.hive, { requireOpen: true });
+				if (scope.error) return { error: scope.error };
+				const hiveId = scope.hive?.id ?? null;
+				const currentGoalOf = () => (hiveId ? (this.store.getHive(hiveId)?.goal ?? null) : (storedGoal() ?? null));
+				const existing = currentGoalOf();
 				if (!existing) return { error: "当前还没有 Goal：请先调用 swarm_goal_set" };
 				if (existing.status !== "active") {
 					return { error: `Goal 当前状态为「${teamGoalStatusLabel(existing.status)}」，不能更新进度` };
 				}
 				const err = await this.ensureExecution(entry, lifecycle);
 				if (err) return { error: err };
-				const latest = this.store.getEngine(entry.engine.id);
-				if (!latest?.goal) return { error: "当前还没有 Goal：请先调用 swarm_goal_set" };
-				if (latest.goal.status !== "active") {
-					return { error: `Goal 当前状态为「${teamGoalStatusLabel(latest.goal.status)}」，不能更新进度` };
+				if (hiveId) {
+					const closedError = requireHiveOpen(hiveId);
+					if (closedError) return { error: closedError };
 				}
-				const updated = recordTeamGoalProgress(latest.goal, input, Date.now());
-				persistGoal(updated);
+				const latestGoal = currentGoalOf();
+				if (!latestGoal) return { error: "当前还没有 Goal：请先调用 swarm_goal_set" };
+				if (latestGoal.status !== "active") {
+					return { error: `Goal 当前状态为「${teamGoalStatusLabel(latestGoal.status)}」，不能更新进度` };
+				}
+				const updated = recordTeamGoalProgress(latestGoal, input, Date.now());
+				if (hiveId) {
+					this.store.setHiveGoal(hiveId, updated);
+					entry.engine = this.store.getEngine(entry.engine.id) ?? entry.engine;
+					this.hooks.onChange(entry.engine);
+				} else {
+					persistGoal(updated);
+				}
 				return { goal: updated };
 			},
-			completeGoal: async (completion) => {
-				const existing = storedGoal();
+			completeGoal: async (completion, hiveRef) => {
+				const scope = resolveHiveRef(hiveRef, { requireOpen: true });
+				if (scope.error) return { error: scope.error };
+				const hiveId = scope.hive?.id ?? null;
+				const currentGoalOf = () => (hiveId ? (this.store.getHive(hiveId)?.goal ?? null) : (storedGoal() ?? null));
+				const existing = currentGoalOf();
 				if (!existing) return { error: "当前还没有 Goal：请先调用 swarm_goal_set" };
 				if (existing.status !== "active") {
 					return { error: `Goal 当前状态为「${teamGoalStatusLabel(existing.status)}」，不能再次声明达成` };
 				}
 				const err = await this.ensureExecution(entry, lifecycle);
 				if (err) return { error: err };
-				const latest = this.store.getEngine(entry.engine.id);
-				if (!latest?.goal) return { error: "当前还没有 Goal：请先调用 swarm_goal_set" };
-				if (latest.goal.status !== "active") {
-					return { error: `Goal 当前状态为「${teamGoalStatusLabel(latest.goal.status)}」，不能再次声明达成` };
+				if (hiveId) {
+					const closedError = requireHiveOpen(hiveId);
+					if (closedError) return { error: closedError };
 				}
-				const updated = completeTeamGoal(latest.goal, completion);
-				persistGoal(updated);
+				const latestGoal = currentGoalOf();
+				if (!latestGoal) return { error: "当前还没有 Goal：请先调用 swarm_goal_set" };
+				if (latestGoal.status !== "active") {
+					return { error: `Goal 当前状态为「${teamGoalStatusLabel(latestGoal.status)}」，不能再次声明达成` };
+				}
+				const updated = completeTeamGoal(latestGoal, completion);
+				if (hiveId) {
+					this.store.setHiveGoal(hiveId, updated);
+					entry.engine = this.store.getEngine(entry.engine.id) ?? entry.engine;
+					this.hooks.onChange(entry.engine);
+				} else {
+					persistGoal(updated);
+				}
 				entry.nudges = 0;
 				return { goal: updated };
 			},
 			blockGoal: async (input) => {
-				const existing = storedGoal();
+				const scope = resolveHiveRef(input.hive, { requireOpen: true });
+				if (scope.error) return { error: scope.error };
+				const hiveId = scope.hive?.id ?? null;
+				const currentGoalOf = () => (hiveId ? (this.store.getHive(hiveId)?.goal ?? null) : (storedGoal() ?? null));
+				const existing = currentGoalOf();
 				if (!existing) return { error: "当前还没有 Goal：请先调用 swarm_goal_set" };
 				if (existing.status !== "active") {
 					return { error: `Goal 当前状态为「${teamGoalStatusLabel(existing.status)}」，不能再次上报阻塞` };
@@ -5393,13 +5967,23 @@ export class EngineManager {
 				if (evidence.length === 0) return { error: "阻塞必须给出证据" };
 				const err = await this.ensureExecution(entry, lifecycle);
 				if (err) return { error: err };
-				const latest = this.store.getEngine(entry.engine.id);
-				if (!latest?.goal) return { error: "当前还没有 Goal：请先调用 swarm_goal_set" };
-				if (latest.goal.status !== "active") {
-					return { error: `Goal 当前状态为「${teamGoalStatusLabel(latest.goal.status)}」，不能再次上报阻塞` };
+				if (hiveId) {
+					const closedError = requireHiveOpen(hiveId);
+					if (closedError) return { error: closedError };
 				}
-				const updated = blockTeamGoal(latest.goal, reason, evidence, Date.now());
-				persistGoal(updated);
+				const latestGoal = currentGoalOf();
+				if (!latestGoal) return { error: "当前还没有 Goal：请先调用 swarm_goal_set" };
+				if (latestGoal.status !== "active") {
+					return { error: `Goal 当前状态为「${teamGoalStatusLabel(latestGoal.status)}」，不能再次上报阻塞` };
+				}
+				const updated = blockTeamGoal(latestGoal, reason, evidence, Date.now());
+				if (hiveId) {
+					this.store.setHiveGoal(hiveId, updated);
+					entry.engine = this.store.getEngine(entry.engine.id) ?? entry.engine;
+					this.hooks.onChange(entry.engine);
+				} else {
+					persistGoal(updated);
+				}
 				entry.nudges = 0;
 				return { goal: updated };
 			},
@@ -5454,12 +6038,32 @@ export class EngineManager {
 		const teamBuilding = verifiersEnabled
 			? "组建具名执行者与独立验证者团队"
 			: `组建具名执行者团队（本${team ? "蜂群" : "工程"}已关闭独立验证者，只添加执行者并让分工免复核）`;
-		let prompt =
-			kind === "initial"
-				? team
-					? `蜂群「${engine.name}」已启动。请先阅读任务说明，调用 swarm_goal_set 从任务说明提炼一个明确 Goal 和逐条可验收标准（不要编造任务说明之外的要求），再使用 swarm_add_member / swarm_spawn_group ${teamBuilding}、发布公开分工，然后直接结束本轮等待成员在黑板汇报。`
-					: `Swarm 工程「${engine.name}」已启动。请先阅读目标清单与指挥思路，调用 swarm_goal_set 从目标清单与指挥思路提炼一个明确 Goal 和逐条可验收标准（不要编造范围之外的要求），再使用 swarm_add_member / swarm_spawn_group ${teamBuilding}、发布公开分工，然后直接结束本轮等待成员在黑板汇报。`
-				: buildSwarmResumePrompt(engine, finishLabel);
+		const hiveMode = this.hivesEnabled(engine);
+		const sourceHint = team ? "任务说明" : "目标清单与指挥思路";
+		let prompt: string;
+		if (kind === "initial") {
+			const base = team
+				? `蜂群「${engine.name}」已启动。请先阅读任务说明`
+				: `Swarm 工程「${engine.name}」已启动。请先阅读目标清单与指挥思路`;
+			prompt = hiveMode
+				? `${base}。本工程已开启多蜂巢分区：先判断任务之间是否具有关联性——相关的工作放同一蜂巢，互不相关的多条工作流（例如 CTF 比赛的每道题）用 swarm_hive_create 各自创建蜂巢。然后为每个蜂巢调用 swarm_goal_set（hive="蜂巢名"）从${sourceHint}提炼该巢明确 Goal 与逐条可验收标准（不要编造${team ? "任务说明" : "范围"}之外的要求），再使用 swarm_add_member / swarm_spawn_group 并传 hive="蜂巢名" ${teamBuilding}、发布公开分工，然后直接结束本轮等待成员在黑板汇报。`
+				: `${base}，调用 swarm_goal_set 从${sourceHint}提炼一个明确 Goal 和逐条可验收标准（不要编造${team ? "任务说明" : "范围"}之外的要求），再使用 swarm_add_member / swarm_spawn_group ${teamBuilding}、发布公开分工，然后直接结束本轮等待成员在黑板汇报。`;
+		} else {
+			const hives = hiveMode ? this.store.listHives(engine.id) : [];
+			const hiveSummaries =
+				hiveMode && hives.length > 0
+					? buildSwarmHiveSummaries({
+							hives,
+							members: engine.members,
+							assignments: engine.assignments,
+							artifacts: engine.artifacts,
+							reviews: engine.reviews,
+							posts: [],
+							postCounts: new Map(hives.map((hive) => [hive.id, this.store.countPosts(engine.id, hive.id)])),
+						})
+					: undefined;
+			prompt = buildSwarmResumePrompt(engine, finishLabel, hiveSummaries);
+		}
 		let wakeSignature: string | undefined;
 		if (swarmPlaybookWakeEnabled(resolveSwarmPlaybookMode())) {
 			const block = this.coordinatorPlaybookWakeBlock(entry, this.coordinatorPlaybookQuery(engine));
@@ -5627,6 +6231,11 @@ export class EngineManager {
 			member: coord,
 			posts: claimed.posts,
 			assignments: this.store.listAssignments(entry.engine.id),
+			...(this.hivesEnabled(entry.engine)
+				? {
+						hiveNames: new Map((entry.engine.hives ?? []).map((hive) => [hive.id, hive.name])),
+					}
+				: {}),
 		});
 		let promptText = text;
 		let wakeSignature: string | undefined;
@@ -5656,10 +6265,10 @@ export class EngineManager {
 	private async promptCoordinator(
 		entry: EngineLive,
 		text: string,
-		options?: { goalRound?: boolean },
+		options?: { goalRound?: boolean; hiveId?: string },
 	): Promise<boolean> {
 		clearQuietRetryTimer(entry);
-		entry.pendingCoordinatorPrompts.push({ text, goalRound: options?.goalRound });
+		entry.pendingCoordinatorPrompts.push({ text, goalRound: options?.goalRound, hiveId: options?.hiveId });
 		if (entry.coordinatorPromptInFlight) return true;
 		const lifecycle = entry.lifecycle;
 		entry.coordinatorPromptInFlight = true;
@@ -5675,7 +6284,7 @@ export class EngineManager {
 				const batch = entry.pendingCoordinatorPrompts;
 				entry.pendingCoordinatorPrompts = [];
 				const next = batch.map((item) => item.text).join("\n\n");
-				const goalRound = batch.some((item) => item.goalRound);
+				const goalRounds = batch.filter((item) => item.goalRound);
 				if (this.disposed || entry.deleting || entry.lifecycle !== lifecycle) break;
 				if (entry.engine.status !== "running" && entry.engine.status !== "completed") break;
 				if (!entry.coordinator) await this.ensureCoordinator(entry, "resume");
@@ -5690,26 +6299,42 @@ export class EngineManager {
 					};
 					break;
 				}
-				if (goalRound) {
+				if (goalRounds.length > 0) {
 					const latest = this.store.getEngine(entry.engine.id);
-					if (
-						latest &&
-						latest.status === "running" &&
-						latest.goal?.status === "active" &&
-						entry.lifecycle === lifecycle &&
-						!entry.deleting
-					) {
-						const after = this.goalStateFingerprint(latest);
-						const changed = entry.goalFingerprint === null ? true : after !== entry.goalFingerprint;
-						entry.goalFingerprint = after;
-						entry.goalRoundProgressed = changed;
-						// A round that changed nothing is counted by the quiet check that
-						// follows, which also decides whether to wake the coordinator again.
-						if (changed) {
-							const updated = recordTeamGoalRound(latest.goal, true, Date.now());
-							this.store.setEngineGoal(latest.id, updated);
-							entry.engine = this.store.getEngine(latest.id) ?? entry.engine;
-							this.hooks.onChange(entry.engine);
+					if (latest && latest.status === "running" && entry.lifecycle === lifecycle && !entry.deleting) {
+						if (this.hivesEnabled(latest)) {
+							const hiveIds = new Set<string>();
+							for (const item of goalRounds) {
+								if (item.hiveId) hiveIds.add(item.hiveId);
+							}
+							for (const hiveId of hiveIds) {
+								const hive = latest.hives?.find((item) => item.id === hiveId);
+								if (!hive || hive.status !== "open" || hive.goal?.status !== "active") continue;
+								const after = this.goalStateFingerprint(latest, hiveId);
+								const previous = entry.hiveGoalFingerprints.get(hiveId);
+								const changed = previous === undefined ? true : after !== previous;
+								entry.hiveGoalFingerprints.set(hiveId, after);
+								entry.hiveGoalRoundProgressed.set(hiveId, changed);
+								// A round that changed nothing is counted by the quiet check that
+								// follows, which also decides whether to wake the coordinator again.
+								if (changed) {
+									const updated = recordTeamGoalRound(hive.goal, true, Date.now());
+									this.store.setHiveGoal(hiveId, updated);
+									entry.engine = this.store.getEngine(latest.id) ?? entry.engine;
+									this.hooks.onChange(entry.engine);
+								}
+							}
+						} else if (latest.goal?.status === "active") {
+							const after = this.goalStateFingerprint(latest);
+							const changed = entry.goalFingerprint === null ? true : after !== entry.goalFingerprint;
+							entry.goalFingerprint = after;
+							entry.goalRoundProgressed = changed;
+							if (changed) {
+								const updated = recordTeamGoalRound(latest.goal, true, Date.now());
+								this.store.setEngineGoal(latest.id, updated);
+								entry.engine = this.store.getEngine(latest.id) ?? entry.engine;
+								this.hooks.onChange(entry.engine);
+							}
 						}
 					}
 				}
@@ -5760,20 +6385,31 @@ export class EngineManager {
 	 * reads are deliberately excluded: only new members, objects, assignments,
 	 * artifacts, reviews, posts or locks count.
 	 */
-	private goalStateFingerprint(engine: SentinelEngine): string {
-		const locks = this.store.listResourceLocks(engine.id);
+	private goalStateFingerprint(engine: SentinelEngine, hiveId?: string): string {
+		const scoped = hiveId !== undefined;
+		const members = scoped ? engine.members.filter((member) => (member.hiveId ?? null) === hiveId) : engine.members;
+		const objects = scoped ? engine.objects.filter((object) => (object.hiveId ?? null) === hiveId) : engine.objects;
+		const assignments = scoped
+			? engine.assignments.filter((item) => (item.hiveId ?? null) === hiveId)
+			: engine.assignments;
+		const artifacts = scoped ? engine.artifacts.filter((item) => (item.hiveId ?? null) === hiveId) : engine.artifacts;
+		const reviews = scoped ? engine.reviews.filter((item) => (item.hiveId ?? null) === hiveId) : engine.reviews;
+		const locks = scoped
+			? this.store.listResourceLocks(engine.id, { hiveId })
+			: this.store.listResourceLocks(engine.id);
+		const postCount = scoped ? this.store.countPosts(engine.id, hiveId) : engine.postCount;
 		return JSON.stringify({
-			members: engine.members.map(
+			members: members.map(
 				(member) => `${member.id}:${member.role}:${member.status === "removed" ? "removed" : "active"}`,
 			),
-			objects: engine.objects.map((object) => `${object.id}:${object.updatedAt}`),
-			assignments: engine.assignments.map(
+			objects: objects.map((object) => `${object.id}:${object.updatedAt}`),
+			assignments: assignments.map(
 				(item) =>
 					`${item.id}:${item.status}:${item.updatedAt}:${item.latestArtifactId ?? ""}:${item.latestReviewId ?? ""}`,
 			),
-			artifacts: engine.artifacts.map((item) => `${item.id}:v${item.version}:${item.status}`),
-			reviews: engine.reviews.map((item) => `${item.id}:${item.verdict}`),
-			postCount: engine.postCount,
+			artifacts: artifacts.map((item) => `${item.id}:v${item.version}:${item.status}`),
+			reviews: reviews.map((item) => `${item.id}:${item.verdict}`),
+			postCount,
 			locks: locks.map((lock) => `${lock.resourceKey}:${lock.ownerMemberId}`),
 		});
 	}
@@ -5809,6 +6445,10 @@ export class EngineManager {
 		});
 		if (anyEligiblePending) {
 			this.schedule();
+			return;
+		}
+		if (this.hivesEnabled(engine)) {
+			this.checkQuietHiveTeam(entry, lifecycle, engine, options);
 			return;
 		}
 		const unsettled = engine.assignments.filter((assignment) => !assignmentSettled(assignment));
@@ -5929,6 +6569,182 @@ export class EngineManager {
 				? `Goal 已完成。${situation}请调用 swarm_finish 提交${finishLabel}。`
 				: `Goal 已上报阻塞（${goal.blocked?.reason ?? "未填写原因"}）。${situation}请调用 swarm_finish 提交${finishLabel}，写明阻塞原因与证据。`;
 		void this.promptCoordinator(entry, hint);
+	}
+
+	/**
+	 * Multi-hive counterpart of the single-Goal quiet handling: create the first
+	 * hives, set each hive's Goal, close hives whose Goal is settled, and auto-continue
+	 * one active hive per check with its own fingerprint and no-progress fuse.
+	 */
+	private checkQuietHiveTeam(
+		entry: EngineLive,
+		lifecycle: number,
+		engine: SentinelEngine,
+		options: { retryEmpty?: boolean } = {},
+	): void {
+		const team = engine.kind === "team";
+		const subjectLabel = team ? "蜂群" : "工程";
+		const finishLabel = team && !engine.reportTemplate ? "最终结论" : "总报告";
+		const sourceHint = team ? "任务说明" : "目标清单与指挥思路";
+		const hives = this.store.listHives(engine.id);
+		const openHives = hives.filter((hive) => hive.status === "open");
+		const pauseForNoProgress = (note: string) => {
+			void this.pauseEngineInternal(entry, note, "manual");
+		};
+		if (hives.length === 0) {
+			if (entry.nudges >= MAX_QUIET_NUDGES) {
+				pauseForNoProgress(t("多蜂巢模式尚未创建任何蜂巢且协调者未推进，工程已暂停等待操作员"));
+				return;
+			}
+			entry.nudges += 1;
+			void this.promptCoordinator(
+				entry,
+				`${subjectLabel}当前静默，已开启多蜂巢分区但尚未创建任何蜂巢。请根据${sourceHint}判断任务关联性：相关联的工作放同一蜂巢，互不相关的多条工作流用 swarm_hive_create 各自创建蜂巢；然后为每个蜂巢调用 swarm_goal_set（hive="蜂巢名"）提炼 Goal 与逐条验收标准，再添加成员与发布分工（传 hive）。`,
+			);
+			return;
+		}
+		if (openHives.length === 0) {
+			if (entry.nudges >= MAX_QUIET_NUDGES) {
+				pauseForNoProgress(t("全部蜂巢已结案但协调者未提交收尾，工程已暂停等待操作员"));
+				return;
+			}
+			entry.nudges += 1;
+			void this.promptCoordinator(
+				entry,
+				`全部 ${hives.length} 个蜂巢已结案。请检查全局待办后调用 swarm_finish 提交${finishLabel}。`,
+			);
+			return;
+		}
+		const roundLimit = normalizeTeamGoalRoundLimit(engine.limits.roundLimit);
+		const missingGoal = openHives.filter((hive) => !hive.goal);
+		if (missingGoal.length > 0) {
+			if (entry.nudges >= MAX_QUIET_NUDGES) {
+				pauseForNoProgress(t("多蜂巢模式仍有蜂巢未设定 Goal 且协调者未推进，工程已暂停等待操作员"));
+				return;
+			}
+			entry.nudges += 1;
+			void this.promptCoordinator(
+				entry,
+				`${subjectLabel}当前静默，以下蜂巢尚未设定 Goal：${missingGoal.map((hive) => `「${hive.name}」`).join("、")}。请为每个未设 Goal 的蜂巢调用 swarm_goal_set（hive="蜂巢名"）从${sourceHint}提炼该巢 Goal 与逐条验收标准，再推进成员与分工。`,
+			);
+			return;
+		}
+		const unsettled = engine.assignments.filter((assignment) => !assignmentSettled(assignment));
+		const blockedMembers = engine.members.filter(
+			(member) =>
+				member.role !== "coordinator" &&
+				member.status === "waiting" &&
+				(member.stateReason === "model_error" || member.stateReason === "quota_error"),
+		);
+		const situation =
+			blockedMembers.length > 0
+				? `有成员因模型/额度错误停在等待态（${blockedMembers.map((m) => `@${m.name}:${m.stateReason}`).join("、")}）；成员模型由操作员在「设置 → 模型 → 工程角色分配」里控制，请把分工转给其他成员，或用 swarm_pause 暂停等待操作员处理模型配置。`
+				: unsettled.length > 0
+					? `全队当前静默，但仍有 ${unsettled.length} 项未结案分工（${unsettled.map((a) => `${a.id}[${a.status}]`).join("、")}）。请推进${this.verifiersEnabled(engine) ? "复核/返工" : "未完成分工"}或取消无意义分工。`
+					: "全队当前静默且无未结案分工。";
+		const activeHives = openHives.filter((hive) => hive.goal?.status === "active");
+		if (activeHives.length === 0) {
+			if (entry.nudges >= MAX_QUIET_NUDGES) {
+				pauseForNoProgress(t("蜂巢 Goal 均已达成或上报阻塞但协调者未结案蜂巢，工程已暂停等待操作员"));
+				return;
+			}
+			entry.nudges += 1;
+			void this.promptCoordinator(
+				entry,
+				`以下蜂巢的 Goal 已达成或已上报阻塞：${openHives
+					.map((hive) => `「${hive.name}」(${hive.goal ? teamGoalStatusLabel(hive.goal.status) : "未设置"})`)
+					.join(
+						"、",
+					)}。${situation}请调用 swarm_hive_close（hive="蜂巢名"）逐巢结案；全部蜂巢结案后调用 swarm_finish 提交${finishLabel}。`,
+			);
+			return;
+		}
+		const runnableActive = activeHives.filter((hive) => !hive.goal?.pauseReason);
+		const pausedNotes: string[] = activeHives
+			.filter((hive) => hive.goal?.pauseReason)
+			.map((hive) =>
+				hive.goal?.pauseReason === "limit"
+					? `蜂巢「${hive.name}」Goal 未达成且自动续跑已达上限（${hive.goal.roundsUsed}/${roundLimit} 轮）`
+					: `蜂巢「${hive.name}」Goal 未达成且连续 ${TEAM_GOAL_NO_PROGRESS_LIMIT} 轮没有任何新进展`,
+			);
+		let retryStreak: number | undefined;
+		for (const hive of runnableActive) {
+			const goal = hive.goal;
+			if (!goal || goal.status !== "active") continue;
+			const advance = advanceTeamGoal(goal, roundLimit);
+			if (advance.action === "pause") {
+				this.store.setHiveGoal(hive.id, markTeamGoalAutoPaused(goal, advance.reason, Date.now()));
+				entry.engine = this.store.getEngine(engine.id) ?? entry.engine;
+				this.hooks.onChange(entry.engine);
+				pausedNotes.push(
+					advance.reason === "limit"
+						? `蜂巢「${hive.name}」Goal 未达成且自动续跑已达上限（${goal.roundsUsed}/${roundLimit} 轮）`
+						: `蜂巢「${hive.name}」Goal 未达成且连续 ${TEAM_GOAL_NO_PROGRESS_LIMIT} 轮没有任何新进展`,
+				);
+				continue;
+			}
+			if (advance.action !== "continue") continue;
+			const fingerprint = this.goalStateFingerprint(engine, hive.id);
+			const previous = entry.hiveGoalFingerprints.get(hive.id);
+			const hasNewState = previous === undefined || previous !== fingerprint;
+			const progressed = entry.hiveGoalRoundProgressed.get(hive.id) === true;
+			if (!options.retryEmpty && !hasNewState && !progressed) {
+				const stalled = recordTeamGoalRound(goal, false, Date.now());
+				const fuseHit = stalled.noProgressStreak >= TEAM_GOAL_NO_PROGRESS_LIMIT;
+				this.store.setHiveGoal(
+					hive.id,
+					fuseHit ? markTeamGoalAutoPaused(stalled, "no-progress", Date.now()) : stalled,
+				);
+				entry.engine = this.store.getEngine(engine.id) ?? entry.engine;
+				this.hooks.onChange(entry.engine);
+				if (fuseHit) {
+					pausedNotes.push(
+						`蜂巢「${hive.name}」Goal 未达成且连续 ${TEAM_GOAL_NO_PROGRESS_LIMIT} 轮没有任何新进展`,
+					);
+				} else {
+					retryStreak = Math.max(retryStreak ?? 0, stalled.noProgressStreak);
+				}
+				continue;
+			}
+			const started = startTeamGoalRound(goal, Date.now());
+			this.store.setHiveGoal(hive.id, started);
+			entry.hiveGoalFingerprints.set(hive.id, fingerprint);
+			entry.hiveGoalRoundProgressed.set(hive.id, false);
+			entry.engine = this.store.getEngine(engine.id) ?? entry.engine;
+			this.hooks.onChange(entry.engine);
+			entry.nudges = 0;
+			const hiveAssignments = engine.assignments.filter((item) => (item.hiveId ?? null) === hive.id);
+			const hiveArtifacts = engine.artifacts.filter((item) => (item.hiveId ?? null) === hive.id);
+			const hiveReviews = engine.reviews.filter((item) => (item.hiveId ?? null) === hive.id);
+			const hint = buildTeamGoalContinuationPrompt({
+				goal: started,
+				roundLimit,
+				situation,
+				finishLabel,
+				scopeLabel: hive.name,
+				hiveMode: true,
+				digest: formatSwarmConclusionDigest(hiveAssignments, hiveArtifacts, hiveReviews),
+			});
+			void this.promptCoordinator(entry, hint, { goalRound: true, hiveId: hive.id });
+			return;
+		}
+		const latestHives = this.store.listHives(engine.id);
+		const runnableNow = latestHives.filter(
+			(hive) => hive.status === "open" && hive.goal?.status === "active" && !hive.goal.pauseReason,
+		);
+		if (runnableNow.length === 0 && retryStreak === undefined) {
+			void this.pauseEngineInternal(
+				entry,
+				t("蜂巢 Goal 无法继续自动续跑，工程已暂停等待操作员：{notes}", {
+					notes: pausedNotes.join("；") || "见各蜂巢 Goal 状态",
+				}),
+				"manual",
+			);
+			return;
+		}
+		if (retryStreak !== undefined) {
+			this.scheduleQuietRetry(entry, lifecycle, retryStreak);
+		}
 	}
 
 	/**
@@ -6106,6 +6922,7 @@ export class EngineManager {
 					authorName: "system",
 					authorRole: "system",
 					kind: "system",
+					hiveId: member.hiveId ?? null,
 					body: `【成员长耗时停滞提醒】成员 @${member.name} 本轮已连续执行约 ${elapsedMin} 分钟，且最近 ${quietMin} 分钟内无任何黑板发言、候选成果、复核或新漏洞提交${relatedNote}。请评估该成员是否在慢速死磕单一障碍：如仍在正常深入可结束本轮继续等待；如确已陷入无效循环，可发布新指令转向、调整/拆小分工，或用 swarm_remove_member 替换该成员。`,
 					extraRecipientIds: coordIds,
 				});
@@ -6247,6 +7064,8 @@ export class EngineManager {
 			coordinatorPromptInFlight: false,
 			goalFingerprint: null,
 			goalRoundProgressed: false,
+			hiveGoalFingerprints: new Map(),
+			hiveGoalRoundProgressed: new Map(),
 			lifecycle: 0,
 			deleting: false,
 			nudges: 0,
@@ -6526,7 +7345,26 @@ export function resolveDispatchPreset(
 	return { preset };
 }
 
-function buildSwarmResumePrompt(engine: SentinelEngine, finishLabel: string): string {
+function swarmHiveRuleLines(engine: Pick<SentinelEngine, "capabilities">): string[] {
+	if (engine.capabilities.hives !== true) return [];
+	return [
+		"多蜂巢分区规则（已开启；只有你能看到全部蜂巢，成员只在自己所属蜂巢内活动）：",
+		"- 任务关联性判断：共享目标、资产、依赖或上下文的关联性工作放同一蜂巢；互不相关的多条工作流（例如 CTF 比赛几十道互不相关的题目、多个独立目标）各自新建蜂巢，不要混在一个蜂巢里。",
+		"- 用 swarm_hive_create 创建蜂巢（名称唯一）；每个蜂巢拥有独立的 Goal、成员、黑板消息、对象、分工、成果与复核，默认互不可见。",
+		"- 每个蜂巢都必须单独调用 swarm_goal_set（hive=蜂巢名）提炼该巢 Goal 与逐条验收标准；Goal 进度/达成/阻塞也传 hive。系统按巢独立自动续跑与熔断，续跑轮次上限复用单工程轮数配置。",
+		"- 之后调用 swarm_add_member、swarm_spawn_group、swarm_assign、swarm_object、swarm_post 时用 hive=蜂巢名 指定目标蜂巢（只有一个蜂巢时可省略）；成员一旦加入蜂巢不可跨巢调动或协作。",
+		"- 黑板与 @提及范围：巢内消息只有本巢成员和你可见，@all 只通知本巢成员；用 swarm_read_board 传 hive=蜂巢名 读取单巢完整看板，不传 hive 返回所有蜂巢总览与工程级消息；按 assignment_id / artifact_id 查询时会自动定位所属蜂巢。",
+		"- 项目级资产、漏洞、凭据与授权目标不按蜂巢隔离，仍由各巢按授权范围共享；资源锁与唯一性仍是工程级互斥，跨巢争用会等待或拒绝。",
+		"- 单巢结案：该巢 Goal 已达成或已上报阻塞、全部必需分工已结案且需复核分工有独立通过复核、没有执行中或待通知成员后，调用 swarm_hive_close（hive=蜂巢名）结案；已结案蜂巢拒绝继续写入（成员、分工、对象、消息、成果/复核、资源锁）。",
+		"- 全部蜂巢结案后再调用 swarm_finish 提交报告/结论；仍有未结案蜂巢时会被拒绝。",
+	];
+}
+
+function buildSwarmResumePrompt(
+	engine: SentinelEngine,
+	finishLabel: string,
+	hiveSummaries?: readonly SwarmHiveSummary[],
+): string {
 	const team = engine.kind === "team";
 	const header = team ? "蜂群已恢复运行。" : "Swarm 工程已恢复运行。";
 	const sourceHint = team ? "任务说明" : "目标清单与指挥思路";
@@ -6540,6 +7378,66 @@ function buildSwarmResumePrompt(engine: SentinelEngine, finishLabel: string): st
 		"当前分工：",
 		formatSwarmAssignments(engine.assignments, engine.artifacts, engine.reviews, engine.objects),
 	].join("\n");
+	if (engine.capabilities.hives === true) {
+		const limit = normalizeTeamGoalRoundLimit(engine.limits.roundLimit);
+		const hives = engine.hives ?? [];
+		if (hives.length === 0 || !hiveSummaries || hiveSummaries.length === 0) {
+			return [
+				header,
+				"已开启多蜂巢分区，但尚未创建任何蜂巢。",
+				"",
+				teamLines,
+				"",
+				`请先根据${sourceHint}调用 swarm_hive_create 按独立工作流创建蜂巢（相关联的工作放同一蜂巢，互不相关的任务各建一个蜂巢），并为每个蜂巢调用 swarm_goal_set（hive="蜂巢名"）设定 Goal 与逐条验收标准；之后添加成员、发布分工、读写黑板与对象时通过 hive 参数指定蜂巢。`,
+			].join("\n");
+		}
+		const open = hiveSummaries.filter((summary) => summary.hive.status === "open");
+		const withoutGoal = open.filter((summary) => !summary.hive.goal);
+		const active = open.filter((summary) => summary.hive.goal?.status === "active");
+		const readyToClose = open.filter((summary) => summary.hive.goal && summary.hive.goal.status !== "active");
+		const guidance: string[] = [];
+		if (withoutGoal.length > 0) {
+			guidance.push(
+				`- 以下蜂巢尚未设定 Goal：${withoutGoal.map((summary) => `「${summary.hive.name}」`).join("、")}；请调用 swarm_goal_set（hive="蜂巢名"）为每个未设 Goal 的蜂巢提炼目标与逐条验收标准。`,
+			);
+		}
+		if (active.length > 0) {
+			guidance.push(
+				`- 仍有蜂巢 Goal 进行中：${active
+					.map((summary) => `「${summary.hive.name}」（${summary.hive.goal?.roundsUsed ?? 0}/${limit} 轮）`)
+					.join(
+						"、",
+					)}；请检查各巢待处理通知与阻塞项继续推进，满足全部验收标准后调用 swarm_goal_complete（hive="蜂巢名"），确实无法推进时调用 swarm_goal_blocked（hive="蜂巢名"）。`,
+			);
+		}
+		if (readyToClose.length > 0) {
+			guidance.push(
+				`- 以下蜂巢 Goal 已达成或已上报阻塞：${readyToClose
+					.map(
+						(summary) =>
+							`「${summary.hive.name}」(${teamGoalStatusLabel(summary.hive.goal?.status ?? "active")})`,
+					)
+					.join("、")}；请确认分工与独立复核已结清后调用 swarm_hive_close（hive="蜂巢名"）结案。`,
+			);
+		}
+		guidance.push(
+			open.length === 0
+				? `- 全部 ${hiveSummaries.length} 个蜂巢均已结案：请检查全局待办后调用 swarm_finish 提交${finishLabel}。`
+				: `- 全部蜂巢都结案后，再调用 swarm_finish 提交${finishLabel}。`,
+		);
+		return [
+			header,
+			"当前已开启多蜂巢分区：成员、黑板消息、对象、分工、成果/复核和 Goal 按蜂巢隔离，只有你能看到所有蜂巢；相关联的工作放同一蜂巢，互不相关的任务分巢处理。",
+			"",
+			"【蜂巢总览】",
+			formatSwarmHiveOverview(hiveSummaries, limit),
+			"",
+			"操作提示：",
+			...guidance,
+			"",
+			teamLines,
+		].join("\n");
+	}
 	const goal = engine.goal;
 	if (!goal) {
 		return [
@@ -6609,6 +7507,7 @@ function buildTeamCoordinatorBrief(
 		"- 确实因外部条件无法推进时，调用 swarm_goal_blocked 写明原因与已尝试的证据，随后用 swarm_finish 在结论中写明阻塞。",
 		"- 收尾门槛：未设定 Goal 或 Goal 仍为进行中时，swarm_finish 会被拒绝；只有 Goal 已达成或已上报阻塞后才能收尾。",
 		`- 自动续跑：团队静默且 Goal 未达成时系统自动发起续跑轮次，上限为 ${normalizeTeamGoalRoundLimit(engine.limits.roundLimit)} 轮（复用单工程轮数配置）；达到上限或连续 ${TEAM_GOAL_NO_PROGRESS_LIMIT} 轮没有任何新进展（${verifiersEnabled ? "没有新消息、成果、复核或分工变化" : "没有新消息、成果或分工变化"}）会暂停并等待操作员。`,
+		...swarmHiveRuleLines(engine),
 		"",
 		"Swarm 协作规则：",
 		verifiersEnabled
@@ -6724,6 +7623,7 @@ export function buildCoordinatorBrief(
 		"- 确实因外部条件无法推进时，调用 swarm_goal_blocked 写明原因与已尝试的证据，随后用 swarm_finish 在总报告中写明阻塞。",
 		"- 收尾门槛：未设定 Goal 或 Goal 仍为进行中时，swarm_finish 会被拒绝；只有 Goal 已达成或已上报阻塞后才能收尾。",
 		`- 自动续跑：团队静默且 Goal 未达成时系统自动发起续跑轮次，上限为 ${normalizeTeamGoalRoundLimit(engine.limits.roundLimit)} 轮；达到上限或连续 ${TEAM_GOAL_NO_PROGRESS_LIMIT} 轮没有任何新进展（${verifiersEnabled ? "没有新消息、成果、复核或分工变化" : "没有新消息、成果或分工变化"}）会暂停并等待操作员。`,
+		...swarmHiveRuleLines(engine),
 		"",
 		"Swarm 协作规则：",
 		verifiersEnabled
@@ -6773,7 +7673,10 @@ export function buildCoordinatorBrief(
 	].join("\n");
 }
 
-function buildSnapshotReport(engine: SentinelEngine): { filename: string; markdown: string } {
+function buildSnapshotReport(
+	engine: SentinelEngine,
+	hivePostCounts?: ReadonlyMap<string, number>,
+): { filename: string; markdown: string } {
 	const statusLabels: Record<string, string> = {
 		scheduled: t("已计划"),
 		running: t("运行中"),
@@ -6798,6 +7701,26 @@ function buildSnapshotReport(engine: SentinelEngine): { filename: string; markdo
 			`- 分工数：${engine.assignments.length}`,
 			`- 黑板消息数：${engine.postCount}`,
 			"",
+		);
+		const hives = engine.hives ?? [];
+		if (engine.capabilities.hives === true && hives.length > 0) {
+			const summaries = buildSwarmHiveSummaries({
+				hives,
+				members: engine.members,
+				assignments: engine.assignments,
+				artifacts: engine.artifacts,
+				reviews: engine.reviews,
+				posts: [],
+				postCounts: hivePostCounts,
+			});
+			lines.push(
+				"## 蜂巢概览",
+				"",
+				formatSwarmHiveOverview(summaries, normalizeTeamGoalRoundLimit(engine.limits.roundLimit)),
+				"",
+			);
+		}
+		lines.push(
 			"## 团队成员",
 			"",
 			formatSwarmRoster(engine.members),

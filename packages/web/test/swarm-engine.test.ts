@@ -3744,3 +3744,501 @@ describe("resource lock lifecycle, workspace snapshots, session forks, board fol
 		expect(h.board(run).members.filter((m) => m.status !== "removed")).toHaveLength(32);
 	});
 });
+
+describe("multi-hive partitioning", () => {
+	async function runTool(h: Harness, run: Run, name: string, params: Record<string, unknown> = {}): Promise<ToolCall> {
+		const result = await call(toolNamed(h.tools(run), name), params);
+		await drain();
+		return result;
+	}
+
+	async function hiveSetup(overrides: Partial<SentinelEngineCreateInput> = {}): Promise<Harness> {
+		return setup({
+			input: {
+				kind: "team",
+				brief: "多蜂巢任务说明",
+				reportTemplateId: undefined,
+				capabilities: { hives: true, localBoard: false },
+				...overrides,
+			},
+		});
+	}
+
+	async function createHive(h: Harness, run: Run, name: string, description?: string): Promise<void> {
+		const result = await runTool(h, run, "swarm_hive_create", { name, ...(description ? { description } : {}) });
+		expect(result.isError).toBe(false);
+	}
+
+	async function setHiveGoal(
+		h: Harness,
+		run: Run,
+		hive: string,
+		options: { objective?: string; criteria?: string[] } = {},
+	): Promise<ToolCall> {
+		return runTool(h, run, "swarm_goal_set", {
+			hive,
+			objective: options.objective ?? `完成 ${hive} 蜂巢的全部要求`,
+			criteria: options.criteria ?? [`提供 ${hive} 的原始证据`],
+		});
+	}
+
+	async function completeHiveGoal(h: Harness, run: Run, hive: string): Promise<ToolCall> {
+		const row = h.board(run).hives?.find((item) => item.name === hive || item.handle === hive || item.id === hive);
+		const goal = row?.goal;
+		if (!goal) throw new Error(`Missing goal for hive ${hive}`);
+		return runTool(h, run, "swarm_goal_complete", {
+			hive,
+			goal_id: goal.id,
+			summary: `${hive} 已全部完成`,
+			evidence: [`/work/evidence/${hive}.md`],
+			criteria: goal.criteria.map((criterion) => ({ criterion, met: true, evidence: `证据-${hive}` })),
+		});
+	}
+
+	async function addHiveWaiting(
+		h: Harness,
+		run: Run,
+		hive: string,
+		name: string,
+		role: "executor" | "verifier" = "executor",
+	): Promise<void> {
+		const added = await runTool(h, run, "swarm_add_member", {
+			hive,
+			name,
+			role,
+			brief: `${name} 负责 ${hive} 蜂巢的任务。`,
+		});
+		expect(added.isError).toBe(false);
+		await h.settle(run, name);
+	}
+
+	test("a hive-enabled run starts with hive guidance and gates writes until a hive exists", async () => {
+		const h = await hiveSetup();
+		const run = h.first;
+		const engine = h.board(run);
+		expect(engine.capabilities).toMatchObject({ hives: true });
+		expect(engine.hives).toEqual([]);
+		expect(engine.goal).toBeNull();
+		expect(run.coordinator.prompts[0]).toContain("已开启多蜂巢分区");
+		expect(run.coordinator.prompts[0]).toContain("swarm_hive_create");
+		expect(run.coordinator.prompts[0]).toContain('swarm_goal_set（hive="蜂巢名"）');
+
+		const toolNames = h.tools(run).map((tool) => tool.name);
+		expect(toolNames).toEqual(expect.arrayContaining(["swarm_hive_create", "swarm_hive_close"]));
+		expect(await runTool(h, run, "swarm_post", { body: "还没有蜂巢" })).toEqual({
+			text: "黑板发帖失败：尚未创建任何蜂巢：请先调用 swarm_hive_create 创建蜂巢分区",
+			isError: true,
+		});
+		expect(await runTool(h, run, "swarm_goal_set", { objective: "o", criteria: ["c"] })).toEqual({
+			text: "设定 Goal 失败：尚未创建任何蜂巢：请先调用 swarm_hive_create 创建蜂巢分区",
+			isError: true,
+		});
+
+		await createHive(h, run, "web", "主站");
+		expect(h.board(run).hives).toMatchObject([{ name: "web", handle: "web", status: "open", goal: null }]);
+		expect(await runTool(h, run, "swarm_hive_create", { name: "WEB" })).toEqual({
+			text: "创建蜂巢失败：已存在同名蜂巢「web」",
+			isError: true,
+		});
+
+		// With exactly one hive, omitting hive selects it; the engine-level Goal stays null.
+		const goal = await setHiveGoal(h, run, "web");
+		expect(goal.isError).toBe(false);
+		expect(h.board(run).goal).toBeNull();
+		expect(h.board(run).hives?.[0]?.goal?.objective).toBe("完成 web 蜂巢的全部要求");
+		const posted = await runTool(h, run, "swarm_post", { body: "单巢自动落位" });
+		expect(posted.isError).toBe(false);
+		const hivePost = h.posts(run).find((post) => post.body === "单巢自动落位");
+		expect(hivePost?.hiveId).toBe(h.board(run).hives?.[0]?.id);
+	});
+
+	test("hive isolation covers members, assignments, posts, objects and member board reads", async () => {
+		const h = await hiveSetup();
+		const run = h.first;
+		await createHive(h, run, "web");
+		await createHive(h, run, "pwn");
+		const web = h.board(run).hives?.find((hive) => hive.name === "web");
+		const pwn = h.board(run).hives?.find((hive) => hive.name === "pwn");
+		if (!web || !pwn) throw new Error("Missing hives");
+		expect((await setHiveGoal(h, run, "web")).isError).toBe(false);
+
+		await addHiveWaiting(h, run, "web", "web1");
+		await addHiveWaiting(h, run, "web", "webcheck", "verifier");
+		await addHiveWaiting(h, run, "pwn", "pwn1");
+		await addHiveWaiting(h, run, "pwn", "pwncheck", "verifier");
+		const engine = h.board(run);
+		expect(engine.members.find((member) => member.name === "web1")?.hiveId).toBe(web.id);
+		expect(engine.members.find((member) => member.name === "pwn1")?.hiveId).toBe(pwn.id);
+		expect(engine.members.find((member) => member.role === "coordinator")?.hiveId ?? null).toBeNull();
+		const web1Ask = [...h.asks].reverse().find((ask) => ask.taskTitle === "@web1");
+		expect(web1Ask?.appendPrompt).toContain("蜂巢隔离：你属于蜂巢「web」");
+
+		expect((await runTool(h, run, "swarm_object", { action: "add", label: "web-portal", hive: "web" })).isError).toBe(
+			false,
+		);
+		expect((await runTool(h, run, "swarm_object", { action: "add", label: "pwn-binary", hive: "pwn" })).isError).toBe(
+			false,
+		);
+		const objects = h.board(run).objects;
+		expect(objects.find((object) => object.label === "web-portal")?.hiveId).toBe(web.id);
+		const pwnObject = objects.find((object) => object.label === "pwn-binary");
+		expect(pwnObject?.hiveId).toBe(pwn.id);
+		if (!pwnObject) throw new Error("Missing pwn object");
+
+		const assigned = await runTool(h, run, "swarm_assign", {
+			hive: "web",
+			title: "Web 入口排查",
+			objective: "检查登录口",
+			owner: "web1",
+			criteria: ["提供证据"],
+			requires_review: false,
+		});
+		expect(assigned.isError).toBe(false);
+		await h.settle(run, "web1");
+		const webAssignment = h.board(run).assignments.find((assignment) => assignment.title === "Web 入口排查");
+		if (!webAssignment) throw new Error("Missing web assignment");
+		expect(webAssignment.hiveId).toBe(web.id);
+		expect(h.posts(run).find((post) => post.assignmentId === webAssignment.id)?.hiveId).toBe(web.id);
+
+		// Cross-hive owner, verifier, object and hive-less writes are refused.
+		const crossOwner = await runTool(h, run, "swarm_assign", {
+			hive: "web",
+			title: "越权负责人",
+			objective: "o",
+			owner: "pwn1",
+			criteria: ["c"],
+			requires_review: false,
+		});
+		expect(crossOwner.isError).toBe(true);
+		expect(crossOwner.text).toContain("负责人 @pwn1 不在当前蜂巢「web」，不能跨巢分工");
+		const crossVerifier = await runTool(h, run, "swarm_assign", {
+			hive: "web",
+			title: "越权验证者",
+			objective: "o",
+			owner: "web1",
+			verifier: "pwncheck",
+			criteria: ["c"],
+		});
+		expect(crossVerifier.isError).toBe(true);
+		expect(crossVerifier.text).toContain("验证者 @pwncheck 不在当前蜂巢「web」，不能跨巢复核");
+		const crossObject = await runTool(h, run, "swarm_assign", {
+			hive: "web",
+			title: "越权对象",
+			objective: "o",
+			owner: "web1",
+			object_id: pwnObject.id,
+			criteria: ["c"],
+			requires_review: false,
+		});
+		expect(crossObject.isError).toBe(true);
+		expect(crossObject.text).toContain(`对象 ${pwnObject.id} 不属于当前蜂巢「web」，不能跨巢使用`);
+		expect(await runTool(h, run, "swarm_post", { body: "未指定蜂巢" })).toEqual({
+			text: "黑板发帖失败：当前有 2 个蜂巢（web、pwn），请通过 hive 参数指定要操作的蜂巢",
+			isError: true,
+		});
+
+		// Members never see hive or goal tools, and only read their own hive.
+		const memberToolNames = h.asks.at(-1)?.memberTools.map((tool) => tool.name) ?? [];
+		expect(memberToolNames).not.toContain("swarm_hive_create");
+		expect(memberToolNames).not.toContain("swarm_goal_set");
+		await runTool(h, run, "swarm_post", { hive: "web", body: "web 专属内容" });
+		await runTool(h, run, "swarm_post", { hive: "pwn", body: "pwn 专属内容" });
+		const webRead = await h.use(run, "web1", "swarm_read_board", {});
+		expect(webRead.isError).toBe(false);
+		expect(webRead.text).toContain("【当前蜂巢】web");
+		expect(webRead.text).toContain("web 专属内容");
+		expect(webRead.text).toContain("Web 入口排查");
+		expect(webRead.text).not.toContain("pwn 专属内容");
+		expect(webRead.text).not.toContain("pwn-binary");
+		expect(webRead.text).not.toContain("完成 web 蜂巢的全部要求");
+		const pwnRead = await h.use(run, "pwn1", "swarm_read_board", {});
+		expect(pwnRead.text).toContain("pwn 专属内容");
+		expect(pwnRead.text).not.toContain("web 专属内容");
+		expect(pwnRead.text).not.toContain("Web 入口排查");
+		const crossRead = await h.use(run, "pwn1", "swarm_read_board", { assignment_id: webAssignment.id });
+		expect(crossRead.text).toBe(`分工 ${webAssignment.id} 不存在。`);
+
+		// Cross-hive mentions do not resolve or notify, while @all stays inside the hive.
+		const crossMention = await runTool(h, run, "swarm_post", {
+			hive: "web",
+			body: "@pwn1 来看一下",
+			mentions: ["pwn1"],
+		});
+		expect(crossMention.isError).toBe(false);
+		const crossPost = h.posts(run).at(-1);
+		expect(crossPost).toMatchObject({ hiveId: web.id, mentions: [] });
+		expect(h.deliveries(run, "pwn1").some((delivery) => delivery.postId === crossPost?.id)).toBe(false);
+		const broadcast = await runTool(h, run, "swarm_post", { hive: "web", body: "@all 本巢集合" });
+		expect(broadcast.isError).toBe(false);
+		const broadcastPost = h.posts(run).at(-1);
+		const notified = h.internals.store
+			.listEngineDeliveries(run.engineId)
+			.filter((delivery) => delivery.postId === broadcastPost?.id)
+			.map((delivery) => h.board(run).members.find((member) => member.id === delivery.recipientMemberId)?.name)
+			.sort();
+		expect(notified).toEqual(["web1", "webcheck"]);
+
+		// A member post is written inside its own hive.
+		const memberPost = await h.use(run, "web1", "swarm_post", { body: "web1 的进展" });
+		expect(memberPost.isError).toBe(false);
+		expect(h.posts(run).at(-1)).toMatchObject({ authorName: "web1", hiveId: web.id });
+		await h.settle(run, "web1");
+
+		// Coordinator reads: overview, single hive and auto-locate by assignment id.
+		const overview = await runTool(h, run, "swarm_read_board", {});
+		expect(overview.text).toContain("【蜂巢总览】");
+		expect(overview.text).toContain("「web」");
+		expect(overview.text).toContain("「pwn」");
+		const webBoard = await runTool(h, run, "swarm_read_board", { hive: "web" });
+		expect(webBoard.text).toContain(`【当前蜂巢】web（${web.id}）`);
+		expect(webBoard.text).toContain("完成 web 蜂巢的全部要求");
+		expect(webBoard.text).toContain("web 专属内容");
+		expect(webBoard.text).not.toContain("pwn 专属内容");
+		const detail = await runTool(h, run, "swarm_read_board", { assignment_id: webAssignment.id });
+		expect(detail.text).toContain(`【分工 ${webAssignment.id}】「Web 入口排查」`);
+		expect(detail.text).toContain("检查登录口");
+		expect(detail.text).not.toContain("pwn 专属内容");
+		expect(await runTool(h, run, "swarm_read_board", { hive: "nope" })).toEqual({
+			text: "读板失败：蜂巢「nope」不存在；现有蜂巢：web、pwn",
+			isError: false,
+		});
+	});
+
+	test("each hive owns its Goal; closing requires settled work and closed hives reject writes; finish needs every hive closed", async () => {
+		const h = await hiveSetup();
+		const run = h.first;
+		await createHive(h, run, "web");
+		await createHive(h, run, "pwn");
+		await addHiveWaiting(h, run, "web", "web1");
+		await addHiveWaiting(h, run, "pwn", "pwn1");
+
+		expect(await runTool(h, run, "swarm_hive_close", { hive: "nope" })).toEqual({
+			text: "结案蜂巢失败：蜂巢「nope」不存在",
+			isError: true,
+		});
+		const noGoal = await runTool(h, run, "swarm_hive_close", { hive: "web" });
+		expect(noGoal.isError).toBe(true);
+		expect(noGoal.text).toContain('蜂巢「web」还没有 Goal：请先调用 swarm_goal_set（hive="web"）设定 Goal');
+
+		expect((await setHiveGoal(h, run, "web")).isError).toBe(false);
+		expect((await setHiveGoal(h, run, "pwn")).isError).toBe(false);
+		expect(await setHiveGoal(h, run, "web")).toEqual({
+			text: "设定 Goal 失败：蜂巢「web」已有 Goal（进行中），不能重复设定或覆盖；请围绕现有 Goal 推进。",
+			isError: true,
+		});
+		expect(h.board(run).goal).toBeNull();
+		const goals = h.board(run).hives?.map((hive) => hive.goal?.id);
+		expect(goals).toHaveLength(2);
+		expect(goals?.[0]).not.toBe(goals?.[1]);
+		const ambiguous = await runTool(h, run, "swarm_goal_progress", { done: [], todo: [] });
+		expect(ambiguous.isError).toBe(true);
+		expect(ambiguous.text).toContain("请通过 hive 参数指定要操作的蜂巢");
+
+		const activeClose = await runTool(h, run, "swarm_hive_close", { hive: "web" });
+		expect(activeClose.isError).toBe(true);
+		expect(activeClose.text).toContain("蜂巢「web」的 Goal 尚未达成");
+
+		expect(
+			(
+				await runTool(h, run, "swarm_assign", {
+					hive: "web",
+					title: "Web 入口排查",
+					objective: "检查登录口",
+					owner: "web1",
+					criteria: ["提供证据"],
+					requires_review: false,
+				})
+			).isError,
+		).toBe(false);
+		await h.settle(run, "web1");
+		const assignment = h.board(run).assignments.find((item) => item.title === "Web 入口排查");
+		if (!assignment) throw new Error("Missing assignment");
+		expect((await completeHiveGoal(h, run, "web")).isError).toBe(false);
+		expect((await completeHiveGoal(h, run, "pwn")).isError).toBe(false);
+		expect(h.board(run).hives?.find((hive) => hive.name === "web")?.goal?.status).toBe("completed");
+		expect(h.board(run).hives?.find((hive) => hive.name === "pwn")?.goal?.status).toBe("completed");
+
+		const openWork = await runTool(h, run, "swarm_hive_close", { hive: "web" });
+		expect(openWork.isError).toBe(true);
+		expect(openWork.text).toContain("蜂巢「web」还有 1 项必需分工未结案");
+
+		const submitted = await h.use(run, "web1", "swarm_submit_artifact", {
+			assignment_id: assignment.id,
+			summary: "已确认登录口",
+			conclusion: "登录接口缺少限速",
+			evidence_refs: [{ kind: "file", ref: "/work/evidence/web.txt", label: "响应样本" }],
+		});
+		expect(submitted.isError).toBe(false);
+		const closedWeb = await runTool(h, run, "swarm_hive_close", { hive: "web", note: "Web 已交付" });
+		expect(closedWeb.isError).toBe(false);
+		expect(closedWeb.text).toContain("蜂巢");
+		expect(closedWeb.text).toContain("已结案");
+		expect(h.board(run).hives?.find((hive) => hive.name === "web")).toMatchObject({
+			status: "closed",
+			closeNote: "Web 已交付",
+		});
+		expect(h.posts(run).at(-1)).toMatchObject({ hiveId: h.board(run).hives?.[0]?.id, kind: "system" });
+
+		for (const attempt of [
+			await runTool(h, run, "swarm_post", { hive: "web", body: "结案后发帖" }),
+			await runTool(h, run, "swarm_add_member", { hive: "web", name: "web2", role: "executor", brief: "b" }),
+			await runTool(h, run, "swarm_object", { action: "add", hive: "web", label: "迟到对象" }),
+			await runTool(h, run, "swarm_assign", {
+				hive: "web",
+				title: "迟到分工",
+				objective: "o",
+				owner: "web1",
+				criteria: ["c"],
+				requires_review: false,
+			}),
+			await h.use(run, "web1", "swarm_post", { body: "结案后成员发帖" }),
+		]) {
+			expect(attempt.isError).toBe(true);
+			expect(attempt.text).toContain("蜂巢「web」已结案，不能再执行该操作");
+		}
+		expect(await runTool(h, run, "swarm_hive_close", { hive: "web" })).toEqual({
+			text: "结案蜂巢失败：蜂巢「web」已结案",
+			isError: true,
+		});
+
+		const finishEarly = await runTool(h, run, "swarm_finish", { report: "# 最终结论" });
+		expect(finishEarly.isError).toBe(true);
+		expect(finishEarly.text).toContain("还有 1 个蜂巢未结案（pwn）");
+		expect((await runTool(h, run, "swarm_hive_close", { hive: "pwn", note: "PWN 完成" })).isError).toBe(false);
+		const finished = await runTool(h, run, "swarm_finish", { report: "# 最终结论\n\n全部蜂巢结案。" });
+		expect(finished).toEqual({ text: "已结束，最终结论已保存。", isError: false });
+		expect(h.board(run).status).toBe("completed");
+		expect(h.board(run).report).toBe("# 最终结论\n\n全部蜂巢结案。");
+	});
+
+	test("coordinator reads the overview, single hive and auto-located detail", async () => {
+		const h = await hiveSetup();
+		const run = h.first;
+		await createHive(h, run, "web");
+		await createHive(h, run, "pwn");
+		await addHiveWaiting(h, run, "web", "web1");
+		await setHiveGoal(h, run, "web", { objective: "Web 总目标" });
+		await setHiveGoal(h, run, "pwn", { objective: "PWN 总目标" });
+		await h.settle(run, "web1");
+
+		const overview = await runTool(h, run, "swarm_read_board", {});
+		expect(overview.text).toContain("【蜂巢总览】");
+		expect(overview.text).toContain("Goal：进行中");
+		expect(overview.text).toContain("目标：Web 总目标");
+		expect(overview.text).toContain("目标：PWN 总目标");
+		expect(overview.text).not.toContain("【当前蜂巢】");
+
+		const one = await runTool(h, run, "swarm_read_board", { hive: "web" });
+		expect(one.text).toContain("【当前蜂巢】web（");
+		expect(one.text).toContain("目标：Web 总目标");
+		expect(one.text).not.toContain("目标：PWN 总目标");
+		expect(one.text).not.toContain("pwn1");
+	});
+
+	test("a run without hives rejects hive options at the port", async () => {
+		const h = await setup();
+		const run = h.first;
+		const port = h.internals.coordinatorPort(run.entry);
+		expect(await port.createHive({ name: "web" })).toEqual({
+			error: "当前工程未开启多蜂巢分区，不能创建蜂巢",
+		});
+		expect(await port.closeHive({ hive: "web" })).toEqual({
+			error: "当前工程未开启多蜂巢分区，不能结案蜂巢",
+		});
+		expect(await port.post({ body: "hello", hive: "web" })).toEqual({
+			error: "当前工程未开启多蜂巢分区，不能使用 hive 参数",
+		});
+		expect(port.readBoard({ hive: "web" }).error).toBe("当前工程未开启多蜂巢分区，不能使用 hive 参数");
+		expect(port.goalState?.("web")).toEqual({ goal: null, error: "当前工程未开启多蜂巢分区，不能使用 hive 参数" });
+	});
+
+	test("quiet checks auto-continue one hive at a time with per-hive rounds and progress", async () => {
+		const h = await hiveSetup({ limits: { ...LIMITS, roundLimit: 10 } });
+		const run = h.first;
+		await createHive(h, run, "web");
+		await createHive(h, run, "pwn");
+		await setHiveGoal(h, run, "web");
+		await setHiveGoal(h, run, "pwn");
+
+		// Close the opening quiet nudge: the first hive starts its first automatic round.
+		await h.endTurn(run);
+		expect(run.coordinator.prompts.at(-1)).toContain("【Goal 自动续跑】[web] 第 1/10 轮");
+		expect(run.coordinator.prompts.at(-1)).toContain("当前续跑范围：蜂巢「web」");
+		expect(run.coordinator.prompts.at(-1)).toContain('hive="web"');
+		expect(run.coordinator.prompts.at(-1)).toContain("swarm_hive_close");
+		expect(h.board(run).hives?.find((hive) => hive.name === "web")?.goal).toMatchObject({
+			roundsUsed: 1,
+			noProgressStreak: 0,
+		});
+		expect(h.board(run).hives?.find((hive) => hive.name === "pwn")?.goal?.roundsUsed).toBe(0);
+
+		// An empty round counts a strike on web, and the next check moves on to pwn.
+		await h.endTurn(run);
+		expect(run.coordinator.prompts.at(-1)).toContain("【Goal 自动续跑】[pwn] 第 1/10 轮");
+		expect(h.board(run).hives?.find((hive) => hive.name === "web")?.goal).toMatchObject({
+			roundsUsed: 1,
+			noProgressStreak: 1,
+		});
+		expect(h.board(run).hives?.find((hive) => hive.name === "pwn")?.goal).toMatchObject({
+			roundsUsed: 1,
+			noProgressStreak: 0,
+		});
+
+		// New state in pwn resets its fuse and immediately starts its next round;
+		// web stays stuck at its own strike count.
+		expect((await runTool(h, run, "swarm_object", { action: "add", label: "pwn 材料", hive: "pwn" })).isError).toBe(
+			false,
+		);
+		await h.endTurn(run);
+		expect(run.coordinator.prompts.at(-1)).toContain("【Goal 自动续跑】[pwn] 第 2/10 轮");
+		expect(h.board(run).hives?.find((hive) => hive.name === "pwn")?.goal).toMatchObject({
+			roundsUsed: 2,
+			noProgressStreak: 0,
+		});
+		expect(h.board(run).hives?.find((hive) => hive.name === "web")?.goal).toMatchObject({
+			roundsUsed: 1,
+			noProgressStreak: 2,
+		});
+	});
+
+	test("a hive Goal that reaches the round limit pauses the run; operator resume resets it", async () => {
+		const h = await hiveSetup({ limits: { ...LIMITS, roundLimit: 1 } });
+		const run = h.first;
+		await createHive(h, run, "web");
+		await setHiveGoal(h, run, "web");
+
+		await h.endTurn(run);
+		expect(run.coordinator.prompts.at(-1)).toContain("【Goal 自动续跑】[web] 第 1/1 轮");
+		expect(h.board(run).hives?.[0]?.goal?.roundsUsed).toBe(1);
+
+		await h.endTurn(run);
+		const paused = h.board(run);
+		expect([paused.status, paused.pauseNote]).toEqual([
+			"paused",
+			"蜂巢 Goal 无法继续自动续跑，工程已暂停等待操作员：蜂巢「web」Goal 未达成且自动续跑已达上限（1/1 轮）",
+		]);
+		expect(paused.hives?.[0]?.goal).toMatchObject({
+			status: "active",
+			roundsUsed: 1,
+			pauseReason: "limit",
+		});
+
+		h.attach(run);
+		const resuming = h.manager.resumeEngine(run.engineId);
+		await vi.waitFor(() => expect(run.coordinator.prompts).toHaveLength(1));
+		expect(run.coordinator.prompts[0]).toContain("已开启多蜂巢分区");
+		expect(run.coordinator.prompts[0]).toContain("仍有蜂巢 Goal 进行中：「web」（0/1 轮）");
+		expect(run.coordinator.prompts[0]).toContain("全部蜂巢都结案后，再调用 swarm_finish");
+		run.coordinator.finish();
+		await resuming;
+		await drain();
+		const resumed = h.board(run);
+		expect(resumed.status).toBe("running");
+		expect(resumed.hives?.[0]?.goal).toMatchObject({
+			status: "active",
+			roundsUsed: 1,
+			noProgressStreak: 0,
+		});
+		expect(resumed.hives?.[0]?.goal?.pauseReason).toBeUndefined();
+	});
+});

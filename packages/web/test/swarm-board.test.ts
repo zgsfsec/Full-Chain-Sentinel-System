@@ -14,18 +14,21 @@ import type {
 	SentinelEngineEvent,
 	SentinelSwarmArtifact,
 	SentinelSwarmAssignment,
+	SentinelSwarmHive,
 	SentinelSwarmMember,
 	SentinelSwarmObject,
 	SentinelSwarmPost,
 	SentinelSwarmReview,
 } from "../src/protocol.ts";
 import {
+	buildSwarmHiveSummaries,
 	buildWakePrompt,
 	extractMentionTokens,
 	findUnconfirmedWriteTools,
 	formatPostLine,
 	formatSwarmAssignments,
 	formatSwarmConclusionDigest,
+	formatSwarmHiveOverview,
 	formatSwarmObjects,
 	formatSwarmRoster,
 	normalizeEvidenceRefs,
@@ -36,6 +39,7 @@ import {
 	parseSwarmMemberName,
 	resolveSwarmMentions,
 } from "../src/swarm-board.ts";
+import { completeTeamGoal, createTeamGoal, recordTeamGoalProgress } from "../src/swarm-goal.ts";
 
 let nextId = 0;
 
@@ -785,5 +789,232 @@ describe("wake prompt", () => {
 		expect(
 			buildWakePrompt({ member: team().recon, posts: [post(1, "x")], assignments: [], unconfirmedWrites: [] }),
 		).not.toContain("重启恢复");
+	});
+});
+
+describe("multi-hive formatting and summaries", () => {
+	function hive(id: string, seq: number, name: string, overrides: Partial<SentinelSwarmHive> = {}): SentinelSwarmHive {
+		return {
+			id,
+			engineId: "e1",
+			seq,
+			name,
+			handle: normalizeSwarmHandle(name),
+			description: null,
+			status: "open",
+			goal: null,
+			closedAt: null,
+			closeNote: null,
+			createdAt: seq,
+			updatedAt: seq,
+			...overrides,
+		};
+	}
+
+	test("post lines and wake prompts show the hive a member belongs to", () => {
+		const t = team();
+		const labeled = formatPostLine({ ...post(7, "开始排查"), hiveId: "h1" }, { hiveName: "web" });
+		expect(labeled.startsWith("#7 [蜂巢：web] [协调者 @coordinator] (message)")).toBe(true);
+
+		const prompt = buildWakePrompt({
+			member: t.web1,
+			hiveName: "web",
+			posts: [{ ...post(1, "本巢消息"), hiveId: "h1" }],
+			assignments: [],
+		});
+		expect(prompt).toContain("你所在蜂巢：「web」");
+		expect(prompt).toContain("本巢的黑板消息、成员、对象、分工与成果只在本巢内可见");
+		expect(prompt).toContain("#1 [蜂巢：web] [协调者 @coordinator]");
+
+		// The coordinator sees posts from several hives and each line names its own hive.
+		const cross = buildWakePrompt({
+			member: t.coordinator,
+			hiveNames: new Map([
+				["h1", "web"],
+				["h2", "pwn"],
+			]),
+			posts: [
+				{ ...post(1, "来自 web"), hiveId: "h1" },
+				{ ...post(2, "来自 pwn"), hiveId: "h2" },
+				{ ...post(3, "工程级"), hiveId: null },
+			],
+			assignments: [],
+		});
+		expect(cross).not.toContain("你所在蜂巢");
+		expect(cross).toContain("#1 [蜂巢：web]");
+		expect(cross).toContain("#2 [蜂巢：pwn]");
+		expect(cross).toContain("#3 [协调者 @coordinator] (message)");
+	});
+
+	test("hive summaries count members, work, artifacts, reviews and posts per hive", () => {
+		const t = team();
+		const hives = [hive("h1", 1, "web"), hive("h2", 2, "pwn")];
+		const webMember = { ...t.web1, hiveId: "h1" };
+		const removed = {
+			...member("executor", "old"),
+			id: "m-removed",
+			hiveId: "h1",
+			status: "removed" as const,
+			removedAt: 2,
+		};
+		const pwnMember = { ...t.recon, id: "m-pwn", name: "pwn1", handle: "pwn1", hiveId: "h2" };
+		const coordinator = { ...t.coordinator, hiveId: null };
+		const baseAssignment: SentinelSwarmAssignment = {
+			id: "a1",
+			engineId: "e1",
+			hiveId: "h1",
+			seq: 1,
+			title: "登录面",
+			objective: "o",
+			target: null,
+			objectId: null,
+			kind: "general",
+			ownerMemberId: webMember.id,
+			ownerName: webMember.name,
+			verifierMemberId: null,
+			verifierName: null,
+			scopeRules: "",
+			criteria: [],
+			requiresReview: false,
+			sourceArtifactId: null,
+			sourceReviewId: null,
+			status: "submitted",
+			latestArtifactId: "art1",
+			latestReviewId: null,
+			createdAt: 1,
+			updatedAt: 1,
+		};
+		const assignments: SentinelSwarmAssignment[] = [
+			baseAssignment,
+			{ ...baseAssignment, id: "a2", seq: 2, status: "in_progress", title: "后台" },
+			{ ...baseAssignment, id: "a3", seq: 3, hiveId: "h2", status: "cancelled" },
+		];
+		const artifacts: SentinelSwarmArtifact[] = [
+			{
+				id: "art1",
+				engineId: "e1",
+				hiveId: "h1",
+				assignmentId: "a1",
+				kind: "finding",
+				version: 1,
+				authorMemberId: webMember.id,
+				authorName: webMember.name,
+				summary: "s",
+				conclusion: "c",
+				evidenceRefs: [],
+				status: "approved",
+				createdAt: 1,
+			},
+			{
+				id: "art2",
+				engineId: "e1",
+				hiveId: "h2",
+				assignmentId: "a3",
+				kind: "general",
+				version: 1,
+				authorMemberId: pwnMember.id,
+				authorName: pwnMember.name,
+				summary: "s",
+				conclusion: "c",
+				evidenceRefs: [],
+				status: "submitted",
+				createdAt: 1,
+			},
+		];
+		const reviews: SentinelSwarmReview[] = [
+			{
+				id: "rev1",
+				engineId: "e1",
+				hiveId: "h1",
+				assignmentId: "a1",
+				artifactId: "art1",
+				artifactVersion: 1,
+				verifierMemberId: t.auditor.id,
+				verifierName: t.auditor.name,
+				verdict: "approved",
+				summary: "ok",
+				issues: [],
+				checkedEvidence: [],
+				createdAt: 2,
+			},
+		];
+		const posts: SentinelSwarmPost[] = [
+			{ ...post(1, "web-1"), hiveId: "h1" },
+			{ ...post(2, "web-2"), hiveId: "h1" },
+			{ ...post(3, "pwn-1"), hiveId: "h2" },
+			{ ...post(4, "engine"), hiveId: null },
+		];
+		const summaries = buildSwarmHiveSummaries({
+			hives,
+			members: [coordinator, webMember, removed, pwnMember],
+			assignments,
+			artifacts,
+			reviews,
+			posts,
+			postCounts: new Map([["h1", 5]]),
+		});
+		expect(summaries.map((item) => item.hive.name)).toEqual(["web", "pwn"]);
+		expect(summaries[0]).toMatchObject({
+			memberCount: 1,
+			openAssignmentCount: 1,
+			settledAssignmentCount: 1,
+			artifactCount: 1,
+			reviewCount: 1,
+			postCount: 5,
+		});
+		expect(summaries[1]).toMatchObject({
+			memberCount: 1,
+			openAssignmentCount: 0,
+			settledAssignmentCount: 1,
+			artifactCount: 1,
+			reviewCount: 0,
+			postCount: 1,
+		});
+	});
+
+	test("the hive overview lists each hive status, Goal and close notes", () => {
+		expect(formatSwarmHiveOverview([], 3)).toContain("尚无蜂巢");
+		const activeGoal = recordTeamGoalProgress(
+			createTeamGoal({ id: "goal-web", objective: "打进 Web 后台", criteria: ["拿到后台截图"], at: 100 }),
+			{ done: ["枚举登录口"], todo: ["拿到后台截图"], blockers: [] },
+			110,
+		);
+		const completedGoal = completeTeamGoal(
+			createTeamGoal({ id: "goal-pwn", objective: "拿到 pwn 1", criteria: ["读到 flag"], at: 100 }),
+			{
+				summary: "已读到 flag",
+				evidence: ["/work/flag.txt"],
+				criteria: [{ criterion: "读到 flag", met: true, evidence: "cat /work/flag.txt" }],
+				at: 120,
+			},
+		);
+		const summaries = buildSwarmHiveSummaries({
+			hives: [
+				hive("h1", 1, "web", { description: "主站打点", goal: activeGoal }),
+				hive("h2", 2, "pwn", {
+					status: "closed",
+					goal: completedGoal,
+					closedAt: 200,
+					closeNote: "flag 已记录",
+				}),
+				hive("h3", 3, "recon"),
+			],
+			members: [],
+			assignments: [],
+			artifacts: [],
+			reviews: [],
+			posts: [],
+		});
+		const text = formatSwarmHiveOverview(summaries, 3);
+		expect(text).toContain("[进行中] h1 蜂巢 #1「web」(handle: web)");
+		expect(text).toContain("说明：主站打点");
+		expect(text).toContain("Goal：进行中 · 0/3 轮 · 目标：打进 Web 后台");
+		expect(text).toContain("已完成：枚举登录口");
+		expect(text).toContain("待办：拿到后台截图");
+		expect(text).toContain("[已结案] h2 蜂巢 #2「pwn」");
+		expect(text).toContain("Goal：已完成");
+		expect(text).toContain("完成结论：已读到 flag");
+		expect(text).toContain("结案说明：flag 已记录");
+		expect(text).toContain("Goal：未设置");
 	});
 });

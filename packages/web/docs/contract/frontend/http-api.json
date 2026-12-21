@@ -9338,6 +9338,7 @@
 										"defaultCapabilities": {
 											"credentials": true,
 											"droid": true,
+											"hives": true,
 											"ios": true,
 											"localBoard": true
 										},
@@ -9352,6 +9353,7 @@
 										"defaultCapabilities": {
 											"credentials": true,
 											"droid": true,
+											"hives": true,
 											"ios": true,
 											"localBoard": true
 										},
@@ -17254,6 +17256,10 @@
 						"description": "Worker sessions mount the Android toolset (device, apk, frida, capture).",
 						"type": "boolean"
 					},
+					"hives": {
+						"description": "Multi-hive partitioning (多蜂巢分区): members, posts, objects, assignments and Goals are isolated per hive. Defaults false.",
+						"type": "boolean"
+					},
 					"ios": {
 						"description": "Worker sessions mount the iOS toolset; independent of Android.",
 						"type": "boolean"
@@ -17989,7 +17995,7 @@
 								"$ref": "#/components/schemas/Partial__SentinelEngineCapabilities"
 							}
 						],
-						"description": "What the run's member sessions may mount. `droid`, `ios` and `credentials` default off when omitted; `localBoard` defaults on (or to `SENTINEL_SWARM_LOCAL_BOARD` when set) when omitted."
+						"description": "What the run's member sessions may mount. `droid`, `ios`, `credentials` and `hives` default off when omitted; `localBoard` defaults on (or to `SENTINEL_SWARM_LOCAL_BOARD` when set) when omitted."
 					},
 					"gateMode": {
 						"description": "Defaults to `auto` when omitted.",

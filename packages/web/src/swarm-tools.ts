@@ -13,7 +13,7 @@
 
 import type { AgentToolResult, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { defineTool } from "@earendil-works/pi-coding-agent";
-import { Type } from "typebox";
+import { type TSchema, Type } from "typebox";
 import type { CodeReproductionResult } from "./code-reproduction.ts";
 import { swarmIntentDispatchMode, swarmIntentPromptMode } from "./intent-concurrency.ts";
 import type {
@@ -21,6 +21,7 @@ import type {
 	SentinelSwarmArtifactKind,
 	SentinelSwarmAssignment,
 	SentinelSwarmEvidenceRef,
+	SentinelSwarmHive,
 	SentinelSwarmLocalBoard,
 	SentinelSwarmLocalBoardItemKind,
 	SentinelSwarmMember,
@@ -40,9 +41,11 @@ import {
 	formatPostLine,
 	formatSwarmAssignments,
 	formatSwarmConclusionDigest,
+	formatSwarmHiveOverview,
 	formatSwarmObjects,
 	formatSwarmRoster,
 	objectKindLabel,
+	type SwarmHiveSummary,
 } from "./swarm-board.ts";
 import {
 	formatTeamGoal,
@@ -64,6 +67,18 @@ import {
 } from "./swarm-local-board.ts";
 
 type MaybePromise<T> = T | Promise<T>;
+
+/** Conditionally add the optional `hive` property to a TypeBox object schema. */
+function hiveFields(enabled: boolean, description: string): Record<string, TSchema> {
+	return enabled ? { hive: Type.Optional(Type.String({ description })) } : {};
+}
+
+/** Read the optional `hive` tool parameter typed safely across conditional schemas. */
+function readHiveParam(params: object, enabled: boolean): string | undefined {
+	if (!enabled) return undefined;
+	const raw = (params as { hive?: unknown }).hive;
+	return typeof raw === "string" && raw.trim() ? raw.trim() : undefined;
+}
 
 const EvidenceRefSchema = Type.Object({
 	kind: Type.Union([
@@ -94,16 +109,28 @@ export interface SwarmBoardReadResult {
 	/** Present only for a Swarm coordinator's read; members never see the Goal. */
 	goal?: SentinelTeamGoal | null;
 	goalRoundLimit?: number;
+	/** Coordinator multi-hive overview: every hive with per-hive counters (when no hive was requested). */
+	hives?: SentinelSwarmHive[];
+	hiveSummaries?: SwarmHiveSummary[];
+	/** The single hive this board read is scoped to, when any. */
+	hive?: SentinelSwarmHive | null;
+	/** Display name of the hive this read is scoped to, so post lines show where they belong. */
+	hiveName?: string | null;
+	/** Set when the read request itself was rejected (unknown/ambiguous hive, closed-hive writes, etc.). */
+	error?: string;
 }
 
 export interface SwarmCommonPort {
 	/** Count any coordinator tool call, including direct calls from tests, for the no-progress fuse. */
 	toolCalled?(): void;
+	/** Whether multi-hive partitioning is enabled for this run. */
+	hivesEnabled?: boolean;
 	post(input: {
 		body: string;
 		mentions?: string[];
 		evidenceRefs?: SentinelSwarmEvidenceRef[];
 		kind?: SentinelSwarmPostKind;
+		hive?: string;
 	}): MaybePromise<{ post?: SentinelSwarmPost; error?: string }>;
 	readBoard(input: {
 		afterSeq?: number;
@@ -112,6 +139,7 @@ export interface SwarmCommonPort {
 		kind?: SentinelSwarmPostKind;
 		assignmentId?: string;
 		artifactId?: string;
+		hive?: string;
 	}): SwarmBoardReadResult;
 }
 
@@ -119,9 +147,15 @@ export interface SwarmCoordinatorPort extends SwarmCommonPort {
 	presetOptional: boolean;
 	/** Whether independent verifier members/reviews are enabled for this run. Defaults to true. */
 	verifiersEnabled?: boolean;
+	createHive(input: {
+		name: string;
+		description?: string | null;
+	}): MaybePromise<{ hive?: SentinelSwarmHive; error?: string }>;
+	closeHive(input: { hive: string; note?: string | null }): MaybePromise<{ hive?: SentinelSwarmHive; error?: string }>;
 	addMember(input: {
 		name: string;
 		role: "executor" | "verifier";
+		hive?: string;
 		groupName?: string | null;
 		presetId?: string | null;
 		workspace?: string | null;
@@ -130,6 +164,7 @@ export interface SwarmCoordinatorPort extends SwarmCommonPort {
 		brief: string;
 	}): MaybePromise<{ member?: SentinelSwarmMember; post?: SentinelSwarmPost; error?: string }>;
 	spawnGroup(input: {
+		hive?: string;
 		members: Array<{
 			name: string;
 			role: "executor" | "verifier";
@@ -176,6 +211,7 @@ export interface SwarmCoordinatorPort extends SwarmCommonPort {
 		exclusiveResources?: string[];
 		sourceArtifactId?: string | null;
 		sourceReviewId?: string | null;
+		hive?: string;
 	}): MaybePromise<{ assignment?: SentinelSwarmAssignment; post?: SentinelSwarmPost; error?: string }>;
 	createObject(input: {
 		kind?: string;
@@ -183,6 +219,7 @@ export interface SwarmCoordinatorPort extends SwarmCommonPort {
 		ref?: string | null;
 		note?: string | null;
 		assetId?: string | null;
+		hive?: string;
 	}): MaybePromise<{ object?: SentinelSwarmObject; created?: boolean; error?: string }>;
 	updateObject(input: {
 		objectId: string;
@@ -208,16 +245,33 @@ export interface SwarmCoordinatorPort extends SwarmCommonPort {
 		reproduction?: CodeReproductionResult,
 		fields?: Record<string, string>,
 	): MaybePromise<{ ok: boolean; error?: string; archived?: boolean }>;
-	/** The engine's coordinator-only Goal. */
-	currentGoal(): SentinelTeamGoal | undefined;
-	setGoal(input: { objective: string; criteria: string[] }): MaybePromise<{ goal?: SentinelTeamGoal; error?: string }>;
+	/** The engine's coordinator-only Goal (single-hive runs); multi-hive reads resolve a hive's Goal. */
+	currentGoal(hive?: string | null): SentinelTeamGoal | undefined;
+	/**
+	 * Resolve the Goal for a goal tool call, returning a user-facing error when the
+	 * hive reference is missing/ambiguous/unknown. Falls back to `currentGoal` when absent.
+	 */
+	goalState?(hive?: string | null): { goal: SentinelTeamGoal | null; error?: string };
+	setGoal(input: {
+		objective: string;
+		criteria: string[];
+		hive?: string | null;
+	}): MaybePromise<{ goal?: SentinelTeamGoal; error?: string }>;
 	goalProgress(input: {
 		done: string[];
 		todo: string[];
 		blockers: string[];
+		hive?: string | null;
 	}): MaybePromise<{ goal?: SentinelTeamGoal; error?: string }>;
-	completeGoal(completion: SentinelTeamGoalCompletion): MaybePromise<{ goal?: SentinelTeamGoal; error?: string }>;
-	blockGoal(input: { reason: string; evidence: string[] }): MaybePromise<{ goal?: SentinelTeamGoal; error?: string }>;
+	completeGoal(
+		completion: SentinelTeamGoalCompletion,
+		hive?: string | null,
+	): MaybePromise<{ goal?: SentinelTeamGoal; error?: string }>;
+	blockGoal(input: {
+		reason: string;
+		evidence: string[];
+		hive?: string | null;
+	}): MaybePromise<{ goal?: SentinelTeamGoal; error?: string }>;
 }
 
 export interface SwarmDerivePort extends SwarmCommonPort {
@@ -337,6 +391,7 @@ function formatBoardRead(
 	},
 ): string {
 	const sections: string[] = [];
+	if (result.error) return `读板失败：${result.error}`;
 	if (options.artifactId) {
 		const artifact = result.artifacts.find((item) => item.id === options.artifactId);
 		if (!artifact) return `成果 ${options.artifactId} 不存在。`;
@@ -399,7 +454,25 @@ function formatBoardRead(
 		posts = posts.filter((post) => post.kind === options.kind);
 	}
 
-	if (result.goal) sections.push(formatTeamGoal(result.goal, result.goalRoundLimit ?? 1));
+	if (result.hiveSummaries) {
+		sections.push(`【蜂巢总览】\n${formatSwarmHiveOverview(result.hiveSummaries, result.goalRoundLimit ?? 1)}`);
+		if (posts.length > 0) {
+			sections.push(
+				`【工程级黑板消息（${posts.length} 条）】\n${posts.map((post) => formatPostLine(post)).join("\n\n")}`,
+			);
+		}
+		return sections.join("\n\n");
+	}
+
+	const hiveName = result.hiveName ?? result.hive?.name ?? null;
+	if (hiveName) {
+		sections.push(`【当前蜂巢】${hiveName}${result.hive ? `（${result.hive.id}）` : ""}`);
+	}
+	if (result.goal) {
+		sections.push(formatTeamGoal(result.goal, result.goalRoundLimit ?? 1));
+	} else if (result.hive) {
+		sections.push(`【Goal】未设置：请调用 swarm_goal_set（hive="${result.hive.name}"）为本蜂巢设定 Goal。`);
+	}
 	sections.push(`【团队成员】\n${formatSwarmRoster(result.members)}`);
 	sections.push(`【对象清单】\n${formatSwarmObjects(result.objects)}`);
 	sections.push(formatSwarmConclusionDigest(result.assignments, result.artifacts, result.reviews));
@@ -415,18 +488,20 @@ function formatBoardRead(
 	}
 	sections.push(
 		posts.length > 0
-			? `【黑板消息（${posts.length} 条）】\n${posts.map(formatPostLine).join("\n\n")}`
+			? `【黑板消息（${posts.length} 条）】\n${posts.map((post) => formatPostLine(post, { hiveName })).join("\n\n")}`
 			: "【黑板消息】暂无匹配记录。",
 	);
 	return sections.join("\n\n");
 }
 
-function createSharedBoardTools(port: SwarmCommonPort): ToolDefinition[] {
+function createSharedBoardTools(port: SwarmCommonPort, options: { allowHive?: boolean } = {}): ToolDefinition[] {
+	const allowHive = options.allowHive === true;
 	const readBoard = defineTool({
 		name: "swarm_read_board",
 		label: "Read blackboard",
-		description:
-			"Read the shared Swarm blackboard, member roster, assignments, resource locks, and optionally inspect one assignment or artifact version in detail.",
+		description: allowHive
+			? "Read the shared Swarm blackboard. In multi-hive mode, omit `hive` to get the hive overview (each hive's status, Goal, counters and close note); pass `hive` (name, handle or id) to read one hive's full board: Goal, roster, objects, assignments, artifact/review digest, resource locks and posts. Optionally inspect one assignment or artifact version in detail."
+			: "Read the shared Swarm blackboard, member roster, assignments, resource locks, and optionally inspect one assignment or artifact version in detail.",
 		parameters: Type.Object({
 			after_seq: Type.Optional(Type.Number({ minimum: 0, description: "Only return posts with seq > after_seq." })),
 			limit: Type.Optional(
@@ -456,9 +531,14 @@ function createSharedBoardTools(port: SwarmCommonPort): ToolDefinition[] {
 						"When true, expand all settled/cancelled assignments in the board table even on large boards (>12 assignments). Defaults to folding settled items into the summary once assignments exceed 12.",
 				}),
 			),
+			...hiveFields(
+				allowHive,
+				"Multi-hive mode: hive name, handle or id. Omit to read the hive overview; required to read one hive's full board when several hives exist. For assignment_id/artifact_id omission auto-locates their hive.",
+			),
 		}),
 		async execute(_id, params): Promise<AgentToolResult> {
 			port.toolCalled?.();
+			const hive = readHiveParam(params, allowHive);
 			const data = port.readBoard({
 				afterSeq: params.after_seq,
 				limit: params.limit ?? 30,
@@ -466,6 +546,7 @@ function createSharedBoardTools(port: SwarmCommonPort): ToolDefinition[] {
 				kind: params.kind,
 				assignmentId: params.assignment_id,
 				artifactId: params.artifact_id,
+				...(hive ? { hive } : {}),
 			});
 			return {
 				content: [
@@ -488,8 +569,9 @@ function createSharedBoardTools(port: SwarmCommonPort): ToolDefinition[] {
 	const post = defineTool({
 		name: "swarm_post",
 		label: "Post to blackboard",
-		description:
-			"Post a public message to the shared Swarm blackboard. Use @name, @group, or @all to notify specific waiting members; everyone on the team can read all posts. Do not paste huge raw tool logs—reference evidence files/ids instead.",
+		description: allowHive
+			? "Post a message to the Swarm blackboard. In multi-hive mode pass `hive` (name, handle or id; omitted when only one hive exists) to post inside that hive: only that hive's members and the coordinator can read it and be notified. Use @name, @group or @all to notify waiting members inside that hive. Do not paste huge raw tool logs—reference evidence files/ids instead."
+			: "Post a public message to the shared Swarm blackboard. Use @name, @group, or @all to notify specific waiting members; everyone on the team can read all posts. Do not paste huge raw tool logs—reference evidence files/ids instead.",
 		parameters: Type.Object({
 			body: Type.String({ minLength: 1, maxLength: 16000, description: "Public message content in Markdown." }),
 			mentions: Type.Optional(
@@ -499,14 +581,20 @@ function createSharedBoardTools(port: SwarmCommonPort): ToolDefinition[] {
 				}),
 			),
 			evidence_refs: Type.Optional(Type.Array(EvidenceRefSchema)),
+			...hiveFields(
+				allowHive,
+				"Multi-hive mode: hive name, handle or id. Only that hive's members and the coordinator see and receive this post.",
+			),
 		}),
 		async execute(_id, params): Promise<AgentToolResult> {
 			port.toolCalled?.();
+			const hive = readHiveParam(params, allowHive);
 			const res = await port.post({
 				body: params.body.trim(),
 				mentions: params.mentions,
 				evidenceRefs: params.evidence_refs,
 				kind: "message",
+				...(hive ? { hive } : {}),
 			});
 			if (res.error || !res.post) {
 				return {
@@ -527,17 +615,32 @@ function createSharedBoardTools(port: SwarmCommonPort): ToolDefinition[] {
 }
 
 export function createSwarmCoordinatorTools(port: SwarmCoordinatorPort): ToolDefinition[] {
-	const shared = createSharedBoardTools(port);
+	const hivesEnabled = port.hivesEnabled === true;
+	const shared = createSharedBoardTools(port, { allowHive: hivesEnabled });
 	const verifiersEnabled = port.verifiersEnabled !== false;
 	const goalFailure = (text: string): AgentToolResult => ({
 		content: [{ type: "text", text }],
 		details: undefined,
 		isError: true,
 	});
-	const requireActiveGoal = (goalId: string | undefined): { goal: SentinelTeamGoal } | { error: string } => {
-		const goal = port.currentGoal();
+	const resolveGoal = (hive?: string | null): { goal: SentinelTeamGoal | null; error?: string } => {
+		if (port.goalState) return port.goalState(hive);
+		return { goal: port.currentGoal(hive) ?? null };
+	};
+	const requireActiveGoal = (
+		goalId: string | undefined,
+		hive?: string | null,
+	): { goal: SentinelTeamGoal } | { error: string } => {
+		const state = resolveGoal(hive);
+		if (state.error) return { error: state.error };
+		const goal = state.goal;
 		if (!goal) {
-			return { error: "当前还没有 Goal：请先调用 swarm_goal_set 提炼目标与逐条验收标准。" };
+			return {
+				error:
+					hivesEnabled && hive
+						? `蜂巢「${hive}」还没有 Goal：请先调用 swarm_goal_set（hive="${hive}"）提炼目标与逐条验收标准。`
+						: "当前还没有 Goal：请先调用 swarm_goal_set 提炼目标与逐条验收标准。",
+			};
 		}
 		if (goalId && goalId !== goal.id) {
 			return { error: `Goal ID 不匹配：当前 Goal ID 是 ${goal.id}，收到 ${goalId}。请使用当前 Goal 的 ID。` };
@@ -547,9 +650,102 @@ export function createSwarmCoordinatorTools(port: SwarmCoordinatorPort): ToolDef
 		}
 		return { goal };
 	};
+	const readHive = (params: object): string | undefined => readHiveParam(params, hivesEnabled);
+	const goalHiveField = hiveFields(
+		hivesEnabled,
+		"Multi-hive mode: hive name, handle or id. May be omitted only when the run has exactly one hive.",
+	);
 	const goalIdSchema = Type.Optional(
 		Type.String({ description: "Goal ID from the Goal block; a mismatched ID is refused." }),
 	);
+
+	const hiveTools: ToolDefinition[] = [];
+	if (hivesEnabled) {
+		const hiveCreate = defineTool({
+			name: "swarm_hive_create",
+			label: "Create hive",
+			description:
+				"Multi-hive mode: create a new hive partition. Members, blackboard posts, objects, assignments, artifacts, reviews and the Goal of a hive are isolated from every other hive; only you (the coordinator) can see across hives. Use one hive for related work and a new hive for independent tasks (for example one hive per CTF challenge). Set that hive's Goal with swarm_goal_set(hive=...) before adding members or assignments.",
+			promptSnippet: "Create a hive partition for an independent workstream",
+			promptGuidelines: [
+				"Put tasks that share targets, assets, dependencies or context in the same hive; put unrelated tasks in separate hives",
+				"After creating a hive, call swarm_goal_set with hive=<name> and use hive=<name> on member/assignment/object/post tools for that hive",
+			],
+			parameters: Type.Object({
+				name: Type.String({
+					minLength: 1,
+					maxLength: 48,
+					description: "Unique hive name, e.g. 'web' or 'challenge-1'; also used as its handle.",
+				}),
+				description: Type.Optional(
+					Type.String({ maxLength: 1000, description: "Optional short description of this hive's scope." }),
+				),
+			}),
+			async execute(_id, params): Promise<AgentToolResult> {
+				port.toolCalled?.();
+				const res = await port.createHive({
+					name: params.name.trim(),
+					description: params.description?.trim() || null,
+				});
+				if (res.error || !res.hive) {
+					return {
+						content: [{ type: "text", text: `创建蜂巢失败：${res.error ?? "未知错误"}` }],
+						details: undefined,
+						isError: true,
+					};
+				}
+				return {
+					content: [
+						{
+							type: "text",
+							text: `已创建蜂巢 ${res.hive.id}「${res.hive.name}」（handle: ${res.hive.handle}）。请先调用 swarm_goal_set（hive="${res.hive.name}"）为本蜂巢设定 Goal，再添加成员与分工。`,
+						},
+					],
+					details: undefined,
+				};
+			},
+		});
+		const hiveClose = defineTool({
+			name: "swarm_hive_close",
+			label: "Close hive",
+			description:
+				"Multi-hive mode: close one hive once its Goal is completed or blocked, all of its assignments are settled, it has no working or queued members, and every review-required assignment has an independent approval. A closed hive rejects further member/assignment/post/object/lock writes. After every hive is closed, call swarm_finish for the final report.",
+			promptSnippet: "Close one completed or blocked hive",
+			parameters: Type.Object({
+				hive: Type.String({ minLength: 1, description: "Hive name, handle or id to close." }),
+				note: Type.Optional(
+					Type.String({
+						maxLength: 2000,
+						description: "Optional closing note (e.g. conclusion or blocker summary).",
+					}),
+				),
+			}),
+			async execute(_id, params): Promise<AgentToolResult> {
+				port.toolCalled?.();
+				const res = await port.closeHive({
+					hive: params.hive.trim(),
+					note: params.note?.trim() || null,
+				});
+				if (res.error || !res.hive) {
+					return {
+						content: [{ type: "text", text: `结案蜂巢失败：${res.error ?? "未知错误"}` }],
+						details: undefined,
+						isError: true,
+					};
+				}
+				return {
+					content: [
+						{
+							type: "text",
+							text: `蜂巢 ${res.hive.id}「${res.hive.name}」已结案。${res.hive.closeNote ? `结案说明：${res.hive.closeNote}` : ""}`,
+						},
+					],
+					details: undefined,
+				};
+			},
+		});
+		hiveTools.push(hiveCreate, hiveClose);
+	}
 
 	const addMember = defineTool({
 		name: "swarm_add_member",
@@ -567,6 +763,10 @@ export function createSwarmCoordinatorTools(port: SwarmCoordinatorPort): ToolDef
 				: "Every member must specify a `preset` from the allowed preset list.",
 		],
 		parameters: Type.Object({
+			...hiveFields(
+				hivesEnabled,
+				"Multi-hive mode: hive this member belongs to (name, handle or id). May be omitted only when exactly one hive exists.",
+			),
 			name: Type.String({
 				minLength: 1,
 				maxLength: 48,
@@ -627,9 +827,11 @@ export function createSwarmCoordinatorTools(port: SwarmCoordinatorPort): ToolDef
 			}
 			const workspaceSource = params.workspace_source?.trim() || null;
 			const explicitWorkspace = params.workspace?.trim() || null;
+			const hive = readHive(params);
 			const res = await port.addMember({
 				name: params.name,
 				role: params.role,
+				...(hive ? { hive } : {}),
 				groupName: params.group ?? null,
 				presetId: params.preset?.trim() || null,
 				workspace: explicitWorkspace ?? (workspaceSource ? params.name.trim() : null),
@@ -675,6 +877,10 @@ export function createSwarmCoordinatorTools(port: SwarmCoordinatorPort): ToolDef
 				: "Every new member must end up with a `preset` from the allowed preset list: set the tool-level `preset` or provide one per member.",
 		],
 		parameters: Type.Object({
+			...hiveFields(
+				hivesEnabled,
+				"Multi-hive mode: hive these members and assignments belong to (name, handle or id). May be omitted only when exactly one hive exists.",
+			),
 			group: Type.Optional(
 				Type.String({
 					maxLength: 48,
@@ -905,7 +1111,13 @@ export function createSwarmCoordinatorTools(port: SwarmCoordinatorPort): ToolDef
 					exclusiveResources: task.exclusive_resources,
 				});
 			}
-			const res = await port.spawnGroup({ members, brief, tasks });
+			const hive = readHive(params);
+			const res = await port.spawnGroup({
+				...(hive ? { hive } : {}),
+				members,
+				brief,
+				tasks,
+			});
 			if (res.error || !res.members) {
 				return failure(res.error ?? "未知错误");
 			}
@@ -967,6 +1179,10 @@ export function createSwarmCoordinatorTools(port: SwarmCoordinatorPort): ToolDef
 			? "Issue a public work assignment to a named executor, optionally naming an independent verifier and claiming exclusive resources. Posts to the blackboard and wakes the owner."
 			: "Issue a public work assignment to a named executor and claim exclusive resources. Independent verifiers are disabled for this run, so assignments are created without a verifier and review-waived. Posts to the blackboard and wakes the owner.",
 		parameters: Type.Object({
+			...hiveFields(
+				hivesEnabled,
+				"Multi-hive mode: hive this assignment belongs to (name, handle or id). Owner, verifier, object and any source artifact/review must belong to the same hive. May be omitted only when exactly one hive exists.",
+			),
 			title: Type.String({ minLength: 1, maxLength: 120 }),
 			objective: Type.String({
 				minLength: 1,
@@ -1033,7 +1249,9 @@ export function createSwarmCoordinatorTools(port: SwarmCoordinatorPort): ToolDef
 		}),
 		async execute(_id, params): Promise<AgentToolResult> {
 			port.toolCalled?.();
+			const hive = readHive(params);
 			const res = await port.assign({
+				...(hive ? { hive } : {}),
 				title: params.title.trim(),
 				objective: params.objective.trim(),
 				target: params.target?.trim() || null,
@@ -1132,6 +1350,10 @@ export function createSwarmCoordinatorTools(port: SwarmCoordinatorPort): ToolDef
 			"Add or update a board object: a host, service, repository, document, account, process, dataset, or custom kind. Objects have no lifecycle state; use them to group related assignments. A non-empty target on swarm_assign auto-creates and links an object.",
 		parameters: Type.Object({
 			action: Type.Union([Type.Literal("add"), Type.Literal("update")]),
+			...hiveFields(
+				hivesEnabled,
+				"Multi-hive mode (add only): hive this object belongs to (name, handle or id). May be omitted only when exactly one hive exists. Objects cannot move between hives.",
+			),
 			object_id: Type.Optional(Type.String({ description: "Object id; required for update." })),
 			kind: Type.Optional(
 				Type.String({
@@ -1162,7 +1384,9 @@ export function createSwarmCoordinatorTools(port: SwarmCoordinatorPort): ToolDef
 						isError: true,
 					};
 				}
+				const hive = readHive(params);
 				const res = await port.createObject({
+					...(hive ? { hive } : {}),
 					kind: params.kind,
 					label,
 					ref: params.ref?.trim() || null,
@@ -1184,6 +1408,13 @@ export function createSwarmCoordinatorTools(port: SwarmCoordinatorPort): ToolDef
 						},
 					],
 					details: undefined,
+				};
+			}
+			if (readHive(params)) {
+				return {
+					content: [{ type: "text", text: "更新对象失败：对象不能跨蜂巢移动，请省略 hive 参数" }],
+					details: undefined,
+					isError: true,
 				};
 			}
 			const objectId = params.object_id?.trim() ?? "";
@@ -1291,9 +1522,11 @@ export function createSwarmCoordinatorTools(port: SwarmCoordinatorPort): ToolDef
 	const finish = defineTool({
 		name: "swarm_finish",
 		label: "Finish engineering run",
-		description: verifiersEnabled
-			? "Complete the run by submitting its final conclusion or report. When a report template is set, a new version of the final markdown report is archived in the project report center; without one (a team run), the final conclusion is saved with the run and not archived. Refused while any member is working, while any required assignment/independent review is unsettled, or while the coordinator-only Goal is missing or still active: call swarm_goal_complete with per-criterion evidence, or swarm_goal_blocked, before finishing. Honest negative conclusions (no findings / insufficient conditions / failed) are valid."
-			: "Complete the run by submitting its final conclusion or report. When a report template is set, a new version of the final markdown report is archived in the project report center; without one (a team run), the final conclusion is saved with the run and not archived. Refused while any member is working, while any required assignment is unsettled, or while the coordinator-only Goal is missing or still active: call swarm_goal_complete with per-criterion evidence, or swarm_goal_blocked, before finishing. Honest negative conclusions (no findings / insufficient conditions / failed) are valid.",
+		description: hivesEnabled
+			? `Complete the run by submitting its final conclusion or report. When a report template is set, a new version of the final markdown report is archived in the project report center; without one (a team run), the final conclusion is saved with the run and not archived. Multi-hive mode: every hive must be closed first (each hive's Goal completed or blocked, assignments settled, independent reviews approved, then swarm_hive_close), and no member may be working or have pending deliveries. Honest negative conclusions (no findings / insufficient conditions / failed) are valid.`
+			: verifiersEnabled
+				? "Complete the run by submitting its final conclusion or report. When a report template is set, a new version of the final markdown report is archived in the project report center; without one (a team run), the final conclusion is saved with the run and not archived. Refused while any member is working, while any required assignment/independent review is unsettled, or while the coordinator-only Goal is missing or still active: call swarm_goal_complete with per-criterion evidence, or swarm_goal_blocked, before finishing. Honest negative conclusions (no findings / insufficient conditions / failed) are valid."
+				: "Complete the run by submitting its final conclusion or report. When a report template is set, a new version of the final markdown report is archived in the project report center; without one (a team run), the final conclusion is saved with the run and not archived. Refused while any member is working, while any required assignment is unsettled, or while the coordinator-only Goal is missing or still active: call swarm_goal_complete with per-criterion evidence, or swarm_goal_blocked, before finishing. Honest negative conclusions (no findings / insufficient conditions / failed) are valid.",
 		parameters: Type.Object({
 			report: Type.String({
 				minLength: 1,
@@ -1350,6 +1583,7 @@ export function createSwarmCoordinatorTools(port: SwarmCoordinatorPort): ToolDef
 			"Write concrete criteria that can each be checked against raw evidence",
 		],
 		parameters: Type.Object({
+			...goalHiveField,
 			objective: Type.String({
 				minLength: 1,
 				maxLength: 4000,
@@ -1372,13 +1606,22 @@ export function createSwarmCoordinatorTools(port: SwarmCoordinatorPort): ToolDef
 			if (criteria.length === 0) {
 				return goalFailure("验收标准不能为空：请至少写一条能凭原始证据判断是否满足的标准。");
 			}
-			const res = await port.setGoal({ objective, criteria });
+			const hive = readHive(params) ?? null;
+			const res = await port.setGoal({
+				objective,
+				criteria,
+				...(hivesEnabled ? { hive } : {}),
+			});
 			if (res.error || !res.goal) return goalFailure(`设定 Goal 失败：${res.error ?? "未知错误"}`);
 			return {
 				content: [
 					{
 						type: "text",
-						text: `Goal 已设定（${res.goal.id}）：${res.goal.objective}\n验收标准 ${res.goal.criteria.length} 条。Goal 未达成或未上报阻塞前，swarm_finish 会被拒绝。`,
+						text: `Goal 已设定（${res.goal.id}）：${res.goal.objective}\n验收标准 ${res.goal.criteria.length} 条。${
+							hivesEnabled
+								? "Goal 未达成或未上报阻塞前，不能结案本蜂巢；全部蜂巢结案前 swarm_finish 会被拒绝。"
+								: "Goal 未达成或未上报阻塞前，swarm_finish 会被拒绝。"
+						}`,
 					},
 				],
 				details: undefined,
@@ -1397,6 +1640,7 @@ export function createSwarmCoordinatorTools(port: SwarmCoordinatorPort): ToolDef
 			"Keep progress items concrete and claim only what the board evidence supports",
 		],
 		parameters: Type.Object({
+			...goalHiveField,
 			goal_id: goalIdSchema,
 			done: Type.Array(Type.String(), { description: "What this round completed, item by item." }),
 			todo: Type.Array(Type.String(), { description: "What remains before the Goal can be completed." }),
@@ -1404,12 +1648,14 @@ export function createSwarmCoordinatorTools(port: SwarmCoordinatorPort): ToolDef
 		}),
 		async execute(_id, params): Promise<AgentToolResult> {
 			port.toolCalled?.();
-			const active = requireActiveGoal(params.goal_id);
+			const hive = readHive(params) ?? null;
+			const active = requireActiveGoal(params.goal_id, hive);
 			if ("error" in active) return goalFailure(active.error);
 			const update = {
 				done: params.done.map((item) => item.trim()).filter(Boolean),
 				todo: params.todo.map((item) => item.trim()).filter(Boolean),
 				blockers: (params.blockers ?? []).map((item) => item.trim()).filter(Boolean),
+				...(hivesEnabled ? { hive } : {}),
 			};
 			const res = await port.goalProgress(update);
 			if (res.error || !res.goal) return goalFailure(`更新 Goal 进度失败：${res.error ?? "未知错误"}`);
@@ -1441,6 +1687,7 @@ export function createSwarmCoordinatorTools(port: SwarmCoordinatorPort): ToolDef
 			"After the Goal is completed, call swarm_finish to submit the final conclusion or report",
 		],
 		parameters: Type.Object({
+			...goalHiveField,
 			goal_id: goalIdSchema,
 			summary: Type.String({ minLength: 1, maxLength: 4000, description: "Conclusion of how the Goal was met." }),
 			evidence: Type.Array(Type.String(), {
@@ -1458,7 +1705,8 @@ export function createSwarmCoordinatorTools(port: SwarmCoordinatorPort): ToolDef
 		}),
 		async execute(_id, params): Promise<AgentToolResult> {
 			port.toolCalled?.();
-			const active = requireActiveGoal(params.goal_id);
+			const hive = readHive(params) ?? null;
+			const active = requireActiveGoal(params.goal_id, hive);
 			if ("error" in active) return goalFailure(active.error);
 			const goal = active.goal;
 			const summary = params.summary.trim();
@@ -1507,7 +1755,7 @@ export function createSwarmCoordinatorTools(port: SwarmCoordinatorPort): ToolDef
 				criteria,
 				at: Date.now(),
 			};
-			const res = await port.completeGoal(completion);
+			const res = await port.completeGoal(completion, hivesEnabled ? hive : undefined);
 			if (res.error || !res.goal) return goalFailure(`声明 Goal 达成失败：${res.error ?? "未知错误"}`);
 			return {
 				content: [
@@ -1515,10 +1763,18 @@ export function createSwarmCoordinatorTools(port: SwarmCoordinatorPort): ToolDef
 						type: "text",
 						text: `Goal 已达成：${summary}\n证据 ${evidence.length} 条${
 							criteria.length > 0 ? `，验收标准 ${criteria.length} 条全部满足` : ""
-						}。现在可调用 swarm_finish 提交最终结论或总报告；${
-							verifiersEnabled
-								? "swarm_finish 仍会检查成员、分工与独立复核。"
-								: "swarm_finish 仍会检查成员与分工。"
+						}。${
+							hivesEnabled
+								? `现在可调用 swarm_hive_close 结案本蜂巢；${
+										verifiersEnabled
+											? "结案仍会检查成员、分工与独立复核，全部蜂巢结案后才能调用 swarm_finish。"
+											: "结案仍会检查成员与分工，全部蜂巢结案后才能调用 swarm_finish。"
+									}`
+								: `现在可调用 swarm_finish 提交最终结论或总报告；${
+										verifiersEnabled
+											? "swarm_finish 仍会检查成员、分工与独立复核。"
+											: "swarm_finish 仍会检查成员与分工。"
+									}`
 						}`,
 					},
 				],
@@ -1538,6 +1794,7 @@ export function createSwarmCoordinatorTools(port: SwarmCoordinatorPort): ToolDef
 			"After marking the Goal blocked, call swarm_finish and explain the blocker in the final conclusion or report",
 		],
 		parameters: Type.Object({
+			...goalHiveField,
 			goal_id: goalIdSchema,
 			reason: Type.String({
 				minLength: 1,
@@ -1551,19 +1808,28 @@ export function createSwarmCoordinatorTools(port: SwarmCoordinatorPort): ToolDef
 		}),
 		async execute(_id, params): Promise<AgentToolResult> {
 			port.toolCalled?.();
-			const active = requireActiveGoal(params.goal_id);
+			const hive = readHive(params) ?? null;
+			const active = requireActiveGoal(params.goal_id, hive);
 			if ("error" in active) return goalFailure(active.error);
 			const reason = params.reason.trim();
 			if (!reason) return goalFailure("阻塞原因不能为空。");
 			const evidence = params.evidence.map((item) => item.trim()).filter(Boolean);
 			if (evidence.length === 0) return goalFailure("阻塞必须给出证据：报错原文、命令与输出或缺失条件。");
-			const res = await port.blockGoal({ reason, evidence });
+			const res = await port.blockGoal({
+				reason,
+				evidence,
+				...(hivesEnabled ? { hive } : {}),
+			});
 			if (res.error || !res.goal) return goalFailure(`上报 Goal 阻塞失败：${res.error ?? "未知错误"}`);
 			return {
 				content: [
 					{
 						type: "text",
-						text: `Goal 已标记阻塞：${reason}\n自动续跑已停止；请调用 swarm_finish 在最终结论或报告中如实写明阻塞原因与证据并收尾。`,
+						text: `Goal 已标记阻塞：${reason}\n自动续跑已停止；${
+							hivesEnabled
+								? "请调用 swarm_hive_close 结案本蜂巢（在结案说明中写明阻塞），全部蜂巢结案后再调用 swarm_finish 收尾。"
+								: "请调用 swarm_finish 在最终结论或报告中如实写明阻塞原因与证据并收尾。"
+						}`,
 					},
 				],
 				details: undefined,
@@ -1573,6 +1839,7 @@ export function createSwarmCoordinatorTools(port: SwarmCoordinatorPort): ToolDef
 
 	return [
 		...shared,
+		...hiveTools,
 		addMember,
 		spawnGroup,
 		removeMember,

@@ -17,12 +17,14 @@ import type {
 	SentinelSwarmArtifact,
 	SentinelSwarmAssignment,
 	SentinelSwarmEvidenceRef,
+	SentinelSwarmHive,
 	SentinelSwarmMember,
 	SentinelSwarmObject,
 	SentinelSwarmPost,
 	SentinelSwarmReview,
 	SentinelTeamGoal,
 } from "../src/protocol.ts";
+import { buildSwarmHiveSummaries } from "../src/swarm-board.ts";
 import { createTeamGoal } from "../src/swarm-goal.ts";
 import {
 	createSwarmCoordinatorTools,
@@ -259,6 +261,8 @@ function coordinatorPort(): SwarmCoordinatorPort {
 		addMember: async () => ({}),
 		spawnGroup: async () => ({}),
 		removeMember: () => ({ ok: true }),
+		createHive: async () => ({}),
+		closeHive: async () => ({}),
 		assign: async () => ({}),
 		createObject: async () => ({}),
 		updateObject: async () => ({}),
@@ -1562,3 +1566,342 @@ describe("team goal tools", () => {
 		expect(result.text).toContain("swarm_finish");
 	});
 });
+
+describe("multi-hive tools", () => {
+	const goal = createTeamGoal({ id: "goal-web", objective: "打进 Web 后台", criteria: ["拿到截图"], at: 100 });
+
+	function hive(id: string, name: string, overrides: Partial<SentinelSwarmHive> = {}): SentinelSwarmHive {
+		return {
+			id,
+			engineId: "e1",
+			seq: Number(id.replace(/\D+/g, "")) || 1,
+			name,
+			handle: name.toLowerCase(),
+			description: null,
+			status: "open",
+			goal: null,
+			closedAt: null,
+			closeNote: null,
+			createdAt: 1,
+			updatedAt: 1,
+			...overrides,
+		};
+	}
+
+	function schemaProperties(tool: Tool): Record<string, unknown> {
+		return (tool.parameters as unknown as { properties?: Record<string, unknown> }).properties ?? {};
+	}
+
+	test("without hives, no hive tool or hive parameter is exposed to anyone", () => {
+		const tools = createSwarmCoordinatorTools(coordinatorPort());
+		expect(tools.some((tool) => tool.name === "swarm_hive_create" || tool.name === "swarm_hive_close")).toBe(false);
+		for (const name of [
+			"swarm_read_board",
+			"swarm_post",
+			"swarm_add_member",
+			"swarm_spawn_group",
+			"swarm_assign",
+			"swarm_object",
+			"swarm_goal_set",
+			"swarm_goal_complete",
+		]) {
+			expect(schemaProperties(byName(tools, name))).not.toHaveProperty("hive");
+		}
+		for (const tool of [...executorTools, ...verifierTools]) {
+			expect(schemaProperties(tool)).not.toHaveProperty("hive");
+		}
+	});
+
+	test("with hives enabled the coordinator gets hive tools and hive parameters; members never get hive", () => {
+		const port = { ...coordinatorPort(), hivesEnabled: true };
+		const tools = createSwarmCoordinatorTools(port);
+		expect(names(tools)).toEqual([
+			"swarm_add_member",
+			"swarm_assign",
+			"swarm_finish",
+			"swarm_goal_blocked",
+			"swarm_goal_complete",
+			"swarm_goal_progress",
+			"swarm_goal_set",
+			"swarm_hive_close",
+			"swarm_hive_create",
+			"swarm_object",
+			"swarm_pause",
+			"swarm_post",
+			"swarm_read_board",
+			"swarm_read_input",
+			"swarm_remove_member",
+			"swarm_spawn_group",
+			"swarm_update_assignment",
+		]);
+		for (const name of [
+			"swarm_read_board",
+			"swarm_post",
+			"swarm_add_member",
+			"swarm_spawn_group",
+			"swarm_assign",
+			"swarm_object",
+			"swarm_goal_set",
+			"swarm_goal_progress",
+			"swarm_goal_complete",
+			"swarm_goal_blocked",
+		]) {
+			expect(schemaProperties(byName(tools, name))).toHaveProperty("hive");
+		}
+		for (const name of [
+			"swarm_finish",
+			"swarm_pause",
+			"swarm_remove_member",
+			"swarm_update_assignment",
+			"swarm_hive_create",
+		]) {
+			expect(schemaProperties(byName(tools, name))).not.toHaveProperty("hive");
+		}
+		const memberTools = [
+			...createSwarmExecutorTools({
+				...port,
+				deriveAssignment: async () => ({}),
+				submitArtifact: async () => ({}),
+				acquireLock: () => ({ ok: true }),
+				releaseLock: () => ({ ok: true }),
+			}),
+			...createSwarmVerifierTools({
+				...port,
+				deriveAssignment: async () => ({}),
+				submitReview: async () => ({}),
+			}),
+		];
+		for (const tool of memberTools) expect(schemaProperties(tool)).not.toHaveProperty("hive");
+	});
+
+	test("hive create and close call the coordinator port and report failures as tool errors", async () => {
+		const seen: Array<{ name: string; input: unknown }> = [];
+		const port: SwarmCoordinatorPort = {
+			...coordinatorPort(),
+			hivesEnabled: true,
+			createHive: async (input) => {
+				seen.push({ name: "createHive", input });
+				return { hive: hive("hive-1", "web") };
+			},
+			closeHive: async (input) => {
+				seen.push({ name: "closeHive", input });
+				return { hive: hive("hive-1", "web", { status: "closed", closeNote: input.note ?? null, closedAt: 5 }) };
+			},
+		};
+		const tools = createSwarmCoordinatorTools(port);
+		const created = await call(byName(tools, "swarm_hive_create"), { name: " web ", description: " 主站 " });
+		expect(created.isError).toBe(false);
+		expect(created.text).toContain("已创建蜂巢 hive-1「web」");
+		expect(created.text).toContain('swarm_goal_set（hive="web"）');
+		const closed = await call(byName(tools, "swarm_hive_close"), { hive: " web ", note: " 完成 " });
+		expect(closed.isError).toBe(false);
+		expect(closed.text).toContain("蜂巢 hive-1「web」已结案");
+		expect(closed.text).toContain("结案说明：完成");
+		expect(seen).toEqual([
+			{ name: "createHive", input: { name: "web", description: "主站" } },
+			{ name: "closeHive", input: { hive: "web", note: "完成" } },
+		]);
+
+		const failing = createSwarmCoordinatorTools({
+			...port,
+			createHive: async () => ({ error: "蜂巢名称不能为空" }),
+			closeHive: async () => ({ error: "蜂巢「web」已结案" }),
+		});
+		expect(await call(byName(failing, "swarm_hive_create"), { name: "x" })).toEqual({
+			text: "创建蜂巢失败：蜂巢名称不能为空",
+			isError: true,
+		});
+		expect(await call(byName(failing, "swarm_hive_close"), { hive: "web" })).toEqual({
+			text: "结案蜂巢失败：蜂巢「web」已结案",
+			isError: true,
+		});
+	});
+
+	test("hive parameters are trimmed and passed to post, read_board, member tools, objects and goals", async () => {
+		const calls: Array<{ name: string; input: unknown }> = [];
+		const port: SwarmCoordinatorPort = {
+			...coordinatorPort(),
+			hivesEnabled: true,
+			post: async (input) => {
+				calls.push({ name: "post", input });
+				return { post: { ...postResult(), hiveId: "hive-1" } };
+			},
+			readBoard: (input) => {
+				calls.push({ name: "readBoard", input });
+				return { ...emptyBoard, hive: hive("hive-1", "web"), hiveName: "web", goal: null };
+			},
+			addMember: async (input) => {
+				calls.push({ name: "addMember", input });
+				return { member: member(), post: postResult() };
+			},
+			spawnGroup: async (input) => {
+				calls.push({ name: "spawnGroup", input });
+				return { members: [], assignments: [], post: postResult() };
+			},
+			assign: async (input) => {
+				calls.push({ name: "assign", input });
+				return { assignment, post: postResult() };
+			},
+			createObject: async (input) => {
+				calls.push({ name: "createObject", input });
+				return { object: emptyObject(), created: true };
+			},
+			goalState: (hiveRef) => ({ goal: hiveRef === "web" ? goal : null }),
+			setGoal: async (input) => {
+				calls.push({ name: "setGoal", input });
+				return { goal };
+			},
+			goalProgress: async (input) => {
+				calls.push({ name: "goalProgress", input });
+				return { goal };
+			},
+			completeGoal: async (completion, hiveRef) => {
+				calls.push({ name: "completeGoal", input: { completion, hive: hiveRef } });
+				return { goal: { ...goal, status: "completed" as const } };
+			},
+			blockGoal: async (input) => {
+				calls.push({ name: "blockGoal", input });
+				return { goal: { ...goal, status: "blocked" as const } };
+			},
+		};
+		const tools = createSwarmCoordinatorTools(port);
+		await call(byName(tools, "swarm_post"), { body: "hi", hive: " web " });
+		const read = await call(byName(tools, "swarm_read_board"), { hive: " web " });
+		expect(read.text).toContain("【当前蜂巢】web（hive-1）");
+		expect(read.text).toContain('【Goal】未设置：请调用 swarm_goal_set（hive="web"）为本蜂巢设定 Goal。');
+		await call(byName(tools, "swarm_add_member"), { name: "web1", role: "executor", brief: "b", hive: "web" });
+		await call(byName(tools, "swarm_spawn_group"), {
+			members: [{ name: "web2", role: "executor" }],
+			tasks: [{ title: "t", objective: "o", owner: "web2" }],
+			hive: "web",
+		});
+		await call(byName(tools, "swarm_assign"), {
+			title: "t",
+			objective: "o",
+			owner: "Recon",
+			criteria: ["c"],
+			hive: "web",
+		});
+		await call(byName(tools, "swarm_object"), { action: "add", label: "入口", hive: "web" });
+		await call(byName(tools, "swarm_goal_set"), { objective: "o", criteria: ["c"], hive: " web " });
+		await call(byName(tools, "swarm_goal_progress"), { done: ["a"], todo: ["b"], hive: "web" });
+		await call(byName(tools, "swarm_goal_complete"), {
+			summary: "done",
+			evidence: ["e"],
+			criteria: [{ criterion: "拿到截图", met: true, evidence: "截图" }],
+			hive: "web",
+		});
+		await call(byName(tools, "swarm_goal_blocked"), { reason: "r", evidence: ["e"], hive: "web" });
+
+		expect(calls.map((item) => item.name)).toEqual([
+			"post",
+			"readBoard",
+			"addMember",
+			"spawnGroup",
+			"assign",
+			"createObject",
+			"setGoal",
+			"goalProgress",
+			"completeGoal",
+			"blockGoal",
+		]);
+		expect(calls[0]?.input).toMatchObject({ body: "hi", hive: "web" });
+		expect(calls[1]?.input).toMatchObject({ hive: "web" });
+		expect(calls[2]?.input).toMatchObject({ name: "web1", hive: "web" });
+		expect(calls[3]?.input).toMatchObject({ hive: "web" });
+		expect(calls[4]?.input).toMatchObject({ owner: "Recon", hive: "web" });
+		expect(calls[5]?.input).toMatchObject({ label: "入口", hive: "web" });
+		expect(calls[6]?.input).toMatchObject({ objective: "o", hive: "web" });
+		expect(calls[7]?.input).toMatchObject({ hive: "web" });
+		expect(calls[8]?.input).toMatchObject({ hive: "web" });
+		expect(calls[9]?.input).toMatchObject({ reason: "r", hive: "web" });
+	});
+
+	test("goal tools explain that a hive has no Goal yet", async () => {
+		const port: SwarmCoordinatorPort = {
+			...coordinatorPort(),
+			hivesEnabled: true,
+			goalState: (hiveRef) => ({ goal: hiveRef === "web" ? goal : null }),
+		};
+		const tools = createSwarmCoordinatorTools(port);
+		const missing = await call(byName(tools, "swarm_goal_progress"), {
+			done: [],
+			todo: [],
+			hive: "pwn",
+		});
+		expect(missing).toEqual({
+			text: '蜂巢「pwn」还没有 Goal：请先调用 swarm_goal_set（hive="pwn"）提炼目标与逐条验收标准。',
+			isError: true,
+		});
+	});
+
+	test("read_board formats the hive overview with engine-level posts only", async () => {
+		const hives = [hive("hive-1", "web", { goal }), hive("hive-2", "pwn", { status: "closed", closeNote: "完成" })];
+		const summaries = buildSwarmHiveSummaries({
+			hives,
+			members: [member()],
+			assignments: [],
+			artifacts: [],
+			reviews: [],
+			posts: [],
+		});
+		const data: SwarmBoardReadResult = {
+			...emptyBoard,
+			posts: [{ ...postResult(), hiveId: null, body: "工程级通知" }],
+			hives,
+			hiveSummaries: summaries,
+			goalRoundLimit: 3,
+		};
+		const tools = createSwarmCoordinatorTools({ ...coordinatorPort(), hivesEnabled: true });
+		const port = trackingPort<SwarmCoordinatorPort>(data);
+		port.hivesEnabled = true;
+		const read = byName(createSwarmCoordinatorTools(port), "swarm_read_board");
+		const { text } = await call(read, {});
+		expect(text).toContain("【蜂巢总览】");
+		expect(text).toContain("[进行中] hive-1 蜂巢 #1「web」");
+		expect(text).toContain("Goal：进行中 · 0/3 轮");
+		expect(text).toContain("[已结案] hive-2 蜂巢 #2「pwn」");
+		expect(text).toContain("结案说明：完成");
+		expect(text).toContain("【工程级黑板消息（1 条）】");
+		expect(text).toContain("工程级通知");
+		expect(tools.length).toBeGreaterThan(0);
+	});
+
+	test("read_board reports hive errors and labels scoped post lines", async () => {
+		const port = { ...coordinatorPort(), hivesEnabled: true };
+		port.readBoard = ({ hive: hiveRef }) =>
+			hiveRef
+				? {
+						...emptyBoard,
+						hive: hive("hive-1", "web"),
+						hiveName: "web",
+						goal,
+						goalRoundLimit: 3,
+						posts: [{ ...postResult(), hiveId: "hive-1", body: "本巢消息" }],
+					}
+				: { ...emptyBoard, error: "蜂巢「nope」不存在；现有蜂巢：web" };
+		const tools = createSwarmCoordinatorTools(port);
+		const error = await call(byName(tools, "swarm_read_board"), {});
+		expect(error).toEqual({ text: "读板失败：蜂巢「nope」不存在；现有蜂巢：web", isError: false });
+		const scoped = await call(byName(tools, "swarm_read_board"), { hive: "web" });
+		expect(scoped.text).toContain("【当前蜂巢】web（hive-1）");
+		expect(scoped.text).toContain("打进 Web 后台");
+		expect(scoped.text).toContain("#1 [蜂巢：web]");
+		expect(scoped.text).toContain("本巢消息");
+	});
+});
+
+function emptyObject(): SentinelSwarmObject {
+	return {
+		id: "obj-hive",
+		engineId: "e1",
+		kind: "general",
+		label: "入口",
+		ref: null,
+		note: null,
+		assetId: null,
+		source: "tool",
+		createdAt: 1,
+		updatedAt: 1,
+	};
+}

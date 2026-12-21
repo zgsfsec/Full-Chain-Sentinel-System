@@ -333,6 +333,7 @@ function doctrineCapabilities(doctrine: SentinelDoctrineView | undefined): Senti
 		ios: doctrine?.defaultCapabilities?.ios === true,
 		credentials: doctrine?.defaultCapabilities?.credentials === true,
 		localBoard: true,
+		hives: doctrine?.defaultCapabilities?.hives === true,
 	};
 }
 
@@ -348,6 +349,7 @@ export function capabilitiesForCreate(
 		droid: capabilities.droid,
 		ios: capabilities.ios,
 		credentials: capabilities.credentials,
+		hives: capabilities.hives === true,
 	};
 }
 
@@ -782,6 +784,7 @@ export function EnginePage(props: EnginePageProps) {
 												engineId={board.id}
 												active={workspaceTab === "canvas"}
 												goal={board.architecture === "swarm" ? board.goal : null}
+												hives={board.architecture === "swarm" ? board.hives : undefined}
 												roundLimit={board.limits.roundLimit}
 												members={board.members}
 												objects={board.objects}
@@ -2056,7 +2059,7 @@ export function CreateEngineForm(props: {
 	/** What the run's members may mount; the picked doctrine decides the starting point. A team starts with none. */
 	const [capabilities, setCapabilities] = useState<SentinelEngineCapabilities>(() =>
 		team
-			? { droid: false, ios: false, credentials: false, localBoard: true }
+			? { droid: false, ios: false, credentials: false, localBoard: true, hives: false }
 			: doctrineCapabilities(
 					props.doctrines.find(
 						(doctrine) =>
@@ -2274,7 +2277,7 @@ export function CreateEngineForm(props: {
 					limits,
 					gateMode,
 					capabilities: props.securityCheck
-						? capabilitiesForCreate({ droid: false, ios: false, credentials: false, localBoard: true })
+						? capabilitiesForCreate({ droid: false, ios: false, credentials: false, localBoard: true, hives: false })
 						: capabilitiesForCreate(capabilities),
 					schedule: parsed.schedule,
 				};
@@ -2391,6 +2394,13 @@ export function CreateEngineForm(props: {
 					onChange={(checked) => setCapabilities((previous) => ({ ...previous, credentials: checked }))}
 				/>
 				<Text>{t("凭据中心")}</Text>
+			</Space>
+			<Space size={8}>
+				<Switch
+					checked={capabilities.hives === true}
+					onChange={(checked) => setCapabilities((previous) => ({ ...previous, hives: checked }))}
+				/>
+				<Text>{t("多蜂巢分区")}</Text>
 			</Space>
 		</Space>
 	);
@@ -3155,6 +3165,7 @@ function DoctrineManager(props: {
 		ios: false,
 		credentials: false,
 		localBoard: true,
+		hives: false,
 	});
 	const [creating, setCreating] = useState(false);
 	const [saving, setSaving] = useState(false);
@@ -3185,7 +3196,7 @@ function DoctrineManager(props: {
 			setText("");
 			setNameHint("");
 			setTargetsHint("");
-			setDefaultCapabilities({ droid: false, ios: false, credentials: false, localBoard: true });
+			setDefaultCapabilities({ droid: false, ios: false, credentials: false, localBoard: true, hives: false });
 		} catch (cause) {
 			setError(cause instanceof Error ? cause.message : String(cause));
 		} finally {
@@ -3358,6 +3369,14 @@ function DoctrineManager(props: {
 								}
 							>
 								{t("凭据中心")}
+							</Checkbox>
+							<Checkbox
+								checked={defaultCapabilities.hives === true}
+								onChange={(event) =>
+									setDefaultCapabilities((previous) => ({ ...previous, hives: event.target.checked }))
+								}
+							>
+								{t("多蜂巢分区")}
 							</Checkbox>
 						</Space>
 					</Form.Item>

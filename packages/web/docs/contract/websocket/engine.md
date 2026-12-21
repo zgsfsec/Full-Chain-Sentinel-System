@@ -10,6 +10,8 @@
 
 Swarm 工程与蜂群（`engagement` 与 `team`）的协调者都有一个只属于协调者的持久 Goal，保存在 `engine.goal`，成员看不到 Goal，仍只接收自包含的分工。协调者启动后先用 `swarm_goal_set` 从目标清单与指挥思路（`engagement`）或任务说明（`team`）提炼唯一目标与逐条验收标准（不能重复设定或覆盖），推进中用 `swarm_goal_progress` 记录已完成、待办与阻塞。全部验收标准有原始证据后用 `swarm_goal_complete` 按原顺序逐条给出判定与证据，Goal 变为 `completed`；确实无法推进时用 `swarm_goal_blocked` 上报原因与证据，Goal 变为 `blocked`。协调者收尾门槛：未设定 Goal 或 Goal 仍为 `active` 时，`swarm_finish` 会被拒绝；Goal 已达成或已上报阻塞后才能收尾。团队静默且 Goal 仍为 `active` 时，系统会自动发起续跑轮次（`roundsUsed` 加 1），上限复用工程的 `limits.roundLimit`；达到上限或连续 3 轮没有任何新进展（没有新消息、成果、复核或分工变化）时，暂停等待操作员，`goal.pauseReason` 记录 `limit`（轮数上限）或 `no-progress`（空转熔断）。操作员继续时清除 `pauseReason` 与连续空转计数；上次是自动暂停时重置自动续跑轮次，手动暂停保留已用轮数。旧版工程没有 Goal，`goal` 恒为 `null`。
 
+工程或蜂群可以在创建时通过 `capabilities.hives` 开启多蜂巢分区（默认关）：协调者仍只有一个，由它决定是否把任务拆进不同蜂巢，并用 `swarm_hive_create` 新建蜂巢（每个蜂巢有名称、句柄和可选说明，最多 64 个，句柄与名称在全工程内不能重复）。开启后每个蜂巢的信息彼此隔离：成员绑定所属蜂巢（协调者不属于任何蜂巢、可服务所有蜂巢），只读写本巢的黑板、对象、分工、成果和复核，看不到别巢也看不到 Goal；协调者可以跨巢读写，`swarm_read_board` 不指定蜂巢时返回各巢摘要总览（只含工程级消息），指定蜂巢时返回该巢完整看板；工程级消息（`hiveId` 为 `null`）只通知协调者，`@全体` 也只覆盖本巢成员与协调者。项目级资产、漏洞、凭据和授权仍然共享；资源锁虽然记录所在蜂巢，但互斥范围仍是整个工程。开启后 Goal 按蜂巢独立保存（`engine.goal` 恒为 `null`，每巢 Goal 在 `hives[].goal`），自动续跑轮次、连续空转熔断和暂停原因也按蜂巢分别计算，一次静默检查只启动一个蜂巢的续跑轮次；Goal 工具与看板工具都接受 `hive` 参数（恰好只有一个蜂巢时可省略，多蜂巢时必须指定）。每个蜂巢收尾前要由协调者调用 `swarm_hive_close` 结案：该巢 Goal 已达成或已阻塞、分工全部结案、需复核的分工有独立的通过记录、没有仍在工作的成员；结案后的蜂巢拒绝一切写入。全部蜂巢结案后 `swarm_finish` 才能收尾。未开启时保持单黑板行为。
+
 旧版指挥官架构的工程（`architecture` 为 `legacy`）只作只读历史保留：可以看总报告、旧任务记录和事件，可以删除；除删除外的每个修改消息都被拒绝，文案是 `旧版指挥官工程为只读历史记录，不能修改或继续运行，请新建 Swarm 工程`。下文各消息的失败文案里不再重复这一条。
 
 | 项目 | 说明 |
@@ -49,7 +51,7 @@ Swarm 工程与蜂群（`engagement` 与 `team`）的协调者都有一个只属
 
 蜂群（`team`）是通用多 Agent 团队：`input.brief` 是任务说明，必填，为空回 `请填写任务说明`；名称为空回 `请填写蜂群名称`。蜂群不读取 `targets` 和 `doctrines`（传了也忽略，保存为空数组）。`input.reportTemplateId` 可选：传了就按该模板归档总报告，不传则结束时只保存最终结论，不归档到报告中心。
 
-`input.capabilities` 是创建时选的工具能力：这个工程的成员会话可以挂载安卓工具集、iOS 工具集、凭据工具，执行者还可使用私有小黑板（`localBoard`）。安卓、iOS、凭据省略时按关处理；`localBoard` 省略时由创建时的环境变量 `SENTINEL_SWARM_LOCAL_BOARD` 决定（`0`、`false`、`off` 为关，其余取值或未设置按开），创建后随工程保存、不再受环境变量影响。成员会话自己不能切换这些开关，只有普通对话里的开关可以（`localBoard` 固定于工程创建时）。所有值必须是布尔值，否则回 `工程能力开关格式错误`。
+`input.capabilities` 是创建时选的工具能力：这个工程的成员会话可以挂载安卓工具集、iOS 工具集、凭据工具，执行者还可使用私有小黑板（`localBoard`），以及是否开启多蜂巢分区（`hives`）。安卓、iOS、凭据、多蜂巢分区省略时按关处理；`localBoard` 省略时由创建时的环境变量 `SENTINEL_SWARM_LOCAL_BOARD` 决定（`0`、`false`、`off` 为关，其余取值或未设置按开），创建后随工程保存、不再受环境变量影响。成员会话自己不能切换这些开关，只有普通对话里的开关可以（`localBoard`、`hives` 固定于工程创建时）。所有值必须是布尔值，否则回 `工程能力开关格式错误`。
 
 `input.gateMode` 是这个工程里成员的命令门，省略按 `auto`，四个取值的含义见 `engine_set_gate_mode`。
 
@@ -92,7 +94,8 @@ Swarm 工程与蜂群（`engagement` 与 `team`）的协调者都有一个只属
 			"droid": false,
 			"ios": false,
 			"credentials": true,
-			"localBoard": false
+			"localBoard": false,
+			"hives": false
 		},
 		"schedule": {
 			"timezone": "text",
@@ -565,15 +568,17 @@ Swarm 工程与蜂群（`engagement` 与 `team`）的协调者都有一个只属
 
 `kind` 说明工程的类型：`engagement` 是渗透测试工程（工程），`team` 是通用多 Agent 团队（蜂群）。`brief` 是蜂群的必填任务说明；工程为 `null`。工程的 `targets` 是目标清单、`doctrines` 是指挥思路 id；蜂群两者都是空数组，任务说明在 `brief`。
 
-`goal` 是蜂群协调者的 Goal：尚未提炼、工程（`engagement`）或旧版工程为 `null`。已有 Goal 时包含 `id`、目标 `objective`、验收标准 `criteria`、状态 `status`（`active` 进行中、`completed` 已完成、`blocked` 已阻塞）、已用自动续跑轮次 `roundsUsed`、连续没有工具调用的续跑轮次 `noProgressStreak`、可选的自动暂停原因 `pauseReason`（`limit` 轮数上限、`no-progress` 空转熔断）、进度 `progress`（`done`、`todo`、`blockers`）、可选的完成记录 `completion`（`summary`、`evidence`、`criteria` 数组，每项含 `criterion`、`met`、`evidence`）、可选的阻塞记录 `blocked`（`reason`、`evidence`）、`createdAt`、`updatedAt` 和可选 `endedAt`。Goal 设定、更新、达成、阻塞或自动续跑轮次变化时都会广播 `engine_update`。
+`goal` 是蜂群协调者的 Goal：尚未提炼、工程（`engagement`）或旧版工程为 `null`。开启多蜂巢分区时 `goal` 恒为 `null`，每个蜂巢各自的 Goal 在 `hives[].goal`。已有 Goal 时包含 `id`、目标 `objective`、验收标准 `criteria`、状态 `status`（`active` 进行中、`completed` 已完成、`blocked` 已阻塞）、已用自动续跑轮次 `roundsUsed`、连续没有工具调用的续跑轮次 `noProgressStreak`、可选的自动暂停原因 `pauseReason`（`limit` 轮数上限、`no-progress` 空转熔断）、进度 `progress`（`done`、`todo`、`blockers`）、可选的完成记录 `completion`（`summary`、`evidence`、`criteria` 数组，每项含 `criterion`、`met`、`evidence`）、可选的阻塞记录 `blocked`（`reason`、`evidence`）、`createdAt`、`updatedAt` 和可选 `endedAt`。Goal 设定、更新、达成、阻塞或自动续跑轮次变化时都会广播 `engine_update`。
 
-`objects` 是工作对象，代表这项工程要处理的东西：`id`、所属工程 `engineId`、开放词表类型 `kind`（默认 `general`，常见值有 `host`、`service`、`repository`、`document`、`account`、`cloud`、`process`、`dataset`，也可自定义）、可读名称 `label`、可选标识 `ref`、备注 `note`、可选的资产库条目引用 `assetId`（只是松散引用，不会自动关联资产库）、来源 `source`（`target` 来自工程目标、`assignment` 来自分工目标、`tool` 由协调者工具 `swarm_object` 创建、`manual` 其他手动创建）以及 `createdAt`、`updatedAt`。对象的去重键由规范化后的 `ref`（为空时用 `label`）得到：去除首尾空白、合并连续空白、转小写、去掉结尾的 `/`。对象不设状态，也不会被自动删除。旧版工程的 `objects` 是空数组。
+`hives` 是多蜂巢分区的蜂巢列表；未开启多蜂巢分区或尚未创建时为空数组。每项含 `id`、所属工程 `engineId`、工程内从 1 递增的创建序号 `seq`、名称 `name`、用于提及和解析的规范化小写句柄 `handle`、可选说明 `description`、状态 `status`（`open` 进行中、`closed` 已结案）、该巢协调者的 Goal `goal`（结构同 `goal`，未设定为 `null`）、结案时间 `closedAt`、结案说明 `closeNote`，以及 `createdAt`、`updatedAt`。协调者创建或结案蜂巢、蜂巢 Goal 变化时都会广播 `engine_update`。
 
-`members` 是团队成员，第一项是协调者。每个成员有角色 `role`（`coordinator`、`executor`、`verifier`）、名字 `name` 和用于提及的小写句柄 `handle`、可选的分组 `groupName`、可选的预设（成员按角色使用「设置 → 模型 → 工程角色分配」里的执行者或验证者模型，成员记录不单独保存模型；协调者使用该页的协调者模型）、对外状态 `status`（`working` 工作中、`waiting` 等待、`removed` 已移除），以及停在当前状态的细化原因 `stateReason`（`idle` 空闲、`working` 执行中、`queued_slot` 等并发槽位、`paused` 已暂停、`model_error` 模型错误、`quota_error` 额度耗尽、`budget_exhausted` 预算用尽、`removed` 已移除、`stopped` 已停止）和补充说明 `stateDetail`。`usage` 是累计用量，`vulns` 是提交到漏洞中枢的条数，`sessionId` 是成员会话的 ID。
+`objects` 是工作对象，代表这项工程要处理的东西：`id`、所属工程 `engineId`、开放词表类型 `kind`（默认 `general`，常见值有 `host`、`service`、`repository`、`document`、`account`、`cloud`、`process`、`dataset`，也可自定义）、可读名称 `label`、可选标识 `ref`、备注 `note`、可选的资产库条目引用 `assetId`（只是松散引用，不会自动关联资产库）、来源 `source`（`target` 来自工程目标、`assignment` 来自分工目标、`tool` 由协调者工具 `swarm_object` 创建、`manual` 其他手动创建）以及 `createdAt`、`updatedAt`。对象的去重键由规范化后的 `ref`（为空时用 `label`）得到：去除首尾空白、合并连续空白、转小写、去掉结尾的 `/`；开启多蜂巢分区后去重只在对象所属蜂巢内进行，对象通过 `hiveId` 归属某个蜂巢（工程级目标对象为 `null`）。对象不设状态，也不会被自动删除。旧版工程的 `objects` 是空数组。
 
-`assignments` 是公开分工（事项）：负责人 `ownerMemberId`、可选的独立验证者 `verifierMemberId`、范围与禁止操作 `scopeRules`、验收要求 `criteria`、是否必须独立复核 `requiresReview`，以及状态 `status`（`assigned` 已分配、`in_progress` 进行中、`submitted` 已提交成果、`in_review` 复核中、`approved` 复核通过、`rework_required` 需返工、`insufficient_evidence` 证据不足、`cancelled` 已取消）。免复核的分工在提交成果后就算结案，状态仍是 `submitted`。`objectId` 是关联的工作对象（为空表示全局事项）；`kind` 是开放词表的事项类型（默认 `general`，常见值有 `test`、`audit`、`check`、`incident`、`remediate`、`model`，也可自定义）；`sourceArtifactId` 和 `sourceReviewId` 二选一，记录这个事项是从哪份成果或哪条复核派生出来的，二者同时为空表示不是派生事项。
+`members` 是团队成员，第一项是协调者。每个成员有角色 `role`（`coordinator`、`executor`、`verifier`）、名字 `name` 和用于提及的小写句柄 `handle`、可选的分组 `groupName`、可选的预设（成员按角色使用「设置 → 模型 → 工程角色分配」里的执行者或验证者模型，成员记录不单独保存模型；协调者使用该页的协调者模型）、对外状态 `status`（`working` 工作中、`waiting` 等待、`removed` 已移除），以及停在当前状态的细化原因 `stateReason`（`idle` 空闲、`working` 执行中、`queued_slot` 等并发槽位、`paused` 已暂停、`model_error` 模型错误、`quota_error` 额度耗尽、`budget_exhausted` 预算用尽、`removed` 已移除、`stopped` 已停止）和补充说明 `stateDetail`。`hiveId` 是成员所属蜂巢：开启多蜂巢分区时由协调者在添加成员时指定，协调者成员和未开启多蜂巢分区的成员为 `null`。`usage` 是累计用量，`vulns` 是提交到漏洞中枢的条数，`sessionId` 是成员会话的 ID。
 
-`artifacts` 是候选成果（结论或画像），按分工带版本号 `version`；同一分工提交新版本时旧版本变为 `superseded`，旧版本上的复核通过不会沿用到新版本。`kind` 是结论类型，固定为 `general`（未分类）、`finding`（发现）、`profile`（画像）或 `record`（记录），提交后不可更改。`reviews` 是验证者的复核记录，绑定具体的成果版本。
+`assignments` 是公开分工（事项）：负责人 `ownerMemberId`、可选的独立验证者 `verifierMemberId`、范围与禁止操作 `scopeRules`、验收要求 `criteria`、是否必须独立复核 `requiresReview`，以及状态 `status`（`assigned` 已分配、`in_progress` 进行中、`submitted` 已提交成果、`in_review` 复核中、`approved` 复核通过、`rework_required` 需返工、`insufficient_evidence` 证据不足、`cancelled` 已取消）。免复核的分工在提交成果后就算结案，状态仍是 `submitted`。`objectId` 是关联的工作对象（为空表示全局事项）；`kind` 是开放词表的事项类型（默认 `general`，常见值有 `test`、`audit`、`check`、`incident`、`remediate`、`model`，也可自定义）；`sourceArtifactId` 和 `sourceReviewId` 二选一，记录这个事项是从哪份成果或哪条复核派生出来的，二者同时为空表示不是派生事项。`hiveId` 是分工所属蜂巢：开启多蜂巢分区后，派生分工的来源成果与复核、负责人和验证者都必须和分工在同一蜂巢。
+
+`artifacts` 是候选成果（结论或画像），按分工带版本号 `version`；同一分工提交新版本时旧版本变为 `superseded`，旧版本上的复核通过不会沿用到新版本。`kind` 是结论类型，固定为 `general`（未分类）、`finding`（发现）、`profile`（画像）或 `record`（记录），提交后不可更改。`reviews` 是验证者的复核记录，绑定具体的成果版本。开启多蜂巢分区后，成果与复核都带 `hiveId`，继承自所属分工的蜂巢。
 
 `tasks` 只在旧版工程里有内容。`postCount` 是黑板消息总数。
 
@@ -581,7 +586,7 @@ Swarm 工程与蜂群（`engagement` 与 `team`）的协调者都有一个只属
 
 `reportVersions` 是总报告版本摘要数组，每项含正整数 `version` 和毫秒时间戳 `createdAt`。未完成过的工程为空数组。每次完成追加版本，即使正文相同也保留；旧工程已有的总报告自动保存为第 1 版。报告中心每个版本独立归档，工程删除会删除版本记录，报告中心的归档仍按报告中心清理规则管理。
 
-`capabilities` 是这个工程的成员会话可以挂载的工具能力：安卓工具集、iOS 工具集、凭据工具，以及执行者私有小黑板 `localBoard`。它在工程创建时选定，之后不变；成员会话自己不能切换这些开关，只有普通对话里的开关可以。安卓、iOS、凭据三项全关是这些开关出现之前所有工程的行为，早于它们的工程读出来也是全关；`localBoard` 默认开启，旧工程或旧记录缺少该字段时读作开启，为 `false` 时是纯大黑板模式（不挂载 `local_board` 工具、不注入小黑板提示与镜像、不创建私有小黑板记录）。
+`capabilities` 是这个工程的成员会话可以挂载的工具能力：安卓工具集、iOS 工具集、凭据工具、多蜂巢分区 `hives`，以及执行者私有小黑板 `localBoard`。它在工程创建时选定，之后不变；成员会话自己不能切换这些开关，只有普通对话里的开关可以。安卓、iOS、凭据三项全关是这些开关出现之前所有工程的行为，早于它们的工程读出来也是全关；多蜂巢分区默认关闭，旧工程或旧记录缺少 `hives` 时读作关闭；`localBoard` 默认开启，旧工程或旧记录缺少该字段时读作开启，为 `false` 时是纯大黑板模式（不挂载 `local_board` 工具、不注入小黑板提示与镜像、不创建私有小黑板记录）。
 
 `verifiersEnabled` 表示这个工程是否启用独立验证者：创建时选定，之后不变；省略或 `true` 为开启（旧工程读作开启），`false` 表示关闭独立验证者，相关行为见 `engine_create`。
 
@@ -605,6 +610,40 @@ Swarm 工程与蜂群（`engagement` 与 `team`）的协调者都有一个只属
 		"kind": "engagement",
 		"brief": null,
 		"goal": null,
+		"hives": [
+			{
+				"id": "hive-1",
+				"engineId": "id-1",
+				"seq": 1,
+				"name": "web",
+				"handle": "web",
+				"description": "登录面与认证边界",
+				"status": "open",
+				"goal": {
+					"id": "goal-1",
+					"objective": "完成登录面越权验证",
+					"criteria": [
+						"复现越权请求并附响应"
+					],
+					"status": "active",
+					"roundsUsed": 1,
+					"noProgressStreak": 0,
+					"progress": {
+						"done": [],
+						"todo": [
+							"复现越权请求"
+						],
+						"blockers": []
+					},
+					"createdAt": 1763973000000,
+					"updatedAt": 1763973000000
+				},
+				"closedAt": null,
+				"closeNote": null,
+				"createdAt": 1763973000000,
+				"updatedAt": 1763973000000
+			}
+		],
 		"submissionSource": "text",
 		"projectId": "project-1",
 		"projectName": "示例文本",
@@ -636,7 +675,8 @@ Swarm 工程与蜂群（`engagement` 与 `team`）的协调者都有一个只属
 			"droid": false,
 			"ios": false,
 			"credentials": true,
-			"localBoard": true
+			"localBoard": true,
+			"hives": true
 		},
 		"createdAt": 1763973000000,
 		"startedAt": 1763973000000,
@@ -673,6 +713,7 @@ Swarm 工程与蜂群（`engagement` 与 `team`）的协调者都有一个只属
 			{
 				"id": "obj-1",
 				"engineId": "id-1",
+				"hiveId": "hive-1",
 				"kind": "host",
 				"label": "example.com",
 				"ref": "https://example.com",
@@ -687,6 +728,7 @@ Swarm 工程与蜂群（`engagement` 与 `team`）的协调者都有一个只属
 			{
 				"id": "member-2",
 				"engineId": "id-1",
+				"hiveId": "hive-1",
 				"role": "executor",
 				"name": "web1",
 				"handle": "web1",
@@ -715,14 +757,15 @@ Swarm 工程与蜂群（`engagement` 与 `team`）的协调者都有一个只属
 			{
 				"id": "assign-1",
 				"engineId": "id-1",
+				"hiveId": "hive-1",
 				"seq": 1,
 				"title": "登录面排查",
 				"objective": "验证认证边界",
+				"target": "https://example.com",
 				"objectId": "obj-1",
 				"kind": "test",
 				"sourceArtifactId": null,
 				"sourceReviewId": null,
-				"target": "https://example.com",
 				"ownerMemberId": "member-2",
 				"ownerName": "web1",
 				"verifierMemberId": "member-3",
@@ -743,6 +786,7 @@ Swarm 工程与蜂群（`engagement` 与 `team`）的协调者都有一个只属
 			{
 				"id": "art-1",
 				"engineId": "id-1",
+				"hiveId": "hive-1",
 				"assignmentId": "assign-1",
 				"kind": "finding",
 				"version": 1,
@@ -765,6 +809,7 @@ Swarm 工程与蜂群（`engagement` 与 `team`）的协调者都有一个只属
 			{
 				"id": "rev-1",
 				"engineId": "id-1",
+				"hiveId": "hive-1",
 				"assignmentId": "assign-1",
 				"artifactId": "art-1",
 				"artifactVersion": 1,
@@ -864,7 +909,7 @@ Swarm 工程与蜂群（`engagement` 与 `team`）的协调者都有一个只属
 
 `authorRole` 是作者的角色：`coordinator` 协调者、`executor` 执行者、`verifier` 验证者、`operator` 操作员、`system` 系统。`kind` 是消息的种类：`brief` 成员入队说明、`message` 一般消息、`assignment` 分工、`artifact` 候选成果、`review` 独立复核、`steering` 操作员要求、`system` 系统提示。
 
-`mentions` 是这条消息解析出的提及，每项有原文 `raw`、种类 `kind`（`member`、`group`、`all`）和实际被投递到的成员 `memberIds`；作者自己不在其中。提及只决定谁被唤醒，不限制谁能读到：任何成员都可以读整块黑板。`evidenceRefs` 是消息附带的证据引用（文件、漏洞、资产、命令、URL 等）。消息属于某项分工、成果或复核时，带上对应的 `assignmentId`、`artifactId`、`reviewId`。
+`mentions` 是这条消息解析出的提及，每项有原文 `raw`、种类 `kind`（`member`、`group`、`all`）和实际被投递到的成员 `memberIds`；作者自己不在其中。提及只决定谁被唤醒，不限制谁能读到：未开启多蜂巢分区时任何成员都可以读整块黑板；开启后提及只在消息所属蜂巢内解析，`@全体` 也只覆盖本巢成员与协调者，成员只能读本巢黑板。`hiveId` 是消息所属蜂巢：开启多蜂巢分区时属于某个蜂巢，工程级消息（例如系统提示）为 `null` 且只通知协调者；未开启时为 `null`。`evidenceRefs` 是消息附带的证据引用（文件、漏洞、资产、命令、URL 等）。消息属于某项分工、成果或复核时，带上对应的 `assignmentId`、`artifactId`、`reviewId`。
 
 | 项目 | 内容 |
 | --- | --- |
@@ -878,6 +923,7 @@ Swarm 工程与蜂群（`engagement` 与 `team`）的协调者都有一个只属
 	"post": {
 		"id": "post-1",
 		"engineId": "id-1",
+		"hiveId": "hive-1",
 		"seq": 1,
 		"authorMemberId": "member-1",
 		"authorName": "coordinator",
@@ -911,7 +957,7 @@ Swarm 工程与蜂群（`engagement` 与 `team`）的协调者都有一个只属
 
 ### `engine_board`
 
-一个工程的黑板全文：`posts` 是消息，`deliveries` 是每条消息对各接收成员的投递状态（`pending` 待处理、`delivered` 已送达正在处理、`acked` 已处理、`skipped` 已作废），`locks` 是当前的独占资源锁及其持有成员，`vulns` 是本工程成员提交到漏洞中枢的漏洞（不含回收站中的记录），`assets` 是本工程成员上报或测试过的资产，每项的 `memberIds` 是归属成员（首次上报的成员，以及时间线条目来源指向的成员）。
+一个工程的黑板全文：`posts` 是消息，`deliveries` 是每条消息对各接收成员的投递状态（`pending` 待处理、`delivered` 已送达正在处理、`acked` 已处理、`skipped` 已作废），`locks` 是当前的独占资源锁及其持有成员，`vulns` 是本工程成员提交到漏洞中枢的漏洞（不含回收站中的记录），`assets` 是本工程成员上报或测试过的资产，每项的 `memberIds` 是归属成员（首次上报的成员，以及时间线条目来源指向的成员）。开启多蜂巢分区后，`posts` 带各自所属蜂巢的 `hiveId`（工程级消息为 `null`），`locks` 带持锁成员所在蜂巢的 `hiveId`，但锁的互斥范围仍是整个工程。
 
 | 项目 | 内容 |
 | --- | --- |
@@ -927,6 +973,7 @@ Swarm 工程与蜂群（`engagement` 与 `team`）的协调者都有一个只属
 			{
 				"id": "post-1",
 				"engineId": "id-1",
+				"hiveId": "hive-1",
 				"seq": 1,
 				"authorMemberId": "member-1",
 				"authorName": "coordinator",
@@ -972,6 +1019,7 @@ Swarm 工程与蜂群（`engagement` 与 `team`）的协调者都有一个只属
 		"locks": [
 			{
 				"engineId": "id-1",
+				"hiveId": "hive-1",
 				"resourceKey": "account:admin",
 				"ownerMemberId": "member-2",
 				"ownerName": "web1",
@@ -1204,6 +1252,40 @@ Swarm 工程与蜂群（`engagement` 与 `team`）的协调者都有一个只属
 			"kind": "engagement",
 			"brief": null,
 			"goal": null,
+			"hives": [
+				{
+					"id": "hive-1",
+					"engineId": "id-1",
+					"seq": 1,
+					"name": "web",
+					"handle": "web",
+					"description": "登录面与认证边界",
+					"status": "open",
+					"goal": {
+						"id": "goal-1",
+						"objective": "完成登录面越权验证",
+						"criteria": [
+							"复现越权请求并附响应"
+						],
+						"status": "active",
+						"roundsUsed": 1,
+						"noProgressStreak": 0,
+						"progress": {
+							"done": [],
+							"todo": [
+								"复现越权请求"
+							],
+							"blockers": []
+						},
+						"createdAt": 1763973000000,
+						"updatedAt": 1763973000000
+					},
+					"closedAt": null,
+					"closeNote": null,
+					"createdAt": 1763973000000,
+					"updatedAt": 1763973000000
+				}
+			],
 			"submissionSource": "text",
 			"projectId": "project-1",
 			"projectName": "示例文本",
@@ -1235,7 +1317,8 @@ Swarm 工程与蜂群（`engagement` 与 `team`）的协调者都有一个只属
 				"droid": false,
 				"ios": false,
 				"credentials": true,
-				"localBoard": true
+				"localBoard": true,
+				"hives": true
 			},
 			"createdAt": 1763973000000,
 			"startedAt": 1763973000000,
@@ -1272,6 +1355,7 @@ Swarm 工程与蜂群（`engagement` 与 `team`）的协调者都有一个只属
 				{
 					"id": "obj-1",
 					"engineId": "id-1",
+					"hiveId": "hive-1",
 					"kind": "host",
 					"label": "example.com",
 					"ref": "https://example.com",
@@ -1286,6 +1370,7 @@ Swarm 工程与蜂群（`engagement` 与 `team`）的协调者都有一个只属
 				{
 					"id": "member-2",
 					"engineId": "id-1",
+					"hiveId": "hive-1",
 					"role": "executor",
 					"name": "web1",
 					"handle": "web1",
@@ -1314,14 +1399,15 @@ Swarm 工程与蜂群（`engagement` 与 `team`）的协调者都有一个只属
 				{
 					"id": "assign-1",
 					"engineId": "id-1",
+					"hiveId": "hive-1",
 					"seq": 1,
 					"title": "登录面排查",
 					"objective": "验证认证边界",
+					"target": "https://example.com",
 					"objectId": "obj-1",
 					"kind": "test",
 					"sourceArtifactId": null,
 					"sourceReviewId": null,
-					"target": "https://example.com",
 					"ownerMemberId": "member-2",
 					"ownerName": "web1",
 					"verifierMemberId": "member-3",
@@ -1342,6 +1428,7 @@ Swarm 工程与蜂群（`engagement` 与 `team`）的协调者都有一个只属
 				{
 					"id": "art-1",
 					"engineId": "id-1",
+					"hiveId": "hive-1",
 					"assignmentId": "assign-1",
 					"kind": "finding",
 					"version": 1,
@@ -1364,6 +1451,7 @@ Swarm 工程与蜂群（`engagement` 与 `team`）的协调者都有一个只属
 				{
 					"id": "rev-1",
 					"engineId": "id-1",
+					"hiveId": "hive-1",
 					"assignmentId": "assign-1",
 					"artifactId": "art-1",
 					"artifactVersion": 1,

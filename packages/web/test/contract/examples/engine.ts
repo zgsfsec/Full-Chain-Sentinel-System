@@ -66,6 +66,7 @@ const sampleLocalBoard = {
 const samplePost = {
 	id: "post-1",
 	engineId: "id-1",
+	hiveId: "hive-1",
 	seq: 1,
 	authorMemberId: "member-1",
 	authorName: "coordinator",
@@ -96,6 +97,7 @@ const samplePost = {
 const sampleMember = {
 	id: "member-2",
 	engineId: "id-1",
+	hiveId: "hive-1",
 	role: "executor" as const,
 	name: "web1",
 	handle: "web1",
@@ -181,6 +183,7 @@ const sampleAsset = {
 const sampleObject = {
 	id: "obj-1",
 	engineId: "id-1",
+	hiveId: "hive-1",
 	kind: "host",
 	label: "example.com",
 	ref: "https://example.com",
@@ -194,6 +197,7 @@ const sampleObject = {
 const sampleAssignment = {
 	id: "assign-1",
 	engineId: "id-1",
+	hiveId: "hive-1",
 	seq: 1,
 	title: "登录面排查",
 	objective: "验证认证边界",
@@ -219,6 +223,7 @@ const sampleAssignment = {
 const sampleArtifact = {
 	id: "art-1",
 	engineId: "id-1",
+	hiveId: "hive-1",
 	assignmentId: "assign-1",
 	kind: "finding" as const,
 	version: 1,
@@ -240,6 +245,7 @@ const sampleArtifact = {
 const sampleReview = {
 	id: "rev-1",
 	engineId: "id-1",
+	hiveId: "hive-1",
 	assignmentId: "assign-1",
 	artifactId: "art-1",
 	artifactVersion: 1,
@@ -258,6 +264,35 @@ const sampleReview = {
 	createdAt: 1763973000000,
 };
 
+const sampleHive = {
+	id: "hive-1",
+	engineId: "id-1",
+	seq: 1,
+	name: "web",
+	handle: "web",
+	description: "登录面与认证边界",
+	status: "open" as const,
+	goal: {
+		id: "goal-1",
+		objective: "完成登录面越权验证",
+		criteria: ["复现越权请求并附响应"],
+		status: "active" as const,
+		roundsUsed: 1,
+		noProgressStreak: 0,
+		progress: {
+			done: [],
+			todo: ["复现越权请求"],
+			blockers: [],
+		},
+		createdAt: 1763973000000,
+		updatedAt: 1763973000000,
+	},
+	closedAt: null,
+	closeNote: null,
+	createdAt: 1763973000000,
+	updatedAt: 1763973000000,
+};
+
 const sampleEngine = {
 	reportTemplate: {
 		name: "示例文本",
@@ -270,6 +305,7 @@ const sampleEngine = {
 	kind: "engagement" as const,
 	brief: null,
 	goal: null,
+	hives: [sampleHive],
 	submissionSource: "text",
 	projectId: "project-1",
 	projectName: "示例文本",
@@ -298,6 +334,7 @@ const sampleEngine = {
 		ios: false,
 		credentials: true,
 		localBoard: true,
+		hives: true,
 	},
 	createdAt: 1763973000000,
 	startedAt: 1763973000000,
@@ -393,6 +430,7 @@ export const client = {
 				ios: false,
 				credentials: true,
 				localBoard: false,
+				hives: false,
 			},
 			schedule: {
 				timezone: "text",
@@ -538,6 +576,7 @@ export const server = {
 			locks: [
 				{
 					engineId: "id-1",
+					hiveId: "hive-1",
 					resourceKey: "account:admin",
 					ownerMemberId: "member-2",
 					ownerName: "web1",

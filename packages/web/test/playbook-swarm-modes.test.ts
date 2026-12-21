@@ -803,7 +803,7 @@ test("hybrid mode mirrors skills in the prompt and marks cue text as already ind
 
 test("cue mode with localBoard disabled injects the cue but writes zero local_board rows", async () => {
 	const h = await startMemberHarness("cue", {
-		capabilities: { droid: false, ios: false, credentials: false, localBoard: false },
+		capabilities: { droid: false, ios: false, credentials: false, localBoard: false, hives: false },
 	});
 	await h.addWaiting("alice");
 	const alice = h.member("alice");

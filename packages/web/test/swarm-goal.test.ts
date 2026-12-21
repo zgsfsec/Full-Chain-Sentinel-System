@@ -237,4 +237,23 @@ describe("team goal state machine", () => {
 		expect(prompt).toContain("先看【结论摘要】");
 		expect(prompt.indexOf(digest)).toBeLessThan(prompt.indexOf("当前团队情况："));
 	});
+
+	test("a hive continuation prompt scopes the round to one hive and requires closing it before finish", () => {
+		const prompt = buildTeamGoalContinuationPrompt({
+			goal: startTeamGoalRound(goal(), 500),
+			roundLimit: 5,
+			situation: "全队当前静默且无未结案分工。",
+			finishLabel: "总报告",
+			scopeLabel: "challenge-3",
+			hiveMode: true,
+		});
+		expect(prompt).toContain("【Goal 自动续跑】[challenge-3] 第 1/5 轮");
+		expect(prompt).toContain("当前续跑范围：蜂巢「challenge-3」");
+		expect(prompt).toContain("与其他蜂巢隔离");
+		expect(prompt).toContain('hive="challenge-3"');
+		expect(prompt).toContain('swarm_goal_complete（hive="challenge-3"）');
+		expect(prompt).toContain('swarm_hive_close（hive="challenge-3"）');
+		expect(prompt).toContain("只有全部蜂巢都已结案后才调用 swarm_finish");
+		expect(prompt).not.toContain("再调用 swarm_finish 提交总报告。");
+	});
 });
