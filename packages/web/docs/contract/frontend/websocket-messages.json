@@ -4407,7 +4407,7 @@
 					"engine_update",
 					"sessions"
 				],
-				"failures": "`未配置配置目录，无法使用工程模式`、`请先创建或选择一个项目，工程属于项目`、`环境检查未通过`、`Docker 环境不可用（{detail}）。请在「设置 → 环境」中修复后复检。`、`工程能力开关格式错误`、`工程名称不能为空`、`请填写蜂群名称`、`请填写任务说明`、`目标列表不能为空（一行一个目标，可带备注）`、`请至少选择一个指挥思路`、`未配置守门模型：请在 设置 → 模型 给「守门模型」选一条模型（或让它跟随主模型）后再选「AI 裁判」`、`请选择报告类型和模板`、`报告模板不存在或已删除，请重新选择。`、`定时计划无效`、`计划时区无效，请重新打开页面后再试`、`开始时间必须晚于当前时间`、`暂停时间和恢复时间必须同时填写，或同时留空`、`暂停时间必须晚于开始时间`、`恢复时间必须晚于暂停时间`、`最晚停止时间必须晚于最后一次计划动作`、`协调者模型未配置：请先在「设置 → 模型 → 工程角色分配」给「协调者」选择模型（或让它跟随主模型）`",
+				"failures": "`未配置配置目录，无法使用工程模式`、`请先创建或选择一个项目，工程属于项目`、`环境检查未通过`、`Docker 环境不可用（{detail}）。请在「设置 → 环境」中修复后复检。`、`工程能力开关格式错误`、`验证者开关格式错误`、`工程名称不能为空`、`请填写蜂群名称`、`请填写任务说明`、`目标列表不能为空（一行一个目标，可带备注）`、`请至少选择一个指挥思路`、`未配置守门模型：请在 设置 → 模型 给「守门模型」选一条模型（或让它跟随主模型）后再选「AI 裁判」`、`请选择报告类型和模板`、`报告模板不存在或已删除，请重新选择。`、`定时计划无效`、`计划时区无效，请重新打开页面后再试`、`开始时间必须晚于当前时间`、`暂停时间和恢复时间必须同时填写，或同时留空`、`暂停时间必须晚于开始时间`、`恢复时间必须晚于暂停时间`、`最晚停止时间必须晚于最后一次计划动作`、`协调者模型未配置：请先在「设置 → 模型 → 工程角色分配」给「协调者」选择模型（或让它跟随主模型）`",
 				"schema": {
 					"$ref": "#/$defs/Ws.client.engine_create"
 				},
@@ -4421,6 +4421,7 @@
 							"preset-1"
 						],
 						"presetOptional": false,
+						"verifiersEnabled": false,
 						"limits": {
 							"concurrency": 2,
 							"roundLimit": 3,
@@ -10484,6 +10485,7 @@
 							"preset-1"
 						],
 						"presetOptional": true,
+						"verifiersEnabled": true,
 						"limits": {
 							"concurrency": 2,
 							"roundLimit": 3,
@@ -11057,6 +11059,7 @@
 								"preset-1"
 							],
 							"presetOptional": true,
+							"verifiersEnabled": true,
 							"limits": {
 								"concurrency": 2,
 								"roundLimit": 3,
@@ -30233,6 +30236,10 @@
 				"targets": {
 					"type": "string",
 					"description": "One target per line, `target [note]`; blank lines dropped. Required for an engagement, ignored for a team."
+				},
+				"verifiersEnabled": {
+					"type": "boolean",
+					"description": "Whether this run may use independent verifiers and reviews; omitted means enabled."
 				}
 			},
 			"required": [
@@ -30891,6 +30898,10 @@
 					"items": {
 						"$ref": "#/$defs/SentinelEngineTask"
 					}
+				},
+				"verifiersEnabled": {
+					"type": "boolean",
+					"description": "Whether this run may use independent verifier members and reviews. Defaults true when omitted."
 				}
 			},
 			"required": [

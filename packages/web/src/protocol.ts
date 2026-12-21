@@ -2328,6 +2328,8 @@ export interface SentinelEngine {
 	 * Whether a member may run without a preset, as the default agent.
 	 */
 	presetOptional: boolean;
+	/** Whether this run may use independent verifier members and reviews. Defaults true when omitted. */
+	verifiersEnabled?: boolean;
 	limits: SentinelEngineLimits;
 	/** How this engine's member commands are gated; see SentinelEngineGateMode. */
 	gateMode: SentinelEngineGateMode;
@@ -4298,6 +4300,8 @@ export interface SentinelEngineCreateInput {
 	presetIds?: string[];
 	/** Whether a member may run without a preset; omitted means it may. */
 	presetOptional?: boolean;
+	/** Whether this run may use independent verifiers and reviews; omitted means enabled. */
+	verifiersEnabled?: boolean;
 	limits: SentinelEngineLimits;
 	/** Defaults to `auto` when omitted. */
 	gateMode?: SentinelEngineGateMode;

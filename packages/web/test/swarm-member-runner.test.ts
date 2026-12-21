@@ -287,14 +287,51 @@ describe("pure helpers", () => {
 	});
 
 	test("executorAppendPrompt drops the local-board paragraph when localBoard is off", () => {
-		expect(executorAppendPrompt(false, true)).toBe(EXECUTOR_APPEND_PROMPT);
-		expect(executorAppendPrompt(true, true)).toBe(TEAM_EXECUTOR_APPEND_PROMPT);
-		for (const team of [false, true]) {
-			const prompt = executorAppendPrompt(team, false);
-			expect(prompt).not.toContain("local_board");
-			expect(prompt).not.toContain("私有小黑板");
-			expect(prompt).not.toContain("local-board");
-			expect(prompt).toContain("等待不消耗 token");
+		vi.stubEnv("SENTINEL_SWARM_INTENT_PROMPT", "");
+		vi.stubEnv("SENTINEL_SWARM_INTENT_DISPATCH", "off");
+		try {
+			expect(executorAppendPrompt(false, true)).toBe(EXECUTOR_APPEND_PROMPT);
+			expect(executorAppendPrompt(true, true)).toBe(TEAM_EXECUTOR_APPEND_PROMPT);
+			for (const team of [false, true]) {
+				const prompt = executorAppendPrompt(team, false);
+				expect(prompt).not.toContain("local_board");
+				expect(prompt).not.toContain("私有小黑板");
+				expect(prompt).not.toContain("local-board");
+				expect(prompt).toContain("等待不消耗 token");
+			}
+			// Dispatch guidance is on by default only when the local board is enabled.
+			vi.stubEnv("SENTINEL_SWARM_INTENT_DISPATCH", "");
+			const withDispatch = executorAppendPrompt(false, true);
+			expect(withDispatch.startsWith(`${EXECUTOR_APPEND_PROMPT}\n`)).toBe(true);
+			expect(withDispatch).toContain("explore_intents");
+			expect(executorAppendPrompt(false, false)).not.toContain("explore_intents");
+		} finally {
+			vi.unstubAllEnvs();
+		}
+	});
+
+	test("executorAppendPrompt removes verifier instructions when verifiers are disabled", () => {
+		vi.stubEnv("SENTINEL_SWARM_INTENT_PROMPT", "");
+		vi.stubEnv("SENTINEL_SWARM_INTENT_DISPATCH", "off");
+		try {
+			for (const team of [false, true]) {
+				const prompt = executorAppendPrompt(team, true, false);
+				expect(prompt).toContain("提交后由协调者确认");
+				expect(prompt).toContain("收到协调者的返工要求时");
+				expect(prompt).toContain("必须提供 source_artifact_id");
+				expect(prompt).toContain("自动免复核");
+				expect(prompt).toContain("local_board");
+				expect(prompt).not.toContain("独立验证者复核");
+				expect(prompt).not.toContain("收到验证者的返工要求时");
+				expect(prompt).not.toContain("验证者派生");
+			}
+			const withoutBoard = executorAppendPrompt(false, false, false);
+			expect(withoutBoard).not.toContain("local_board");
+			expect(withoutBoard).not.toContain("独立验证者复核");
+			expect(executorAppendPrompt(false, true, true)).toBe(EXECUTOR_APPEND_PROMPT);
+			expect(executorAppendPrompt(true, true, true)).toBe(TEAM_EXECUTOR_APPEND_PROMPT);
+		} finally {
+			vi.unstubAllEnvs();
 		}
 	});
 });
@@ -669,6 +706,54 @@ describe("abort and budget", () => {
 		const outcome = await turn;
 		expect(outcome.kind).toBe("token_budget_exhausted");
 		expect(outcome.usage).toEqual({ input: 70, output: 45, total: 115, cost: 0.03 });
+	});
+
+	test("cumulative local sub-agent usage carries across wakes and reports to the persistence hook", async () => {
+		const session = new FakeSession();
+		const totals: SentinelGoalUsage[] = [];
+		let report: ((usage: SentinelGoalUsage) => void) | undefined;
+		const baseHooks = { onSessionReady: () => {}, onEvent: () => {}, onProgress: () => {} };
+		const first = new SwarmMemberTurnRunner(
+			member(),
+			async (input) => {
+				report = input.onSubagentUsage;
+				return { session, manager: manager("session-1"), release: () => {} };
+			},
+			{ ...baseHooks, onSubagentUsageTotal: (usage) => void totals.push(usage) },
+			{ tokenLimit: null, timeLimitMin: null },
+		);
+		const turn1 = first.runTurn("wake-1");
+		await vi.waitFor(() => expect(session.prompts).toHaveLength(1));
+		session.stats = { tokens: { input: 10, output: 10, total: 20 }, cost: 1 };
+		report?.({ input: 40, output: 60, total: 100, cost: 5 });
+		settle(session);
+		await turn1;
+		expect(first.subagentUsageTotal()).toEqual({ input: 40, output: 60, total: 100, cost: 5 });
+		expect(totals.at(-1)).toEqual({ input: 40, output: 60, total: 100, cost: 5 });
+
+		// The next wake builds a fresh runner; the persisted cumulative total restores earlier child usage.
+		const second = new SwarmMemberTurnRunner(
+			member({ sessionId: "session-1" }),
+			async (input) => {
+				report = input.onSubagentUsage;
+				return { session, manager: manager("session-1"), release: () => {} };
+			},
+			{ ...baseHooks, onSubagentUsageTotal: (usage) => void totals.push(usage) },
+			{ tokenLimit: null, timeLimitMin: null },
+			undefined,
+			totals.at(-1),
+		);
+		session.stats = { tokens: { input: 15, output: 5, total: 20 }, cost: 1 };
+		const turn2 = second.runTurn("wake-2");
+		await vi.waitFor(() => expect(session.prompts).toHaveLength(2));
+		expect(second.currentUsage()).toEqual({ input: 55, output: 65, total: 120, cost: 6 });
+		session.stats = { tokens: { input: 18, output: 12, total: 30 }, cost: 2 };
+		report?.({ input: 5, output: 5, total: 10, cost: 1 });
+		expect(second.currentUsage()).toEqual({ input: 63, output: 77, total: 140, cost: 8 });
+		settle(session);
+		const outcome = await turn2;
+		expect(outcome.usage).toEqual({ input: 63, output: 77, total: 140, cost: 8 });
+		expect(totals.at(-1)).toEqual({ input: 45, output: 65, total: 110, cost: 6 });
 	});
 });
 

@@ -238,6 +238,19 @@ test("multiple rules submit one ordinary engine with frozen inputs, project cred
 	expect(manager.getEngine(submitted.engineId)?.reportTemplate?.id).toBe(chosenTemplate.id);
 	expect(manager.listEngines()).toHaveLength(1);
 	expect(await service.submit(structuredClone(body))).toEqual(submitted);
+	const noVerifier = await service.submit({
+		...body,
+		requestId: "no-verifier",
+		input: { ...body.input, verifiersEnabled: false },
+	});
+	expect(manager.getEngine(noVerifier.engineId)?.verifiersEnabled).toBe(false);
+	await expect(
+		service.submit({
+			...body,
+			requestId: "bad-verifier",
+			input: { ...body.input, verifiersEnabled: "no" },
+		}),
+	).rejects.toThrow("验证者开关格式错误");
 	const snapshot = manager.getSubmission(submitted.engineId);
 	expect(snapshot).toMatchObject({
 		source: "security-check",

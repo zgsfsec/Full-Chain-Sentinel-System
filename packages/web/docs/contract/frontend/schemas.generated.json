@@ -6066,6 +6066,10 @@
 				"schedule": {
 					"$ref": "#/$defs/SentinelEngineScheduleInput",
 					"description": "When set, the engine is saved as scheduled instead of starting immediately."
+				},
+				"verifiersEnabled": {
+					"type": "boolean",
+					"description": "Whether this run may use independent verifiers and reviews; omitted means enabled."
 				}
 			},
 			"required": [
@@ -10953,6 +10957,10 @@
 					"items": {
 						"$ref": "#/$defs/SentinelEngineTask"
 					}
+				},
+				"verifiersEnabled": {
+					"type": "boolean",
+					"description": "Whether this run may use independent verifier members and reviews. Defaults true when omitted."
 				}
 			},
 			"required": [
@@ -11086,6 +11094,10 @@
 				"targets": {
 					"type": "string",
 					"description": "One target per line, `target [note]`; blank lines dropped. Required for an engagement, ignored for a team."
+				},
+				"verifiersEnabled": {
+					"type": "boolean",
+					"description": "Whether this run may use independent verifiers and reviews; omitted means enabled."
 				}
 			},
 			"required": [
@@ -29334,7 +29346,7 @@
 		}
 	},
 	"typesSource": {
-		"hash": "5132c26f97264ba3d0fba1b12e26e0ac6a6659003dcd3d3909fdeaf8d652e50a",
+		"hash": "2156158512f7c868d89ee0e5e18ecc4ce827ddd9164f6183eaac7625652a03cd",
 		"files": [
 			"packages/agent/src/agent-loop.ts",
 			"packages/agent/src/agent.ts",
@@ -29947,6 +29959,8 @@
 			"packages/web/src/intelligence-input.ts",
 			"packages/web/src/intelligence-store.ts",
 			"packages/web/src/intelligence-types.ts",
+			"packages/web/src/intent-concurrency.ts",
+			"packages/web/src/intent-dispatch-tool.ts",
 			"packages/web/src/ios-bundle.ts",
 			"packages/web/src/ios-capture-tool.ts",
 			"packages/web/src/ios-decrypt-tool.ts",

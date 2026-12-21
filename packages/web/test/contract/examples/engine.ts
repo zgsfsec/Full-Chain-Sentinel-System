@@ -284,6 +284,7 @@ const sampleEngine = {
 	doctrines: ["text"],
 	presetIds: ["preset-1"],
 	presetOptional: true,
+	verifiersEnabled: true,
 	limits: {
 		concurrency: 2,
 		roundLimit: 3,
@@ -378,6 +379,7 @@ export const client = {
 			name: "示例文本",
 			presetIds: ["preset-1"],
 			presetOptional: false,
+			verifiersEnabled: false,
 			limits: {
 				concurrency: 2,
 				roundLimit: 3,

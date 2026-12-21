@@ -117,6 +117,29 @@ describe("runs and their coordinator", () => {
 		expect(engine.goal).toBeNull();
 	});
 
+	test("verifiersEnabled defaults on and round-trips false", () => {
+		const path = join(tempDir(), "engines.db");
+		const store = new EngineStore(path);
+		const defaultRun = run(store);
+		expect(defaultRun.verifiersEnabled).toBe(true);
+		const noVerifier = store.createEngine({
+			projectId: "p1",
+			projectName: "靶场",
+			name: "无验证者",
+			targets: [{ target: "10.0.0.5" }],
+			doctrines: ["pentest"],
+			limits: LIMITS,
+			gateMode: "auto",
+			reportTemplate: TEMPLATE,
+			verifiersEnabled: false,
+		});
+		expect(noVerifier.verifiersEnabled).toBe(false);
+		store.close();
+		const reopened = storeAt(path);
+		expect(reopened.getEngine(defaultRun.id)?.verifiersEnabled).toBe(true);
+		expect(reopened.getEngine(noVerifier.id)?.verifiersEnabled).toBe(false);
+	});
+
 	test("a team goal round-trips through the engines table", () => {
 		const path = join(tempDir(), "engines.db");
 		const store = new EngineStore(path);
@@ -1041,6 +1064,7 @@ describe("what a restart leaves behind", () => {
 			budgetStartedAt: null,
 			errorStreak: 0,
 			resumeKind: null,
+			subagentUsage: { input: 0, output: 0, total: 0, cost: null },
 		} satisfies SwarmMemberRuntimeState);
 	});
 
@@ -1054,6 +1078,7 @@ describe("what a restart leaves behind", () => {
 			errorStreak: 3,
 			resumeKind: "scheduled",
 			budgetBaseline: { input: 1, output: 2, total: 3, cost: null },
+			subagentUsage: { input: 40, output: 60, total: 100, cost: 0.5 },
 		});
 		first.close();
 		open.pop();
@@ -1064,6 +1089,7 @@ describe("what a restart leaves behind", () => {
 			budgetStartedAt: null,
 			errorStreak: 3,
 			resumeKind: "scheduled",
+			subagentUsage: { input: 40, output: 60, total: 100, cost: 0.5 },
 		} satisfies SwarmMemberRuntimeState);
 		reopened.clearResumeKinds(engine.id);
 		expect(reopened.getMemberRuntimeState(web.id).resumeKind).toBeNull();
@@ -1072,6 +1098,7 @@ describe("what a restart leaves behind", () => {
 			budgetStartedAt: null,
 			errorStreak: 0,
 			resumeKind: null,
+			subagentUsage: { input: 0, output: 0, total: 0, cost: null },
 		} satisfies SwarmMemberRuntimeState);
 	});
 });

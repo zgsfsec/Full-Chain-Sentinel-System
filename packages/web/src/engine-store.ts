@@ -106,6 +106,7 @@ CREATE TABLE IF NOT EXISTS engines (
   doctrines TEXT NOT NULL,
   preset_ids TEXT NOT NULL DEFAULT '[]',
   preset_optional INTEGER NOT NULL DEFAULT 1,
+  verifiers_enabled INTEGER NOT NULL DEFAULT 1,
   limits TEXT NOT NULL,
   gate_mode TEXT NOT NULL DEFAULT 'auto',
   capabilities TEXT,
@@ -188,6 +189,7 @@ CREATE TABLE IF NOT EXISTS swarm_members (
   budget_started_at INTEGER,
   error_streak INTEGER NOT NULL DEFAULT 0,
   resume_kind TEXT,
+  subagent_usage TEXT,
   vulns INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
@@ -342,6 +344,7 @@ interface EngineRow {
 	doctrines: string;
 	preset_ids: string;
 	preset_optional: number;
+	verifiers_enabled: number;
 	limits: string;
 	gate_mode: string;
 	capabilities: string | null;
@@ -536,6 +539,8 @@ export interface SwarmMemberRuntimeState {
 	budgetStartedAt: number | null;
 	errorStreak: number;
 	resumeKind: "manual" | "scheduled" | "restart" | null;
+	/** Cumulative local sub-agent usage across wakes so token accounting never drops earlier children. */
+	subagentUsage: SentinelGoalUsage;
 }
 
 export class EngineStore {
@@ -571,6 +576,7 @@ export class EngineStore {
 		addEngineColumn("gate_mode", "gate_mode TEXT NOT NULL DEFAULT 'auto'");
 		addEngineColumn("preset_ids", "preset_ids TEXT NOT NULL DEFAULT '[]'");
 		addEngineColumn("preset_optional", "preset_optional INTEGER NOT NULL DEFAULT 1");
+		addEngineColumn("verifiers_enabled", "verifiers_enabled INTEGER NOT NULL DEFAULT 1");
 		addEngineColumn("schedule", "schedule TEXT");
 		if (!engineColumns.includes("started_at")) {
 			this.db.exec("ALTER TABLE engines ADD COLUMN started_at INTEGER");
@@ -589,6 +595,7 @@ export class EngineStore {
 			["budget_started_at", "budget_started_at INTEGER"],
 			["error_streak", "error_streak INTEGER NOT NULL DEFAULT 0"],
 			["resume_kind", "resume_kind TEXT"],
+			["subagent_usage", "subagent_usage TEXT"],
 		] as const) {
 			if (!memberColumns.includes(name)) this.db.exec(`ALTER TABLE swarm_members ADD COLUMN ${ddl}`);
 		}
@@ -780,6 +787,7 @@ export class EngineStore {
 		doctrines: string[];
 		presetIds?: string[];
 		presetOptional?: boolean;
+		verifiersEnabled?: boolean;
 		limits: SentinelEngineLimits;
 		gateMode: SentinelEngineGateMode;
 		capabilities?: SentinelEngineCapabilities;
@@ -807,6 +815,7 @@ export class EngineStore {
 		});
 		const presetIds = input.presetIds ?? [];
 		const presetOptional = input.presetOptional ?? true;
+		const verifiersEnabled = input.verifiersEnabled !== false;
 		const reportTemplate = input.reportTemplate ?? null;
 
 		this.inTransaction(() => {
@@ -814,9 +823,9 @@ export class EngineStore {
 				.prepare(
 					`INSERT INTO engines (
 						id, architecture, kind, brief, project_id, project_name, name, status, targets, doctrines,
-						preset_ids, preset_optional, limits, gate_mode, capabilities, schedule,
+						preset_ids, preset_optional, verifiers_enabled, limits, gate_mode, capabilities, schedule,
 						created_at, started_at, report_template
-					) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+					) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 				)
 				.run(
 					id,
@@ -831,6 +840,7 @@ export class EngineStore {
 					JSON.stringify(input.doctrines),
 					JSON.stringify(presetIds),
 					presetOptional ? 1 : 0,
+					verifiersEnabled ? 1 : 0,
 					JSON.stringify(input.limits),
 					input.gateMode,
 					JSON.stringify(capabilities),
@@ -1146,7 +1156,7 @@ export class EngineStore {
 	getMemberRuntimeState(memberId: string): SwarmMemberRuntimeState {
 		const row = this.db
 			.prepare(
-				"SELECT budget_baseline, budget_started_at, error_streak, resume_kind FROM swarm_members WHERE id = ?",
+				"SELECT budget_baseline, budget_started_at, error_streak, resume_kind, subagent_usage FROM swarm_members WHERE id = ?",
 			)
 			.get(memberId) as
 			| {
@@ -1154,9 +1164,18 @@ export class EngineStore {
 					budget_started_at: number | null;
 					error_streak: number;
 					resume_kind: string | null;
+					subagent_usage: string | null;
 			  }
 			| undefined;
-		if (!row) return { budgetBaseline: null, budgetStartedAt: null, errorStreak: 0, resumeKind: null };
+		if (!row) {
+			return {
+				budgetBaseline: null,
+				budgetStartedAt: null,
+				errorStreak: 0,
+				resumeKind: null,
+				subagentUsage: normalizeRuntimeUsage(null),
+			};
+		}
 		const resumeKind =
 			row.resume_kind === "manual" || row.resume_kind === "scheduled" || row.resume_kind === "restart"
 				? row.resume_kind
@@ -1166,6 +1185,7 @@ export class EngineStore {
 			budgetStartedAt: row.budget_started_at,
 			errorStreak: Number(row.error_streak ?? 0),
 			resumeKind,
+			subagentUsage: normalizeRuntimeUsage(row.subagent_usage),
 		};
 	}
 
@@ -1174,13 +1194,14 @@ export class EngineStore {
 		const next: SwarmMemberRuntimeState = { ...current, ...patch };
 		this.db
 			.prepare(
-				"UPDATE swarm_members SET budget_baseline = ?, budget_started_at = ?, error_streak = ?, resume_kind = ?, updated_at = ? WHERE id = ?",
+				"UPDATE swarm_members SET budget_baseline = ?, budget_started_at = ?, error_streak = ?, resume_kind = ?, subagent_usage = ?, updated_at = ? WHERE id = ?",
 			)
 			.run(
 				next.budgetBaseline ? JSON.stringify(next.budgetBaseline) : null,
 				next.budgetStartedAt,
 				next.errorStreak,
 				next.resumeKind,
+				JSON.stringify(next.subagentUsage),
 				Date.now(),
 				memberId,
 			);
@@ -2530,6 +2551,7 @@ function engineFromRow(
 		doctrines: parseJson(row.doctrines, []) as string[],
 		presetIds: parseJson(row.preset_ids, []) as string[],
 		presetOptional: row.preset_optional !== 0,
+		verifiersEnabled: row.verifiers_enabled !== 0,
 		limits: parseJson(row.limits, null) as unknown as SentinelEngineLimits,
 		gateMode: gateModeFromRow(row.gate_mode),
 		capabilities: capabilitiesFromRow(row.capabilities),
@@ -2815,6 +2837,19 @@ function parseJson<T>(raw: string, fallback: T): T {
 	} catch {
 		return fallback;
 	}
+}
+
+function normalizeRuntimeUsage(raw: string | null | undefined): SentinelGoalUsage {
+	const parsed = raw ? parseJson<Partial<SentinelGoalUsage> | null>(raw, null) : null;
+	if (!parsed || typeof parsed !== "object") {
+		return { input: 0, output: 0, total: 0, cost: null };
+	}
+	return {
+		input: typeof parsed.input === "number" && Number.isFinite(parsed.input) ? parsed.input : 0,
+		output: typeof parsed.output === "number" && Number.isFinite(parsed.output) ? parsed.output : 0,
+		total: typeof parsed.total === "number" && Number.isFinite(parsed.total) ? parsed.total : 0,
+		cost: typeof parsed.cost === "number" && Number.isFinite(parsed.cost) ? parsed.cost : null,
+	};
 }
 
 function continueFromRow(raw: string | null): SentinelEngineTaskContinue | null {

@@ -147,6 +147,16 @@ import {
 } from "./goal.ts";
 import { createGoalTools, type GoalPort } from "./goal-tool.ts";
 import { t } from "./i18n.ts";
+import {
+	resolveSwarmIntentDispatchMode,
+	swarmIntentDispatchChildGraceMs,
+	swarmIntentDispatchChildTimeoutMs,
+	swarmIntentDispatchConcurrency,
+	swarmIntentDispatchEarlyReturn,
+	swarmIntentDispatchEarlyReturnGraceMs,
+	swarmIntentDispatchMaxTurns,
+} from "./intent-concurrency.ts";
+import { createExploreIntentsTool, type SwarmIntentDispatchPort } from "./intent-dispatch-tool.ts";
 import { IosStore, iosDbPath } from "./ios.ts";
 import { createIosCaptureTools, IOS_CAPTURE_TOOL_NAMES } from "./ios-capture-tool.ts";
 import { createIosDecryptTools, IOS_DECRYPT_TOOL_NAMES } from "./ios-decrypt-tool.ts";
@@ -394,13 +404,14 @@ import {
 import { createSessionTitleTool } from "./session-title-tool.ts";
 import { SessionUsageStore } from "./session-usage-store.ts";
 import { countsOf, type SourceModelSubmitInput } from "./sourcemodels.ts";
-import { createSubagentTool } from "./subagent.ts";
+import { createSubagentTool, type SubagentToolOptions } from "./subagent.ts";
 import { SubagentStore, subagentDbPath } from "./subagent-store.ts";
 import { SubagentRegistry } from "./subagents.ts";
 import { SUPERVISOR_ADVICE_CUSTOM_TYPE, Supervisor, type SupervisorTestOutcome } from "./supervisor.ts";
 import { isSupervisorStrategy, readSupervisorConfig, writeSupervisorConfig } from "./supervisor-config.ts";
 import { SUPERVISOR_STRATEGY_LABELS } from "./supervisor-prompt.ts";
 import { SupervisorStore, supervisorDbPath } from "./supervisor-store.ts";
+import type { SwarmLocalBoardPort } from "./swarm-tools.ts";
 import { createToolAuditExtension } from "./tool-audit.ts";
 import { createToolGateExtension, type ToolGateContext } from "./tool-gate.ts";
 import { createToolWorkflowExtension } from "./tool-workflow.ts";
@@ -671,6 +682,10 @@ export interface MemberSessionOptions {
 	subagentLocalBoardPrompt?: string;
 	/** Extra read-only tools mounted for this executor's local sub-agents (e.g. read-only local_board). */
 	subagentLocalBoardTools?: ToolDefinition[];
+	/** Executor local-board port; required alongside intentDispatchPort to mount explore_intents. */
+	localBoardPort?: SwarmLocalBoardPort;
+	/** In-memory claim + atomic batch writeback port for explore_intents (dispatch=blocking only). */
+	intentDispatchPort?: SwarmIntentDispatchPort;
 	/** Swarm playbook insertion mode resolved by the engine (falls back to env when omitted). */
 	playbookMode?: SentinelSwarmPlaybookMode;
 	/** Assignment/coordinator text used to rank the filtered Swarm playbook system index. */
@@ -1342,6 +1357,124 @@ export class SentinelRuntime {
 					...NETWORK_SECURITY_TOOL_NAMES,
 				]
 			: [];
+		// Env-configurable (default on; SENTINEL_SWARM_INTENT_DISPATCH=off disables):
+		// only an executor with spawn_agent allowed, an active local-board port, and
+		// dispatch enabled mounts the explore_intents dispatcher tool.
+		const intentDispatchPort =
+			task !== undefined &&
+			task.memberRole === "executor" &&
+			permissions.spawn_agent &&
+			task.localBoardPort !== undefined &&
+			task.intentDispatchPort !== undefined &&
+			resolveSwarmIntentDispatchMode() === "blocking"
+				? task.intentDispatchPort
+				: undefined;
+		const createSubagentTools = (): ToolDefinition[] => {
+			const subagentOptions: SubagentToolOptions = {
+				cwd,
+				agentDir: this.agentDir,
+				maxTurns: permissionsConfig.subagentMaxTurns,
+				getModel: () => model,
+				getModelRuntime: () => this.modelRuntime,
+				registry: this.subagents,
+				getParentSessionId: () => manager.getSessionId(),
+				getProjectId: () => managed.projectId ?? undefined,
+				...(task?.onSubagentUsage ? { onUsage: task.onSubagentUsage } : {}),
+				permissions: subagentPermissions,
+				// A sub-agent inherits the parent session's gate: the same mode,
+				// the same project, the same audit attribution except the label.
+				createGatedBash: () =>
+					this.createGatedBash(cwd, bashOperations, {
+						...gateContext,
+						label: () => (task ? `${memberSourceLabel(task.taskTitle)} · 子代理` : "子代理"),
+					}),
+				createSessionContext: (appendSystemPrompt) =>
+					this.createSessionContext(
+						cwd,
+						subagentPermissions,
+						// A sub-agent inherits the parent session's preset, so it works
+						// under the same briefing — after its own sub-agent identity text.
+						// An executor's sub-agent also sees the parent's private local-board
+						// digest and mirror path (read-only) so it does not repeat dead ends.
+						[
+							...appendSystemPrompt,
+							...(presetText ? [presetText] : []),
+							...(task?.subagentLocalBoardPrompt ? [task.subagentLocalBoardPrompt] : []),
+							...(subagentPlaybookPrompt ? [subagentPlaybookPrompt] : []),
+						],
+						subagentPlugins,
+						// The judge is told the call came from a sub-agent, the same
+						// label the bash gate uses for its commands.
+						{
+							...gateContext,
+							label: () => (task ? `${memberSourceLabel(task.taskTitle)} · 子代理` : "子代理"),
+						},
+						executorKind === "container",
+					),
+				// A sub-agent reports under the parent session and project (and engine member when applicable).
+				createVulnTools: (getSource) =>
+					this.createVulnTools({
+						project: sessionProject,
+						permissions: subagentPermissions,
+						getSessionId: () => manager.getSessionId(),
+						getSessionName: () => managed.manager.getSessionName(),
+						...(task ? { getEngineRef: () => ({ engineId: task.engineId, taskId: task.memberId }) } : {}),
+						getSource: () => (task ? `${memberSourceLabel(task.taskTitle)} · ${getSource()}` : getSource()),
+						workDir: projectWorkDir,
+						onSubmit: task ? task.onFinding : () => this.noteGoalFinding(managed),
+						...(task?.onLocalBoardCapture ? { onLocalBoardCapture: task.onLocalBoardCapture } : {}),
+						...(retestIds ? { retestIds } : {}),
+					}),
+				createAssetTools: (getSource) =>
+					this.createAssetTools({
+						project: sessionProject,
+						permissions: subagentPermissions,
+						getSessionId: () => manager.getSessionId(),
+						getSessionName: () => managed.manager.getSessionName(),
+						...(task ? { getEngineRef: () => ({ engineId: task.engineId, taskId: task.memberId }) } : {}),
+						getSource: () => (task ? `${memberSourceLabel(task.taskTitle)} · ${getSource()}` : getSource()),
+					}),
+				extraTools: [
+					...(subagentPermissions.poc_read ? createPocTools({ store: this.pocs }) : []),
+					...(task ? taskPlaybookTools : this.playbookTools),
+					...(mitmContext && subagentPermissions.mitm_read ? createMitmTools(mitmContext) : []),
+					// A sub-agent shares the parent session's query budget, so a
+					// fan-out cannot spend the operator's quota faster than the
+					// budget allows.
+					...(subagentPermissions.asset_read && assetPlatforms.length > 0
+						? createAssetTools(
+								assetPlatforms,
+								this.createAssetToolContext(managed, () => "子代理"),
+							)
+						: []),
+					...(subagentPermissions.web_search && webSearchOn
+						? createWebSearchTools(this.createWebSearchToolContext(managed, () => "子代理"))
+						: []),
+					// A sub-agent can read the project's modeling records but never
+					// write one: this is the read tool alone.
+					...createApiModelReadTools(this.modelingReadPort(managed.projectId, managed.projectName)),
+					// Read-only private local-board view for executor sub-agents.
+					...(task?.subagentLocalBoardTools ?? []),
+				],
+			};
+			return [
+				createSubagentTool(subagentOptions),
+				...(intentDispatchPort
+					? [
+							createExploreIntentsTool({
+								port: intentDispatchPort,
+								subagentOptions,
+								defaultMaxParallel: swarmIntentDispatchConcurrency(),
+								defaultMaxTurns: swarmIntentDispatchMaxTurns(permissionsConfig.subagentMaxTurns),
+								defaultChildTimeoutMs: swarmIntentDispatchChildTimeoutMs(),
+								defaultChildGraceMs: swarmIntentDispatchChildGraceMs(),
+								defaultEarlyReturn: swarmIntentDispatchEarlyReturn(),
+								defaultEarlyReturnGraceMs: swarmIntentDispatchEarlyReturnGraceMs(),
+							}),
+						]
+					: []),
+			];
+		};
 		const customTools: ToolDefinition[] = [
 			// An engineering task writes no report of its own: the commander's final
 			// report is the run's only one.
@@ -1462,103 +1595,7 @@ export class SentinelRuntime {
 					})),
 			// Ordinary conversations and Swarm executors (never verifiers or coordinators) may
 			// delegate local parallel helper runs via spawn_agent without adding board members.
-			...((!task || task.memberRole === "executor") && permissions.spawn_agent
-				? [
-						createSubagentTool({
-							cwd,
-							agentDir: this.agentDir,
-							maxTurns: permissionsConfig.subagentMaxTurns,
-							getModel: () => model,
-							getModelRuntime: () => this.modelRuntime,
-							registry: this.subagents,
-							getParentSessionId: () => manager.getSessionId(),
-							getProjectId: () => managed.projectId ?? undefined,
-							...(task?.onSubagentUsage ? { onUsage: task.onSubagentUsage } : {}),
-							permissions: subagentPermissions,
-							// A sub-agent inherits the parent session's gate: the same mode,
-							// the same project, the same audit attribution except the label.
-							createGatedBash: () =>
-								this.createGatedBash(cwd, bashOperations, {
-									...gateContext,
-									label: () => (task ? `${memberSourceLabel(task.taskTitle)} · 子代理` : "子代理"),
-								}),
-							createSessionContext: (appendSystemPrompt) =>
-								this.createSessionContext(
-									cwd,
-									subagentPermissions,
-									// A sub-agent inherits the parent session's preset, so it works
-									// under the same briefing — after its own sub-agent identity text.
-									// An executor's sub-agent also sees the parent's private local-board
-									// digest and mirror path (read-only) so it does not repeat dead ends.
-									[
-										...appendSystemPrompt,
-										...(presetText ? [presetText] : []),
-										...(task?.subagentLocalBoardPrompt ? [task.subagentLocalBoardPrompt] : []),
-										...(subagentPlaybookPrompt ? [subagentPlaybookPrompt] : []),
-									],
-									subagentPlugins,
-									// The judge is told the call came from a sub-agent, the same
-									// label the bash gate uses for its commands.
-									{
-										...gateContext,
-										label: () => (task ? `${memberSourceLabel(task.taskTitle)} · 子代理` : "子代理"),
-									},
-									executorKind === "container",
-								),
-							// A sub-agent reports under the parent session and project (and engine member when applicable).
-							createVulnTools: (getSource) =>
-								this.createVulnTools({
-									project: sessionProject,
-									permissions: subagentPermissions,
-									getSessionId: () => manager.getSessionId(),
-									getSessionName: () => managed.manager.getSessionName(),
-									...(task
-										? { getEngineRef: () => ({ engineId: task.engineId, taskId: task.memberId }) }
-										: {}),
-									getSource: () =>
-										task ? `${memberSourceLabel(task.taskTitle)} · ${getSource()}` : getSource(),
-									workDir: projectWorkDir,
-									onSubmit: task ? task.onFinding : () => this.noteGoalFinding(managed),
-									...(task?.onLocalBoardCapture ? { onLocalBoardCapture: task.onLocalBoardCapture } : {}),
-									...(retestIds ? { retestIds } : {}),
-								}),
-							createAssetTools: (getSource) =>
-								this.createAssetTools({
-									project: sessionProject,
-									permissions: subagentPermissions,
-									getSessionId: () => manager.getSessionId(),
-									getSessionName: () => managed.manager.getSessionName(),
-									...(task
-										? { getEngineRef: () => ({ engineId: task.engineId, taskId: task.memberId }) }
-										: {}),
-									getSource: () =>
-										task ? `${memberSourceLabel(task.taskTitle)} · ${getSource()}` : getSource(),
-								}),
-							extraTools: [
-								...(subagentPermissions.poc_read ? createPocTools({ store: this.pocs }) : []),
-								...(task ? taskPlaybookTools : this.playbookTools),
-								...(mitmContext && subagentPermissions.mitm_read ? createMitmTools(mitmContext) : []),
-								// A sub-agent shares the parent session's query budget, so a
-								// fan-out cannot spend the operator's quota faster than the
-								// budget allows.
-								...(subagentPermissions.asset_read && assetPlatforms.length > 0
-									? createAssetTools(
-											assetPlatforms,
-											this.createAssetToolContext(managed, () => "子代理"),
-										)
-									: []),
-								...(subagentPermissions.web_search && webSearchOn
-									? createWebSearchTools(this.createWebSearchToolContext(managed, () => "子代理"))
-									: []),
-								// A sub-agent can read the project's modeling records but never
-								// write one: this is the read tool alone.
-								...createApiModelReadTools(this.modelingReadPort(managed.projectId, managed.projectName)),
-								// Read-only private local-board view for executor sub-agents.
-								...(task?.subagentLocalBoardTools ?? []),
-							],
-						}),
-					]
-				: []),
+			...((!task || task.memberRole === "executor") && permissions.spawn_agent ? createSubagentTools() : []),
 		];
 		const created = await createAgentSession({
 			cwd,

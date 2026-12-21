@@ -15,6 +15,7 @@
 import { type AgentSessionEvent, LOOP_GUARD_CUSTOM_TYPE, type SessionManager } from "@earendil-works/pi-coding-agent";
 import { addUsage, diffUsage, emptyUsage } from "./goal.ts";
 import { t } from "./i18n.ts";
+import { swarmIntentExecutorPrompt } from "./intent-concurrency.ts";
 import { isSwarmPlaybookMetaTool, SWARM_PLAYBOOK_CUE_CUSTOM_TYPE } from "./playbook-swarm.ts";
 import type { SentinelEngineEvent, SentinelGoalUsage, SentinelSwarmMember } from "./protocol.ts";
 import { messageText } from "./transcript.ts";
@@ -121,6 +122,8 @@ export interface SwarmMemberRunnerHooks {
 	onProgress(usage: SentinelGoalUsage): void;
 	/** Context compaction about to run: sync the workspace mirror and record a status event. */
 	onCompactionStart?(reason: string): void;
+	/** Cumulative local sub-agent usage across all wakes for this member; persist it so per-wake runners never drop earlier child usage. */
+	onSubagentUsageTotal?(usage: SentinelGoalUsage): void;
 	/** Context compaction finished, for metrics/status notes. */
 	onCompactionEnd?(reason: string, aborted: boolean, durationMs: number): void;
 	/** Compact local-board digest to re-inject into the session once compaction ends. */
@@ -203,14 +206,54 @@ const TEAM_EXECUTOR_APPEND_PROMPT_NO_LOCAL_BOARD = [
 	EXECUTOR_CLOSING_LINE,
 ].join("\n");
 
+const EXECUTOR_INSTRUCTIONS_NO_VERIFIER = [
+	"工作纪律：",
+	"- 严格在协调者公开分工规定的目标范围和禁止事项内工作；授权不明或可能泄露机密/改变系统配置时停止相关动作，并在黑板向 @coordinator 报告阻塞，不猜测授权。",
+	"- 原始工具输出保存在你自己的会话与证据文件中；在黑板发言时只写关键发现、进度、问题和结构化 evidence_refs，不要整段粘贴冗长日志。",
+	"- 确认有效的漏洞用 vuln_submit 提交到项目漏洞中枢，接触过的资产用 asset_report / asset_note 上报资产库；若分工要求「做业务建模」，先调用 api_model_read(part='guide') 获取规范，再用 api_model_submit / source_model_submit / api_model_done 完成。",
+	"- 阶段性工作或目标完成后，必须调用 swarm_submit_artifact 提交候选成果（附具体证据引用，允许如实报告未发现漏洞、条件不足或失败）。提交时可指定 kind：finding（发现/漏洞）、profile（画像/功能矩阵等）、record（记录）或 general（未分类）；本工程已关闭独立验证者，提交后由协调者确认。",
+	"- 没找到漏洞、条件不足或失败同样是结论：写清试过的范围和证据并提交，它会进入黑板【结论摘要】，避免后续成员重复探索。",
+	"- 收到协调者的返工要求时，直接在本会话继续补充证据或修正结论，再调用 swarm_submit_artifact 提交新版本（返工仍在原分工提交，不要用派生代替返工）。",
+	"- 如果某个成果延伸出新的独立工作，可调用 swarm_derive_assignment 派生子分工：必须提供 source_artifact_id，并写清 title 和 objective。执行者派生由你自己负责。新分工继承来源分工的对象、目标、范围、事项类型，自动免复核，不继承验收标准；你不能新建对象或扩大范围，需要跨对象处理时 @coordinator。",
+	"- 你不能添加/移除团队成员；如果当前会话挂载了 spawn_agent，可用于你职责范围内的局部并行子任务（如并行检索模块或单点探测，不进入全局黑板且共享你的预算）；需要跨方向协作时在黑板 @对应成员 或 @coordinator。",
+];
+
+const TEAM_EXECUTOR_INSTRUCTIONS_NO_VERIFIER = [
+	"工作纪律：",
+	"- 严格在协调者公开分工规定的范围和禁止事项内工作；遇到权限不明、可能泄露敏感信息或改变系统状态时停止相关动作，并在黑板向 @coordinator 报告阻塞，不猜测授权。",
+	"- 原始工具输出保存在你自己的会话与证据文件中；在黑板发言时只写关键发现、进度、问题和结构化 evidence_refs，不要整段粘贴冗长日志。",
+	"- 阶段性工作或任务完成后，必须调用 swarm_submit_artifact 提交候选成果（附具体证据引用，允许如实报告未完成、条件不足或失败）。提交时可指定 kind：finding（发现）、profile（画像/功能矩阵等）、record（记录）或 general（未分类）；本蜂群已关闭独立验证者，提交后由协调者确认。",
+	"- 没找到漏洞、条件不足或失败同样是结论：写清试过的范围和证据并提交，它会进入黑板【结论摘要】，避免后续成员重复探索。",
+	"- 收到协调者的返工要求时，直接在本会话继续补充证据或修正结论，再调用 swarm_submit_artifact 提交新版本（返工仍在原分工提交，不要用派生代替返工）。",
+	"- 如果某个成果延伸出新的独立工作，可调用 swarm_derive_assignment 派生子分工：必须提供 source_artifact_id，并写清 title 和 objective。执行者派生由你自己负责。新分工继承来源分工的对象、目标、范围、事项类型，自动免复核，不继承验收标准；你不能新建对象或扩大范围，需要跨对象处理时 @coordinator。",
+	"- 你不能添加/移除团队成员；如果当前会话挂载了 spawn_agent，可用于你职责范围内的局部并行子任务（如并行检索模块或单点探测，不进入全局黑板且共享你的预算）；需要跨方向协作时在黑板 @对应成员 或 @coordinator。",
+];
+
 /**
  * Executor role append prompt. With the local board disabled the private
  * local-board paragraph is dropped so no `local_board` tool text reaches the
  * model in pure big-blackboard mode.
  */
-export function executorAppendPrompt(team: boolean, localBoardEnabled: boolean): string {
-	if (team) return localBoardEnabled ? TEAM_EXECUTOR_APPEND_PROMPT : TEAM_EXECUTOR_APPEND_PROMPT_NO_LOCAL_BOARD;
-	return localBoardEnabled ? EXECUTOR_APPEND_PROMPT : EXECUTOR_APPEND_PROMPT_NO_LOCAL_BOARD;
+export function executorAppendPrompt(team: boolean, localBoardEnabled: boolean, verifiersEnabled = true): string {
+	const base = verifiersEnabled
+		? team
+			? localBoardEnabled
+				? TEAM_EXECUTOR_APPEND_PROMPT
+				: TEAM_EXECUTOR_APPEND_PROMPT_NO_LOCAL_BOARD
+			: localBoardEnabled
+				? EXECUTOR_APPEND_PROMPT
+				: EXECUTOR_APPEND_PROMPT_NO_LOCAL_BOARD
+		: [
+				team
+					? "你是蜂群团队的具名执行者（Executor）。所有成员共享同一块公开黑板，通过 @名称 / @分组 / @all 协作。"
+					: "你是全链哨兵 Swarm 工程团队的具名执行者（Executor）。所有成员共享同一块公开黑板，通过 @名称 / @分组 / @all 协作。",
+				...(team ? TEAM_EXECUTOR_INSTRUCTIONS_NO_VERIFIER : EXECUTOR_INSTRUCTIONS_NO_VERIFIER),
+				...(localBoardEnabled ? [EXECUTOR_LOCAL_BOARD_LINE] : []),
+				EXECUTOR_CLOSING_LINE,
+			].join("\n");
+	if (!localBoardEnabled) return base;
+	const intentSection = swarmIntentExecutorPrompt();
+	return intentSection ? `${base}\n${intentSection}` : base;
 }
 
 export const TEAM_VERIFIER_APPEND_PROMPT = [
@@ -284,12 +327,14 @@ export class SwarmMemberTurnRunner {
 		hooks: SwarmMemberRunnerHooks,
 		limits: { tokenLimit: number | null; timeLimitMin: number | null },
 		baselineUsage?: SentinelGoalUsage | null,
+		initialSubagentUsage?: SentinelGoalUsage | null,
 	) {
 		this.member = member;
 		this.acquire = acquire;
 		this.hooks = hooks;
 		this.limits = limits;
 		this.baselineUsage = baselineUsage ?? emptyUsage();
+		this.subagentUsage = initialSubagentUsage ? { ...initialSubagentUsage } : emptyUsage();
 	}
 
 	get sessionId(): string | null {
@@ -303,6 +348,10 @@ export class SwarmMemberTurnRunner {
 	currentUsage(): SentinelGoalUsage {
 		if (!this.session) return this.member.usage ?? emptyUsage();
 		return addUsage(usageOf(this.session.getSessionStats()), this.subagentUsage);
+	}
+
+	subagentUsageTotal(): SentinelGoalUsage {
+		return { ...this.subagentUsage };
 	}
 
 	/** Execute one wake turn against the member's persistent session and wait until settled. */
@@ -337,6 +386,7 @@ export class SwarmMemberTurnRunner {
 				},
 				onSubagentUsage: (usage) => {
 					this.subagentUsage = addUsage(this.subagentUsage, usage);
+					this.hooks.onSubagentUsageTotal?.(this.subagentUsageTotal());
 					this.hooks.onProgress(this.currentUsage());
 				},
 			});

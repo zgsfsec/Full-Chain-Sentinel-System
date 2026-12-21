@@ -24,6 +24,9 @@ function engineInput(value: unknown): SentinelEngineCreateInput {
 	}
 	if (input.gateMode !== "auto" && input.gateMode !== "ai") throw new Error("执行模式无效");
 	if (typeof input.presetOptional !== "boolean") throw new Error("预设 Agent 配置无效");
+	if (input.verifiersEnabled !== undefined && typeof input.verifiersEnabled !== "boolean") {
+		throw new Error("验证者开关格式错误");
+	}
 	// A security check is an engineering run the operator starts from a form: like any other, it names its report template.
 	const reportTemplateId = checkString(input.reportTemplateId, "报告模板", 200);
 	let schedule: SentinelEngineCreateInput["schedule"];
@@ -50,6 +53,7 @@ function engineInput(value: unknown): SentinelEngineCreateInput {
 		doctrines: ["security-check"],
 		presetIds: stringList(input.presetIds, "预设 Agent"),
 		presetOptional: input.presetOptional,
+		...(typeof input.verifiersEnabled === "boolean" ? { verifiersEnabled: input.verifiersEnabled } : {}),
 		gateMode: input.gateMode,
 		schedule,
 		limits: {

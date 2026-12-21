@@ -23,6 +23,7 @@ import type { AgentSessionEvent, SessionManager, ToolDefinition } from "@earendi
 import { afterEach, describe, expect, type Mock, test, vi } from "vitest";
 import { resolveDoctrines } from "../src/doctrines.ts";
 import {
+	buildCoordinatorBrief,
 	EngineManager,
 	engineHasWorkInFlight,
 	MEMBER_STALL_HEARTBEAT_MS,
@@ -559,6 +560,7 @@ describe("starting a run", () => {
 		const engine = h.board(run);
 		expect([engine.architecture, engine.status]).toEqual(["swarm", "running"]);
 		expect(engine.startedAt).not.toBeNull();
+		expect(engine.verifiersEnabled).toBe(true);
 		// The coordinator is on its second turn (see below), so it reads as working.
 		expect(engine.members.map((item) => [item.role, item.name, item.handle, item.status, item.stateReason])).toEqual([
 			["coordinator", "coordinator", "coordinator", "working", "working"],
@@ -630,6 +632,7 @@ describe("starting a run", () => {
 			[{ reportTemplateId: "" }, "请选择报告类型和模板"],
 			[{ gateMode: "ai" }, "未配置守门模型"],
 			[{ capabilities: { droid: "yes" as unknown as boolean } }, "工程能力开关格式错误"],
+			[{ verifiersEnabled: "no" as unknown as boolean }, "验证者开关格式错误"],
 		];
 		for (const [override, message] of cases) {
 			await expect(h.manager.createEngine(project(h.dir), input(override)), message).rejects.toThrow(message);
@@ -1938,6 +1941,181 @@ describe("the finish gate", () => {
 	});
 });
 
+describe("running without independent verifiers", () => {
+	test("an engagement with verifiers disabled rejects verifier members and forces review-waived assignments", async () => {
+		const h = await setup({ concurrency: 4, input: { verifiersEnabled: false } });
+		const run = h.first;
+		expect(h.board(run).verifiersEnabled).toBe(false);
+		expect(run.coordinator.prompts[0]).toContain("本工程已关闭独立验证者");
+		expect(run.coordinator.prompts[0]).not.toContain("执行者与独立验证者团队");
+		const brief = buildCoordinatorBrief(h.board(run), resolveDoctrines(h.dir, ["attack-defense-web"]), [], "initial");
+		expect(brief).toContain("组建具名执行者团队（本工程已关闭独立验证者）");
+		expect(brief).toContain("不能添加 role='verifier' 的成员");
+		expect(brief).toContain("分工自动免复核");
+		expect(brief).toContain("指挥思路中涉及独立验证者或独立复核的要求不适用");
+		expect(brief).toContain("无独立复核记录");
+		expect(brief).not.toContain("通常每 2-4 名执行者配 1 名独立验证者");
+		expect(brief).not.toContain("全部必需分工完成且经独立验证后");
+
+		expect(await addMember(h, run, "auditor", "verifier")).toEqual({
+			text: "添加成员失败：本工程已关闭独立验证者，不能添加验证者",
+			isError: true,
+		});
+		expect(
+			await call(toolNamed(h.tools(run), "swarm_spawn_group"), {
+				brief: "不要验证者",
+				members: [{ name: "auditor", role: "verifier" }],
+			}),
+		).toEqual({ text: "成组建队失败：本工程已关闭独立验证者，不能添加验证者 @auditor", isError: true });
+		expect(h.board(run).members.map((item) => item.name)).toEqual(["coordinator"]);
+
+		await addWaiting(h, run, "recon");
+		const appendPrompt = h.asks[0]?.appendPrompt ?? "";
+		expect(appendPrompt).toContain("本工程已关闭独立验证者");
+		expect(appendPrompt).toContain("收到协调者的返工要求时");
+		expect(appendPrompt).toContain("必须提供 source_artifact_id");
+		expect(appendPrompt).not.toContain("独立验证者复核");
+		expect(appendPrompt).not.toContain("验证者派生");
+
+		const assigned = await assign(h, run, "recon", { title: "入口核查", verifier: "auditor", requiresReview: true });
+		expect(assigned.isError).toBe(false);
+		const a1 = assignmentOwnedBy(h, run, "recon");
+		expect(a1).toMatchObject({ verifierMemberId: null, verifierName: null, requiresReview: false });
+		await h.settle(run, "recon");
+
+		const spawned = await call(toolNamed(h.tools(run), "swarm_spawn_group"), {
+			brief: "并行核查",
+			members: [{ name: "web-1" }, { name: "web-2" }],
+			verifier: "auditor",
+			requires_review: true,
+			tasks: [{ title: "边界", objective: "检查边界", verifier: "auditor", requires_review: true }],
+		});
+		expect(spawned.isError).toBe(false);
+		const spawnedTasks = h.board(run).assignments.filter((item) => item.ownerName === "web-1");
+		expect(spawnedTasks).toHaveLength(1);
+		expect(spawnedTasks[0]).toMatchObject({ verifierMemberId: null, verifierName: null, requiresReview: false });
+		await h.settle(run, "web-1");
+		await h.settle(run, "web-2");
+
+		const updated = await call(toolNamed(h.tools(run), "swarm_update_assignment"), {
+			assignment_id: a1.id,
+			verifier: "auditor",
+			requires_review: true,
+		});
+		expect(updated.isError).toBe(false);
+		expect(h.board(run).assignments.find((item) => item.id === a1.id)).toMatchObject({
+			verifierMemberId: null,
+			verifierName: null,
+			requiresReview: false,
+		});
+
+		expect((await setGoal(h, run)).isError).toBe(false);
+		expect((await completeGoal(h, run)).isError).toBe(false);
+		const submitted = await h.use(run, "recon", "swarm_submit_artifact", {
+			assignment_id: a1.id,
+			summary: "入口确认",
+			conclusion: "已确认",
+			evidence_refs: EVIDENCE,
+		});
+		expect(submitted.isError).toBe(false);
+		expect(submitted.text).toContain("等待协调者确认");
+		expect(h.posts(run).find((post) => post.kind === "artifact")?.body).toContain(
+			"@coordinator 本工程已关闭独立验证者，成果已提交，请确认。",
+		);
+		const artifact = h.board(run).artifacts[0];
+		if (!artifact) throw new Error("Missing artifact");
+		expect(h.board(run).assignments.find((item) => item.id === a1.id)?.status).toBe("submitted");
+
+		const derived = await h.use(run, "recon", "swarm_derive_assignment", {
+			source_artifact_id: artifact.id,
+			title: "延伸核查",
+			objective: "继续核查",
+		});
+		expect(derived.isError).toBe(false);
+		const child = h.board(run).assignments.find((item) => item.title === "延伸核查");
+		if (!child) throw new Error("Missing derived assignment");
+		expect(child).toMatchObject({ verifierMemberId: null, verifierName: null, requiresReview: false });
+		expect(
+			(
+				await h.use(run, "recon", "swarm_submit_artifact", {
+					assignment_id: child.id,
+					summary: "延伸完成",
+					conclusion: "完成",
+					evidence_refs: EVIDENCE,
+				})
+			).isError,
+		).toBe(false);
+		await h.settle(run, "recon");
+		await call(toolNamed(h.tools(run), "swarm_update_assignment"), {
+			assignment_id: spawnedTasks[0]!.id,
+			cancel_reason: "无需继续",
+		});
+		const finished = await call(toolNamed(h.tools(run), "swarm_finish"), { report: "# 总报告\n\n已确认。" });
+		expect(finished).toEqual({ text: "工程已结束，总报告已归档。", isError: false });
+		expect(h.board(run).reviews).toEqual([]);
+	});
+
+	test("a team with verifiers disabled runs and finishes without review", async () => {
+		const h = await setup({
+			input: { kind: "team", brief: "整理接口文档", reportTemplateId: undefined, verifiersEnabled: false },
+		});
+		const run = h.first;
+		expect(h.board(run).verifiersEnabled).toBe(false);
+		expect(run.coordinator.prompts[0]).toContain("本蜂群已关闭独立验证者");
+		expect(run.coordinator.prompts[0]).not.toContain("执行者与独立验证者团队");
+		const brief = buildCoordinatorBrief(h.board(run), [], [], "initial");
+		expect(brief).toContain("组建具名执行者团队（本蜂群已关闭独立验证者）");
+		expect(brief).toContain("不能添加 role='verifier' 的成员");
+		expect(brief).not.toContain("通常每 2-4 名执行者配 1 名独立验证者");
+		expect(await addMember(h, run, "auditor", "verifier")).toEqual({
+			text: "添加成员失败：本工程已关闭独立验证者，不能添加验证者",
+			isError: true,
+		});
+
+		await addWaiting(h, run, "recon");
+		expect(h.asks[0]?.appendPrompt).toContain("本蜂群已关闭独立验证者");
+		expect((await assign(h, run, "recon", { requiresReview: true })).isError).toBe(false);
+		const a1 = assignmentOwnedBy(h, run, "recon");
+		expect(a1).toMatchObject({ verifierMemberId: null, verifierName: null, requiresReview: false });
+		expect((await setGoal(h, run)).isError).toBe(false);
+		expect((await completeGoal(h, run)).isError).toBe(false);
+		expect(
+			(
+				await h.use(run, "recon", "swarm_submit_artifact", {
+					assignment_id: a1.id,
+					summary: "文档清单",
+					conclusion: "已整理",
+					evidence_refs: EVIDENCE,
+				})
+			).isError,
+		).toBe(false);
+		await h.settle(run, "recon");
+		const finished = await call(toolNamed(h.tools(run), "swarm_finish"), { report: "# 最终结论\n\n已整理。" });
+		expect(finished).toEqual({ text: "已结束，最终结论已保存。", isError: false });
+		expect(h.board(run).reviews).toEqual([]);
+	});
+
+	test("verifiers disabled waives the 1-day reproduction independent-approval gate", async () => {
+		const h = await setup({ input: { doctrines: ["oss-1day-repro"], verifiersEnabled: false } });
+		const run = h.first;
+		await setGoal(h, run);
+		await completeGoal(h, run);
+		const reproduction = {
+			outcome: "confirmed" as const,
+			summary: "崩溃已复现",
+			pocPath: "/work/poc.c",
+			vulnerableEvidence: "/work/vuln.txt",
+			fixedEvidence: "/work/fixed.txt",
+		};
+		const finished = await call(toolNamed(h.tools(run), "swarm_finish"), {
+			report: "# 报告",
+			reproduction,
+		});
+		expect(finished).toEqual({ text: "工程已结束，总报告已归档。", isError: false });
+		expect(h.board(run).reproduction).toMatchObject({ outcome: "confirmed" });
+	});
+});
+
 describe("pause and resume", () => {
 	test("pausing stops working members, keeps what they were told, and resumes them in the same conversations", async () => {
 		const h = await setup();
@@ -2754,7 +2932,10 @@ describe("the schedule", () => {
 	test("a daily run queues its next occurrence when one finishes", async () => {
 		clockAtStart();
 		const h = await setup({ noRun: true });
-		const run = await h.startRun({ schedule: { timezone: "UTC", startAt: START, repeatDaily: true } });
+		const run = await h.startRun({
+			schedule: { timezone: "UTC", startAt: START, repeatDaily: true },
+			verifiersEnabled: false,
+		});
 		await clock(h, START);
 		await setGoal(h, run);
 		await completeGoal(h, run);
@@ -2772,6 +2953,7 @@ describe("the schedule", () => {
 			true,
 			["attack-defense-web"],
 		]);
+		expect(next.verifiersEnabled).toBe(false);
 		expect(next.targets).toEqual(h.board(run).targets);
 		expect(h.internals.live.has(next.id)).toBe(true);
 	});

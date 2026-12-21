@@ -20,6 +20,11 @@ import type { AgentSessionEvent, SessionManager, ToolDefinition } from "@earendi
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { EngineManager, type RuntimeAcquireMemberSession } from "../src/engine.ts";
 import { EngineStore } from "../src/engine-store.ts";
+import {
+	createExploreIntentsTool,
+	type IntentChildRunRequest,
+	type SwarmIntentDispatchPort,
+} from "../src/intent-dispatch-tool.ts";
 import type {
 	SentinelEngine,
 	SentinelEngineCreateInput,
@@ -3045,5 +3050,625 @@ describe("local board runtime switch (Arm A vs Arm B)", () => {
 		expect(bobOptions.appendPrompt).toContain("local_board");
 		expect(bobOptions.subagentLocalBoardPrompt).toContain("私有小黑板");
 		expect(bobOptions.subagentLocalBoardTools?.some((tool) => tool.name === "local_board")).toBe(true);
+	});
+});
+
+describe("intent concurrency dispatch", () => {
+	function dispatchOptions(
+		h: Harness,
+		name: string,
+	): { options: MemberSessionOptions; port: SwarmIntentDispatchPort } {
+		const member = h.member(name);
+		const options = [...h.tasks].reverse().find((task) => task.memberId === member.id && task.intentDispatchPort);
+		if (!options?.intentDispatchPort) throw new Error(`@${name} has no intent dispatch port`);
+		return { options, port: options.intentDispatchPort };
+	}
+
+	test("dispatch port claims open intents by recency, skips blocked/duplicates, and releases claims", async () => {
+		vi.stubEnv("SENTINEL_SWARM_INTENT_DISPATCH", "blocking");
+		try {
+			const h = await setup();
+			await addWaiting(h, "alice");
+			const assignmentId = await assignTo(h, "alice", "并发意图");
+			await h.use("alice", "local_board", {
+				action: "upsert",
+				kind: "intent",
+				key: "older",
+				content: "old direction",
+			});
+			await new Promise((resolve) => setTimeout(resolve, 5));
+			await h.use("alice", "local_board", {
+				action: "upsert",
+				kind: "intent",
+				key: "newer",
+				content: "new direction",
+			});
+			await new Promise((resolve) => setTimeout(resolve, 5));
+			const blockedWrite = await h.use("alice", "local_board", {
+				action: "upsert",
+				kind: "intent",
+				key: "blocked-one",
+				content: "waiting on auth",
+				status: "blocked",
+				requires: ["fact-a"],
+			});
+			expect(blockedWrite.text).toContain("并发提示：当前有 2 条未阻塞 open intent");
+			expect(blockedWrite.text).toContain("explore_intents");
+			const { options, port } = dispatchOptions(h, "alice");
+			expect(options.localBoardPort).toBeDefined();
+			expect(options.appendPrompt).toContain("意图并发探索（explore_intents）");
+			expect(options.memberTools.find((tool) => tool.name === "local_board")?.description).toContain(
+				"explore_intents",
+			);
+			expect(h.session("alice").prompts.some((prompt) => prompt.includes("立即调用一次 explore_intents"))).toBe(
+				true,
+			);
+
+			const rawClaim = port.claimLocalBoardIntents({ maxCount: 2 });
+			expect(rawClaim instanceof Promise).toBe(false);
+			const claim = await rawClaim;
+			expect(claim.error).toBeUndefined();
+			expect(claim.assignmentId).toBe(assignmentId);
+			expect(claim.claimed?.map((item) => item.key)).toEqual(["newer", "older"]);
+			expect(claim.skipped).toEqual([{ intentKey: "blocked-one", reason: "blocked" }]);
+			expect(claim.context).toMatchObject({
+				assignmentId,
+				title: "并发意图",
+				objective: "验证认证边界并留存证据",
+				target: null,
+				scopeRules: "",
+				criteria: ["提供复现请求与响应"],
+				boardRevision: expect.any(Number),
+			});
+			expect(claim.context?.boardDigest).toContain("newer");
+			expect(claim.context?.boardDigest).toContain("older");
+
+			const duplicate = await port.claimLocalBoardIntents({ maxCount: 2 });
+			expect(duplicate.claimed).toEqual([]);
+			expect(duplicate.skipped).toEqual(
+				expect.arrayContaining([
+					{ intentKey: "newer", reason: "already-claimed" },
+					{ intentKey: "older", reason: "already-claimed" },
+					{ intentKey: "blocked-one", reason: "blocked" },
+				]),
+			);
+
+			const longKey = "x".repeat(65);
+			const explicit = await port.claimLocalBoardIntents({
+				intentKeys: ["missing", "blocked-one", "newer", "newer", "   ", longKey],
+				maxCount: 4,
+				includeBlocked: false,
+			});
+			expect(explicit.claimed).toEqual([]);
+			expect(explicit.skipped).toEqual([
+				{ intentKey: "missing", reason: "not-found" },
+				{ intentKey: "blocked-one", reason: "blocked" },
+				{ intentKey: "newer", reason: "already-claimed" },
+				{ intentKey: "newer", reason: "duplicate-key" },
+				{ intentKey: longKey, reason: "invalid-key" },
+			]);
+
+			const blockedClaim = await port.claimLocalBoardIntents({
+				intentKeys: ["blocked-one"],
+				maxCount: 4,
+				includeBlocked: true,
+			});
+			expect(blockedClaim.claimed?.map((item) => item.key)).toEqual(["blocked-one"]);
+			expect(blockedClaim.claimed?.[0]?.requires).toEqual(["fact-a"]);
+
+			await port.releaseLocalBoardIntentClaims({ assignmentId, intentKeys: ["newer", "blocked-one"] });
+			const afterRelease = await port.claimLocalBoardIntents({
+				intentKeys: ["newer", "blocked-one"],
+				maxCount: 4,
+				includeBlocked: true,
+			});
+			expect(afterRelease.claimed?.map((item) => item.key)).toEqual(["newer", "blocked-one"]);
+
+			await port.releaseLocalBoardIntentClaims({ assignmentId, intentKeys: ["blocked-one"] });
+			const autoIncludeBlocked = await port.claimLocalBoardIntents({ maxCount: 1, includeBlocked: true });
+			expect(autoIncludeBlocked.claimed?.map((item) => item.key)).toEqual(["blocked-one"]);
+		} finally {
+			vi.unstubAllEnvs();
+		}
+	});
+
+	test("concurrent explore_intents calls skip intents already claimed by the first call", async () => {
+		vi.stubEnv("SENTINEL_SWARM_INTENT_DISPATCH", "blocking");
+		try {
+			const h = await setup();
+			await addWaiting(h, "alice");
+			await assignTo(h, "alice", "并发去重");
+			await h.use("alice", "local_board", {
+				action: "upsert",
+				kind: "intent",
+				key: "one",
+				content: "first direction",
+			});
+			await new Promise((resolve) => setTimeout(resolve, 5));
+			await h.use("alice", "local_board", {
+				action: "upsert",
+				kind: "intent",
+				key: "two",
+				content: "second direction",
+			});
+			const { port } = dispatchOptions(h, "alice");
+			let runs = 0;
+			let releaseChildren: (() => void) | undefined;
+			const gate = new Promise<void>((resolve) => {
+				releaseChildren = resolve;
+			});
+			const runner = async (request: IntentChildRunRequest) => {
+				runs += 1;
+				await gate;
+				return {
+					runId: `r-${request.intentKey}`,
+					status: "done" as const,
+					turns: 1,
+					resultText: '{"outcome":"inconclusive","content":"waiting"}',
+				};
+			};
+			const toolA = createExploreIntentsTool({ port, runChild: runner, defaultMaxParallel: 2 });
+			const toolB = createExploreIntentsTool({ port, runChild: runner, defaultMaxParallel: 2 });
+			const promiseA = toolA.execute("a", {}, undefined, undefined, {} as never);
+			const promiseB = toolB.execute("b", {}, undefined, undefined, {} as never);
+			await vi.waitFor(() => expect(runs).toBe(2));
+			const resultB = await Promise.race([
+				promiseB.then((value) => ({ kind: "done" as const, value })),
+				new Promise<{ kind: "timeout" }>((resolve) => setTimeout(() => resolve({ kind: "timeout" }), 100)),
+			]);
+			releaseChildren?.();
+			expect(resultB.kind).toBe("done");
+			if (resultB.kind !== "done") throw new Error("second explore_intents call blocked on claimed intents");
+			const detailsB = resultB.value.details as {
+				results: unknown[];
+				skipped: Array<{ intentKey: string; reason: string }>;
+			};
+			expect(detailsB.results).toEqual([]);
+			expect(detailsB.skipped).toEqual([
+				{ intentKey: "two", reason: "already-claimed" },
+				{ intentKey: "one", reason: "already-claimed" },
+			]);
+			const resultA = await promiseA;
+			const detailsA = resultA.details as { results: Array<{ intentKey: string }> };
+			expect(detailsA.results.map((entry) => entry.intentKey)).toEqual(["two", "one"]);
+		} finally {
+			vi.unstubAllEnvs();
+		}
+	});
+
+	test("explore_intents runs stubbed children with a concurrency cap and writes transitions in one batch", async () => {
+		vi.stubEnv("SENTINEL_SWARM_INTENT_DISPATCH", "blocking");
+		try {
+			const h = await setup();
+			await addWaiting(h, "alice");
+			const assignmentId = await assignTo(h, "alice", "并发执行");
+			for (const [key, content] of [
+				["fact-intent", "probe rce"],
+				["dead-intent", "dead path"],
+				["blocked-intent", "need token"],
+				["inconcl-intent", "maybe"],
+				["error-intent", "will fail"],
+				["skip-blocked", "blocked path"],
+			] as const) {
+				await h.use("alice", "local_board", {
+					action: "upsert",
+					kind: "intent",
+					key,
+					content,
+					...(key === "skip-blocked" ? { status: "blocked", requires: ["auth-fact"] } : {}),
+				});
+			}
+			const { options, port } = dispatchOptions(h, "alice");
+			if (!options.localBoardPort) throw new Error("missing local board port");
+			const memberId = h.member("alice").id;
+			const before = await options.localBoardPort.readLocalBoard({ assignmentId });
+			if (before.error || !before.board) throw new Error(before.error ?? "missing board");
+			const mirrorDirty = (h.manager as unknown as { localBoardMirrorDirty: Set<string> }).localBoardMirrorDirty;
+			const mirrorKey = `${h.engineId}:${memberId}`;
+			mirrorDirty.delete(mirrorKey);
+
+			const active = { count: 0, peak: 0 };
+			const requests: IntentChildRunRequest[] = [];
+			const tool = createExploreIntentsTool({
+				port,
+				defaultMaxParallel: 2,
+				defaultMaxTurns: 20,
+				defaultEarlyReturn: false,
+				runChild: async (request) => {
+					active.count += 1;
+					active.peak = Math.max(active.peak, active.count);
+					requests.push(request);
+					await new Promise((resolve) => setTimeout(resolve, 10));
+					active.count -= 1;
+					switch (request.intentKey) {
+						case "fact-intent":
+							return {
+								runId: "r-fact",
+								status: "done",
+								turns: 3,
+								resultText:
+									'```json\n{"outcome":"fact","fact_key":"rce-fact","content":"RCE confirmed via /exec","evidence":["/tmp/out"]}\n```',
+							};
+						case "dead-intent":
+							return {
+								runId: "r-dead",
+								status: "done",
+								turns: 2,
+								resultText: 'FINAL_RESULT_JSON: {"outcome":"dead_end","content":"endpoint rejects uploads"}',
+							};
+						case "blocked-intent":
+							return {
+								runId: "r-blocked",
+								status: "done",
+								turns: 1,
+								resultText:
+									'{"outcome":"blocked","content":"requires auth token","requires":["auth-fact","auth-fact"]}',
+							};
+						case "inconcl-intent":
+							return {
+								runId: "r-inconcl",
+								status: "done",
+								turns: 4,
+								resultText: '{"outcome":"inconclusive","content":"needs more probing"}',
+							};
+						default:
+							return { runId: "r-error", status: "error", resultText: "", turns: 5, failure: "model_error" };
+					}
+				},
+			});
+			const raw = await tool.execute(
+				"explore-call",
+				{
+					intent_keys: ["fact-intent", "dead-intent", "blocked-intent", "inconcl-intent", "error-intent"],
+				},
+				undefined,
+				undefined,
+				{} as never,
+			);
+			const details = raw.details as {
+				kind: string;
+				assignmentId: string;
+				boardRevision: number;
+				results: Array<{
+					intentKey: string;
+					runId: string | null;
+					status: string;
+					turns: number;
+					outcome: string;
+					factKey: string | null;
+					error: string | null;
+				}>;
+				skipped: Array<{ intentKey: string; reason: string }>;
+			};
+			const rawText = raw.content.map((item) => (item.type === "text" ? item.text : "")).join("");
+			expect(rawText).toContain(
+				"- [intent:fact-intent] outcome=fact fact_key=rce-fact status=done turns=3 writeback=ok",
+			);
+			expect(rawText).toContain(
+				"- [intent:error-intent] outcome=error status=error turns=5 writeback=skipped error=model_error",
+			);
+			expect(raw.isError).not.toBe(true);
+			expect(active.peak).toBe(2);
+			expect(requests).toHaveLength(5);
+			for (const request of requests) {
+				expect(request.maxTurns).toBe(20);
+				expect(request.task).toContain("并发执行");
+				expect(request.task).toContain(request.intentKey);
+				expect(request.task).toContain("只读权限");
+				expect(request.task).toContain("FINAL_RESULT_JSON");
+			}
+			expect(details.kind).toBe("explore-intents");
+			expect(details.assignmentId).toBe(assignmentId);
+			expect(details.results.map((entry) => entry.intentKey)).toEqual([
+				"fact-intent",
+				"dead-intent",
+				"blocked-intent",
+				"inconcl-intent",
+				"error-intent",
+			]);
+			const byKey = new Map(details.results.map((entry) => [entry.intentKey, entry]));
+			expect(byKey.get("fact-intent")).toMatchObject({
+				runId: "r-fact",
+				status: "done",
+				turns: 3,
+				outcome: "fact",
+				factKey: "rce-fact",
+				error: null,
+			});
+			expect(byKey.get("dead-intent")).toMatchObject({
+				runId: "r-dead",
+				status: "done",
+				turns: 2,
+				outcome: "dead_end",
+				factKey: null,
+				error: null,
+			});
+			expect(byKey.get("blocked-intent")).toMatchObject({
+				runId: "r-blocked",
+				status: "done",
+				turns: 1,
+				outcome: "blocked",
+				factKey: null,
+				error: null,
+			});
+			expect(byKey.get("inconcl-intent")).toMatchObject({
+				runId: "r-inconcl",
+				status: "done",
+				turns: 4,
+				outcome: "inconclusive",
+				factKey: null,
+				error: null,
+			});
+			expect(byKey.get("error-intent")).toMatchObject({
+				runId: "r-error",
+				status: "error",
+				turns: 5,
+				outcome: "inconclusive",
+				factKey: null,
+				error: "model_error",
+			});
+
+			const after = await options.localBoardPort.readLocalBoard({ assignmentId });
+			if (after.error || !after.board) throw new Error(after.error ?? "missing board");
+			const board = after.board;
+			expect(board.revision).toBe(before.board.revision + 1);
+			expect(details.boardRevision).toBe(board.revision);
+			expect(board.facts.find((item) => item.key === "rce-fact")).toMatchObject({
+				content: "RCE confirmed via /exec",
+				source: "auto",
+			});
+			expect(board.deadEnds.find((item) => item.key === "dead-intent")).toMatchObject({
+				content: "endpoint rejects uploads",
+				source: "auto",
+			});
+			const intentKeys = board.intents.map((item) => item.key);
+			expect(intentKeys).not.toContain("fact-intent");
+			expect(intentKeys).not.toContain("dead-intent");
+			expect(intentKeys).toEqual(
+				expect.arrayContaining(["blocked-intent", "inconcl-intent", "error-intent", "skip-blocked"]),
+			);
+			expect(board.intents.find((item) => item.key === "blocked-intent")).toMatchObject({
+				status: "blocked",
+				requires: ["auth-fact"],
+				source: "auto",
+			});
+			expect(board.intents.find((item) => item.key === "inconcl-intent")?.status).toBe("open");
+			expect(board.intents.find((item) => item.key === "error-intent")?.status).toBe("open");
+			expect(board.intents.find((item) => item.key === "skip-blocked")).toMatchObject({
+				status: "blocked",
+				requires: ["auth-fact"],
+			});
+			expect(mirrorDirty.has(mirrorKey)).toBe(true);
+
+			const reclaimInconcl = await port.claimLocalBoardIntents({
+				intentKeys: ["inconcl-intent"],
+				maxCount: 2,
+			});
+			expect(reclaimInconcl.claimed?.map((item) => item.key)).toEqual(["inconcl-intent"]);
+			await port.releaseLocalBoardIntentClaims({ assignmentId, intentKeys: ["inconcl-intent"] });
+			const reclaimBlocked = await port.claimLocalBoardIntents({
+				intentKeys: ["blocked-intent"],
+				maxCount: 2,
+				includeBlocked: true,
+			});
+			expect(reclaimBlocked.claimed?.map((item) => item.key)).toEqual(["blocked-intent"]);
+		} finally {
+			vi.unstubAllEnvs();
+		}
+	});
+
+	test("explore_intents writes back salvaged partial outcomes and partial-output hints", async () => {
+		vi.stubEnv("SENTINEL_SWARM_INTENT_DISPATCH", "blocking");
+		try {
+			const h = await setup();
+			await addWaiting(h, "alice");
+			const assignmentId = await assignTo(h, "alice", "中止兜底");
+			await h.use("alice", "local_board", {
+				action: "upsert",
+				kind: "intent",
+				key: "partial-fact",
+				content: "found before abort",
+			});
+			await h.use("alice", "local_board", {
+				action: "upsert",
+				kind: "intent",
+				key: "partial-hint",
+				content: "capture flag",
+			});
+			const { options, port } = dispatchOptions(h, "alice");
+			if (!options.localBoardPort) throw new Error("missing local board port");
+			const tool = createExploreIntentsTool({
+				port,
+				defaultMaxParallel: 2,
+				defaultMaxTurns: 18,
+				runChild: async (request) =>
+					request.intentKey === "partial-fact"
+						? {
+								runId: "r-fact",
+								status: "aborted",
+								turns: 18,
+								resultText:
+									'FINAL_RESULT_JSON: {"outcome":"fact","fact_key":"rce-partial","content":"RCE confirmed before abort"}',
+							}
+						: {
+								runId: "r-hint",
+								status: "aborted",
+								turns: 18,
+								resultText: "still working",
+								partialText: "最近工具输出：\nflag{PARTIAL_BOARD_OK}",
+							},
+			});
+			const raw = await tool.execute("explore-partial", {}, undefined, undefined, {} as never);
+			const rawText = raw.content.map((item) => (item.type === "text" ? item.text : "")).join("");
+			expect(rawText).toContain(
+				"- [intent:partial-fact] outcome=fact fact_key=rce-partial status=aborted turns=18 partial=1 writeback=ok",
+			);
+			expect(rawText).toContain("  partial_output[partial-partial-hint]:");
+			expect(rawText).toContain("flag{PARTIAL_BOARD_OK}");
+			const board = (await options.localBoardPort.readLocalBoard({ assignmentId })).board;
+			if (!board) throw new Error("missing board");
+			expect(board.facts.find((item) => item.key === "rce-partial")).toMatchObject({
+				content: "RCE confirmed before abort",
+				source: "auto",
+			});
+			expect(board.intents.map((item) => item.key)).not.toContain("partial-fact");
+			expect(board.intents.map((item) => item.key)).toContain("partial-hint");
+			const hint = board.hints.find((item) => item.key === "partial-partial-hint");
+			expect(hint).toMatchObject({ source: "auto" });
+			expect(hint?.content).toContain("[子代理中止前部分输出]");
+			expect(hint?.content).toContain("flag{PARTIAL_BOARD_OK}");
+		} finally {
+			vi.unstubAllEnvs();
+		}
+	});
+
+	test("explore_intents claims keep the waiting executor heartbeat alive and release it on removal", async () => {
+		vi.stubEnv("SENTINEL_SWARM_INTENT_DISPATCH", "blocking");
+		try {
+			const h = await setup();
+			await addWaiting(h, "alice");
+			const assignmentId = await assignTo(h, "alice", "心跳保护");
+			await h.use("alice", "local_board", {
+				action: "upsert",
+				kind: "intent",
+				key: "heartbeat-intent",
+				content: "long running",
+			});
+			const { port } = dispatchOptions(h, "alice");
+			const memberId = h.member("alice").id;
+			const entry = h.internals.live.get(h.engineId) as unknown as {
+				workingTelemetry: Map<string, { startedAt: number; lastYieldAt: number; lastAlertAt: number }>;
+				intentDispatchStops: Set<() => void>;
+			};
+			vi.useFakeTimers({ now: 1_000_000 });
+			entry.workingTelemetry.set(memberId, {
+				startedAt: 1_000_000,
+				lastYieldAt: 1_000_000 - 7 * 60_000,
+				lastAlertAt: 0,
+			});
+			const claim = await port.claimLocalBoardIntents({ maxCount: 1 });
+			expect(claim.claimed?.map((item) => item.key)).toEqual(["heartbeat-intent"]);
+			expect(entry.workingTelemetry.get(memberId)?.lastYieldAt).toBe(1_000_000);
+			expect(entry.intentDispatchStops.size).toBe(1);
+			await vi.advanceTimersByTimeAsync(5 * 60_000);
+			expect(entry.workingTelemetry.get(memberId)?.lastYieldAt).toBe(1_000_000 + 5 * 60_000);
+			await port.releaseLocalBoardIntentClaims({ assignmentId, intentKeys: ["heartbeat-intent"] });
+			expect(entry.intentDispatchStops.size).toBe(0);
+			const frozenYield = entry.workingTelemetry.get(memberId)?.lastYieldAt;
+			await vi.advanceTimersByTimeAsync(5 * 60_000);
+			expect(entry.workingTelemetry.get(memberId)?.lastYieldAt).toBe(frozenYield);
+
+			const claimedAgain = await port.claimLocalBoardIntents({ maxCount: 1 });
+			expect(claimedAgain.claimed?.map((item) => item.key)).toEqual(["heartbeat-intent"]);
+			expect(entry.intentDispatchStops.size).toBe(1);
+			h.internals.store.updateMember(memberId, { status: "removed", stateReason: "removed", removedAt: Date.now() });
+			const beforeRemoveTick = entry.workingTelemetry.get(memberId)?.lastYieldAt;
+			await vi.advanceTimersByTimeAsync(60_000);
+			expect(entry.intentDispatchStops.size).toBe(0);
+			expect(entry.workingTelemetry.get(memberId)?.lastYieldAt).toBe(beforeRemoveTick);
+		} finally {
+			vi.useRealTimers();
+			vi.unstubAllEnvs();
+		}
+	});
+
+	test("explore_intents isolates per-item writeback failures in the atomic batch", async () => {
+		vi.stubEnv("SENTINEL_SWARM_INTENT_DISPATCH", "blocking");
+		try {
+			const h = await setup();
+			await addWaiting(h, "alice");
+			const assignmentId = await assignTo(h, "alice", "写回隔离");
+			await h.use("alice", "local_board", {
+				action: "upsert",
+				kind: "intent",
+				key: "good-intent",
+				content: "good",
+			});
+			await h.use("alice", "local_board", {
+				action: "upsert",
+				kind: "intent",
+				key: "gone-intent",
+				content: "gone",
+			});
+			const { options, port } = dispatchOptions(h, "alice");
+			if (!options.localBoardPort) throw new Error("missing local board port");
+			const tool = createExploreIntentsTool({
+				port,
+				runChild: async (request) => {
+					if (request.intentKey === "gone-intent") {
+						const removed = await options.localBoardPort?.removeLocalBoardItem({
+							assignmentId,
+							kind: "intent",
+							key: "gone-intent",
+						});
+						expect(removed?.error).toBeUndefined();
+					}
+					return {
+						runId: `r-${request.intentKey}`,
+						status: "done",
+						turns: 1,
+						resultText:
+							request.intentKey === "good-intent"
+								? '{"outcome":"fact","content":"good fact"}'
+								: '{"outcome":"fact","content":"gone fact"}',
+					};
+				},
+			});
+			const raw = await tool.execute(
+				"explore-isolated",
+				{ intent_keys: ["good-intent", "gone-intent"], max_parallel: 2 },
+				undefined,
+				undefined,
+				{} as never,
+			);
+			expect(raw.isError).not.toBe(true);
+			const details = raw.details as {
+				results: Array<{ intentKey: string; outcome: string; factKey: string | null; error: string | null }>;
+			};
+			const byKey = new Map(details.results.map((entry) => [entry.intentKey, entry]));
+			expect(byKey.get("good-intent")).toMatchObject({
+				outcome: "fact",
+				factKey: "good-intent",
+				error: null,
+			});
+			expect(byKey.get("gone-intent")?.factKey).toBeNull();
+			expect(byKey.get("gone-intent")?.error).toContain("不存在");
+			const board = (await options.localBoardPort.readLocalBoard({ assignmentId })).board;
+			if (!board) throw new Error("missing board");
+			expect(board.facts.map((item) => item.key)).toContain("good-intent");
+			expect(board.facts.map((item) => item.key)).not.toContain("gone-intent");
+		} finally {
+			vi.unstubAllEnvs();
+		}
+	});
+
+	test("checkpoint hook appends the intent concurrency cue only when env enabled", async () => {
+		vi.stubEnv("SENTINEL_SWARM_INTENT_DISPATCH", "off");
+		const h = await setup();
+		await addWaiting(h, "alice");
+		await assignTo(h, "alice", "checkpoint cue");
+		await h.post("@alice 继续排查");
+		const working = h.session("alice");
+		await vi.waitFor(() => expect(working.isStreaming).toBe(true));
+		const entry = h.internals.live.get(h.engineId) as EngineLiveInternals;
+		const hook = h.internals.createLocalBoardCheckpointHook(entry, h.member("alice").id);
+		const input = {
+			toolEndsSinceLocalBoard: 12,
+			toolEndsSinceCheckpoint: 12,
+			elapsedMs: 60_000,
+			checkpointsSent: 0,
+			writesThisTurn: 0,
+		};
+		const off = hook(input);
+		expect(off?.text).not.toContain("spawn_agent");
+		expect(off?.text).not.toContain("explore_intents");
+		vi.stubEnv("SENTINEL_SWARM_INTENT_PROMPT", "spawn_batch");
+		try {
+			const on = hook({ ...input, checkpointsSent: 1 });
+			expect(on?.text).toContain("同一条消息批量 spawn_agent");
+			expect(on?.text.length ?? 0).toBeLessThanOrEqual(700);
+		} finally {
+			vi.unstubAllEnvs();
+		}
 	});
 });

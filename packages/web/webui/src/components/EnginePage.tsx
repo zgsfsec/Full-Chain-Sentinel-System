@@ -2075,6 +2075,8 @@ export function CreateEngineForm(props: {
 	const [presetQuery, setPresetQuery] = useState("");
 	/** A task may run without a preset; allowing it is the default. */
 	const [presetOptional, setPresetOptional] = useState(true);
+	/** Independent verifier members/reviews are enabled by default at create time. */
+	const [verifiersEnabled, setVerifiersEnabled] = useState(true);
 	/** The kind of report the run writes and the template it follows. Nothing is chosen by default. */
 	const [reportChoice, setReportChoice] = useState<ReportTemplateChoice | undefined>();
 	const [concurrency, setConcurrency] = useState(10);
@@ -2255,6 +2257,7 @@ export function CreateEngineForm(props: {
 					...(reportEnabled && reportChoice ? { reportTemplateId: reportChoice.templateId } : {}),
 					presetIds: selectedPresets,
 					presetOptional,
+					verifiersEnabled,
 					limits,
 					gateMode,
 					capabilities: capabilitiesForCreate(capabilities),
@@ -2267,6 +2270,7 @@ export function CreateEngineForm(props: {
 					doctrines: props.securityCheck ? ["security-check"] : selectedDoctrine ? [selectedDoctrine.id] : [],
 					presetIds: selectedPresets,
 					presetOptional,
+					...(props.securityCheck ? {} : { verifiersEnabled }),
 					limits,
 					gateMode,
 					capabilities: props.securityCheck
@@ -2402,7 +2406,9 @@ export function CreateEngineForm(props: {
 						{props.securityCheck
 							? "选择检查规则，输入目标，按需关联凭据中心，最后配置执行。"
 							: team
-								? t("填写任务说明，再配置执行。协调者会组建具名团队，通过共享黑板协作与独立验证完成任务。")
+								? verifiersEnabled
+									? t("填写任务说明，再配置执行。协调者会组建具名团队，通过共享黑板协作与独立验证完成任务。")
+									: t("填写任务说明，再配置执行。协调者会组建具名执行者团队，通过共享黑板协作完成任务（已关闭独立验证者）。")
 								: getLanguage() === "en"
 									? "Choose one command doctrine, add targets, then configure execution."
 									: "先选择一个指挥思路，再添加目标，最后配置执行。"}
@@ -2664,6 +2670,29 @@ export function CreateEngineForm(props: {
 								) : null}
 								{props.securityCheck && agentSettings}
 								<div className="enginewiz-grid">
+									{!props.securityCheck ? (
+										<SettingsGroup
+											title={t("独立验证者")}
+											note={verifiersEnabled ? t("已开启") : t("已关闭")}
+										>
+											<div className="enginewiz-inline">
+												<Switch
+													aria-label={t("启用独立验证者")}
+													checked={verifiersEnabled}
+													onChange={(checked) => {
+														setVerifiersEnabled(checked);
+														setFormError(null);
+													}}
+												/>
+												<Text>{verifiersEnabled ? t("启用独立验证者") : t("已关闭独立验证者")}</Text>
+											</div>
+											<Text type="secondary" className="enginewiz-hint">
+												{t(
+													"开启后协调者会添加独立验证者并复核执行者成果；关闭后只添加执行者，分工默认免复核。",
+												)}
+											</Text>
+										</SettingsGroup>
+									) : null}
 									{props.project && !team ? (
 										<SettingsGroup
 											title={getLanguage() === "en" ? "Final report" : "工程总报告"}
@@ -2868,6 +2897,11 @@ export function CreateEngineForm(props: {
 												{t("指挥")} <Text strong>{selectedDoctrine?.name ?? t("待填写")}</Text>
 											</Text>
 										)}
+										{!props.securityCheck && (
+											<Text type="secondary">
+												{t("验证者")} <Text strong>{verifiersEnabled ? t("已开启") : t("已关闭")}</Text>
+											</Text>
+										)}
 										{team ? (
 											<Text type="secondary">
 												{t("报告")}{" "}
@@ -2913,10 +2947,14 @@ export function CreateEngineForm(props: {
 								<Text type="secondary">
 									{team
 										? t(
-												"启动后由协调者组建团队并通过共享黑板协作与独立验证；操作员保留暂停、恢复、终止和向协调者追加要求。手动操作会停用后续定时计划。",
+												verifiersEnabled
+												? "启动后由协调者组建团队并通过共享黑板协作与独立验证；操作员保留暂停、恢复、终止和向协调者追加要求。手动操作会停用后续定时计划。"
+												: "启动后由协调者组建执行者团队并通过共享黑板协作（已关闭独立验证者）；操作员保留暂停、恢复、终止和向协调者追加要求。手动操作会停用后续定时计划。",
 											)
 										: t(
-												"启动后由协调者组建团队并通过共享黑板协作与独立验证；操作员保留暂停、恢复、终止、追加目标和向协调者追加要求。手动操作会停用后续定时计划。",
+												verifiersEnabled
+												? "启动后由协调者组建团队并通过共享黑板协作与独立验证；操作员保留暂停、恢复、终止、追加目标和向协调者追加要求。手动操作会停用后续定时计划。"
+												: "启动后由协调者组建执行者团队并通过共享黑板协作（已关闭独立验证者）；操作员保留暂停、恢复、终止、追加目标和向协调者追加要求。手动操作会停用后续定时计划。",
 											)}
 								</Text>
 							</>

@@ -15,6 +15,7 @@ import type { AgentToolResult, ToolDefinition } from "@earendil-works/pi-coding-
 import { defineTool } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import type { CodeReproductionResult } from "./code-reproduction.ts";
+import { swarmIntentDispatchMode, swarmIntentPromptMode } from "./intent-concurrency.ts";
 import type {
 	SentinelSwarmArtifact,
 	SentinelSwarmArtifactKind,
@@ -116,6 +117,8 @@ export interface SwarmCommonPort {
 
 export interface SwarmCoordinatorPort extends SwarmCommonPort {
 	presetOptional: boolean;
+	/** Whether independent verifier members/reviews are enabled for this run. Defaults to true. */
+	verifiersEnabled?: boolean;
 	addMember(input: {
 		name: string;
 		role: "executor" | "verifier";
@@ -218,6 +221,8 @@ export interface SwarmCoordinatorPort extends SwarmCommonPort {
 }
 
 export interface SwarmDerivePort extends SwarmCommonPort {
+	/** Whether independent verifier members/reviews are enabled for this run. Defaults to true. */
+	verifiersEnabled?: boolean;
 	deriveAssignment(input: {
 		sourceArtifactId?: string | null;
 		sourceReviewId?: string | null;
@@ -523,6 +528,7 @@ function createSharedBoardTools(port: SwarmCommonPort): ToolDefinition[] {
 
 export function createSwarmCoordinatorTools(port: SwarmCoordinatorPort): ToolDefinition[] {
 	const shared = createSharedBoardTools(port);
+	const verifiersEnabled = port.verifiersEnabled !== false;
 	const goalFailure = (text: string): AgentToolResult => ({
 		content: [{ type: "text", text }],
 		details: undefined,
@@ -548,10 +554,13 @@ export function createSwarmCoordinatorTools(port: SwarmCoordinatorPort): ToolDef
 	const addMember = defineTool({
 		name: "swarm_add_member",
 		label: "Add swarm member",
-		description:
-			"Add a named executor or verifier to the Swarm team with a clean independent context (or forked from an existing waiting member's conversation) and post their public brief to the blackboard. Adding a member wakes them immediately. When adding several members for a batch of work, prefer swarm_spawn_group so members and assignments are created before anyone wakes.",
+		description: verifiersEnabled
+			? "Add a named executor or verifier to the Swarm team with a clean independent context (or forked from an existing waiting member's conversation) and post their public brief to the blackboard. Adding a member wakes them immediately. When adding several members for a batch of work, prefer swarm_spawn_group so members and assignments are created before anyone wakes."
+			: "Add a named executor to the Swarm team with a clean independent context (or forked from an existing waiting member's conversation) and post their public brief to the blackboard. Independent verifiers are disabled for this run, so only executor members can be added. Adding a member wakes them immediately. When adding several members for a batch of work, prefer swarm_spawn_group so members and assignments are created before anyone wakes.",
 		promptGuidelines: [
-			"Split non-colliding work across named executors (e.g. recon, web-auth, source-audit) and add at least one independent verifier when deliverables need verification.",
+			verifiersEnabled
+				? "Split non-colliding work across named executors (e.g. recon, web-auth, source-audit) and add at least one independent verifier when deliverables need verification."
+				: "Split non-colliding work across named executors (e.g. recon, web-auth, source-audit); independent verifiers are disabled for this run, so do not add verifier members.",
 			"Use `fork_from` when a new executor needs the full codebase/protocol context an existing waiting member already explored, instead of making it re-read everything from scratch.",
 			port.presetOptional
 				? "Set `preset` to a listed preset id when it matches the member's specialty, or omit it to use the default agent."
@@ -561,11 +570,14 @@ export function createSwarmCoordinatorTools(port: SwarmCoordinatorPort): ToolDef
 			name: Type.String({
 				minLength: 1,
 				maxLength: 48,
-				description: "Unique member handle, e.g. 'recon', 'web-1', 'verifier'.",
+				description: verifiersEnabled
+					? "Unique member handle, e.g. 'recon', 'web-1', 'verifier'."
+					: "Unique member handle, e.g. 'recon', 'web-1'.",
 			}),
 			role: Type.Union([Type.Literal("executor"), Type.Literal("verifier")], {
-				description:
-					"Member role: 'executor' performs work and submits artifacts; 'verifier' independently checks evidence and reviews artifacts.",
+				description: verifiersEnabled
+					? "Member role: 'executor' performs work and submits artifacts; 'verifier' independently checks evidence and reviews artifacts."
+					: "Member role: only 'executor' is allowed; independent verifiers are disabled for this run.",
 			}),
 			group: Type.Optional(
 				Type.String({
@@ -606,6 +618,13 @@ export function createSwarmCoordinatorTools(port: SwarmCoordinatorPort): ToolDef
 		}),
 		async execute(_id, params): Promise<AgentToolResult> {
 			port.toolCalled?.();
+			if (!verifiersEnabled && params.role === "verifier") {
+				return {
+					content: [{ type: "text", text: "添加成员失败：本工程已关闭独立验证者，不能添加验证者" }],
+					details: undefined,
+					isError: true,
+				};
+			}
 			const workspaceSource = params.workspace_source?.trim() || null;
 			const explicitWorkspace = params.workspace?.trim() || null;
 			const res = await port.addMember({
@@ -640,14 +659,17 @@ export function createSwarmCoordinatorTools(port: SwarmCoordinatorPort): ToolDef
 	const spawnGroup = defineTool({
 		name: "swarm_spawn_group",
 		label: "Spawn member group with sharded work",
-		description:
-			"Add several named members and their shard assignments in one atomic batch: every member, workspace directory, assignment and blackboard post is created before anyone is woken, so each new member's first turn already contains its own assignment instead of an empty onboarding turn. Tasks without an explicit owner are dealt round-robin across the new executors in `members` order. Optionally post one shared brief to the whole group.",
+		description: verifiersEnabled
+			? "Add several named members and their shard assignments in one atomic batch: every member, workspace directory, assignment and blackboard post is created before anyone is woken, so each new member's first turn already contains its own assignment instead of an empty onboarding turn. Tasks without an explicit owner are dealt round-robin across the new executors in `members` order. Optionally post one shared brief to the whole group."
+			: "Add several named executor members and their shard assignments in one atomic batch: every member, workspace directory, assignment and blackboard post is created before anyone is woken, so each new member's first turn already contains its own assignment instead of an empty onboarding turn. Independent verifiers are disabled for this run, so members must be executors and every task is created review-waived without a verifier. Tasks without an explicit owner are dealt round-robin across the new executors in `members` order. Optionally post one shared brief to the whole group.",
 		promptSnippet: "Add a group of members and their sharded assignments in one call before waking anyone",
 		promptGuidelines: [
 			"Prefer swarm_spawn_group over repeated swarm_add_member + swarm_assign when starting a batch of parallel work: new members wake once with their own assignment already on the board.",
 			"Omit `owner` on tasks to shard them round-robin across the new executors in `members` order, or set `owner` to an existing executor to reuse someone already on the team.",
 			"Set `workspace: true` when new executors will edit source code or write files so each gets its own working directory, or set `workspace` on one member explicitly; omit it for read-only or web-only work.",
-			"Set `requires_review: false` only when an external system or the operator can judge correctness deterministically; leave it unset to require an independent verifier review.",
+			verifiersEnabled
+				? "Set `requires_review: false` only when an external system or the operator can judge correctness deterministically; leave it unset to require an independent verifier review."
+				: "Independent verifiers are disabled for this run: all tasks are automatically review-waived and no verifier can be assigned.",
 			port.presetOptional
 				? "Set the tool-level `preset` to give every new member the same default preset, or override it per member; omit it to use the default agent."
 				: "Every new member must end up with a `preset` from the allowed preset list: set the tool-level `preset` or provide one per member.",
@@ -695,11 +717,15 @@ export function createSwarmCoordinatorTools(port: SwarmCoordinatorPort): ToolDef
 					name: Type.String({
 						minLength: 1,
 						maxLength: 48,
-						description: "Unique member handle, e.g. 'recon', 'web-1', 'verifier'.",
+						description: verifiersEnabled
+							? "Unique member handle, e.g. 'recon', 'web-1', 'verifier'."
+							: "Unique member handle, e.g. 'recon', 'web-1'.",
 					}),
 					role: Type.Optional(
 						Type.Union([Type.Literal("executor"), Type.Literal("verifier")], {
-							description: "Member role; defaults to 'executor'.",
+							description: verifiersEnabled
+								? "Member role; defaults to 'executor'."
+								: "Member role; only 'executor' is allowed because independent verifiers are disabled for this run.",
 						}),
 					),
 					group: Type.Optional(
@@ -746,12 +772,20 @@ export function createSwarmCoordinatorTools(port: SwarmCoordinatorPort): ToolDef
 						object_id: Type.Optional(Type.String()),
 						kind: Type.Optional(Type.String({ maxLength: 40 })),
 						verifier: Type.Optional(
-							Type.String({ description: "Independent verifier; defaults to the tool's verifier." }),
+							Type.String({
+								description: verifiersEnabled
+									? "Independent verifier; defaults to the tool's verifier."
+									: "Ignored: independent verifiers are disabled for this run.",
+							}),
 						),
 						scope_rules: Type.Optional(Type.String({ maxLength: 4000 })),
 						criteria: Type.Optional(Type.Array(Type.String())),
 						requires_review: Type.Optional(
-							Type.Boolean({ description: "Defaults to the tool's requires_review (true)." }),
+							Type.Boolean({
+								description: verifiersEnabled
+									? "Defaults to the tool's requires_review (true)."
+									: "Ignored: tasks are always review-waived because independent verifiers are disabled for this run.",
+							}),
 						),
 						exclusive_resources: Type.Optional(Type.Array(Type.String())),
 					}),
@@ -762,11 +796,17 @@ export function createSwarmCoordinatorTools(port: SwarmCoordinatorPort): ToolDef
 				),
 			),
 			verifier: Type.Optional(
-				Type.String({ description: "Default independent verifier for tasks that omit verifier." }),
+				Type.String({
+					description: verifiersEnabled
+						? "Default independent verifier for tasks that omit verifier."
+						: "Ignored: independent verifiers are disabled for this run.",
+				}),
 			),
 			requires_review: Type.Optional(
 				Type.Boolean({
-					description: "Default review requirement for tasks that omit requires_review; true unless set false.",
+					description: verifiersEnabled
+						? "Default review requirement for tasks that omit requires_review; true unless set false."
+						: "Ignored: tasks are always review-waived because independent verifiers are disabled for this run.",
 				}),
 			),
 			scope_rules: Type.Optional(
@@ -788,6 +828,14 @@ export function createSwarmCoordinatorTools(port: SwarmCoordinatorPort): ToolDef
 				details: undefined,
 				isError: true,
 			});
+			if (!verifiersEnabled) {
+				const verifierSpec = params.members.find((member) => member.role === "verifier");
+				if (verifierSpec) {
+					return failure(
+						`本工程已关闭独立验证者，不能添加验证者 @${verifierSpec.name.trim() || verifierSpec.name}`,
+					);
+				}
+			}
 			const defaultWorkspaceSource = params.workspace_source?.trim() || null;
 			const defaultForkFrom = params.fork_from?.trim() || null;
 			const members = params.members.map((member) => {
@@ -817,8 +865,8 @@ export function createSwarmCoordinatorTools(port: SwarmCoordinatorPort): ToolDef
 			}
 			const newExecutors = members.filter((member) => member.role === "executor");
 			let nextExecutor = 0;
-			const defaultVerifier = params.verifier?.trim() || null;
-			const defaultRequiresReview = params.requires_review !== false;
+			const defaultVerifier = verifiersEnabled ? params.verifier?.trim() || null : null;
+			const defaultRequiresReview = verifiersEnabled ? params.requires_review !== false : false;
 			const defaultScopeRules = params.scope_rules?.trim() ?? "";
 			const defaultCriteria = (params.criteria ?? []).map((item) => item.trim()).filter(Boolean);
 			const tasks = [];
@@ -846,11 +894,14 @@ export function createSwarmCoordinatorTools(port: SwarmCoordinatorPort): ToolDef
 					target: task.target?.trim() || null,
 					objectId: task.object_id?.trim() || null,
 					kind: task.kind?.trim() || undefined,
-					verifier: task.verifier?.trim() || defaultVerifier,
+					verifier: verifiersEnabled ? task.verifier?.trim() || defaultVerifier : null,
 					scopeRules: task.scope_rules?.trim() ?? defaultScopeRules,
 					criteria: criteria.length > 0 ? criteria : defaultCriteria,
-					requiresReview:
-						task.requires_review !== undefined ? task.requires_review !== false : defaultRequiresReview,
+					requiresReview: verifiersEnabled
+						? task.requires_review !== undefined
+							? task.requires_review !== false
+							: defaultRequiresReview
+						: false,
 					exclusiveResources: task.exclusive_resources,
 				});
 			}
@@ -912,8 +963,9 @@ export function createSwarmCoordinatorTools(port: SwarmCoordinatorPort): ToolDef
 	const assign = defineTool({
 		name: "swarm_assign",
 		label: "Assign work",
-		description:
-			"Issue a public work assignment to a named executor, optionally naming an independent verifier and claiming exclusive resources. Posts to the blackboard and wakes the owner.",
+		description: verifiersEnabled
+			? "Issue a public work assignment to a named executor, optionally naming an independent verifier and claiming exclusive resources. Posts to the blackboard and wakes the owner."
+			: "Issue a public work assignment to a named executor and claim exclusive resources. Independent verifiers are disabled for this run, so assignments are created without a verifier and review-waived. Posts to the blackboard and wakes the owner.",
 		parameters: Type.Object({
 			title: Type.String({ minLength: 1, maxLength: 120 }),
 			objective: Type.String({
@@ -940,7 +992,13 @@ export function createSwarmCoordinatorTools(port: SwarmCoordinatorPort): ToolDef
 				}),
 			),
 			owner: Type.String({ minLength: 1, description: "Executor member name/handle or id." }),
-			verifier: Type.Optional(Type.String({ description: "Independent verifier member name/handle or id." })),
+			verifier: Type.Optional(
+				Type.String({
+					description: verifiersEnabled
+						? "Independent verifier member name/handle or id."
+						: "Ignored: independent verifiers are disabled for this run.",
+				}),
+			),
 			scope_rules: Type.Optional(
 				Type.String({
 					maxLength: 4000,
@@ -950,8 +1008,9 @@ export function createSwarmCoordinatorTools(port: SwarmCoordinatorPort): ToolDef
 			criteria: Type.Optional(Type.Array(Type.String(), { description: "Concrete acceptance criteria." })),
 			requires_review: Type.Optional(
 				Type.Boolean({
-					description:
-						"Default true. When true, an independent verifier must review the latest artifact before finishing.",
+					description: verifiersEnabled
+						? "Default true. When true, an independent verifier must review the latest artifact before finishing."
+						: "Ignored: assignments are always review-waived because independent verifiers are disabled for this run.",
 				}),
 			),
 			exclusive_resources: Type.Optional(
@@ -981,10 +1040,10 @@ export function createSwarmCoordinatorTools(port: SwarmCoordinatorPort): ToolDef
 				objectId: params.object_id?.trim() || null,
 				kind: params.kind?.trim() || undefined,
 				owner: params.owner,
-				verifier: params.verifier?.trim() || null,
+				verifier: verifiersEnabled ? params.verifier?.trim() || null : null,
 				scopeRules: params.scope_rules?.trim() ?? "",
 				criteria: (params.criteria ?? []).map((item) => item.trim()).filter(Boolean),
-				requiresReview: params.requires_review !== false,
+				requiresReview: verifiersEnabled ? params.requires_review !== false : false,
 				exclusiveResources: params.exclusive_resources,
 				sourceArtifactId: params.source_artifact_id?.trim() || null,
 				sourceReviewId: params.source_review_id?.trim() || null,
@@ -1011,15 +1070,28 @@ export function createSwarmCoordinatorTools(port: SwarmCoordinatorPort): ToolDef
 	const updateAssignment = defineTool({
 		name: "swarm_update_assignment",
 		label: "Update assignment",
-		description:
-			"Reassign an assignment, assign/change its verifier, adjust scope/criteria, or cancel it with a reason.",
+		description: verifiersEnabled
+			? "Reassign an assignment, assign/change its verifier, adjust scope/criteria, or cancel it with a reason."
+			: "Reassign an assignment, adjust scope/criteria, or cancel it with a reason. Independent verifiers are disabled for this run, so assignments stay review-waived without a verifier.",
 		parameters: Type.Object({
 			assignment_id: Type.String({ minLength: 1 }),
 			owner: Type.Optional(Type.String({ description: "New executor name/handle or id." })),
-			verifier: Type.Optional(Type.String({ description: "Verifier name/handle or id, or '' to clear." })),
+			verifier: Type.Optional(
+				Type.String({
+					description: verifiersEnabled
+						? "Verifier name/handle or id, or '' to clear."
+						: "Ignored: independent verifiers are disabled for this run.",
+				}),
+			),
 			scope_rules: Type.Optional(Type.String()),
 			criteria: Type.Optional(Type.Array(Type.String())),
-			requires_review: Type.Optional(Type.Boolean()),
+			requires_review: Type.Optional(
+				Type.Boolean({
+					description: verifiersEnabled
+						? undefined
+						: "Ignored: assignments are always review-waived because independent verifiers are disabled for this run.",
+				}),
+			),
 			cancel_reason: Type.Optional(
 				Type.String({ description: "When set, marks the assignment cancelled with this public reason." }),
 			),
@@ -1029,10 +1101,14 @@ export function createSwarmCoordinatorTools(port: SwarmCoordinatorPort): ToolDef
 			const res = await port.updateAssignment({
 				assignmentId: params.assignment_id.trim(),
 				owner: params.owner?.trim() || undefined,
-				verifier: params.verifier === undefined ? undefined : params.verifier.trim() || null,
+				verifier: verifiersEnabled
+					? params.verifier === undefined
+						? undefined
+						: params.verifier.trim() || null
+					: null,
 				scopeRules: params.scope_rules,
 				criteria: params.criteria,
-				requiresReview: params.requires_review,
+				requiresReview: verifiersEnabled ? params.requires_review : false,
 				cancelReason: params.cancel_reason?.trim() || undefined,
 			});
 			if (res.error || !res.assignment) {
@@ -1215,8 +1291,9 @@ export function createSwarmCoordinatorTools(port: SwarmCoordinatorPort): ToolDef
 	const finish = defineTool({
 		name: "swarm_finish",
 		label: "Finish engineering run",
-		description:
-			"Complete the run by submitting its final conclusion or report. When a report template is set, a new version of the final markdown report is archived in the project report center; without one (a team run), the final conclusion is saved with the run and not archived. Refused while any member is working, while any required assignment/independent review is unsettled, or while the coordinator-only Goal is missing or still active: call swarm_goal_complete with per-criterion evidence, or swarm_goal_blocked, before finishing. Honest negative conclusions (no findings / insufficient conditions / failed) are valid.",
+		description: verifiersEnabled
+			? "Complete the run by submitting its final conclusion or report. When a report template is set, a new version of the final markdown report is archived in the project report center; without one (a team run), the final conclusion is saved with the run and not archived. Refused while any member is working, while any required assignment/independent review is unsettled, or while the coordinator-only Goal is missing or still active: call swarm_goal_complete with per-criterion evidence, or swarm_goal_blocked, before finishing. Honest negative conclusions (no findings / insufficient conditions / failed) are valid."
+			: "Complete the run by submitting its final conclusion or report. When a report template is set, a new version of the final markdown report is archived in the project report center; without one (a team run), the final conclusion is saved with the run and not archived. Refused while any member is working, while any required assignment is unsettled, or while the coordinator-only Goal is missing or still active: call swarm_goal_complete with per-criterion evidence, or swarm_goal_blocked, before finishing. Honest negative conclusions (no findings / insufficient conditions / failed) are valid.",
 		parameters: Type.Object({
 			report: Type.String({
 				minLength: 1,
@@ -1354,8 +1431,9 @@ export function createSwarmCoordinatorTools(port: SwarmCoordinatorPort): ToolDef
 	const goalComplete = defineTool({
 		name: "swarm_goal_complete",
 		label: "Complete team goal",
-		description:
-			"Declare the team Goal achieved. Requires a conclusion, concrete evidence, and one verdict with evidence for every acceptance criterion in the original order. Any missing criterion, unmet criterion, or empty evidence is refused. Completing the Goal opens the final gate; swarm_finish still checks members, assignments and independent reviews.",
+		description: verifiersEnabled
+			? "Declare the team Goal achieved. Requires a conclusion, concrete evidence, and one verdict with evidence for every acceptance criterion in the original order. Any missing criterion, unmet criterion, or empty evidence is refused. Completing the Goal opens the final gate; swarm_finish still checks members, assignments and independent reviews."
+			: "Declare the team Goal achieved. Requires a conclusion, concrete evidence, and one verdict with evidence for every acceptance criterion in the original order. Any missing criterion, unmet criterion, or empty evidence is refused. Completing the Goal opens the final gate; swarm_finish still checks members and assignments.",
 		promptSnippet: "Declare the team Goal achieved with evidence and a verdict per acceptance criterion",
 		promptGuidelines: [
 			"Call swarm_goal_complete only when every acceptance criterion has raw evidence",
@@ -1387,7 +1465,11 @@ export function createSwarmCoordinatorTools(port: SwarmCoordinatorPort): ToolDef
 			if (!summary) return goalFailure("完成结论不能为空。");
 			const evidence = params.evidence.map((item) => item.trim()).filter(Boolean);
 			if (evidence.length === 0)
-				return goalFailure("完成证据不能为空：请给出命令与输出摘要、黑板成果/复核编号或文件路径。");
+				return goalFailure(
+					verifiersEnabled
+						? "完成证据不能为空：请给出命令与输出摘要、黑板成果/复核编号或文件路径。"
+						: "完成证据不能为空：请给出命令与输出摘要、黑板成果编号或文件路径。",
+				);
 
 			const criteria: SentinelTeamGoalCriterionResult[] = [];
 			if (goal.criteria.length > 0) {
@@ -1433,7 +1515,11 @@ export function createSwarmCoordinatorTools(port: SwarmCoordinatorPort): ToolDef
 						type: "text",
 						text: `Goal 已达成：${summary}\n证据 ${evidence.length} 条${
 							criteria.length > 0 ? `，验收标准 ${criteria.length} 条全部满足` : ""
-						}。现在可调用 swarm_finish 提交最终结论或总报告；swarm_finish 仍会检查成员、分工与独立复核。`,
+						}。现在可调用 swarm_finish 提交最终结论或总报告；${
+							verifiersEnabled
+								? "swarm_finish 仍会检查成员、分工与独立复核。"
+								: "swarm_finish 仍会检查成员与分工。"
+						}`,
 					},
 				],
 				details: undefined,
@@ -1503,18 +1589,23 @@ export function createSwarmCoordinatorTools(port: SwarmCoordinatorPort): ToolDef
 	];
 }
 
-function createSwarmDeriveTool(port: SwarmDerivePort): ToolDefinition {
+function createSwarmDeriveTool(port: SwarmDerivePort, verifiersEnabled = true): ToolDefinition {
 	return defineTool({
 		name: "swarm_derive_assignment",
 		label: "Derive sub-assignment",
-		description:
-			"Derive a new sub-assignment from one artifact version or one review when follow-up work is needed. Provide exactly one source id. Executor-derived assignments belong to yourself; verifier-derived assignments belong to the source artifact author. The new assignment inherits the source assignment's object, target, scope, kind, and review requirement, but not its acceptance criteria. Use this for new work only: rework of a rejected version still submits a new version under the original assignment.",
+		description: verifiersEnabled
+			? "Derive a new sub-assignment from one artifact version or one review when follow-up work is needed. Provide exactly one source id. Executor-derived assignments belong to yourself; verifier-derived assignments belong to the source artifact author. The new assignment inherits the source assignment's object, target, scope, kind, and review requirement, but not its acceptance criteria. Use this for new work only: rework of a rejected version still submits a new version under the original assignment."
+			: "Derive a new sub-assignment from one artifact version when follow-up work is needed. Provide source_artifact_id. Executor-derived assignments belong to yourself. The new assignment inherits the source assignment's object, target, scope, and kind, but not its acceptance criteria, and is automatically review-waived because independent verifiers are disabled for this run. Use this for new work only: rework still submits a new version under the original assignment.",
 		parameters: Type.Object({
 			source_artifact_id: Type.Optional(
 				Type.String({ description: "Artifact id to derive from; mutually exclusive with source_review_id." }),
 			),
 			source_review_id: Type.Optional(
-				Type.String({ description: "Review id to derive from; mutually exclusive with source_artifact_id." }),
+				Type.String({
+					description: verifiersEnabled
+						? "Review id to derive from; mutually exclusive with source_artifact_id."
+						: "Unavailable: independent verifiers are disabled for this run.",
+				}),
 			),
 			title: Type.String({ minLength: 1, maxLength: 120, description: "Short title of the derived assignment." }),
 			objective: Type.String({
@@ -1599,6 +1690,47 @@ function boardCountsText(board: SentinelSwarmLocalBoard): string {
 	return `facts=${board.facts.length}/${LOCAL_BOARD_LIMITS.fact}，intents=${board.intents.length}/${LOCAL_BOARD_LIMITS.intent}，dead_ends=${board.deadEnds.length}/${LOCAL_BOARD_LIMITS.dead_end}，hints=${board.hints.length}/${LOCAL_BOARD_LIMITS.hint}`;
 }
 
+function formatLocalBoardGetJson(
+	board: SentinelSwarmLocalBoard,
+	options: { kind?: SentinelSwarmLocalBoardItemKind; limit?: number; sinceRevision?: number } = {},
+): string {
+	if (options.sinceRevision !== undefined && board.revision <= options.sinceRevision) {
+		return JSON.stringify({
+			assignmentId: board.assignmentId,
+			revision: board.revision,
+			unchanged: true,
+		});
+	}
+	const selectItems = (kind: SentinelSwarmLocalBoardItemKind) => {
+		const allItems = localBoardItemsFor(board, kind);
+		const selected =
+			options.limit !== undefined && options.limit > 0 && allItems.length > options.limit
+				? [...allItems].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, options.limit)
+				: allItems;
+		if (kind !== "intent") return selected.map((item) => ({ ...item }));
+		return selected.map((item) => ({
+			...item,
+			status: item.status === "blocked" ? ("blocked" as const) : ("open" as const),
+			requires: [...(item.requires ?? [])],
+		}));
+	};
+	const payload: Record<string, unknown> = {
+		assignmentId: board.assignmentId,
+		revision: board.revision,
+		updatedAt: board.updatedAt,
+		goal: board.goal,
+	};
+	const kinds: readonly SentinelSwarmLocalBoardItemKind[] = options.kind
+		? [options.kind]
+		: (["intent", "fact", "dead_end", "hint"] as const);
+	for (const kind of kinds) {
+		const key =
+			kind === "intent" ? "intents" : kind === "fact" ? "facts" : kind === "dead_end" ? "deadEnds" : "hints";
+		payload[key] = selectItems(kind);
+	}
+	return JSON.stringify(payload);
+}
+
 const LocalBoardKindSchema = Type.Union([
 	Type.Literal("fact"),
 	Type.Literal("intent"),
@@ -1619,14 +1751,43 @@ const LocalBoardItemKindSchema = Type.Union(
  * a local sub-agent gets the same tool name in read-only mode so it can inspect
  * the parent's current board view but must return results for the parent to write.
  */
-export function createLocalBoardTool(port: SwarmLocalBoardPort, options: { readOnly?: boolean } = {}): ToolDefinition {
+export function createLocalBoardTool(
+	port: SwarmLocalBoardPort,
+	options: { readOnly?: boolean; jsonFormat?: boolean } = {},
+): ToolDefinition {
 	const readOnly = options.readOnly === true;
+	const jsonFormatEnabled = options.jsonFormat ?? swarmIntentPromptMode() === "codemode";
+	const dispatchGuidanceEnabled = !readOnly && swarmIntentDispatchMode() === "blocking";
+	const baseDescription = readOnly
+		? "Read-only view of the parent executor's private local blackboard (isolated per member and assignment). Use it to avoid repeating known dead ends; return any new findings to the parent executor, which alone may write."
+		: "Record confirmed facts and dead ends immediately on your private local board (per assignment, visible only to you; local sub-agents read-only). Use items for atomic batches (op: upsert|remove|conclude); batch items inherit top-level kind when omitted, and remove without kind matches the key across fact/intent/dead_end/hint. Put fact follow-up leads after => next1, next2; action=conclude closes a finished intent and records its fact (fact_key defaults to the intent key). Keyed fact/intent/dead_end/hint with LRU caps; intents accept optional status (open|blocked) and requires (up to 8 fact keys, auto-unblocked on fact writes); writing a fact/dead_end auto-closes a same-key intent; get supports kind, limit, since_revision. Keep entries short and reference workspace files; .swarm/local-board.md mirror is read-only.";
+	const modeDescription = jsonFormatEnabled
+		? `${baseDescription} ${
+				readOnly
+					? 'get supports format:"json" for compact machine-readable output.'
+					: 'get supports format:"text"|"json" (json returns compact JSON with assignmentId, revision and the requested kind arrays, e.g. intents, for script parsing).'
+			}`
+		: baseDescription;
+	const description = dispatchGuidanceEnabled
+		? `${modeDescription} Active dispatcher: when 2+ unblocked open intents exist, call explore_intents next to run them in parallel instead of probing them serially.`
+		: modeDescription;
+	const promptGuidelines: string[] = [];
+	if (jsonFormatEnabled) {
+		promptGuidelines.push(
+			'For scripted reads (e.g. inside codemode), call local_board with action:"get", kind:"intent", format:"json" and parse the compact JSON (assignmentId, revision, intents) instead of scraping text output',
+			'Batch writebacks always use action:"upsert" with items:[...] where each item carries op:"upsert"|"conclude"|"remove" and kind; there is no "items" action',
+		);
+	}
+	if (dispatchGuidanceEnabled) {
+		promptGuidelines.push(
+			"When 2+ unblocked open intents exist (or one long independent direction), call explore_intents next instead of probing them serially; it auto-claims up to max_parallel open intents and writes results back automatically",
+		);
+	}
 	return defineTool({
 		name: "local_board",
 		label: "Private local blackboard",
-		description: readOnly
-			? "Read-only view of the parent executor's private local blackboard (isolated per member and assignment). Use it to avoid repeating known dead ends; return any new findings to the parent executor, which alone may write."
-			: "Record confirmed facts and dead ends immediately on your private local board (per assignment, visible only to you; local sub-agents read-only). Use items for atomic batches (op: upsert|remove|conclude); batch items inherit top-level kind when omitted, and remove without kind matches the key across fact/intent/dead_end/hint. Put fact follow-up leads after => next1, next2; action=conclude closes a finished intent and records its fact (fact_key defaults to the intent key). Keyed fact/intent/dead_end/hint with LRU caps; intents accept optional status (open|blocked) and requires (up to 8 fact keys, auto-unblocked on fact writes); writing a fact/dead_end auto-closes a same-key intent; get supports kind, limit, since_revision. Keep entries short and reference workspace files; .swarm/local-board.md mirror is read-only.",
+		description,
+		...(promptGuidelines.length > 0 ? { promptGuidelines } : {}),
 		parameters: Type.Object({
 			action: Type.Union([
 				Type.Literal("get"),
@@ -1711,6 +1872,16 @@ export function createLocalBoardTool(port: SwarmLocalBoardPort, options: { readO
 				),
 			),
 			goal: Type.Optional(Type.String({ maxLength: 300, description: "Updated short goal for set_goal." })),
+			...(jsonFormatEnabled
+				? {
+						format: Type.Optional(
+							Type.Union([Type.Literal("text"), Type.Literal("json")], {
+								description:
+									'get: output format; "json" returns compact JSON with assignmentId, revision and the requested kind arrays (e.g. intents).',
+							}),
+						),
+					}
+				: {}),
 		}),
 		async execute(_id, params): Promise<AgentToolResult> {
 			const fail = (text: string): AgentToolResult => ({
@@ -1718,6 +1889,13 @@ export function createLocalBoardTool(port: SwarmLocalBoardPort, options: { readO
 				details: undefined,
 				isError: true,
 			});
+			const openIntentHint = (board: SentinelSwarmLocalBoard): string => {
+				if (!dispatchGuidanceEnabled) return "";
+				const openCount = board.intents.filter((item) => item.status !== "blocked").length;
+				return openCount >= 2
+					? `\n并发提示：当前有 ${openCount} 条未阻塞 open intent，下一步请立即调用一次 explore_intents（省略 intent_keys 自动认领最多 max_parallel 条）并行探索，不要串行逐条探测。`
+					: "";
+			};
 			const assignmentId = params.assignment_id?.trim() || null;
 			if (params.action === "get") {
 				const res = await port.readLocalBoard({
@@ -1727,15 +1905,24 @@ export function createLocalBoardTool(port: SwarmLocalBoardPort, options: { readO
 					...(params.since_revision !== undefined ? { sinceRevision: params.since_revision } : {}),
 				});
 				if (res.error || !res.board) return fail(`读取私有小黑板失败：${res.error ?? "未知错误"}`);
+				const requestedFormat = jsonFormatEnabled ? (params as { format?: unknown }).format : undefined;
+				const getOptions: {
+					kind?: SentinelSwarmLocalBoardItemKind;
+					limit?: number;
+					sinceRevision?: number;
+				} = {
+					...(params.kind ? { kind: params.kind } : {}),
+					...(params.limit !== undefined ? { limit: params.limit } : {}),
+					...(params.since_revision !== undefined ? { sinceRevision: params.since_revision } : {}),
+				};
 				return {
 					content: [
 						{
 							type: "text",
-							text: formatLocalBoardFull(res.board, res.mirrorPath, {
-								...(params.kind ? { kind: params.kind } : {}),
-								...(params.limit !== undefined ? { limit: params.limit } : {}),
-								...(params.since_revision !== undefined ? { sinceRevision: params.since_revision } : {}),
-							}),
+							text:
+								requestedFormat === "json"
+									? formatLocalBoardGetJson(res.board, getOptions)
+									: formatLocalBoardFull(res.board, res.mirrorPath, getOptions),
 						},
 					],
 					details: undefined,
@@ -1916,7 +2103,7 @@ export function createLocalBoardTool(port: SwarmLocalBoardPort, options: { readO
 					lines.push(`淘汰 ${evicted.length} 条：${evicted.map((item) => `${item.kind}:${item.key}`).join("、")}`);
 				}
 				return {
-					content: [{ type: "text", text: lines.join("\n") }],
+					content: [{ type: "text", text: lines.join("\n") + openIntentHint(board) }],
 					details: undefined,
 				};
 			}
@@ -1943,7 +2130,7 @@ export function createLocalBoardTool(port: SwarmLocalBoardPort, options: { readO
 					content: [
 						{
 							type: "text",
-							text: `已结案意图 [intent:${key}] → 事实 [fact:${factKey ?? key}]（rev ${res.board.revision}）；当前 ${boardCountsText(res.board)}${res.mirrorPath ? `\n镜像：${res.mirrorPath}` : ""}`,
+							text: `已结案意图 [intent:${key}] → 事实 [fact:${factKey ?? key}]（rev ${res.board.revision}）；当前 ${boardCountsText(res.board)}${res.mirrorPath ? `\n镜像：${res.mirrorPath}` : ""}${openIntentHint(res.board)}`,
 						},
 					],
 					details: undefined,
@@ -1991,7 +2178,7 @@ export function createLocalBoardTool(port: SwarmLocalBoardPort, options: { readO
 				content: [
 					{
 						type: "text",
-						text: `已写入 [${kind}:${key}]（rev ${res.board.revision}）；当前 ${boardCountsText(res.board)}${res.mirrorPath ? `\n镜像：${res.mirrorPath}` : ""}`,
+						text: `已写入 [${kind}:${key}]（rev ${res.board.revision}）；当前 ${boardCountsText(res.board)}${res.mirrorPath ? `\n镜像：${res.mirrorPath}` : ""}${openIntentHint(res.board)}`,
 					},
 				],
 				details: undefined,
@@ -2002,14 +2189,16 @@ export function createLocalBoardTool(port: SwarmLocalBoardPort, options: { readO
 
 export function createSwarmExecutorTools(port: SwarmExecutorPort): ToolDefinition[] {
 	const shared = createSharedBoardTools(port);
-	const deriveAssignment = createSwarmDeriveTool(port);
+	const verifiersEnabled = port.verifiersEnabled !== false;
+	const deriveAssignment = createSwarmDeriveTool(port, verifiersEnabled);
 	const localBoardTool = port.localBoard ? [createLocalBoardTool(port.localBoard)] : [];
 
 	const submitArtifact = defineTool({
 		name: "swarm_submit_artifact",
 		label: "Submit candidate artifact",
-		description:
-			"Submit a versioned candidate artifact for your assignment. Submitting does not mark the finding verified—an independent verifier checks the evidence. Automatically posts to the blackboard and notifies the verifier or coordinator.",
+		description: verifiersEnabled
+			? "Submit a versioned candidate artifact for your assignment. Submitting does not mark the finding verified—an independent verifier checks the evidence. Automatically posts to the blackboard and notifies the verifier or coordinator."
+			: "Submit a versioned candidate artifact for your assignment. Independent verifiers are disabled for this run, so the coordinator checks the evidence instead. Automatically posts to the blackboard and notifies the coordinator.",
 		parameters: Type.Object({
 			assignment_id: Type.String({ minLength: 1, description: "Assignment id from the blackboard." }),
 			summary: Type.String({
@@ -2055,7 +2244,7 @@ export function createSwarmExecutorTools(port: SwarmExecutorPort): ToolDefinitio
 				content: [
 					{
 						type: "text",
-						text: `已提交候选成果 ${res.artifact.id}（v${res.artifact.version}），并发布到黑板 #${res.post?.seq ?? "?"}。请结束本轮等待复核反馈或新通知。`,
+						text: `已提交候选成果 ${res.artifact.id}（v${res.artifact.version}），并发布到黑板 #${res.post?.seq ?? "?"}。请结束本轮等待${verifiersEnabled ? "复核反馈" : "协调者确认"}或新通知。`,
 					},
 				],
 				details: undefined,

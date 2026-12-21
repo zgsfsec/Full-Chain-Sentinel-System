@@ -3957,6 +3957,8 @@ export interface SentinelEngine {
 	doctrines: string[];
 	presetIds: string[];
 	presetOptional: boolean;
+	/** Whether independent verifiers and reviews are enabled for this run; omitted/old records mean enabled. */
+	verifiersEnabled?: boolean;
 	limits: SentinelEngineLimits;
 	gateMode: SentinelEngineGateMode;
 	capabilities: SentinelEngineCapabilities;
@@ -4043,6 +4045,8 @@ export interface SentinelEngineCreateInput {
 	doctrines?: string[];
 	presetIds?: string[];
 	presetOptional?: boolean;
+	/** Whether independent verifiers and reviews are enabled; omitted means enabled. */
+	verifiersEnabled?: boolean;
 	limits: SentinelEngineLimits;
 	gateMode?: SentinelEngineGateMode;
 	capabilities?: Partial<SentinelEngineCapabilities>;

@@ -10572,7 +10572,7 @@
 					"安全检查"
 				],
 				"summary": "提交一次安全检查",
-				"description": "提交后新建一个安全检查工程（Swarm 团队）并立即开始，进度和结果通过 WebSocket 的 `engines`、`engine_update`、`engine_post`、`engine_commander_event`、`engine_member_event` 等消息跟进。协调者用工程输入读取工具分批读取规则，再组建执行者与验证者分工执行和复核。\n\n- `projectId`：在哪个项目里检查。\n- `requestId`：调用方生成的唯一 ID。同一个 `requestId` 重复提交返回同一个工程，不会重复执行；\n  内容和第一次不同则回 `400`。\n- `rules`：选中的规则，每项带 `id` 和 `version`。规则在选中之后变过会回 `400`。\n- `input`：工程的设置，`name`（工程名称）、`limits`（`concurrency`、`roundLimit`、`maxRetries`、\n  `tokenLimit`、`timeLimitMin`）和 `reportTemplateId`（总报告所用模板的 ID，Markdown 模板或 HTML 模板都可以，\n  没有默认值，不传回 `400`）必填；可选 `targets`（每行一个目标）、`presetIds`、`presetOptional`、\n  `gateMode`（`auto` 或 `ai`）和 `schedule`（定时计划）。\n- `credentials`：选中的凭据，每项带 `id` 和 `revision`，只作为本轮的检查目标。\n- `requirements`：本轮的补充要求。\n\n`targets`、`credentials`、`requirements` 至少要有一样。",
+				"description": "提交后新建一个安全检查工程（Swarm 团队）并立即开始，进度和结果通过 WebSocket 的 `engines`、`engine_update`、`engine_post`、`engine_commander_event`、`engine_member_event` 等消息跟进。协调者用工程输入读取工具分批读取规则，再组建执行者与验证者分工执行和复核。\n\n- `projectId`：在哪个项目里检查。\n- `requestId`：调用方生成的唯一 ID。同一个 `requestId` 重复提交返回同一个工程，不会重复执行；\n  内容和第一次不同则回 `400`。\n- `rules`：选中的规则，每项带 `id` 和 `version`。规则在选中之后变过会回 `400`。\n- `input`：工程的设置，`name`（工程名称）、`limits`（`concurrency`、`roundLimit`、`maxRetries`、\n  `tokenLimit`、`timeLimitMin`）和 `reportTemplateId`（总报告所用模板的 ID，Markdown 模板或 HTML 模板都可以，\n  没有默认值，不传回 `400`）必填；可选 `targets`（每行一个目标）、`presetIds`、`presetOptional`、\n  `verifiersEnabled`（是否启用独立验证者，省略默认开启）、`gateMode`（`auto` 或 `ai`）和 `schedule`（定时计划）。\n- `credentials`：选中的凭据，每项带 `id` 和 `revision`，只作为本轮的检查目标。\n- `requirements`：本轮的补充要求。\n\n`targets`、`credentials`、`requirements` 至少要有一样。",
 				"requestBody": {
 					"required": true,
 					"content": {
@@ -18035,6 +18035,10 @@
 							}
 						],
 						"description": "When set, the engine is saved as scheduled instead of starting immediately."
+					},
+					"verifiersEnabled": {
+						"description": "Whether this run may use independent verifiers and reviews; omitted means enabled.",
+						"type": "boolean"
 					}
 				},
 				"required": [

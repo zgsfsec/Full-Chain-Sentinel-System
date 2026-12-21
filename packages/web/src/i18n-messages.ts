@@ -1706,6 +1706,11 @@ export const EN_MESSAGES: Record<string, string> = {
 	"子代理 {name} 输出": "Subagent {name} output",
 	子代理启动: "Subagent started",
 	"子代理启动：{task}": "Subagent started: {task}",
+	"子代理运行接近时间上限（80%），提醒收尾": "Subagent approaching time limit (80%); sent wrap-up reminder",
+	"子代理到达时间上限，进入 {seconds} 秒收尾宽限期":
+		"Subagent reached time limit; {seconds}-second wrap-up grace started",
+	"子代理超时（{seconds} 秒），中止并保留部分输出":
+		"Subagent timed out after {seconds}s; aborted with partial output preserved",
 	子代理来源: "Subagent",
 	"子代理用量只作展示，不消耗续跑轮数": "Subagent usage is informational and does not consume continuation rounds",
 	"子代理的权限永远不超过主 Agent，且永远不能再派生子代理。":
@@ -2598,6 +2603,8 @@ export const EN_MESSAGES: Record<string, string> = {
 		'No engagements yet. Click "New engagement" or "New swarm" to start.',
 	"填写任务说明，再配置执行。协调者会组建具名团队，通过共享黑板协作与独立验证完成任务。":
 		"Fill in the task brief, then configure execution. The coordinator builds a named team that collaborates on the shared board with independent review.",
+	"填写任务说明，再配置执行。协调者会组建具名执行者团队，通过共享黑板协作完成任务（已关闭独立验证者）。":
+		"Fill in the task brief, then configure execution. The coordinator builds a named executor team that collaborates on the shared board with independent verifiers disabled.",
 	蜂群名称: "Swarm name",
 	任务说明: "Task brief",
 	"验收目标（可选）": "Acceptance goal (optional)",
@@ -2621,6 +2628,8 @@ export const EN_MESSAGES: Record<string, string> = {
 		"Every member session of this team mounts the capabilities switched on here; all are off by default.",
 	"启动后由协调者组建团队并通过共享黑板协作与独立验证；操作员保留暂停、恢复、终止和向协调者追加要求。手动操作会停用后续定时计划。":
 		"After start the coordinator builds a team that collaborates on the shared board with independent review; the operator keeps pause, resume, stop and steering the coordinator. Manual actions disable later scheduled steps.",
+	"启动后由协调者组建执行者团队并通过共享黑板协作（已关闭独立验证者）；操作员保留暂停、恢复、终止和向协调者追加要求。手动操作会停用后续定时计划。":
+		"After start the coordinator builds an executor team that collaborates on the shared board with independent verifiers disabled; the operator keeps pause, resume, stop and steering the coordinator. Manual actions disable later scheduled steps.",
 	"蜂群没有目标清单，请直接向协调者追加要求":
 		"A swarm team has no target list; send a steering message to the coordinator instead",
 	"# 蜂群进度快照：{name}": "# Swarm progress snapshot: {name}",
@@ -4634,6 +4643,11 @@ export const EN_MESSAGES: Record<string, string> = {
 	工具能力: "Tool capabilities",
 	凭据中心: "Credential vault",
 	工程能力开关格式错误: "Invalid engineering capability switch",
+	验证者开关格式错误: "Invalid verifier switch",
+	启用独立验证者: "Enable independent verifier",
+	已关闭独立验证者: "Independent verifier off",
+	"开启后协调者会添加独立验证者并复核执行者成果；关闭后只添加执行者，分工默认免复核。":
+		"When on, the coordinator adds independent verifiers to review executor artifacts; when off, only executors are added and assignments are review-waived by default.",
 	// 设置 → 网络工具
 	网络工具: "Network tools",
 	"在当前项目的容器里做 ping、curl、traceroute、dig 测试。":
@@ -4687,6 +4701,8 @@ export const EN_MESSAGES: Record<string, string> = {
 		"Read files and run MCP queries only; no command execution or file changes; subagents are read-only too",
 	"启动后由协调者组建团队并通过共享黑板协作与独立验证；操作员保留暂停、恢复、终止、追加目标和向协调者追加要求。手动操作会停用后续定时计划。":
 		"After launch the coordinator builds the team; members collaborate on a shared board with independent review. The operator keeps pause, resume, terminate, append targets, and requests to the coordinator. Manual actions disable the remaining schedule.",
+	"启动后由协调者组建执行者团队并通过共享黑板协作（已关闭独立验证者）；操作员保留暂停、恢复、终止、追加目标和向协调者追加要求。手动操作会停用后续定时计划。":
+		"After launch the coordinator builds an executor team; members collaborate on a shared board with independent verifiers disabled. The operator keeps pause, resume, terminate, append targets, and requests to the coordinator. Manual actions disable the remaining schedule.",
 	"团队全部静默且协调者未推进，工程已暂停等待操作员":
 		"The whole team went quiet and the coordinator made no progress; the engagement is paused for the operator",
 	"建议使用按量付费 API；工程模式的协调者；跟随主模型时共用主模型端点":

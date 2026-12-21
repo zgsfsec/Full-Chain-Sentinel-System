@@ -732,6 +732,66 @@ describe("coordinator tools", () => {
 		expect(seen).toEqual([["report", reproduction, { cve: "CVE-1" }]]);
 		expect(text).toBe("工程已结束，总报告已归档。");
 	});
+
+	test("verifiers disabled hides verifier guidance and forces verifier-free waived work", async () => {
+		const seen: { assign?: unknown; spawn?: unknown; update?: unknown } = {};
+		const tools = createSwarmCoordinatorTools({
+			...coordinatorPort(),
+			verifiersEnabled: false,
+			assign: async (input) => {
+				seen.assign = input;
+				return {
+					assignment: { ...assignment, verifierMemberId: null, verifierName: null, requiresReview: false },
+					post: { ...postResult(), seq: 5 },
+				};
+			},
+			spawnGroup: async (input) => {
+				seen.spawn = input;
+				return { members: [], assignments: [], briefPost: { ...postResult(), seq: 6 } };
+			},
+			updateAssignment: async (input) => {
+				seen.update = input;
+				return { assignment: { ...assignment, verifierMemberId: null, verifierName: null, requiresReview: false } };
+			},
+		});
+		expect(byName(tools, "swarm_add_member").description ?? "").toContain("Independent verifiers are disabled");
+		expect(byName(tools, "swarm_add_member").promptGuidelines?.join("\n") ?? "").not.toContain(
+			"at least one independent verifier",
+		);
+		expect(byName(tools, "swarm_finish").description ?? "").not.toContain("independent review is unsettled");
+		expect(await call(byName(tools, "swarm_add_member"), { name: "auditor", role: "verifier", brief: "b" })).toEqual({
+			text: "添加成员失败：本工程已关闭独立验证者，不能添加验证者",
+			isError: true,
+		});
+		expect(
+			await call(byName(tools, "swarm_spawn_group"), {
+				brief: "b",
+				members: [{ name: "auditor", role: "verifier" }],
+			}),
+		).toEqual({ text: "成组建队失败：本工程已关闭独立验证者，不能添加验证者 @auditor", isError: true });
+		await call(byName(tools, "swarm_assign"), {
+			title: "t",
+			objective: "o",
+			owner: "recon",
+			verifier: "auditor",
+			requires_review: true,
+		});
+		expect(seen.assign).toMatchObject({ verifier: null, requiresReview: false });
+		await call(byName(tools, "swarm_spawn_group"), {
+			brief: "b",
+			members: [{ name: "recon" }],
+			verifier: "auditor",
+			requires_review: true,
+			tasks: [{ title: "t", objective: "o", verifier: "auditor", requires_review: true }],
+		});
+		expect(seen.spawn).toMatchObject({ tasks: [{ verifier: null, requiresReview: false }] });
+		await call(byName(tools, "swarm_update_assignment"), {
+			assignment_id: "a1",
+			verifier: "auditor",
+			requires_review: true,
+		});
+		expect(seen.update).toMatchObject({ verifier: null, requiresReview: false });
+	});
 });
 
 describe("executor and verifier tools", () => {
@@ -764,6 +824,31 @@ describe("executor and verifier tools", () => {
 		]);
 		expect(text).toBe("已提交候选成果 art1（v1），并发布到黑板 #6。请结束本轮等待复核反馈或新通知。");
 		expect(isError).toBe(false);
+	});
+
+	test("verifiers disabled tells the executor to wait for coordinator confirmation", async () => {
+		const tools = createSwarmExecutorTools({
+			verifiersEnabled: false,
+			post: async () => ({}),
+			readBoard: () => emptyBoard,
+			deriveAssignment: async () => ({}),
+			submitArtifact: async () => ({
+				artifact: artifact("art1", 1, "submitted"),
+				post: { ...postResult(), seq: 6 },
+			}),
+			acquireLock: () => ({ ok: true }),
+			releaseLock: () => ({ ok: true }),
+		});
+		expect(byName(tools, "swarm_submit_artifact").description ?? "").toContain("Independent verifiers are disabled");
+		expect(byName(tools, "swarm_derive_assignment").description ?? "").toContain("automatically review-waived");
+		const { text, isError } = await call(byName(tools, "swarm_submit_artifact"), {
+			assignment_id: "a1",
+			summary: "s",
+			conclusion: "c",
+			evidence_refs: [],
+		});
+		expect(isError).toBe(false);
+		expect(text).toBe("已提交候选成果 art1（v1），并发布到黑板 #6。请结束本轮等待协调者确认或新通知。");
 	});
 
 	test("a rejected artifact is a failed result, not a thrown error", async () => {
