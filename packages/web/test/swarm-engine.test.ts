@@ -735,6 +735,43 @@ describe("starting a run", () => {
 		expect(h.board(run).status).toBe("running");
 	});
 
+	test("steering a paused swarm queues refreshed context for its coordinator before resume", async () => {
+		const h = await setup({ input: { kind: "team", brief: "处理单题" } });
+		const run = h.first;
+		await addMember(h, run, "worker");
+		await h.manager.pauseEngine(run.engineId);
+		const promptCount = run.coordinator.prompts.length;
+
+		await h.manager.steerCoordinator(
+			run.engineId,
+			"第二轮：使用新靶场地址 10.0.0.8:8080，已提交 1/2 个 flag，截止时间 2030-01-01T00:30:00Z；严禁使用旧地址。",
+			{ replaceBrief: true },
+		);
+		expect(h.board(run).brief).toContain("10.0.0.8:8080");
+		expect(h.board(run).brief).not.toContain("处理单题");
+		const coordinatorBrief = buildCoordinatorBrief(h.board(run), [], [], "resume");
+		expect(coordinatorBrief).toContain("10.0.0.8:8080");
+		expect(coordinatorBrief).not.toContain("处理单题");
+		expect(run.coordinator.prompts).toHaveLength(promptCount);
+		expect(h.posts(run).at(-1)).toMatchObject({ kind: "steering", authorName: "operator" });
+		expect(h.deliveries(run, "coordinator").at(-1)?.status).toBe("pending");
+		expect(h.deliveries(run, "worker").at(-1)?.status).toBe("pending");
+
+		h.attach(run);
+		const resuming = h.manager.resumeEngine(run.engineId);
+		await vi.waitFor(() => expect(run.coordinator.prompts.length).toBeGreaterThan(0));
+		expect(run.coordinator.prompts[0]).toContain("10.0.0.8:8080");
+		expect(run.coordinator.prompts[0]).toContain("已提交 1/2 个 flag");
+		run.coordinator.finish();
+		await resuming;
+		await drain();
+		expect(h.session(run, "worker").prompts.at(-1)).toContain("10.0.0.8:8080");
+		h.session(run, "worker").settle();
+		await drain();
+		expect(h.deliveries(run, "worker").at(-1)?.status).toBe("acked");
+		expect(h.board(run).status).toBe("running");
+	});
+
 	test("a submission makes one run however many times it arrives, and stays with its project", async () => {
 		const h = await setup({ noRun: true });
 		const submission = {
@@ -2258,7 +2295,7 @@ describe("stopping things", () => {
 		await expect(h.manager.resumeEngine(run.engineId)).rejects.toThrow("只有已暂停的工程或已终止的蜂群才能继续");
 		await expect(h.manager.pauseEngine(run.engineId)).rejects.toThrow("只有运行中的工程才能暂停");
 		await expect(h.manager.steerCoordinator(run.engineId, "继续")).rejects.toThrow(
-			"只有运行中或已完成的工程可以向协调者追加要求",
+			"只有已暂停、运行中或已完成的工程可以向协调者追加要求",
 		);
 		await expect(h.manager.steerCoordinator("no-such-run", "继续")).rejects.toThrow("工程不存在");
 	});

@@ -503,6 +503,7 @@ export const client = {
 		type: "engine_steer_coordinator",
 		id: "id-1",
 		text: "示例文本",
+		replaceBrief: true,
 	},
 	engine_board: {
 		type: "engine_board",

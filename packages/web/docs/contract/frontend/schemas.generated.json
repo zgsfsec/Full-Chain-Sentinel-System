@@ -21708,6 +21708,9 @@
 				"id": {
 					"type": "string"
 				},
+				"replaceBrief": {
+					"type": "boolean"
+				},
 				"text": {
 					"type": "string"
 				}
@@ -29493,7 +29496,7 @@
 		}
 	},
 	"typesSource": {
-		"hash": "bc579b24afbdcd03a6d603b0a39bd63a0060a0a4ac78df99de487383c777cc0b",
+		"hash": "51e2fc88d9ddd1e5665cdf54b21683951a3e553c8291a49b05a5a168962e52c7",
 		"files": [
 			"packages/agent/src/agent-loop.ts",
 			"packages/agent/src/agent.ts",

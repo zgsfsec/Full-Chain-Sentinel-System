@@ -36,6 +36,11 @@ export const DEEPSEEK_SEARCH_URL = `${DEEPSEEK_API_BASE_URL}/v1/tools/search`;
 export const DEEPSEEK_FETCH_URL = `${DEEPSEEK_API_BASE_URL}/v1/tools/fetch`;
 export const DEEPSEEK_BALANCE_URL = `${DEEPSEEK_API_BASE_URL}/user/balance`;
 
+function deepseekEndpoint(path: string): string {
+	const configuredBase = process.env.TSEC_WEBSEARCH_DEEPSEEK_BASE_URL?.trim().replace(/\/+$/, "");
+	return `${configuredBase || DEEPSEEK_API_BASE_URL}${path}`;
+}
+
 /** Injected for tests; the real console always uses the global fetch. */
 export type WebFetch = (input: string, init?: RequestInit) => Promise<Response>;
 
@@ -436,7 +441,7 @@ export async function deepseekSearchWeb(options: DeepSeekSearchOptions): Promise
 	const started = Date.now();
 	const { status, body } = await request(
 		options.fetchImpl ?? fetch,
-		options.searchUrl ?? DEEPSEEK_SEARCH_URL,
+		options.searchUrl ?? deepseekEndpoint("/v1/tools/search"),
 		{
 			method: "POST",
 			headers: { "content-type": "application/json", authorization: `Bearer ${options.key}` },
@@ -483,7 +488,7 @@ export async function deepseekFetchWeb(options: DeepSeekFetchOptions): Promise<W
 	for (const url of urls) {
 		const { status, body } = await request(
 			fetchImpl,
-			options.fetchUrl ?? DEEPSEEK_FETCH_URL,
+			options.fetchUrl ?? deepseekEndpoint("/v1/tools/fetch"),
 			{
 				method: "POST",
 				headers: { "content-type": "application/json", authorization: `Bearer ${options.key}` },
@@ -525,7 +530,7 @@ export async function deepseekFetchWeb(options: DeepSeekFetchOptions): Promise<W
 export async function deepseekBalance(options: DeepSeekBalanceOptions): Promise<DeepSeekBalance> {
 	const { status, body } = await request(
 		options.fetchImpl ?? fetch,
-		options.balanceUrl ?? DEEPSEEK_BALANCE_URL,
+		options.balanceUrl ?? deepseekEndpoint("/user/balance"),
 		{ method: "GET", headers: { authorization: `Bearer ${options.key}` } },
 		options.signal,
 	);

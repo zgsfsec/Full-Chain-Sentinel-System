@@ -1043,6 +1043,10 @@ export class EngineStore {
 		this.db.prepare("UPDATE engines SET started_at = ? WHERE id = ?").run(startedAt, id);
 	}
 
+	setEngineBrief(id: string, brief: string): void {
+		this.db.prepare("UPDATE engines SET brief = ? WHERE id = ?").run(brief, id);
+	}
+
 	setEngineGoal(id: string, goal: SentinelTeamGoal | null): void {
 		this.db.prepare("UPDATE engines SET goal = ? WHERE id = ?").run(goal ? JSON.stringify(goal) : null, id);
 	}

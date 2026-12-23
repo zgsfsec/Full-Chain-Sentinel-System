@@ -143,3 +143,40 @@ test("a local executor mounts POC tools and web search tools once an enabled key
 	const subagentTools = (spawn.mock.calls.at(-1)?.[0]?.extraTools ?? []).map((tool) => tool.name);
 	expect(subagentTools).toEqual(expect.arrayContaining(["poc_search", "poc_read", "web_search", "web_extract"]));
 });
+
+test("DeepSeek balance checks use the configured API base URL", async () => {
+	const root = mkdtempSync(join(tmpdir(), "sentinel-search-base-url-"));
+	cleanups.push(() => rmSync(root, { recursive: true, force: true }));
+	const cwd = join(root, "work");
+	mkdirSync(cwd);
+	writeTestModel(root, { baseUrl: "http://127.0.0.1:9/v1", apiKey: "fixture", modelId: "fixture" });
+	const project = { id: "p-base-url", name: "Base URL", container: "", executorKind: "local" as const, cwd };
+	writeFileSync(
+		join(root, "projects.json"),
+		JSON.stringify({
+			projects: [{ ...project, executorId: "local", workDir: cwd, createdAt: new Date().toISOString() }],
+		}),
+	);
+	vi.stubEnv("TSEC_WEBSEARCH_DEEPSEEK_BASE_URL", "https://search-gateway.example/deepseek");
+	const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+		new Response(JSON.stringify({ is_available: true, balance_infos: [] }), {
+			status: 200,
+			headers: { "content-type": "application/json" },
+		}),
+	);
+	const runtime = new SentinelRuntime({ cwd, agentDir: root, activeProject: project, hooks: runtimeHooks() });
+	cleanups.push(() => runtime.dispose());
+	try {
+		await runtime.init();
+		const key = await runtime.saveWebSearchKey({
+			label: "DeepSeek",
+			provider: "deepseek",
+			key: "sk-fixture-key",
+			enabled: true,
+		});
+		await runtime.testWebSearchKey(key.keys[0]!.id, undefined, "deepseek");
+		expect(fetchSpy).toHaveBeenCalledWith("https://search-gateway.example/deepseek/user/balance", expect.any(Object));
+	} finally {
+		vi.unstubAllEnvs();
+	}
+});

@@ -5173,9 +5173,11 @@ export async function startSentinelServer(
 					return;
 				case "engine_steer_coordinator":
 					if (!engines) return;
-					void engines.steerCoordinator(message.id, message.text).catch((error: unknown) => {
-						sendError(socket, error instanceof Error ? error.message : String(error));
-					});
+					void engines
+						.steerCoordinator(message.id, message.text, { replaceBrief: message.replaceBrief })
+						.catch((error: unknown) => {
+							sendError(socket, error instanceof Error ? error.message : String(error));
+						});
 					return;
 				case "engine_board": {
 					if (!engines) return;

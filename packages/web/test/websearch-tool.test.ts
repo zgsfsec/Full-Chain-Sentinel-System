@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, vi } from "vitest";
 import type { SentinelWebSearchProvider } from "../src/protocol.ts";
-import { TavilyError } from "../src/websearch.ts";
+import { deepseekFetchWeb, TavilyError } from "../src/websearch.ts";
 import {
 	createWebSearchTools,
 	type WebSearchQueryReport,
@@ -96,6 +96,59 @@ test("web_search dispatches to DeepSeek when provider=deepseek", async () => {
 		expect(ctx.reports[0]).toMatchObject({ ok: true, count: 1 });
 	} finally {
 		fetchSpy.mockRestore();
+	}
+});
+
+test("DeepSeek WebSearch uses the configured API base URL", async () => {
+	vi.stubEnv("TSEC_WEBSEARCH_DEEPSEEK_BASE_URL", "https://search-gateway.example/deepseek/");
+	const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+		new Response(JSON.stringify({ results: [] }), {
+			status: 200,
+			headers: { "content-type": "application/json" },
+		}),
+	);
+	try {
+		const keys = [{ id: "d", label: "DS", key: "kd", provider: "deepseek" as const }];
+		const tool = createWebSearchTools(context({ keys }).context).find((item) => item.name === "web_search")!;
+		await tool.execute(
+			"call-custom-base",
+			{ query: "example", provider: "deepseek" },
+			undefined,
+			undefined,
+			{} as never,
+		);
+		expect(fetchSpy).toHaveBeenCalledWith(
+			"https://search-gateway.example/deepseek/v1/tools/search",
+			expect.any(Object),
+		);
+	} finally {
+		fetchSpy.mockRestore();
+		vi.unstubAllEnvs();
+	}
+});
+
+test("DeepSeek webpage extraction keeps the gateway path and trims the base URL", async () => {
+	vi.stubEnv("TSEC_WEBSEARCH_DEEPSEEK_BASE_URL", " http://search-gateway.example/deepseek/// ");
+	const fetchImpl = vi.fn().mockResolvedValue(
+		new Response(JSON.stringify({ content: "example page" }), {
+			status: 200,
+			headers: { "content-type": "application/json" },
+		}),
+	);
+	try {
+		const result = await deepseekFetchWeb({
+			key: "fixture",
+			keyId: "fixture",
+			urls: ["https://example.com"],
+			fetchImpl,
+		});
+		expect(fetchImpl).toHaveBeenCalledWith(
+			"http://search-gateway.example/deepseek/v1/tools/fetch",
+			expect.any(Object),
+		);
+		expect(result.pages).toEqual([{ url: "https://example.com", content: "example page" }]);
+	} finally {
+		vi.unstubAllEnvs();
 	}
 });
 

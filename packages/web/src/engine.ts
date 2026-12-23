@@ -943,25 +943,35 @@ export class EngineManager {
 	}
 
 	/** Operator sends a steering requirement or follow-up question to the coordinator. */
-	async steerCoordinator(id: string, text: string): Promise<void> {
+	async steerCoordinator(id: string, text: string, options: { replaceBrief?: boolean } = {}): Promise<void> {
 		const entry = this.live.get(id);
 		if (!entry) throw new Error(t("工程不存在"));
 		this.requireSwarm(entry);
 		const trimmed = text.trim();
 		if (!trimmed) throw new Error(t("消息不能为空"));
-		if (entry.engine.status !== "running" && entry.engine.status !== "completed") {
-			throw new Error(t("只有运行中或已完成的工程可以向协调者追加要求"));
+		if (!["paused", "running", "completed"].includes(entry.engine.status)) {
+			throw new Error(t("只有已暂停、运行中或已完成的工程可以向协调者追加要求"));
+		}
+		const queuedWhilePaused = entry.engine.status === "paused";
+		if (options.replaceBrief && (!queuedWhilePaused || entry.engine.kind !== "team")) {
+			throw new Error("只有已暂停的蜂群可以替换任务说明");
 		}
 		const lifecycle = entry.lifecycle;
-		await this.ensureCoordinator(entry, "resume");
+		if (!queuedWhilePaused) await this.ensureCoordinator(entry, "resume");
 		if (
 			this.disposed ||
 			entry.deleting ||
 			this.live.get(id) !== entry ||
 			entry.lifecycle !== lifecycle ||
-			!["completed", "running"].includes(entry.engine.status)
+			(queuedWhilePaused
+				? entry.engine.status !== "paused"
+				: !["completed", "running"].includes(entry.engine.status))
 		) {
 			return;
+		}
+		if (options.replaceBrief) {
+			this.store.setEngineBrief(id, trimmed);
+			entry.engine = this.store.getEngine(id) ?? entry.engine;
 		}
 		this.pushCoordinatorEvent(entry, { kind: "text", text: trimmed, from: "operator" });
 		this.publishPost(entry, {
@@ -971,8 +981,9 @@ export class EngineManager {
 			kind: "steering",
 			hiveId: null,
 			body: trimmed,
-			explicitMentions: [],
+			explicitMentions: queuedWhilePaused ? ["all"] : [],
 		});
+		if (queuedWhilePaused) return;
 		entry.nudges = 0;
 		const team = entry.engine.kind === "team";
 		const finishLabel = team && !entry.engine.reportTemplate ? "最终结论" : "总报告";
@@ -6031,6 +6042,20 @@ export class EngineManager {
 	private async startCoordinator(entry: EngineLive, kind: "initial" | "resume"): Promise<void> {
 		await this.ensureCoordinator(entry, kind);
 		if (entry.engine.status !== "running" || !entry.coordinator) return;
+		const coordinator = coordinatorOf(entry.engine);
+		const hasUpdatedBrief =
+			kind === "resume" &&
+			entry.engine.kind === "team" &&
+			coordinator &&
+			this.store.listPendingDeliveries(coordinator.id).some((delivery) => {
+				const post = this.store.getPost(delivery.postId);
+				return post?.kind === "steering" && post.authorRole === "operator" && post.body === entry.engine.brief;
+			});
+		if (hasUpdatedBrief) {
+			// Deliver changed external context in the FIRST resumed model call.
+			await this.deliverCoordinatorNotifications(entry);
+			return;
+		}
 		const engine = this.store.getEngine(entry.engine.id) ?? entry.engine;
 		const team = engine.kind === "team";
 		const finishLabel = team && !engine.reportTemplate ? "最终结论" : "总报告";

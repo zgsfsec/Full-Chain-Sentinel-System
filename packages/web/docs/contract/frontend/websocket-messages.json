@@ -4675,8 +4675,8 @@
 			},
 			"engine_steer_coordinator": {
 				"domain": "engine",
-				"description": "操作员向协调者追加要求或提问。操作员不直接往黑板上给成员发消息，也不和成员对话，介入一律经过协调者。",
-				"fields": "`id`：string；`text`：string",
+				"description": "`replaceBrief: true` 仅用于已暂停的蜂群（`kind: team`）：将 `text` 保存为当前任务说明，再建立协调者和成员的待投递消息。后续恢复时，协调者的系统提示使用新任务说明，第一次模型调用就处理待投递上下文；无需先完成一次通用恢复调用。原有成员、会话、分工和成果保留。客户端应等待匹配的 `engine_post` 和任务说明已更新的 `engine_update`，再发送 `engine_resume`。省略该字段时保持追加消息语义。",
+				"fields": "`id`：string；`text`：string；`replaceBrief?`：boolean",
 				"replies": [
 					"error"
 				],
@@ -4686,14 +4686,15 @@
 					"engine_update",
 					"sessions"
 				],
-				"failures": "`工程不存在`、`消息不能为空`、`只有运行中或已完成的工程可以向协调者追加要求`、`协调者模型未配置：请先在「设置 → 模型 → 工程角色分配」给「协调者」选择模型（或让它跟随主模型）`",
+				"failures": "`工程不存在`、`消息不能为空`、`只有已暂停、运行中或已完成的工程可以向协调者追加要求`、`只有已暂停的蜂群可以替换任务说明`、`协调者模型未配置：请先在「设置 → 模型 → 工程角色分配」给「协调者」选择模型（或让它跟随主模型）`",
 				"schema": {
 					"$ref": "#/$defs/Ws.client.engine_steer_coordinator"
 				},
 				"example": {
 					"type": "engine_steer_coordinator",
 					"id": "id-1",
-					"text": "示例文本"
+					"text": "示例文本",
+					"replaceBrief": true
 				}
 			},
 			"engine_board": {
@@ -30620,6 +30621,9 @@
 				},
 				"id": {
 					"type": "string"
+				},
+				"replaceBrief": {
+					"type": "boolean"
 				},
 				"text": {
 					"type": "string"

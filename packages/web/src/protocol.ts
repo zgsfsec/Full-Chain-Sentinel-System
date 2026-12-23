@@ -3197,7 +3197,7 @@ export type SentinelClientMessage =
 	| { type: "engine_delete"; id: string }
 	| { type: "engine_add_targets"; id: string; targets: string }
 	/** Operator steering requirement sent to the Swarm coordinator. */
-	| { type: "engine_steer_coordinator"; id: string; text: string }
+	| { type: "engine_steer_coordinator"; id: string; text: string; replaceBrief?: boolean }
 	/** Fetch the Swarm blackboard posts, deliveries, and resource locks for one engine. */
 	| { type: "engine_board"; id: string }
 	/** Fetch one Swarm member's raw execution events (tool calls and status transitions). */
