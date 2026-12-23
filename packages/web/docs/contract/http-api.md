@@ -211,7 +211,6 @@ Agent 工具 `network_allowlist_read` 查询当前会话所属项目，`network_
 | --- | --- | --- |
 | 64 KiB | 登录相关的路由、`/api/ui-language` | 当作无效请求，回 `400` |
 | 1 KiB | `POST /api/code-monitors/project` | 回 `400` |
-| 4 KiB | `POST /api/work-processes/control` | 回 `413` |
 | 16 KiB | `POST /api/models/remote` | 回 `413` |
 | 16 KiB | `/api/mitm/*` 的 POST，下面两条除外 | 回 `413` |
 | 16 KiB | `/api/traffic/*` 的 POST | 回 `413` |
@@ -261,7 +260,7 @@ HTML 报告没有下载路由：浏览器用 `GET /api/reports/{id}` 取到正�
 - JSON 响应的 `Content-Type` 是 `application/json; charset=utf-8`。
 - 错误的正文统一是 `{"error": "…"}`。`error` 是给操作员看的完整句子，前端原样显示。
 - 多数错误文案按当前界面语言生成，少数路由固定为中文或英文。
-- 报告、凭据、工作链路、情报、MITM、流量、远端模型列表和代码情报项目开关这些路由的响应带 `Cache-Control: no-store`。
+- 报告、凭据、情报、MITM、流量、远端模型列表和代码情报项目开关这些路由的响应带 `Cache-Control: no-store`。
 
 ## 工作容器自动流量
 

@@ -6462,7 +6462,6 @@
 							"executor": "follow-main",
 							"verifier": "follow-main",
 							"monitor": "follow-main",
-							"workprocess": "follow-main",
 							"guard": "follow-main"
 						},
 						"reviewerAuto": true,
@@ -6510,12 +6509,6 @@
 								"followedMain": true
 							},
 							"monitor": {
-								"entryId": "m-1",
-								"entryName": "DeepSeek",
-								"modelId": "deepseek-chat",
-								"followedMain": true
-							},
-							"workprocess": {
 								"entryId": "m-1",
 								"entryName": "DeepSeek",
 								"modelId": "deepseek-chat",
@@ -18681,7 +18674,6 @@
 				"commander",
 				"executor",
 				"monitor",
-				"workprocess",
 				"guard"
 			]
 		},
@@ -18832,16 +18824,6 @@
 									"type": "null"
 								}
 							]
-						},
-						"workprocess": {
-							"anyOf": [
-								{
-									"$ref": "#/$defs/SentinelResolvedModelView"
-								},
-								{
-									"type": "null"
-								}
-							]
 						}
 					},
 					"required": [
@@ -18853,7 +18835,6 @@
 						"executor",
 						"verifier",
 						"monitor",
-						"workprocess",
 						"guard"
 					]
 				},
@@ -18892,9 +18873,6 @@
 						},
 						"verifier": {
 							"type": "string"
-						},
-						"workprocess": {
-							"type": "string"
 						}
 					},
 					"required": [
@@ -18906,7 +18884,6 @@
 						"executor",
 						"verifier",
 						"monitor",
-						"workprocess",
 						"guard"
 					]
 				}

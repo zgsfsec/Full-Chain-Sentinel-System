@@ -46,12 +46,8 @@ import type { SentinelPageId, SentinelProjectInfo } from "../types.ts";
 import { consoleThemes } from "../ui/theme.ts";
 import { useThemeMode } from "../ui/theme-mode.ts";
 import { ThemeToggle } from "../ui/ThemeToggle.tsx";
-import { WorkProcessPage } from "../components/WorkProcessPage.tsx";
 import { ReportFullPage } from "../components/ReportFullPage.tsx";
-import { WorkLinkFullPage } from "../components/WorkLinkFullPage.tsx";
 import { REPORT_PAGE_HASH } from "../report-link.ts";
-import { WORK_LINK_PAGE_HASH } from "../work-link-page.ts";
-import { PageBoundary } from "../components/PageBoundary.tsx";
 import {
 	NAV_GROUPS,
 	SETTINGS_CHILDREN,
@@ -84,7 +80,6 @@ export interface ConsoleShellProps {
 	pendingApprovals: number;
 	confirmedVulns: number;
 	pluginPages: PluginNavEntry[];
-	projects: SentinelProjectInfo[];
 	activeProject: SentinelProjectInfo | null;
 	sessionPanel?: SessionPanelProps;
 	onRefresh: () => void;
@@ -116,7 +111,6 @@ export function ConsoleShell({
 	pendingApprovals,
 	confirmedVulns,
 	pluginPages,
-	projects,
 	activeProject,
 	sessionPanel,
 	onRefresh,
@@ -424,7 +418,6 @@ export function ConsoleShell({
 
 	// A report named in the address is the page: no navigation, no report center, the report and a bar to get back by.
 	if (addressHash.startsWith(REPORT_PAGE_HASH)) return <ReportFullPage hash={addressHash} />;
-	if (addressHash.startsWith(WORK_LINK_PAGE_HASH)) return <WorkLinkFullPage hash={addressHash} />;
 
 	return (
 		<Layout className="console-shell" style={CONSOLE_SURFACE_STYLE}>
@@ -492,10 +485,7 @@ export function ConsoleShell({
 					</Tooltip>
 				) : null}
 				<Content id="console-main-content" className="console-content" tabIndex={-1} inert={compact && drawerOpen}>
-					<div className="console-page">{page === "work-process" ? <PageBoundary onHome={() => onNavigate("dashboard")}><WorkProcessPage
-						key={`${activeProject?.id ?? ""}:session`}
-						projects={projects} activeProjectId={activeProject?.id ?? null}
-					/></PageBoundary> : children}</div>
+					<div className="console-page">{children}</div>
 				</Content>
 			</Layout>
 		</Layout>

@@ -1,12 +1,12 @@
 # 模型与角色
 
-本域管理模型库。一条模型是 Base URL、模型 ID 和 API Key 的组合；十个角色（主模型、守门、漏洞评审、监督、协调者、执行者、验证者、监测、工作链路、容器守护）各自指向一条模型，或者「跟随主模型」。工程模式只使用协调者、执行者、验证者三个角色；操作员和系统通知不调用模型，没有对应角色。容器守护模型只在做两件事时被调用：容器安全监控里判断规则解释不了的进程，以及巡检。
+本域管理模型库。一条模型是 Base URL、模型 ID 和 API Key 的组合；九个角色（主模型、守门、漏洞评审、监督、协调者、执行者、验证者、监测、容器守护）各自指向一条模型，或者「跟随主模型」。工程模式只使用协调者、执行者、验证者三个角色；操作员和系统通知不调用模型，没有对应角色。容器守护模型只在做两件事时被调用：容器安全监控里判断规则解释不了的进程，以及巡检。
 
 | 项目 | 说明 |
 | --- | --- |
 | 上行消息 | 10 种 |
 | 下行消息 | 5 种 |
-| 处理代码 | `packages/web/src/server.ts` 第 2887–2944行 |
+| 处理代码 | `packages/web/src/server.ts` 第 2619–2621、2622–2628、2629–2636、2637–2644、2645–2652、2653–2657、2658–2661、2662–2665、2666–2668、2669–2676行 |
 | 运行时方法 | `packages/web/src/sentinel-session.ts` 的 `getModelLibrary` 到 `setReviewerAuto`，第 5180–5293行 |
 | 存取函数 | `packages/web/src/model-library.ts` |
 
@@ -28,7 +28,7 @@
 | 取值 | 含义 |
 | --- | --- |
 | 条目的 `id` | 指向模型库里的一条模型 |
-| `"follow-main"` | 跟随主模型。只有主模型以外的九个角色可以用 |
+| `"follow-main"` | 跟随主模型。只有主模型以外的八个角色可以用 |
 | `null` | 没有设置。只有主模型可以用 |
 
 `resolved` 给出每个角色此刻实际解析到的端点，`followedMain` 为 `true` 表示它是通过主模型解析出来的。主模型为 `null` 时，跟随它的角色也解析不到任何端点，`resolved` 里对应的位置是 `null`。
@@ -296,7 +296,6 @@
 			"executor": "follow-main",
 			"verifier": "follow-main",
 			"monitor": "follow-main",
-			"workprocess": "follow-main",
 			"guard": "follow-main"
 		},
 			"reviewerAuto": true,
@@ -344,12 +343,6 @@
 				"followedMain": true
 			},
 			"monitor": {
-				"entryId": "m-1",
-				"entryName": "DeepSeek",
-				"modelId": "deepseek-chat",
-				"followedMain": true
-			},
-			"workprocess": {
 				"entryId": "m-1",
 				"entryName": "DeepSeek",
 				"modelId": "deepseek-chat",

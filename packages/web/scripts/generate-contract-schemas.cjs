@@ -89,10 +89,6 @@ const HTTP_ROOTS = [
 	["Http.HtmlReportTemplate", "HtmlReportTemplate"],
 	["Http.HtmlTemplateFields", "HtmlTemplateField[]"],
 	["Http.HtmlTemplateSections", "HtmlTemplateSection[]"],
-	["Http.WorkProcessList", "{ items: WorkProcessItem[] }"],
-	["Http.WorkProcessDetail", "{ process: WorkProcess }"],
-	["Http.WorkProcessRevisions", '{ revisions: ReturnType<WorkProcesses["revisions"]> }'],
-	["Http.WorkProcessEvidence", 'Awaited<ReturnType<WorkProcesses["original"]>>'],
 	["Http.MitmStatus", 'Awaited<ReturnType<MitmCenter["status"]>>'],
 	["Http.MitmStorage", 'Awaited<ReturnType<MitmCenter["storage"]>>'],
 	["Http.MitmFlows", 'Awaited<ReturnType<MitmCenter["listFlows"]>>'],
@@ -215,8 +211,6 @@ function importsFor(fromDir) {
 		["SecurityChecks", src("security-checks.ts")],
 		["SecurityCheckRule, SecurityCheckSource, SecurityCheckSyncRecord", src("security-check-types.ts")],
 		["WebFuzzRequest, WebFuzzTab", src("webfuzz-types.ts")],
-		["WorkProcess, WorkProcessItem", src("work-process-types.ts")],
-		["WorkProcesses", src("work-process.ts")],
 	]
 		.map(([names, file]) => {
 			const relative = path.relative(fromDir, file).replaceAll("\\", "/");

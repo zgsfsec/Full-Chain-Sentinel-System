@@ -290,7 +290,6 @@ export type SentinelModelRoleName =
 	| "executor"
 	| "verifier"
 	| "monitor"
-	| "workprocess"
 	| "guard";
 
 /**
@@ -392,7 +391,6 @@ export interface SentinelModelLibraryView {
 		executor: string;
 		verifier: string;
 		monitor: string;
-		workprocess: string;
 		guard: string;
 	};
 	reviewerAuto: boolean;
@@ -405,7 +403,6 @@ export interface SentinelModelLibraryView {
 		executor: SentinelResolvedModelView | null;
 		verifier: SentinelResolvedModelView | null;
 		monitor: SentinelResolvedModelView | null;
-		workprocess: SentinelResolvedModelView | null;
 		guard: SentinelResolvedModelView | null;
 	};
 }

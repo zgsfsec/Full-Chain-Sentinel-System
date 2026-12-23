@@ -13,7 +13,6 @@ import { addLibraryEntry, setLibraryRole, updateLibraryEntry } from "../src/mode
 import { VulnReviewer } from "../src/reviewer.ts";
 import { callSupervisorModel } from "../src/supervisor.ts";
 import { VulnerabilityStore } from "../src/vulnerabilities.ts";
-import { completeWorkProcess } from "../src/work-process.ts";
 import { modelStream } from "./model-stream-fixtures.ts";
 
 interface RequestRecord {
@@ -77,13 +76,17 @@ function endpoint() {
 const APIS = ["openai-completions", "openai-responses", "anthropic-messages", "google-generative-ai"] as const;
 
 describe("auxiliary SDK calls", () => {
-	test.each(APIS)("work process honors configured output limits and exposes truncation through %s", async (api) => {
+	test.each(APIS)("honors configured output limits and exposes truncation through %s", async (api) => {
 		for (const maxTokens of [24000, 512]) {
 			const id = configure(api, maxTokens);
-			setLibraryRole(dir, "workprocess", id);
-			respond = () => modelStream(api, '{"nodes":', "length");
-			const reply = await completeWorkProcess(dir)("input", new AbortController().signal);
-			expect(reply).toMatchObject({ finishReason: "length", usage: { total: 30 }, model: "test-model" });
+			setLibraryRole(dir, "supervisor", id);
+			respond = () => modelStream(api, '{"ok":', "length");
+			const reply = await completeAuxiliaryModel(endpoint(), {
+				systemPrompt: "Return JSON",
+				input: "input",
+				signal: new AbortController().signal,
+			});
+			expect(reply).toMatchObject({ finishReason: "length", usage: { total: 30 } });
 			const body = requests[requests.length - 1].body;
 			switch (api) {
 				case "openai-completions":

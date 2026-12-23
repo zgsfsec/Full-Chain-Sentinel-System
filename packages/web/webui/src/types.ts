@@ -96,7 +96,6 @@ export type SentinelPageId =
 	| "engine"
 	| "gates"
 	| "supervisor"
-	| "work-process"
 	| "settings.model"
 	| "settings.supervisor"
 	| "settings.notify"
@@ -251,7 +250,6 @@ export type SentinelModelRoleName =
 	| "executor"
 	| "verifier"
 	| "monitor"
-	| "workprocess"
 	| "guard";
 
 /** One row of the model library. The key itself never leaves the server. */
@@ -341,7 +339,6 @@ export interface SentinelModelLibraryView {
 		executor: string;
 		verifier: string;
 		monitor: string;
-		workprocess: string;
 		guard: string;
 	};
 	reviewerAuto: boolean;
@@ -354,7 +351,6 @@ export interface SentinelModelLibraryView {
 		executor: SentinelResolvedModelView | null;
 		verifier: SentinelResolvedModelView | null;
 		monitor: SentinelResolvedModelView | null;
-		workprocess: SentinelResolvedModelView | null;
 		guard: SentinelResolvedModelView | null;
 	};
 }

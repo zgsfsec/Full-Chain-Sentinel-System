@@ -96,7 +96,7 @@ test("every role but 主模型 states its billing requirement, and its hint star
 
 test("the tags beside a role's name show the requirement: must in orange, the judge's thinking rule in red, should plain", () => {
 	const tags = (role: SentinelModelRoleName): string => renderToStaticMarkup(<RoleRequirementTags role={role} />);
-	for (const role of ["monitor", "workprocess", "guard"] as const) {
+	for (const role of ["monitor", "guard"] as const) {
 		expect(tags(role), role).toContain("必须按量 API");
 		expect(tags(role), role).toContain("ant-tag-orange");
 		expect(tags(role), role).not.toContain("建议按量 API");

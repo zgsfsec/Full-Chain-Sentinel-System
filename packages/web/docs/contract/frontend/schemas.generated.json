@@ -4164,60 +4164,6 @@
 				"activeId"
 			]
 		},
-		"Http.WorkProcessDetail": {
-			"type": "object",
-			"properties": {
-				"process": {
-					"$ref": "#/$defs/WorkProcess"
-				}
-			},
-			"required": [
-				"process"
-			]
-		},
-		"Http.WorkProcessEvidence": {
-			"type": "object",
-			"properties": {
-				"text": {
-					"type": "string"
-				},
-				"truncated": {
-					"type": "boolean"
-				}
-			},
-			"required": [
-				"text",
-				"truncated"
-			]
-		},
-		"Http.WorkProcessList": {
-			"type": "object",
-			"properties": {
-				"items": {
-					"type": "array",
-					"items": {
-						"$ref": "#/$defs/WorkProcessItem"
-					}
-				}
-			},
-			"required": [
-				"items"
-			]
-		},
-		"Http.WorkProcessRevisions": {
-			"type": "object",
-			"properties": {
-				"revisions": {
-					"type": "array",
-					"items": {
-						"$ref": "#/$defs/WorkRevision"
-					}
-				}
-			},
-			"required": [
-				"revisions"
-			]
-		},
 		"ImageContent": {
 			"type": "object",
 			"properties": {
@@ -13332,16 +13278,6 @@
 									"type": "null"
 								}
 							]
-						},
-						"workprocess": {
-							"anyOf": [
-								{
-									"$ref": "#/$defs/SentinelResolvedModelView"
-								},
-								{
-									"type": "null"
-								}
-							]
 						}
 					},
 					"required": [
@@ -13353,7 +13289,6 @@
 						"executor",
 						"verifier",
 						"monitor",
-						"workprocess",
 						"guard"
 					]
 				},
@@ -13392,9 +13327,6 @@
 						},
 						"verifier": {
 							"type": "string"
-						},
-						"workprocess": {
-							"type": "string"
 						}
 					},
 					"required": [
@@ -13406,7 +13338,6 @@
 						"executor",
 						"verifier",
 						"monitor",
-						"workprocess",
 						"guard"
 					]
 				}
@@ -13441,7 +13372,6 @@
 				"commander",
 				"executor",
 				"monitor",
-				"workprocess",
 				"guard"
 			]
 		},
@@ -20112,477 +20042,6 @@
 				"timeoutMs",
 				"insecureTLS",
 				"fixContentLength"
-			]
-		},
-		"WorkEdge": {
-			"type": "object",
-			"properties": {
-				"basis": {
-					"enum": [
-						"inferred",
-						"recorded"
-					]
-				},
-				"evidenceIds": {
-					"type": "array",
-					"items": {
-						"type": "string"
-					}
-				},
-				"from": {
-					"type": "string"
-				},
-				"id": {
-					"type": "string"
-				},
-				"kind": {
-					"$ref": "#/$defs/WorkEdgeKind"
-				},
-				"reason": {
-					"type": "string"
-				},
-				"to": {
-					"type": "string"
-				}
-			},
-			"required": [
-				"id",
-				"from",
-				"to",
-				"kind",
-				"basis",
-				"reason",
-				"evidenceIds"
-			]
-		},
-		"WorkEdgeKind": {
-			"enum": [
-				"contains",
-				"sequence",
-				"dispatch",
-				"dependency",
-				"pivot",
-				"merge"
-			]
-		},
-		"WorkEvidence": {
-			"type": "object",
-			"properties": {
-				"at": {
-					"type": "number"
-				},
-				"entryId": {
-					"type": "string",
-					"description": "The original session entry or engineering event; never a model-produced locator."
-				},
-				"id": {
-					"type": "string"
-				},
-				"kind": {
-					"enum": [
-						"status",
-						"assistant",
-						"user",
-						"tool_start",
-						"tool_end",
-						"instruction"
-					]
-				},
-				"ownerId": {
-					"type": "string"
-				},
-				"status": {
-					"enum": [
-						"ok",
-						"error",
-						"running"
-					]
-				},
-				"text": {
-					"type": "string"
-				},
-				"toolCallId": {
-					"type": "string"
-				},
-				"toolName": {
-					"type": "string"
-				},
-				"truncated": {
-					"type": "boolean"
-				}
-			},
-			"required": [
-				"id",
-				"ownerId",
-				"at",
-				"kind",
-				"text",
-				"entryId",
-				"truncated"
-			]
-		},
-		"WorkNode": {
-			"type": "object",
-			"properties": {
-				"actions": {
-					"type": "array",
-					"items": {
-						"type": "string"
-					}
-				},
-				"confidence": {
-					"type": [
-						"number",
-						"null"
-					]
-				},
-				"evidenceIds": {
-					"type": "array",
-					"items": {
-						"type": "string"
-					}
-				},
-				"id": {
-					"type": "string"
-				},
-				"intent": {
-					"type": "string"
-				},
-				"intentBasis": {
-					"enum": [
-						"unknown",
-						"explicit",
-						"inferred"
-					]
-				},
-				"intentQuote": {
-					"type": "object",
-					"description": "Exact, verified wording retained for subsequent updates of an explicit intent.",
-					"properties": {
-						"evidenceId": {
-							"type": "string"
-						},
-						"text": {
-							"type": "string"
-						}
-					},
-					"required": [
-						"evidenceId",
-						"text"
-					]
-				},
-				"kind": {
-					"enum": [
-						"step",
-						"agent",
-						"root",
-						"goal",
-						"task"
-					]
-				},
-				"outcomes": {
-					"type": "array",
-					"items": {
-						"type": "string"
-					}
-				},
-				"ownerId": {
-					"type": "string"
-				},
-				"parentId": {
-					"type": [
-						"string",
-						"null"
-					]
-				},
-				"revision": {
-					"type": "number"
-				},
-				"startedAt": {
-					"type": "number"
-				},
-				"status": {
-					"$ref": "#/$defs/WorkNodeStatus"
-				},
-				"title": {
-					"type": "string"
-				},
-				"updatedAt": {
-					"type": "number"
-				}
-			},
-			"required": [
-				"id",
-				"ownerId",
-				"parentId",
-				"kind",
-				"title",
-				"intent",
-				"intentBasis",
-				"status",
-				"actions",
-				"outcomes",
-				"evidenceIds",
-				"confidence",
-				"startedAt",
-				"updatedAt",
-				"revision"
-			]
-		},
-		"WorkNodeStatus": {
-			"enum": [
-				"done",
-				"failed",
-				"unknown",
-				"blocked",
-				"running",
-				"abandoned"
-			]
-		},
-		"WorkProcess": {
-			"type": "object",
-			"properties": {
-				"active": {
-					"type": "boolean"
-				},
-				"batchSize": {
-					"type": "number",
-					"description": "Learned after output truncation; persisted so retries do not repeat an oversized batch."
-				},
-				"compactAnalysis": {
-					"type": "boolean"
-				},
-				"consumed": {
-					"$ref": "#/$defs/Record__string__string",
-					"description": "Fingerprints of consumed records, keyed by immutable evidence id."
-				},
-				"edges": {
-					"type": "array",
-					"items": {
-						"$ref": "#/$defs/WorkEdge"
-					}
-				},
-				"enabled": {
-					"type": "boolean"
-				},
-				"error": {
-					"type": [
-						"string",
-						"null"
-					]
-				},
-				"evidence": {
-					"type": "array",
-					"items": {
-						"$ref": "#/$defs/WorkEvidence"
-					}
-				},
-				"id": {
-					"type": "string"
-				},
-				"kind": {
-					"$ref": "#/$defs/WorkProcessKind"
-				},
-				"lastAnalyzedAt": {
-					"type": [
-						"number",
-						"null"
-					]
-				},
-				"model": {
-					"type": [
-						"string",
-						"null"
-					]
-				},
-				"nodes": {
-					"type": "array",
-					"items": {
-						"$ref": "#/$defs/WorkNode"
-					}
-				},
-				"pending": {
-					"type": "number"
-				},
-				"projectId": {
-					"type": "string"
-				},
-				"projectName": {
-					"type": "string"
-				},
-				"retry": {
-					"type": [
-						"object",
-						"null"
-					],
-					"description": "Persisted retry schedule, including history-only runs, cleared by pause or success.",
-					"properties": {
-						"at": {
-							"type": "number"
-						},
-						"attempt": {
-							"type": "number"
-						},
-						"once": {
-							"type": "boolean"
-						}
-					},
-					"required": [
-						"attempt",
-						"at",
-						"once"
-					]
-				},
-				"revision": {
-					"type": "number"
-				},
-				"running": {
-					"type": "boolean"
-				},
-				"title": {
-					"type": "string"
-				},
-				"updatedAt": {
-					"type": "number"
-				},
-				"usage": {
-					"type": "object",
-					"properties": {
-						"input": {
-							"type": "number"
-						},
-						"output": {
-							"type": "number"
-						},
-						"total": {
-							"type": "number"
-						}
-					},
-					"required": [
-						"input",
-						"output",
-						"total"
-					]
-				}
-			},
-			"required": [
-				"enabled",
-				"running",
-				"error",
-				"nodes",
-				"edges",
-				"evidence",
-				"consumed",
-				"pending",
-				"revision",
-				"model",
-				"usage",
-				"lastAnalyzedAt",
-				"title",
-				"projectName",
-				"updatedAt",
-				"active",
-				"projectId",
-				"kind",
-				"id"
-			]
-		},
-		"WorkProcessItem": {
-			"type": "object",
-			"properties": {
-				"active": {
-					"type": "boolean"
-				},
-				"enabled": {
-					"type": "boolean"
-				},
-				"id": {
-					"type": "string"
-				},
-				"intent": {
-					"type": "string"
-				},
-				"kind": {
-					"$ref": "#/$defs/WorkProcessKind"
-				},
-				"nodeCount": {
-					"type": "number"
-				},
-				"pending": {
-					"type": "number"
-				},
-				"projectId": {
-					"type": "string"
-				},
-				"projectName": {
-					"type": "string"
-				},
-				"state": {
-					"enum": [
-						"error",
-						"off",
-						"paused",
-						"analyzing",
-						"watching",
-						"retrying"
-					]
-				},
-				"title": {
-					"type": "string"
-				},
-				"updatedAt": {
-					"type": "number"
-				}
-			},
-			"required": [
-				"enabled",
-				"state",
-				"nodeCount",
-				"pending",
-				"intent",
-				"title",
-				"projectName",
-				"updatedAt",
-				"active",
-				"projectId",
-				"kind",
-				"id"
-			]
-		},
-		"WorkProcessKind": {
-			"description": "What a work link was reconstructed from. `engine` is no longer produced: an engineering run shows its blackboard and mention graph instead. The value stays in the union so graphs saved before that are still recognized, left on disk, and never scheduled again.",
-			"enum": [
-				"session",
-				"engine"
-			]
-		},
-		"WorkRevision": {
-			"type": "object",
-			"properties": {
-				"at": {
-					"type": "number"
-				},
-				"edges": {
-					"type": "array",
-					"items": {
-						"$ref": "#/$defs/WorkEdge"
-					}
-				},
-				"nodes": {
-					"type": "array",
-					"items": {
-						"$ref": "#/$defs/WorkNode"
-					}
-				},
-				"revision": {
-					"type": "number"
-				}
-			},
-			"required": [
-				"revision",
-				"at",
-				"nodes",
-				"edges"
 			]
 		},
 		"Ws.client.abort": {
@@ -28309,18 +27768,6 @@
 		"Http.WebFuzzWorkspaceInput": {
 			"$ref": "#/$defs/Http.WebFuzzWorkspaceInput"
 		},
-		"Http.WorkProcessDetail": {
-			"$ref": "#/$defs/Http.WorkProcessDetail"
-		},
-		"Http.WorkProcessEvidence": {
-			"$ref": "#/$defs/Http.WorkProcessEvidence"
-		},
-		"Http.WorkProcessList": {
-			"$ref": "#/$defs/Http.WorkProcessList"
-		},
-		"Http.WorkProcessRevisions": {
-			"$ref": "#/$defs/Http.WorkProcessRevisions"
-		},
 		"Ws.client.abort": {
 			"$ref": "#/$defs/Ws.client.abort"
 		},
@@ -29496,7 +28943,7 @@
 		}
 	},
 	"typesSource": {
-		"hash": "51e2fc88d9ddd1e5665cdf54b21683951a3e553c8291a49b05a5a168962e52c7",
+		"hash": "9ff7ec9ba3348a5bf027ecc9ca6daf19c2fd4bf2d27e7d8bf784e5727d43bfc2",
 		"files": [
 			"packages/agent/src/agent-loop.ts",
 			"packages/agent/src/agent.ts",
@@ -30253,13 +29700,6 @@
 			"packages/web/src/websearch-tool.ts",
 			"packages/web/src/websearch.ts",
 			"packages/web/src/wireguard.ts",
-			"packages/web/src/work-process-analysis.ts",
-			"packages/web/src/work-process-redact.ts",
-			"packages/web/src/work-process-source.ts",
-			"packages/web/src/work-process-store.ts",
-			"packages/web/src/work-process-subagents.ts",
-			"packages/web/src/work-process-types.ts",
-			"packages/web/src/work-process.ts",
 			"packages/web/test/contract/examples/types.ts",
 			"tsconfig.json"
 		]

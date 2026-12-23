@@ -3418,7 +3418,6 @@ export function App() {
 				pendingApprovals={pendingApprovals.length}
 				confirmedVulns={vulnStats.byStatus.confirmed}
 				pluginPages={pluginPages}
-				projects={projects}
 				activeProject={snapshot?.project ?? null}
 				sessionPanel={needsProject ? undefined : {
 					sessions,
@@ -3794,7 +3793,6 @@ export function App() {
 											?.input.includes("image") ?? false
 									}
 									projectId={snapshot?.project?.id ?? null}
-									sessionId={snapshot?.activeSessionId ?? null}
 									blockedReason={
 										envReport && !envReport.ok
 											? envReportLocal

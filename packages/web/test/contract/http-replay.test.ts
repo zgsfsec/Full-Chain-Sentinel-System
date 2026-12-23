@@ -422,48 +422,6 @@ const STEPS: Step[] = [
 		prepare: (context) => ({ path: { id: text(context.kept.htmlTemplateId) } }),
 	},
 
-	// Work processes
-	{
-		method: "GET",
-		path: "/api/work-processes",
-		status: 200,
-		keep: (context, reply) => {
-			const items = body(reply).items as { id?: string; title?: string }[];
-			const seeded = context.target.seeded?.conversationTitle;
-			context.kept.workId = text(items.find((item) => item.title === seeded)?.id);
-		},
-	},
-	{
-		method: "GET",
-		path: "/api/work-processes/detail",
-		status: 200,
-		prepare: (context) => ({ query: { id: text(context.kept.workId) } }),
-		keep: (context, reply) => {
-			if (reply.status !== 200) return;
-			context.kept.nodeId = text(at(body(reply), "process.nodes.0.id"));
-			context.kept.evidenceId = text(at(body(reply), "process.evidence.0.id"));
-		},
-	},
-	{
-		method: "GET",
-		path: "/api/work-processes/revisions",
-		status: 200,
-		prepare: (context) => ({ query: { id: text(context.kept.workId), nodeId: text(context.kept.nodeId) } }),
-	},
-	{
-		method: "GET",
-		path: "/api/work-processes/evidence",
-		status: 200,
-		prepare: (context) => ({ query: { id: text(context.kept.workId), evidenceId: text(context.kept.evidenceId) } }),
-	},
-	{
-		method: "POST",
-		path: "/api/work-processes/control",
-		status: 200,
-		changes: true,
-		prepare: (context) => ({ query: { id: text(context.kept.workId) } }),
-	},
-
 	// Automatic work-container traffic remains separate from the manual proxy.
 	{
 		method: "POST",

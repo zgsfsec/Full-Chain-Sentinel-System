@@ -4,6 +4,8 @@
 
 ### Breaking Changes
 
+- 删除工作链路功能、`/api/work-processes*` HTTP 接口及 `workprocess` 模型角色；不再后台分析对话链路。已有本地数据库文件保留。
+
 - 协调者不再为成员或工作挑模型：`swarm_add_member` 去掉 `model_entry_id` 参数，模型库条目清单不再交给协调者，`SentinelSwarmMember` 去掉 `modelEntryId`、`modelLabel`（成员记录不再单独保存模型）。工程模式改由操作员在「设置 → 模型 → 工程角色分配」统一设置三个会调用模型的角色：`commander`（协调者）、新增的 `executor`（执行者）和 `verifier`（验证者）；`SentinelModelRoleName` 与 `SentinelModelLibraryView` 的 `roles` / `resolved` 随之增加 `executor`、`verifier` 两项，后两者默认 `follow-main`。
 - 插件安装改为本地构建：`plugin.json` 不再接受 `image`，改用 `build.dockerfile` / `build.context`；安装请求带上插件包，host 解压后执行 `docker build`。旧插件需要补 Dockerfile 并删除 `image`。
 - 漏洞中枢的 `delete_vulns` 不再直接删除记录，而是移入当前项目的回收站（证据与备注保留）；要彻底删除用新的 `purge_vulns`，它只删已在回收站里的记录。`vulns` / `vulns_changed` 的 `stats` 多了 `recycled`（回收站条数，不计入 `total`）。

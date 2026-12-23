@@ -6,10 +6,10 @@
 
 | 文件 | 用途 |
 | --- | --- |
-| [http-api.json](http-api.json) | 105 个 HTTP 操作，OpenAPI 3.0：每个操作要过哪几道门、每个参数和请求体的示例、每种状态码的响应结构和示例 |
-| [sentinel.postman_collection.json](sentinel.postman_collection.json) | Postman 集合：同样的 105 个操作按功能分组，每个请求的 Examples 里存着各种状态码的响应样例；最后一个分组是 WebSocket |
+| [http-api.json](http-api.json) | 127 个 HTTP 操作，OpenAPI 3.0：每个操作要过哪几道门、每个参数和请求体的示例、每种状态码的响应结构和示例 |
+| [sentinel.postman_collection.json](sentinel.postman_collection.json) | Postman 集合：同样的 127 个操作按功能分组，每个请求的 Examples 里存着各种状态码的响应样例；最后一个分组是 WebSocket |
 | [sentinel.postman_environment.json](sentinel.postman_environment.json) | Postman 环境：下面 10 个变量 |
-| [websocket-messages.json](websocket-messages.json) | 不导入，查：378 种 WebSocket 消息的结构、样例和服务端会回什么 |
+| [websocket-messages.json](websocket-messages.json) | 不导入，查：391 种 WebSocket 消息的结构、样例和服务端会回什么 |
 | [schemas.generated.json](schemas.generated.json) | 不导入：上面几个文件里响应结构的来源，从后端的 TypeScript 类型生成，可以拿去做校验或生成类型 |
 
 菜单名以各工具当前版本为准。
@@ -73,7 +73,6 @@ ApiFox：
 | 威胁情报 | `/api/intelligence/*` |
 | 安全检查 | `/api/security-checks/*` |
 | 凭据 | `/api/credentials/*` |
-| 工作链路 | `/api/work-processes/*` |
 | 容器安全监控 | `/api/container-security*` |
 
 有的路由会顺带向所有 WebSocket 连接广播一条消息（比如导入资产后广播 `assets_changed`、项目改名后广播 `projects`），这样的路由在说明里写了是哪一个。前端收到广播后自己重新拉数据。
@@ -100,8 +99,8 @@ ApiFox：
 
 | 位置 | 内容 |
 | --- | --- |
-| `messages.client.<消息名>` | 浏览器发给服务端的 243 种。`example` 是样例，直接改了值就能发；`schema` 是它的结构；`replies` 是服务端只回给这条连接的消息，`broadcasts` 是发给所有连接的消息，`failures` 是处理失败时回的 `error` 文案 |
-| `messages.server.<消息名>` | 服务端发给浏览器的 134 种。`sentWhen` 是什么情况下发出，`schema` 和 `example` 同上 |
+| `messages.client.<消息名>` | 浏览器发给服务端的 254 种。`example` 是样例，直接改了值就能发；`schema` 是它的结构；`replies` 是服务端只回给这条连接的消息，`broadcasts` 是发给所有连接的消息，`failures` 是处理失败时回的 `error` 文案 |
+| `messages.server.<消息名>` | 服务端发给浏览器的 137 种。`sentWhen` 是什么情况下发出，`schema` 和 `example` 同上 |
 | `$defs` | `schema` 引用的结构定义 |
 | `domains` | 23 个功能域，每种消息属于哪一个，完整说明在哪个文档 |
 

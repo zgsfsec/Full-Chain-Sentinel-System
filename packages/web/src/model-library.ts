@@ -57,7 +57,6 @@ export const SENTINEL_MODEL_ROLE_NAMES: SentinelModelRoleName[] = [
 	"executor",
 	"verifier",
 	"monitor",
-	"workprocess",
 	"guard",
 ];
 export const SENTINEL_MODEL_ROLE_LABELS: Record<SentinelModelRoleName, string> = {
@@ -85,9 +84,6 @@ export const SENTINEL_MODEL_ROLE_LABELS: Record<SentinelModelRoleName, string> =
 	get monitor() {
 		return t("监测模型");
 	},
-	get workprocess() {
-		return "工作链路模型";
-	},
 	get guard() {
 		return t("容器守护模型");
 	},
@@ -114,7 +110,6 @@ export interface SentinelModelLibrary {
 		executor: SentinelRoleRef;
 		verifier: SentinelRoleRef;
 		monitor: SentinelRoleRef;
-		workprocess: SentinelRoleRef;
 		guard: SentinelRoleRef;
 	};
 	/** When off, submissions are not queued for the reviewer at all. */
@@ -221,7 +216,6 @@ export function normalizeModelLibrary(value: unknown): SentinelModelLibrary {
 			executor: roleRef(rawRoles.executor, { kind: "follow-main" }),
 			verifier: roleRef(rawRoles.verifier, { kind: "follow-main" }),
 			monitor: roleRef(rawRoles.monitor, { kind: "follow-main" }),
-			workprocess: roleRef(rawRoles.workprocess, { kind: "follow-main" }),
 			guard: roleRef(rawRoles.guard, { kind: "follow-main" }),
 		},
 		reviewerAuto: typeof source.reviewerAuto === "boolean" ? source.reviewerAuto : true,
@@ -298,7 +292,6 @@ export function migrateModelLibrary(agentDir: string): SentinelModelLibrary {
 			executor: { kind: "follow-main" },
 			verifier: { kind: "follow-main" },
 			monitor: { kind: "follow-main" },
-			workprocess: { kind: "follow-main" },
 			guard: { kind: "follow-main" },
 		},
 		reviewerAuto: true,
@@ -393,7 +386,6 @@ export function libraryView(agentDir: string): SentinelModelLibraryView {
 			executor: library.roles.executor.kind === "model" ? library.roles.executor.id : FOLLOW_MAIN,
 			verifier: library.roles.verifier.kind === "model" ? library.roles.verifier.id : FOLLOW_MAIN,
 			monitor: library.roles.monitor.kind === "model" ? library.roles.monitor.id : FOLLOW_MAIN,
-			workprocess: library.roles.workprocess.kind === "model" ? library.roles.workprocess.id : FOLLOW_MAIN,
 			guard: library.roles.guard.kind === "model" ? library.roles.guard.id : FOLLOW_MAIN,
 		},
 		reviewerAuto: library.reviewerAuto,
@@ -406,7 +398,6 @@ export function libraryView(agentDir: string): SentinelModelLibraryView {
 			executor: toResolvedModelView(resolveLibraryRole(agentDir, "executor")),
 			verifier: toResolvedModelView(resolveLibraryRole(agentDir, "verifier")),
 			monitor: toResolvedModelView(resolveLibraryRole(agentDir, "monitor")),
-			workprocess: toResolvedModelView(resolveLibraryRole(agentDir, "workprocess")),
 			guard: toResolvedModelView(resolveLibraryRole(agentDir, "guard")),
 		},
 	};

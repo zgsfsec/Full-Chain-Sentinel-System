@@ -56,7 +56,7 @@ Start with the main model and let auxiliary roles follow it, then assign dedicat
 
 Describe your authorized scope and target in the conversation. Approval mode is the default. For mobile testing, connect a device first and enable its tools in the current conversation.
 
-Enable additional capabilities as needed: **Traffic audit** on the Projects page, or **Credentials**, **Reports**, and **Work process** in a conversation. Traffic auditing and credential access are off by default. Reports require a type and template. See the [MCP tutorial](docs/mcp.en.md) to connect external tools.
+Enable additional capabilities as needed: **Traffic audit** on the Projects page, or **Credentials** and **Reports** in a conversation. Traffic auditing and credential access are off by default. Reports require a type and template. See the [MCP tutorial](docs/mcp.en.md) to connect external tools.
 
 [Deployment and startup flags](docs/deployment.en.md) · [Run from source](docs/deployment.en.md#section-2) · [Usage guide](docs/usage.en.md) · [Device setup](docs/mobile.en.md)
 
@@ -214,7 +214,7 @@ With 资产与工具 → Playbooks, the supervisor brings in exploitation know-h
 
 ### 14. Models and runtime environment
 
-Manage endpoints in the model library and assign seven roles: main, gatekeeper, reviewer, supervisor, commander, monitor, and work-process analysis. Auxiliary roles can follow the main model. The environment page checks Docker, images, mounts, and directory access and configures mirrors, networking, and the default proxy.
+Manage endpoints in the model library and assign roles for the main model, gatekeeper, reviewer, supervisor, commander, executor, verifier, monitor, and container guard. Auxiliary roles can follow the main model. The environment page checks Docker, images, mounts, and directory access and configures mirrors, networking, and the default proxy.
 
 When adding or editing a model, choose **Fetch remote models** to search and select model IDs using the current Base URL and API key without saving first. OpenAI-compatible, Anthropic, and Gemini endpoints are supported. Existing entries can reuse their saved key. Manual entry remains available when the provider has no listing endpoint; verify capabilities and pricing separately.
 
@@ -340,19 +340,13 @@ Records use AES-256-GCM encryption; backups require both the database and its ke
 
 Under Engagements → Security checks, select rules, provide targets, optionally associate credentials, and configure execution and schedules. Checks reuse the engagement's progress and report archival. Maintain local rules or synchronize GitHub sources; selected versions and requirements are frozen at submission. See [security checks](docs/security-checks.md) (Chinese).
 
-### 24. Work process
-
-Enable recording for a conversation under Execution & Audit → Work process. Visible messages, tool results, and task records become a goal tree and workflow graph with evidence references. Analyze history, pause, retry, and follow child-agent branches.
-
-This analysis runs independently of supervision and does not send instructions to the executing agent. It uses its own model role and additional tokens; inferred relationships should be checked against evidence. See [work process](docs/work-process.md) (Chinese).
-
-### 25. Threat tracing
+### 24. Threat tracing
 
 Connect WAF, firewall, or security-monitoring sources under Intelligence → Threat tracing. Sources use individual tokens to submit source IPs and alert metadata. The console deduplicates them per project and, when automatic analysis is enabled and its threshold is reached, creates tracing engagements using the selected doctrine. See [source integration and batch policies](docs/threat-intelligence.md) (Chinese).
 
 <a id="container-security"></a>
 
-### 26. Container security
+### 25. Container security
 
 Enable it per project under Execution & Audit → Container security; it is off by default. The console then starts a sidecar collector container `sentinel-watch-<project id>` for the project: it shares the host PID namespace, has no network, keeps only `SYS_PTRACE`, `DAC_READ_SEARCH` and `CAP_KILL`, reads `/proc` and key files, and never intercepts a process. It samples the work container's processes periodically (15 seconds by default) and checks persistence files, core programs and instruction files in the workspace (every 10 minutes by default). The console journals every command it runs itself and tags each `docker exec` with an environment marker; during reconciliation a process its command explains counts as expected, one nothing explains goes to the model or is marked suspicious by behaviour, and a process whose marker was not issued by the console counts as of unknown origin. Processes already running when monitoring starts are the baseline: listed, never judged. A honeypot that makes the agent load a file whose detached process calls back to the attacker's server after the command ends raises a high-severity alert with the target address; a process still talking to the network after its command ended is pushed too, and one that only resolved DNS is medium. Files changed by the console's own file tools do not raise alerts. Alerts keep the latest 500 per project, and pushes use the new "container security alerts" notification category.
 
@@ -387,7 +381,6 @@ See the [feature reference](docs/features.en.md), [usage guide](docs/usage.en.md
 | MCP setup, HTTP / SSE / stdio examples, troubleshooting | [MCP tutorial](docs/mcp.en.md) |
 | Credential import, verification, access, encrypted backups | [Credential center](docs/credentials.md) (Chinese) |
 | Check rules, targets, scheduled engagements | [Security checks](docs/security-checks.md) (Chinese) |
-| Goal trees, workflow graphs, historical analysis, evidence | [Work process](docs/work-process.md) (Chinese) |
 | WAF / firewall alert integration and tracing engagements | [Threat tracing](docs/threat-intelligence.md) (Chinese) |
 | Work-container process monitoring, AI judgment, automatic response, inspection log | [Container security](#container-security) |
 | Local and remote plugins | [Plugin center](docs/plugin-center.md) (Chinese) |
