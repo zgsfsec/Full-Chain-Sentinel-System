@@ -130,6 +130,7 @@ test("every built-in card has a trigger that works, matches the response it was 
 			"JSESSIONID",
 		],
 		["shiro", "HTTP/1.1 200 OK\nSet-Cookie: rememberMe=deleteMe; Path=/; Max-Age=0", "rememberMe=deleteMe"],
+		["iis-aspnet-rce", "HTTP/1.1 200 OK\nX-Powered-By: ASP.NET\nX-AspNet-Version: 4.0.30319", "ASP.NET"],
 	];
 	expect(RESPONSES.map(([id]) => id).sort()).toEqual(BUILTIN_PLAYBOOKS.map((builtin) => builtin.id).sort());
 	ensureBuiltinPlaybooks(dir);

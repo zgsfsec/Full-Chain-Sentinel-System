@@ -70,10 +70,10 @@ test("the 打法库 page can read, add, switch off, try and remove playbook card
 			ws.once("error", (error) => reject(error));
 		});
 
-		// A fresh console ships the three cards, each with its body and switched on.
+		// A fresh console ships the four cards, each with its body and switched on.
 		send({ type: "get_playbooks" });
 		const read = await next("playbooks");
-		expect(read.playbooks.map((card) => card.id)).toEqual(["fastjson", "log4j2", "shiro"]);
+		expect(read.playbooks.map((card) => card.id)).toEqual(["fastjson", "log4j2", "shiro", "iis-aspnet-rce"]);
 		expect(
 			read.playbooks.every((card) => card.builtin && card.enabled && !card.textMissing && card.text.length > 0),
 		).toBe(true);
@@ -145,6 +145,7 @@ test("the 打法库 page can read, add, switch off, try and remove playbook card
 			"fastjson:true",
 			"log4j2:true",
 			"shiro:false",
+			"iis-aspnet-rce:true",
 			"sql-mysql:true",
 		]);
 
@@ -164,12 +165,18 @@ test("the 打法库 page can read, add, switch off, try and remove playbook card
 		const index = JSON.parse(readFileSync(join(root, "playbooks.json"), "utf8")) as {
 			playbooks: Array<{ id: string }>;
 		};
-		expect(index.playbooks.map((card) => card.id)).toEqual(["fastjson", "log4j2", "shiro", "sql-mysql"]);
+		expect(index.playbooks.map((card) => card.id)).toEqual([
+			"fastjson",
+			"log4j2",
+			"shiro",
+			"iis-aspnet-rce",
+			"sql-mysql",
+		]);
 
 		// The operator's own card can be removed, body and all.
 		send({ type: "delete_playbook", id: "sql-mysql" });
 		const removed = await next("playbooks");
-		expect(removed.playbooks.map((card) => card.id)).toEqual(["fastjson", "log4j2", "shiro"]);
+		expect(removed.playbooks.map((card) => card.id)).toEqual(["fastjson", "log4j2", "shiro", "iis-aspnet-rce"]);
 		expect(existsSync(join(root, "playbooks", "sql-mysql.md"))).toBe(false);
 	} finally {
 		ws.close();

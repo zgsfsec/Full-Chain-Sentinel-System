@@ -10,7 +10,7 @@
 | 下行消息 | 2 种 |
 | 处理代码 | `packages/web/src/server.ts` 第 5404–5406、5407–5409、5410–5412、5413–5418行 |
 | 运行时方法 | `packages/web/src/sentinel-session.ts` 的 `getPlaybooks` 到 `testPlaybooks`，第 4607–4629行 |
-| 打法卡本体 | `packages/web/src/playbooks.ts`（存取与校验）、`packages/web/src/playbook-cue.ts`（内置信号与匹配）、`packages/web/src/playbook-tool.ts`（Agent 用的 `playbook_search`、`playbook_read`）、`packages/web/src/playbook-builtins.ts`（内置的三张卡） |
+| 打法卡本体 | `packages/web/src/playbooks.ts`（存取与校验）、`packages/web/src/playbook-cue.ts`（内置信号与匹配）、`packages/web/src/playbook-tool.ts`（Agent 用的 `playbook_search`、`playbook_read`）、`packages/web/src/playbook-builtins.ts`（内置的四张卡） |
 
 字段形状以 `packages/web/src/protocol.ts` 为准（浏览器视角在 `packages/web/webui/src/types.ts`）。通用约定见 [README](README.md)。「字段」一行给出字段名、类型和类型定义里的注释。
 
@@ -82,15 +82,16 @@
 | `wordpress` | `/wp-content`、`/wp-includes`、`/wp-admin`、`/wp-json`、`/wp-login`、`WordPress` |
 | `openapi-docs` | `swagger-ui`、`/v3/api-docs`、`openapi.json`、`OpenAPI definition` |
 
-### 内置的三张卡
+### 内置的四张卡
 
-控制台第一次启动时写入三张卡，之后只增不改：操作员改过的内置卡不会被改回去。`id` 固定，浏览器保存和停用时靠它指认是哪一张。每张默认启用。
+控制台第一次启动时写入四张卡，之后只增不改：操作员改过的内置卡不会被改回去。`id` 固定，浏览器保存和停用时靠它指认是哪一张。每张默认启用。
 
 | `id` | 名称 | `match.all` | `match.any` |
 | --- | --- | --- | --- |
 | `fastjson` | Fastjson 反序列化 | `@java-site` | `@json`、`@fastjson` |
 | `log4j2` | Log4j2 JNDI（Log4Shell） | `@java-site` | `@log4j`、`@java-error`、`@spring-boot` |
 | `shiro` | Shiro rememberMe 反序列化 | `@shiro` | 无 |
+| `iis-aspnet-rce` | IIS ASP.NET 代码生成 RCE（CVE-2026-142748） | `@asp-net` | 无 |
 
 卡存 `<配置目录>/playbooks.json`（索引，0600，上限 200 张）和 `<配置目录>/playbooks/<id>.md`（正文，0600）。
 
