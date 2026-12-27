@@ -206,7 +206,7 @@ export function PluginUiOverlay({
 
 	if (variant === "page") {
 		return (
-			<Card size="small" className="plugui" title={header} extra={actions}>
+			<Card size="small" className="plugui plugui-page" title={header} extra={actions}>
 				{body}
 			</Card>
 		);

@@ -5330,8 +5330,37 @@ body {
 }
 
 .plugui .ant-card-body {
-	height: 72vh;
 	padding: 0;
+}
+
+/* A pinned plugin page fills the content area: the card, its body and the
+   iframe share the height left under the header instead of a fixed 72vh. */
+.plugui-page {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	min-height: 0;
+	border: 0;
+	border-radius: 0;
+	background: transparent;
+}
+
+.plugui-page > .ant-card-head {
+	flex: none;
+}
+
+.plugui-page > .ant-card-body {
+	display: flex;
+	flex: 1;
+	height: auto;
+	min-height: 0;
+	padding: 0;
+}
+
+.plugui-page .plugui-body {
+	flex: 1;
+	height: auto;
+	min-height: 0;
 }
 
 /* ---------- Subagent panel ---------- */
