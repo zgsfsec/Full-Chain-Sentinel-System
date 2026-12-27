@@ -171,10 +171,36 @@
 	font-size: 12px;
 }
 
-.enginewiz-brief-actions {
+.enginewiz-brief-actions,
+.enginewiz-split-bar {
 	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
 	justify-content: flex-end;
+	gap: 8px;
 	margin-top: 6px;
+}
+
+.enginewiz-split-status {
+	margin-right: auto;
+	font-size: 12px;
+}
+
+.enginewiz-split-trigger {
+	display: inline-flex;
+}
+
+.enginewiz-split-tip {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	max-width: 340px;
+	line-height: 1.6;
+}
+
+.enginewiz-split-tip__hint {
+	opacity: 0.8;
+	font-size: 12px;
 }
 
 .enginewiz-brief-preview {

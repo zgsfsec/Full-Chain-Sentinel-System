@@ -267,6 +267,28 @@ test("the team wizard puts one-click brief optimization beside the task brief", 
 	expect(html).toContain("enginewiz-brief-actions");
 });
 
+test("the team wizard puts split tasks beside the task brief, disabled until two lines exist", () => {
+	const html = renderToStaticMarkup(
+		createElement(CreateEngineForm, {
+			securityCheck: false,
+			team: true,
+			doctrines: [],
+			presets: [],
+			hasProject: true,
+			project: null,
+			judgeAvailable: false,
+			onCancel: () => {},
+			onSubmit: () => {},
+			onSecurityCreated: () => {},
+		}),
+	);
+	expect(html).toContain("拆分任务");
+	expect(html).toContain('aria-pressed="false"');
+	const trigger = html.match(/<span class="enginewiz-split-trigger">[\s\S]*?<\/button>/)?.[0] ?? "";
+	expect(trigger).toContain("拆分任务");
+	expect(trigger).toContain("disabled");
+});
+
 test("the acceptance goal is appended to the task brief on submission", () => {
 	expect(composeTeamBrief("整理仓库的接口文档", "")).toBe("整理仓库的接口文档");
 	expect(composeTeamBrief("  整理仓库的接口文档  ", "  ")).toBe("整理仓库的接口文档");

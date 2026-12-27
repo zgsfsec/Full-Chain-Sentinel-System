@@ -7,7 +7,14 @@
  * with secondary configuration in drawers. Task details open in a modal.
  */
 
-import { DownOutlined, FileTextOutlined, PlusOutlined, ReadOutlined, SettingOutlined } from "@ant-design/icons";
+import {
+	DownOutlined,
+	FileTextOutlined,
+	PlusOutlined,
+	ReadOutlined,
+	SettingOutlined,
+	SplitCellsOutlined,
+} from "@ant-design/icons";
 import type { ProColumns } from "@ant-design/pro-components";
 import { ProTable } from "@ant-design/pro-components";
 import type { UploadFile } from "antd";
@@ -38,13 +45,14 @@ import {
 	Table,
 	Tabs,
 	Tag,
+	Tooltip,
 	Typography,
 } from "antd";
 import type { ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CredentialView } from "../../../src/credential-types.ts";
 import type { SecurityCheckRuleSummary } from "../../../src/security-check-types.ts";
-import { engineTargetText } from "../engine-targets.ts";
+import { buildSplitCreateInputs, composeTeamBrief, engineTargetText, splitTaskLines } from "../engine-targets.ts";
 import { optimizeTaskBrief } from "../engine-brief-api.ts";
 import { getLanguage, t } from "../i18n.ts";
 import { securityCheckRequest } from "../security-check-api.ts";
@@ -516,8 +524,8 @@ export function EnginePage(props: EnginePageProps) {
 					team={view === "create-team"}
 					onSecurityCreated={openBoard}
 					onCancel={() => setView("list")}
-					onSubmit={(input) => {
-						send({ type: "engine_create", input });
+					onSubmit={(inputs) => {
+						for (const input of inputs) send({ type: "engine_create", input });
 						setView("list");
 					}}
 				/>
@@ -1999,12 +2007,7 @@ function ScheduleModal({
 	);
 }
 
-/** Appends the operator's acceptance goal to the task brief; an empty goal leaves the brief unchanged. */
-export function composeTeamBrief(brief: string, acceptanceGoal: string): string {
-	const task = brief.trim();
-	const goal = acceptanceGoal.trim();
-	return goal ? `${task}\n\n验收目标：\n${goal}` : task;
-}
+export { composeTeamBrief };
 
 export function CreateEngineForm(props: {
 	securityCheck: boolean;
@@ -2017,7 +2020,8 @@ export function CreateEngineForm(props: {
 	project: SentinelProjectInfo | null;
 	judgeAvailable: boolean;
 	onCancel(): void;
-	onSubmit(input: SentinelEngineCreateInput): void;
+	/** Submits one create input normally, or one per split line when split mode is on. */
+	onSubmit(inputs: SentinelEngineCreateInput[]): void;
 }) {
 	type WizardStep = 1 | 2 | 3 | 4;
 	const team = props.team === true;
@@ -2045,6 +2049,8 @@ export function CreateEngineForm(props: {
 	}, []);
 	useEffect(() => () => optimizeAbort.current?.abort(), []);
 	const [targets, setTargets] = useState("");
+	/** Split mode: one independent engagement/swarm per non-empty target line. */
+	const [splitMode, setSplitMode] = useState(false);
 	const [files, setFiles] = useState<UploadFile<UploadedFile>[]>([]);
 	const [selectedDoctrineId, setSelectedDoctrineId] = useState<string | null>(() =>
 		team
@@ -2107,6 +2113,12 @@ export function CreateEngineForm(props: {
 		(file) => file.status !== "uploading" && (file.status !== "done" || !file.response),
 	);
 	const attachments = files.flatMap((file) => (file.status === "done" && file.response ? [file.response] : []));
+	const splitLines = splitTaskLines(team ? brief : targets);
+	const splitCount = splitLines.length;
+	const splitActive = !props.securityCheck && splitMode && splitCount >= 2;
+	useEffect(() => {
+		if (splitMode && splitCount < 2) setSplitMode(false);
+	}, [splitMode, splitCount]);
 	const stepMeta = props.securityCheck
 		? [
 				{ step: 1 as const, title: "选择规则", hint: "检查内容" },
@@ -2282,7 +2294,14 @@ export function CreateEngineForm(props: {
 					schedule: parsed.schedule,
 				};
 		if (!props.securityCheck) {
-			props.onSubmit(input);
+			const inputs = splitActive
+				? buildSplitCreateInputs(input, splitTaskLines(team ? brief : targets), {
+						acceptanceGoal,
+						attachments,
+						projectId: props.project?.id ?? "",
+					})
+				: [input];
+			props.onSubmit(inputs);
 			return;
 		}
 		const body = {
@@ -2344,12 +2363,73 @@ export function CreateEngineForm(props: {
 							: "下一步：目标 →"
 						: t("下一步：执行配置 →")
 			: startMode === "scheduled"
-				? t("保存计划")
+				? splitActive
+					? t("拆分并保存 {count} 个计划 →", { count: splitCount })
+					: t("保存计划")
 				: props.securityCheck
 					? "提交检查"
 					: team
-						? t("启动蜂群 →")
-						: t("启动工程 →");
+						? splitActive
+							? t("拆分并启动 {count} 个蜂群 →", { count: splitCount })
+							: t("启动蜂群 →")
+						: splitActive
+							? t("拆分并启动 {count} 个工程 →", { count: splitCount })
+							: t("启动工程 →");
+
+	const splitButton = (
+		<Tooltip
+			placement="topRight"
+			title={
+				<div className="enginewiz-split-tip">
+					<strong>{t("按行拆分任务")}</strong>
+					<span>
+						{team
+							? t(
+									"按「一行一条」拆成多个独立蜂群：每行各创建一个蜂群并分别启动，其余配置沿用当前表单；空行忽略，至少 2 行，名称自动编号为「原名 1、原名 2…」。",
+								)
+							: t(
+									"按「一行一条」拆成多个独立工程：每行各创建一个工程并分别启动，其余配置沿用当前表单；空行忽略，至少 2 行，名称自动编号为「原名 1、原名 2…」。",
+								)}
+					</span>
+					<span className="enginewiz-split-tip__hint">
+						{splitActive
+							? t("已开启拆分，再次点击可取消。")
+							: splitCount >= 2
+								? team
+									? t("当前可拆为 {count} 个蜂群，点击开启。", { count: splitCount })
+									: t("当前可拆为 {count} 个工程，点击开启。", { count: splitCount })
+								: team
+									? t("当前不足 2 行任务，至少写 2 行才能拆分。")
+									: t("当前不足 2 行目标，至少写 2 行才能拆分。")}
+					</span>
+				</div>
+			}
+		>
+			<span className="enginewiz-split-trigger">
+				<Button
+					size="small"
+					type={splitActive ? "primary" : "default"}
+					icon={<SplitCellsOutlined />}
+					aria-pressed={splitActive}
+					disabled={splitCount < 2 || submitting}
+					onClick={() => {
+						setSplitMode((active) => !active);
+						setFormError(null);
+					}}
+				>
+					{t("拆分任务")}
+				</Button>
+			</span>
+		</Tooltip>
+	);
+
+	const splitStatus = splitActive ? (
+		<Text type="secondary" className="enginewiz-split-status">
+			{team
+				? t("已开启拆分：将创建 {count} 个独立蜂群", { count: splitCount })
+				: t("已开启拆分：将创建 {count} 个独立工程", { count: splitCount })}
+		</Text>
+	) : null;
 
 	const agentSettings = (
 		<div className="enginewiz-agent-entry">
@@ -2491,6 +2571,8 @@ export function CreateEngineForm(props: {
 										)}
 									/>
 									<div className="enginewiz-brief-actions">
+										{splitStatus}
+										{splitButton}
 										<Button
 											size="small"
 											loading={optimizing}
@@ -2644,6 +2726,12 @@ export function CreateEngineForm(props: {
 											t("10.0.0.1 这台是 Web 服务器\n10.0.0.2\nhttp://target.example.com 只测登录功能")
 										}
 									/>
+									{!props.securityCheck ? (
+										<div className="enginewiz-split-bar">
+											{splitStatus}
+											{splitButton}
+										</div>
+									) : null}
 									<EngineTargetFiles project={props.project} files={files} onChange={setFiles} />
 								</Form.Item>
 								<Text type="secondary">
@@ -2664,6 +2752,22 @@ export function CreateEngineForm(props: {
 
 						{step === settingsStep ? (
 							<>
+								{splitActive ? (
+									<Alert
+										type="info"
+										showIcon
+										className="ui-page__alert"
+										title={
+											team
+												? t("拆分任务已开启：将创建 {count} 个独立蜂群，并沿用本页配置。", {
+														count: splitCount,
+													})
+												: t("拆分任务已开启：将创建 {count} 个独立工程，并沿用本页配置。", {
+														count: splitCount,
+													})
+										}
+									/>
+								) : null}
 								{team ? (
 									<>
 										<div className="enginewiz-capabilities">
@@ -2897,6 +3001,16 @@ export function CreateEngineForm(props: {
 										</Typography.Paragraph>
 									)}
 									<Space size={24} wrap>
+										{splitActive ? (
+											<Text type="secondary">
+												{t("拆分")}{" "}
+												<Text strong>
+													{team
+														? t("{count} 个蜂群", { count: splitCount })
+														: t("{count} 个工程", { count: splitCount })}
+												</Text>
+											</Text>
+										) : null}
 										{team ? (
 											<Text type="secondary">
 												{t("类型")} <Text strong>{t("蜂群")}</Text>
