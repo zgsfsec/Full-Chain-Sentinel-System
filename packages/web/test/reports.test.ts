@@ -223,6 +223,50 @@ test("HTTP routes scope every detail, image, download and delete to the requeste
 	expect((await fetch(`${base}/${report.id}?projectId=p1`)).status).toBe(404);
 });
 
+test("bulk deleting reports stays inside one project and removes images and attachments with each report", async () => {
+	writeFileSync(join(workDir, "proof.png"), png);
+	const first = await submit("# 第一份\n\n![截图](proof.png)", "bulk1");
+	const second = store.save({
+		provenance,
+		key: "bulk2",
+		title: "第二份",
+		markdown: "body",
+		images: [],
+	});
+	const other = store.save({
+		provenance: { ...provenance, projectId: "p2", projectName: "项目二" },
+		key: "bulk3",
+		title: "别处的报告",
+		markdown: "body",
+		images: [],
+	});
+	server = createServer((request, response) =>
+		handleReportApi(request, response, store, (id) => ["p1", "p2"].includes(id)),
+	);
+	await new Promise<void>((resolve) => server?.listen(0, "127.0.0.1", resolve));
+	const address = server.address();
+	if (!address || typeof address === "string") throw new Error("No HTTP address");
+	const base = `http://127.0.0.1:${address.port}/api/reports`;
+	const send = (ids: unknown, projectId = "p1") =>
+		fetch(`${base}/delete?projectId=${projectId}`, {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ ids }),
+		});
+	expect((await fetch(`${base}/delete?projectId=p1`)).status).toBe(405);
+	expect((await fetch(`${base}/delete?projectId=p1`, { method: "POST", body: "{}" })).status).toBe(415);
+	expect((await send([])).status).toBe(400);
+	expect((await send(["not-an-id"])).status).toBe(400);
+	expect((await send(Array.from({ length: 201 }, () => first.id))).status).toBe(400);
+	expect(await (await send([first.id, first.id, second.id, other.id])).json()).toEqual({ ok: true, deleted: 2 });
+	expect(store.list("p1").total).toBe(0);
+	expect(store.get("p1", first.id)).toBeUndefined();
+	expect(store.image("p1", first.id, first.images[0].id)).toBeUndefined();
+	expect(store.get("p2", other.id)?.title).toBe("别处的报告");
+	expect(await (await send([other.id])).json()).toEqual({ ok: true, deleted: 0 });
+	expect(store.get("p2", other.id)?.title).toBe("别处的报告");
+});
+
 test("ZIP central directory and local headers describe exact stored contents and UTF-8 names", () => {
 	const files = [
 		{ name: "报告.md", data: Buffer.from("# 结果") },

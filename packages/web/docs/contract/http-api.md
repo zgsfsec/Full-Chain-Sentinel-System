@@ -221,7 +221,7 @@ Agent 工具 `network_allowlist_read` 查询当前会话所属项目，`network_
 | 2 MiB | `/api/security-checks/*` 的 POST | 回 `413` |
 | 3 MiB | `/api/credentials/*` 的 POST | 回 `413` |
 | 4 MiB | `POST /api/mitm/webfuzz/send` | 回 `413` |
-| 6 MiB + 4 KiB | `PUT /api/reports/{id}`、`PUT /api/reports/{id}/fields` | 回 `413` |
+| 6 MiB + 4 KiB | `PUT /api/reports/{id}`、`PUT /api/reports/{id}/fields`、`POST /api/reports/delete` | 回 `413` |
 | 16 MiB | `POST /api/mitm/webfuzz/workspace` | 回 `413` |
 | 512 MiB | `POST /api/pocs/import` | 回 `413` |
 | 1 GiB | `POST /api/upload` | 回 `413` |

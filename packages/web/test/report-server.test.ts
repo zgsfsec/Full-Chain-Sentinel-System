@@ -18,6 +18,7 @@ test("report list, detail, images, downloads and deletion require login and cons
 			{ path: `/templates/${id}`, method: "PUT" },
 			{ path: `/templates/${id}`, method: "DELETE" },
 			{ path: "", method: "GET" },
+			{ path: "/delete", method: "POST" },
 			{ path: `/${id}`, method: "GET" },
 			{ path: `/${id}/images/${id}`, method: "GET" },
 			{ path: `/${id}/download`, method: "GET" },

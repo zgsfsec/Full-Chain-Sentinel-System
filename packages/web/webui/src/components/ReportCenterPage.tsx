@@ -83,6 +83,8 @@ function ProjectReports({ projectId, refreshToken }: { projectId: string; refres
 	const [error, setError] = useState<string | null>(null);
 	const [openId, setOpenId] = useState<string | null>(null);
 	const [downloading, setDownloading] = useState<string | null>(null);
+	const [selectedIds, setSelectedIds] = useState<string[]>([]);
+	const [deleting, setDeleting] = useState(false);
 
 	useEffect(() => {
 		const controller = new AbortController();
@@ -96,6 +98,7 @@ function ProjectReports({ projectId, refreshToken }: { projectId: string; refres
 				const next = await readJson<ReportPage>(url, controller.signal);
 				if (controller.signal.aborted) return;
 				setData(next);
+				setSelectedIds((ids) => ids.filter((id) => next.items.some((item) => item.id === id)));
 				setError(null);
 				if (next.page !== page) setPage(next.page);
 			} catch (failure) {
@@ -133,6 +136,7 @@ function ProjectReports({ projectId, refreshToken }: { projectId: string; refres
 		onOk: async () => {
 			try {
 				await reportResponse(reportUrl(projectId, report.id), { method: "DELETE", headers: { "content-type": "application/json" } });
+				setSelectedIds((ids) => ids.filter((id) => id !== report.id));
 				setOpenId((id) => id === report.id ? null : id);
 				setRevision((value) => value + 1);
 				void message.success(tx("报告已删除", "Report deleted"));
@@ -142,6 +146,32 @@ function ProjectReports({ projectId, refreshToken }: { projectId: string; refres
 			}
 		},
 	});
+
+	const removeMany = () => {
+		const ids = [...selectedIds];
+		if (ids.length === 0) return;
+		modal.confirm({
+			title: tx("删除所选报告？", "Delete selected reports?"),
+			content: tx(`将永久删除选中的 ${ids.length} 份报告及其归档图片和附件，删除后无法恢复。`, `This permanently deletes the ${ids.length} selected report${ids.length === 1 ? "" : "s"}, including archived images and attachments. This cannot be undone.`),
+			okText: tx("删除", "Delete"), cancelText: tx("取消", "Cancel"), okButtonProps: { danger: true },
+			onOk: async () => {
+				setDeleting(true);
+				try {
+					const response = await reportResponse(`/api/reports/delete?projectId=${encodeURIComponent(projectId)}`, {
+						method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ids }),
+					});
+					const result = await response.json().catch(() => null) as { deleted?: number } | null;
+					const deleted = result?.deleted ?? ids.length;
+					setSelectedIds([]);
+					setRevision((value) => value + 1);
+					void message.success(tx(`已删除 ${deleted} 份报告`, `${deleted} report${deleted === 1 ? "" : "s"} deleted`));
+				} catch (failure) {
+					void message.error(failure instanceof Error ? failure.message : String(failure));
+					throw failure;
+				} finally { setDeleting(false); }
+			},
+		});
+	};
 
 	const columns: ProColumns<ReportSummary>[] = [
 		{ title: tx("报告标题", "Title"), dataIndex: "title", ellipsis: true, render: (_, report) => <Button type="link" className="report-title-button" onClick={() => setOpenId(report.id)}>{report.title}</Button> },
@@ -161,12 +191,19 @@ function ProjectReports({ projectId, refreshToken }: { projectId: string; refres
 		{openId ? <ReportReader key={openId} projectId={projectId} id={openId} refreshToken={refreshToken} onBack={() => setOpenId(null)} onSaved={() => setRevision((value) => value + 1)} onDownload={download} onBusy={setDownloading} onDelete={remove} downloading={downloading === openId} /> : <ProTable<ReportSummary>
 			rowKey="id" columns={columns} dataSource={data?.items ?? []} loading={loading} search={false} options={false}
 			cardBordered headerTitle={`${tx("项目报告", "Project reports")} · ${data?.total ?? 0}`} scroll={{ x: 1150 }}
+			rowSelection={{
+				selectedRowKeys: selectedIds,
+				onChange: (keys) => setSelectedIds(keys.map(String)),
+				columnWidth: 44,
+				getCheckboxProps: (report) => ({ "aria-label": tx(`选择报告 ${report.title}`, `Select report ${report.title}`) }),
+			}}
 			toolBarRender={() => [
-				<Input.Search key="search" allowClear aria-label={tx("搜索报告", "Search reports")} placeholder={tx("搜索标题、会话或工程", "Search titles, conversations or engines")} onSearch={(value) => { setSearch(value.trim()); setPage(1); }} style={{ width: 260 }} />,
-				<Select key="source" aria-label={tx("报告来源", "Report source")} allowClear placeholder={tx("全部来源", "All sources")} value={source} style={{ width: 130 }} onChange={(value: ReportSource | undefined) => { setSource(value); setPage(1); }} options={Object.entries(sourceLabels).map(([value, label]) => ({ value, label }))} />,
+				<Input.Search key="search" allowClear aria-label={tx("搜索报告", "Search reports")} placeholder={tx("搜索标题、会话或工程", "Search titles, conversations or engines")} onSearch={(value) => { setSearch(value.trim()); setPage(1); setSelectedIds([]); }} style={{ width: 260 }} />,
+				<Select key="source" aria-label={tx("报告来源", "Report source")} allowClear placeholder={tx("全部来源", "All sources")} value={source} style={{ width: 130 }} onChange={(value: ReportSource | undefined) => { setSource(value); setPage(1); setSelectedIds([]); }} options={Object.entries(sourceLabels).map(([value, label]) => ({ value, label }))} />,
+				<Button key="delete-selected" danger icon={<DeleteOutlined />} disabled={selectedIds.length === 0 || deleting} loading={deleting} onClick={removeMany}>{selectedIds.length > 0 ? tx(`批量删除（${selectedIds.length}）`, `Delete selected (${selectedIds.length})`) : tx("批量删除", "Delete selected")}</Button>,
 				<Button key="refresh" icon={<ReloadOutlined />} aria-label={tx("刷新报告", "Refresh reports")} onClick={() => setRevision((value) => value + 1)} />,
 			]}
-			pagination={{ current: data?.page ?? page, pageSize: 20, total: data?.total ?? 0, showSizeChanger: false, onChange: setPage, showTotal: (total) => tx(`共 ${total} 份`, `${total} reports`) }}
+			pagination={{ current: data?.page ?? page, pageSize: 20, total: data?.total ?? 0, showSizeChanger: false, onChange: (nextPage) => { setSelectedIds([]); setPage(nextPage); }, showTotal: (total) => tx(`共 ${total} 份`, `${total} reports`) }}
 			locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={search || source ? tx("没有符合条件的报告", "No matching reports") : tx("暂无报告。普通对话启用「报告中心」并完成实质任务后提交；工程在结束时提交总报告。", "No reports yet. A conversation submits one after a substantive task with reports enabled; an engineering run submits its final report when it finishes.")} /> }}
 		/>}
 	</div>;

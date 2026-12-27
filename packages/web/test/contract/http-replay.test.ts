@@ -349,6 +349,7 @@ const STEPS: Step[] = [
 		changes: true,
 		prepare: (context) => ({ path: { id: text(context.kept.reportId) } }),
 	},
+	{ method: "POST", path: "/api/reports/delete", status: 200, changes: true },
 	{ method: "GET", path: "/api/reports/templates", status: 200 },
 	{
 		method: "POST",

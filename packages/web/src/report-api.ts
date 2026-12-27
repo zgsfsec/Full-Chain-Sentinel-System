@@ -77,6 +77,38 @@ export async function handleReportApi(
 			);
 			return;
 		}
+		if (parts.length === 1 && parts[0] === "delete") {
+			if (request.method !== "POST") {
+				json(response, { error: "请求方法不支持。" }, 405);
+				return;
+			}
+			const read = await readBody(request);
+			if ("error" in read) {
+				json(response, { error: read.error }, read.status);
+				return;
+			}
+			if (!authorized()) {
+				json(response, { error: "登录或授权已失效，请刷新页面。" }, 401);
+				return;
+			}
+			if (!projectExists(projectId)) {
+				json(response, { error: "项目已删除，无法删除报告。" }, 409);
+				return;
+			}
+			const body = read.body;
+			const ids = body && typeof body === "object" && "ids" in body && Array.isArray(body.ids) ? body.ids : null;
+			if (
+				!ids ||
+				ids.length < 1 ||
+				ids.length > 200 ||
+				!ids.every((item): item is string => typeof item === "string" && /^[0-9a-f-]{36}$/i.test(item))
+			) {
+				json(response, { error: "请选择 1 至 200 份要删除的报告。" }, 400);
+				return;
+			}
+			json(response, { ok: true, deleted: store.deleteMany(projectId, ids) });
+			return;
+		}
 		const id = parts[0] ?? "";
 		if (!/^[0-9a-f-]{36}$/i.test(id)) {
 			json(response, { error: "报告不存在。" }, 404);

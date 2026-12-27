@@ -311,6 +311,23 @@ export class ReportStore {
 		);
 	}
 
+	/** Deletes the selected reports of one project in one transaction; returns how many existed. */
+	deleteMany(projectId: string, ids: readonly string[]): number {
+		const unique = [...new Set(ids)];
+		if (unique.length === 0) return 0;
+		const statement = this.db.prepare("DELETE FROM reports WHERE project_id = ? AND id = ?");
+		this.db.exec("BEGIN IMMEDIATE");
+		try {
+			let deleted = 0;
+			for (const id of unique) deleted += Number(statement.run(projectId, id).changes ?? 0);
+			this.db.exec("COMMIT");
+			return deleted;
+		} catch (error) {
+			this.db.exec("ROLLBACK");
+			throw error;
+		}
+	}
+
 	purgeProject(projectId: string): number {
 		return Number(this.db.prepare("DELETE FROM reports WHERE project_id = ?").run(projectId).changes ?? 0);
 	}
