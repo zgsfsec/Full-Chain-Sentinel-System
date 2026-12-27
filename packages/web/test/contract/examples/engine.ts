@@ -432,6 +432,7 @@ export const client = {
 				localBoard: false,
 				hives: false,
 			},
+			manualStart: false,
 			schedule: {
 				timezone: "text",
 				startAt: 1763973000000,

@@ -4356,4 +4356,10 @@ export interface SentinelEngineCreateInput {
 	capabilities?: Partial<SentinelEngineCapabilities>;
 	/** When set, the engine is saved as scheduled instead of starting immediately. */
 	schedule?: SentinelEngineScheduleInput;
+	/**
+	 * When true, the engine is saved without checking the environment or starting
+	 * the coordinator; the operator starts it later with `engine_resume`. Cannot be
+	 * combined with `schedule`.
+	 */
+	manualStart?: boolean;
 }

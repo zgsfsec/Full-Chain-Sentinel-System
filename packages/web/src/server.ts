@@ -5030,9 +5030,10 @@ export async function startSentinelServer(
 						sendError(socket, t("请先创建或选择一个项目，工程属于项目"));
 						return;
 					}
-					// A scheduled engine checks the environment when it actually starts, not
-					// at planning time: Docker being down now must not prevent making a plan.
-					if (!message.input.schedule) {
+					// A scheduled or manual-start engine checks the environment when it
+					// actually starts, not at planning time: Docker being down now must
+					// not prevent saving a plan or a configuration.
+					if (!message.input.schedule && message.input.manualStart !== true) {
 						const report = await ensureEnvironment();
 						if (!report.ok) {
 							sendError(socket, blockedReason(report));

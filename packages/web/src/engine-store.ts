@@ -893,7 +893,7 @@ export class EngineStore {
 		const now = Date.now();
 		const id = `engine-${randomUUID()}`;
 		const status = input.status ?? "running";
-		const startedAt = input.startedAt ?? (status === "scheduled" ? null : now);
+		const startedAt = input.startedAt !== undefined ? input.startedAt : status === "scheduled" ? null : now;
 		const capabilities = normalizeCapabilities(input.capabilities, {
 			localBoardDefault: localBoardEnvDefault(),
 		});

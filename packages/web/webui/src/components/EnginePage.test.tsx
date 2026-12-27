@@ -19,6 +19,8 @@ import {
 	EngineReportTemplate,
 	EngineReportTemplateBody,
 	engineElapsedMs,
+	enginePendingStart,
+	engineStatusLabel,
 	TaskBoard,
 } from "./EnginePage.tsx";
 
@@ -321,6 +323,25 @@ test("the acceptance goal is appended to the task brief on submission", () => {
 	expect(composeTeamBrief(" 整理仓库的接口文档 ", " 每项发现都给出文件位置 ")).toBe(
 		"整理仓库的接口文档\n\n验收目标：\n每项发现都给出文件位置",
 	);
+});
+
+test("a manual-start engine reads as pending instead of paused", () => {
+	const manual = {
+		...fixtureEngine([], "paused"),
+		architecture: "swarm" as const,
+		startedAt: null,
+		schedule: null,
+	};
+	expect(enginePendingStart(manual)).toBe(true);
+	expect(engineStatusLabel(manual)).toBe("待启动");
+	expect(enginePendingStart({ ...manual, startedAt: 1_700_000_000_000 })).toBe(false);
+	expect(enginePendingStart({ ...manual, schedule: { phase: "finished" } as never })).toBe(false);
+	expect(engineStatusLabel({ ...manual, status: "running" })).toBe("运行中");
+	const pendingBody = renderToStaticMarkup(
+		createElement(EngineReportTemplateBody, { engine: manual, onPick: () => {} }),
+	);
+	expect(pendingBody).toContain("尚未启动");
+	expect(pendingBody).toContain("combobox");
 });
 
 test("elapsed time is shown only where it is known", () => {

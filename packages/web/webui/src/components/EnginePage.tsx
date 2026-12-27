@@ -148,6 +148,20 @@ const ENGINE_STATUS_COLORS: Record<SentinelEngine["status"], string> = {
 	stopped: "default",
 };
 
+/** A manually saved run waits paused before it ever starts: no startedAt and no schedule. */
+export function enginePendingStart(engine: SentinelEngine): boolean {
+	return engine.architecture === "swarm" && engine.status === "paused" && engine.startedAt === null && !engine.schedule;
+}
+
+/** The status shown to the operator: an unstarted manual run reads as pending, not paused. */
+export function engineStatusLabel(engine: SentinelEngine): string {
+	return enginePendingStart(engine) ? t("待启动") : ENGINE_STATUS_LABELS[engine.status];
+}
+
+function engineStatusColor(engine: SentinelEngine): string {
+	return enginePendingStart(engine) ? "blue" : ENGINE_STATUS_COLORS[engine.status];
+}
+
 function formatDuration(ms: number): string {
 	const minutes = Math.floor(ms / 60000);
 	if (minutes < 60) return t("{minutes} 分钟", { minutes });
@@ -552,7 +566,8 @@ export function EnginePage(props: EnginePageProps) {
 		const scheduled = !isLegacy && board.status === "scheduled";
 		const running = !isLegacy && board.status === "running";
 		const paused = !isLegacy && board.status === "paused";
-		const active = running || paused;
+		const pendingStart = enginePendingStart(board);
+		const active = running || (paused && !pendingStart);
 		// A stopped team keeps its members, board and sessions, so the operator can
 		// pick the work back up; a stopped engagement stays final.
 		const resumable = !isLegacy && (paused || (board.status === "stopped" && board.kind === "team"));
@@ -589,8 +604,8 @@ export function EnginePage(props: EnginePageProps) {
 						<Tag color={isLegacy ? "default" : board.kind === "team" ? "cyan" : "purple"}>
 							{isLegacy ? "旧版只读" : board.kind === "team" ? t("蜂群") : "Swarm"}
 						</Tag>
-						<Tag color={ENGINE_STATUS_COLORS[board.status]} variant="filled">
-							{ENGINE_STATUS_LABELS[board.status]}
+						<Tag color={engineStatusColor(board)} variant="filled">
+							{engineStatusLabel(board)}
 						</Tag>
 					</Space>
 				}
@@ -682,7 +697,7 @@ export function EnginePage(props: EnginePageProps) {
 									send({ type: "engine_resume", id: board.id });
 								}}
 							>
-								{t("继续")}
+								{pendingStart ? t("启动") : t("继续")}
 							</Button>
 						) : null}
 						{active ? (
@@ -1043,8 +1058,8 @@ export function EnginePage(props: EnginePageProps) {
 			key: "status",
 			width: 120,
 			render: (_, engine) => (
-				<Tag color={ENGINE_STATUS_COLORS[engine.status]} variant="filled">
-					{ENGINE_STATUS_LABELS[engine.status]}
+				<Tag color={engineStatusColor(engine)} variant="filled">
+					{engineStatusLabel(engine)}
 				</Tag>
 			),
 		},
@@ -1440,6 +1455,7 @@ export function EngineReportTemplateBody({
 }) {
 	const en = getLanguage() === "en";
 	const team = engine.kind === "team";
+	const pendingStart = enginePendingStart(engine);
 	const changeable = engine.status === "scheduled" || engine.status === "paused";
 	const frozen = engine.reportTemplate;
 	const kind = reportKindOf(frozen);
@@ -1461,7 +1477,7 @@ export function EngineReportTemplateBody({
 				: en
 					? "This run's final report was written without a template."
 					: "这份工程的总报告没有使用模板。"
-		: engine.status === "scheduled"
+		: engine.status === "scheduled" || pendingStart
 			? en
 				? "Not started. The coordinator writes the final report with the template set when it starts."
 				: "尚未启动：协调者启动时，按这里的模板撰写总报告。"
@@ -2102,7 +2118,7 @@ export function CreateEngineForm(props: {
 	useEffect(() => {
 		if (isRuleMode(gateMode)) lastRuleGate.current = gateMode;
 	}, [gateMode]);
-	const [startMode, setStartMode] = useState<"now" | "scheduled">("now");
+	const [startMode, setStartMode] = useState<"now" | "scheduled" | "manual">("now");
 	const [scheduleDraft, setScheduleDraft] = useState<ScheduleDraft>(() => emptyScheduleDraft());
 	const [formError, setFormError] = useState<string | null>(null);
 
@@ -2279,6 +2295,7 @@ export function CreateEngineForm(props: {
 					gateMode,
 					capabilities: capabilitiesForCreate(capabilities),
 					schedule: parsed.schedule,
+					...(startMode === "manual" ? { manualStart: true } : {}),
 				}
 			: {
 					name: name.trim(),
@@ -2294,6 +2311,7 @@ export function CreateEngineForm(props: {
 						? capabilitiesForCreate({ droid: false, ios: false, credentials: false, localBoard: true, hives: false })
 						: capabilitiesForCreate(capabilities),
 					schedule: parsed.schedule,
+					...(startMode === "manual" ? { manualStart: true } : {}),
 				};
 		if (!props.securityCheck) {
 			const inputs = splitActive
@@ -2368,15 +2386,25 @@ export function CreateEngineForm(props: {
 				? splitActive
 					? t("拆分并保存 {count} 个计划 →", { count: splitCount })
 					: t("保存计划")
-				: props.securityCheck
-					? "提交检查"
-					: team
-						? splitActive
-							? t("拆分并启动 {count} 个蜂群 →", { count: splitCount })
-							: t("启动蜂群 →")
-						: splitActive
-							? t("拆分并启动 {count} 个工程 →", { count: splitCount })
-							: t("启动工程 →");
+				: startMode === "manual"
+					? props.securityCheck
+						? t("保存检查")
+						: team
+							? splitActive
+								? t("拆分并保存 {count} 个蜂群 →", { count: splitCount })
+								: t("保存蜂群")
+							: splitActive
+								? t("拆分并保存 {count} 个工程 →", { count: splitCount })
+								: t("保存工程")
+					: props.securityCheck
+						? "提交检查"
+						: team
+							? splitActive
+								? t("拆分并启动 {count} 个蜂群 →", { count: splitCount })
+								: t("启动蜂群 →")
+							: splitActive
+								? t("拆分并启动 {count} 个工程 →", { count: splitCount })
+								: t("启动工程 →");
 
 	const splitButton = (
 		<Tooltip
@@ -2387,10 +2415,10 @@ export function CreateEngineForm(props: {
 					<span>
 						{team
 							? t(
-									"按「一行一条」拆成多个独立蜂群：每行各创建一个蜂群并分别启动，其余配置沿用当前表单；空行忽略，至少 2 行，名称自动编号为「原名 1、原名 2…」。",
+									"按「一行一条」拆成多个独立蜂群：每行各创建一个蜂群，其余配置沿用当前表单；空行忽略，至少 2 行，名称自动编号为「原名 1、原名 2…」。",
 								)
 							: t(
-									"按「一行一条」拆成多个独立工程：每行各创建一个工程并分别启动，其余配置沿用当前表单；空行忽略，至少 2 行，名称自动编号为「原名 1、原名 2…」。",
+									"按「一行一条」拆成多个独立工程：每行各创建一个工程，其余配置沿用当前表单；空行忽略，至少 2 行，名称自动编号为「原名 1、原名 2…」。",
 								)}
 					</span>
 					<span className="enginewiz-split-tip__hint">
@@ -2837,12 +2865,13 @@ export function CreateEngineForm(props: {
 											block
 											value={startMode}
 											onChange={(value) => {
-												setStartMode(value as "now" | "scheduled");
+												setStartMode(value as "now" | "scheduled" | "manual");
 												setFormError(null);
 											}}
 											options={[
 												{ value: "now", label: t("立即启动") },
 												{ value: "scheduled", label: t("定时启动") },
+												{ value: "manual", label: t("手动启动") },
 											]}
 										/>
 										{startMode === "scheduled" ? (
@@ -2857,6 +2886,10 @@ export function CreateEngineForm(props: {
 													showTimezone={false}
 												/>
 											</div>
+										) : startMode === "manual" ? (
+											<Text type="secondary" className="enginewiz-hint">
+												{t("保存后不启动、不检查 Docker 环境；打开工程后点击「启动」再运行。")}
+											</Text>
 										) : (
 											<Text type="secondary" className="enginewiz-hint">
 												{t("保存后立即检查 Docker 环境并启动协调者。")}
@@ -3051,7 +3084,9 @@ export function CreateEngineForm(props: {
 													? scheduleDraft.startAt
 														? scheduleDraft.startAt.replace("T", " ")
 														: t("待填写")
-													: t("立即")}
+													: startMode === "manual"
+														? t("手动")
+														: t("立即")}
 											</Text>
 										</Text>
 										{!props.securityCheck && (
@@ -3137,7 +3172,7 @@ export function CreateEngineForm(props: {
 								<div className="enginewiz-tiprow">
 									<Text strong>{t("不会提前启动")}</Text>
 									<Text type="secondary" className="enginewiz-tip">
-										{t("定时工程只保存计划，到点才检查 Docker 环境。")}
+										{t("定时工程只保存计划，到点才检查 Docker 环境；手动启动的工程保存后不启动，点「启动」再运行。")}
 									</Text>
 								</div>
 								<div className="enginewiz-tiprow">

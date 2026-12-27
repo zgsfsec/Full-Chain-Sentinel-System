@@ -251,6 +251,42 @@ test("multiple rules submit one ordinary engine with frozen inputs, project cred
 			input: { ...body.input, verifiersEnabled: "no" },
 		}),
 	).rejects.toThrow("验证者开关格式错误");
+	const manual = await service.submit({
+		...body,
+		requestId: "manual",
+		input: { ...body.input, manualStart: true },
+	});
+	expect(manager.getEngine(manual.engineId)).toMatchObject({
+		status: "paused",
+		startedAt: null,
+		schedule: null,
+		pauseNote: "已保存，等待手动启动",
+	});
+	await expect(
+		service.submit({
+			...body,
+			requestId: "bad-manual",
+			input: { ...body.input, manualStart: "yes" },
+		}),
+	).rejects.toThrow("手动启动开关格式错误");
+	await expect(
+		service.submit({
+			...body,
+			requestId: "both-manual",
+			input: {
+				...body.input,
+				manualStart: true,
+				schedule: {
+					timezone: "UTC",
+					startAt: Date.now() + 60_000,
+					pauseAt: null,
+					resumeAt: null,
+					deadlineAt: null,
+					repeatDaily: false,
+				},
+			},
+		}),
+	).rejects.toThrow("不能同时设置定时计划和手动启动");
 	const snapshot = manager.getSubmission(submitted.engineId);
 	expect(snapshot).toMatchObject({
 		source: "security-check",

@@ -247,6 +247,44 @@ test("a restart keeps a future plan armed but pauses a run that was already acti
 	}
 });
 
+test("a manual-start engine is stored paused without a schedule and survives a restart unstarted", async () => {
+	vi.useFakeTimers();
+	vi.setSystemTime(new Date(START));
+	const dir = tempDir("manual");
+	let checks = 0;
+	const { schedule: _schedule, ...base } = input(START + HOUR);
+	const manager = managerIn(dir, {
+		beforeStart: async () => {
+			checks += 1;
+			return { ok: true };
+		},
+	});
+	try {
+		const engine = await manager.createEngine(project(dir), { ...base, manualStart: true });
+		expect(engine.status).toBe("paused");
+		expect(engine.startedAt).toBeNull();
+		expect(engine.schedule).toBeNull();
+		expect(engine.pauseNote).toBe("已保存，等待手动启动");
+		expect(checks).toBe(0);
+	} finally {
+		manager.dispose();
+	}
+	const reopened = managerIn(dir);
+	try {
+		const engine = reopened.listEngines()[0];
+		expect(engine).toMatchObject({
+			status: "paused",
+			startedAt: null,
+			schedule: null,
+			pauseNote: "已保存，等待手动启动",
+		});
+		expect(checks).toBe(0);
+	} finally {
+		reopened.dispose();
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
 test("a waiting plan can be edited and canceled before it starts", async () => {
 	vi.useFakeTimers();
 	vi.setSystemTime(new Date(START));

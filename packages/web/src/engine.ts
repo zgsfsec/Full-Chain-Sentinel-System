@@ -670,6 +670,12 @@ export class EngineManager {
 		if (input.verifiersEnabled !== undefined && typeof input.verifiersEnabled !== "boolean") {
 			throw new Error(t("验证者开关格式错误"));
 		}
+		if (input.manualStart !== undefined && typeof input.manualStart !== "boolean") {
+			throw new Error(t("手动启动开关格式错误"));
+		}
+		if (input.manualStart && input.schedule) {
+			throw new Error(t("不能同时设置定时计划和手动启动"));
+		}
 		if (submission) {
 			const existing = this.store.findSubmittedEngine(submission.source, submission.key);
 			if (existing) {
@@ -696,6 +702,7 @@ export class EngineManager {
 		}
 		const reportTemplateId = input.reportTemplateId?.trim() ?? "";
 		if (!team && !reportTemplateId) throw new Error(t("请选择报告类型和模板"));
+		const manual = input.manualStart === true;
 		const schedule = input.schedule ? normalizeSchedule(input.schedule, Date.now()) : null;
 		const stored = this.store.createEngine({
 			architecture: "swarm",
@@ -715,14 +722,18 @@ export class EngineManager {
 			capabilities: normalizeCapabilities(input.capabilities, {
 				localBoardDefault: localBoardEnvDefault(),
 			}),
-			status: schedule ? "scheduled" : "running",
-			startedAt: schedule ? null : Date.now(),
+			status: manual ? "paused" : schedule ? "scheduled" : "running",
+			startedAt: manual || schedule ? null : Date.now(),
 			schedule,
 			submission: team ? undefined : submission,
 		});
-		const entry = this.emptyLive(stored);
+		if (manual) {
+			this.store.setEngineStatus(stored.id, "paused", t("已保存，等待手动启动"), null);
+		}
+		const entry = this.emptyLive(manual ? (this.store.getEngine(stored.id) ?? stored) : stored);
 		this.live.set(stored.id, entry);
-		this.hooks.onChange(stored);
+		this.hooks.onChange(entry.engine);
+		if (manual) return entry.engine;
 		if (!schedule) {
 			try {
 				const check = await this.hooks.beforeStart?.(stored);

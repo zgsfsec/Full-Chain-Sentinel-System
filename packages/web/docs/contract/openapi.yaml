@@ -3541,7 +3541,9 @@ paths:
       tags: [安全检查]
       summary: 提交一次安全检查
       description: |-
-        提交后新建一个安全检查工程（Swarm 团队）并立即开始，进度和结果通过 WebSocket 的 `engines`、`engine_update`、`engine_post`、`engine_commander_event`、`engine_member_event` 等消息跟进。协调者用工程输入读取工具分批读取规则，再组建执行者与验证者分工执行和复核。
+        提交后新建一个安全检查工程（Swarm 团队）。默认立即开始；`input.manualStart` 为 `true` 时只保存不启动，
+        状态为 `paused`、`startedAt` 为 `null`，之后通过 WebSocket 的 `engine_resume` 手动启动（启动前才检查环境）。
+        进度和结果通过 WebSocket 的 `engines`、`engine_update`、`engine_post`、`engine_commander_event`、`engine_member_event` 等消息跟进。协调者用工程输入读取工具分批读取规则，再组建执行者与验证者分工执行和复核。
 
         - `projectId`：在哪个项目里检查。
         - `requestId`：调用方生成的唯一 ID。同一个 `requestId` 重复提交返回同一个工程，不会重复执行；
@@ -3550,7 +3552,8 @@ paths:
         - `input`：工程的设置，`name`（工程名称）、`limits`（`concurrency`、`roundLimit`、`maxRetries`、
           `tokenLimit`、`timeLimitMin`）和 `reportTemplateId`（总报告所用模板的 ID，Markdown 模板或 HTML 模板都可以，
           没有默认值，不传回 `400`）必填；可选 `targets`（每行一个目标）、`presetIds`、`presetOptional`、
-          `verifiersEnabled`（是否启用独立验证者，省略默认开启）、`gateMode`（`auto` 或 `ai`）和 `schedule`（定时计划）。
+          `verifiersEnabled`（是否启用独立验证者，省略默认开启）、`gateMode`（`auto` 或 `ai`）、`schedule`（定时计划）和
+          `manualStart`（是否手动启动，`true` 表示只保存不启动，不能与 `schedule` 同时设置）。
         - `credentials`：选中的凭据，每项带 `id` 和 `revision`，只作为本轮的检查目标。
         - `requirements`：本轮的补充要求。
 

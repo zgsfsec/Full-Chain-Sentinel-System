@@ -27,6 +27,12 @@ function engineInput(value: unknown): SentinelEngineCreateInput {
 	if (input.verifiersEnabled !== undefined && typeof input.verifiersEnabled !== "boolean") {
 		throw new Error("验证者开关格式错误");
 	}
+	if (input.manualStart !== undefined && typeof input.manualStart !== "boolean") {
+		throw new Error("手动启动开关格式错误");
+	}
+	if (input.manualStart === true && input.schedule !== undefined) {
+		throw new Error("不能同时设置定时计划和手动启动");
+	}
 	// A security check is an engineering run the operator starts from a form: like any other, it names its report template.
 	const reportTemplateId = checkString(input.reportTemplateId, "报告模板", 200);
 	let schedule: SentinelEngineCreateInput["schedule"];
@@ -56,6 +62,7 @@ function engineInput(value: unknown): SentinelEngineCreateInput {
 		...(typeof input.verifiersEnabled === "boolean" ? { verifiersEnabled: input.verifiersEnabled } : {}),
 		gateMode: input.gateMode,
 		schedule,
+		...(typeof input.manualStart === "boolean" ? { manualStart: input.manualStart } : {}),
 		limits: {
 			concurrency: limits.concurrency as number,
 			roundLimit: limits.roundLimit as number,

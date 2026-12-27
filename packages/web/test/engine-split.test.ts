@@ -31,6 +31,7 @@ test("engagement splits carry over the shared configuration with one target per 
 		gateMode: "rule-block",
 		capabilities: { droid: true, ios: false, credentials: true, hives: true },
 		schedule: { timezone: "Asia/Shanghai", startAt: 1_800_000_000_000 },
+		manualStart: false,
 	};
 	const inputs = buildSplitCreateInputs(base, splitTaskLines(base.targets ?? ""), {
 		acceptanceGoal: "不应出现在工程目标里",
@@ -40,6 +41,23 @@ test("engagement splits carry over the shared configuration with one target per 
 	expect(inputs).toEqual([
 		{ ...base, name: "内网渗透 1", targets: "10.0.0.1" },
 		{ ...base, name: "内网渗透 2", targets: "10.0.0.2" },
+	]);
+});
+
+test("engagement splits keep the manual-start choice", () => {
+	const base: SentinelEngineCreateInput = {
+		name: "内网渗透",
+		targets: "10.0.0.1\n10.0.0.2",
+		reportTemplateId: "builtin-pentest",
+		doctrines: ["attack-defense-web"],
+		limits,
+		gateMode: "auto",
+		manualStart: true,
+	};
+	const inputs = buildSplitCreateInputs(base, splitTaskLines(base.targets ?? ""));
+	expect(inputs.map((input) => [input.name, input.manualStart])).toEqual([
+		["内网渗透 1", true],
+		["内网渗透 2", true],
 	]);
 });
 

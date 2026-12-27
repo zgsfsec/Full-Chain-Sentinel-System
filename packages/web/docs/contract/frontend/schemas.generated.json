@@ -5991,6 +5991,10 @@
 				"limits": {
 					"$ref": "#/$defs/SentinelEngineLimits"
 				},
+				"manualStart": {
+					"type": "boolean",
+					"description": "When true, the engine is saved without checking the environment or starting the coordinator; the operator starts it later with `engine_resume`. Cannot be combined with `schedule`."
+				},
 				"name": {
 					"type": "string"
 				},
@@ -11030,6 +11034,10 @@
 				},
 				"limits": {
 					"$ref": "#/$defs/SentinelEngineLimits"
+				},
+				"manualStart": {
+					"type": "boolean",
+					"description": "When true, the engine is saved without checking the environment or starting the coordinator; the operator starts it later with `engine_resume`. Cannot be combined with `schedule`."
 				},
 				"name": {
 					"type": "string"
@@ -28943,7 +28951,7 @@
 		}
 	},
 	"typesSource": {
-		"hash": "57fb3671676a6533a35025249abbf4167623da42cd83c9374e695a32907fd090",
+		"hash": "115729c7d857f9f39eb625e5524a01b43e577b01d9a322b7691be08278fb4d1c",
 		"files": [
 			"packages/agent/src/agent-loop.ts",
 			"packages/agent/src/agent.ts",

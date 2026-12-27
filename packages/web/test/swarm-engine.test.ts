@@ -375,9 +375,9 @@ async function setup(
 		startRun: async (overrides = {}, submission) => {
 			// Hold the environment check until the coordinator is attached, so the run
 			// starts the way it does in production but talks to a session a test can read.
-			// A scheduled run has no environment check until its start time.
+			// A scheduled or manual-start run does not check the environment at creation.
 			let release: () => void = () => {};
-			if (!overrides.schedule) {
+			if (!overrides.schedule && !overrides.manualStart) {
 				hooks.beforeStart.mockImplementationOnce(
 					() =>
 						new Promise<{ ok: boolean; error?: string }>((resolve) => {
@@ -622,6 +622,34 @@ describe("starting a run", () => {
 		expect(engine.status).toBe("paused");
 	});
 
+	test("a manual-start run is saved paused without a start check and starts on resume", async () => {
+		const h = await setup({ noRun: true });
+		const run = await h.startRun({ manualStart: true });
+		const saved = h.board(run);
+		expect(saved).toMatchObject({
+			status: "paused",
+			startedAt: null,
+			schedule: null,
+			pauseNote: "已保存，等待手动启动",
+		});
+		expect([h.hooks.beforeStart.mock.calls.length, run.coordinator.prompts.length]).toEqual([0, 0]);
+		expect(saved.members.map((item) => [item.role, item.status, item.stateReason])).toEqual([
+			["coordinator", "waiting", "idle"],
+		]);
+
+		h.attach(run);
+		const resuming = h.manager.resumeEngine(run.engineId);
+		await vi.waitFor(() => expect(run.coordinator.prompts).toHaveLength(1));
+		expect(run.coordinator.prompts[0]).toContain("Swarm 工程「内网打点」已启动");
+		run.coordinator.finish();
+		await resuming;
+		await drain();
+		const started = h.board(run);
+		expect(started.status).toBe("running");
+		expect(started.pauseNote).toBeNull();
+		expect(started.startedAt).toEqual(expect.any(Number));
+	});
+
 	test("bad input is refused before anything is stored", async () => {
 		const h = await setup({ noRun: true });
 		const cases: Array<[Partial<SentinelEngineCreateInput>, string]> = [
@@ -633,6 +661,11 @@ describe("starting a run", () => {
 			[{ gateMode: "ai" }, "未配置守门模型"],
 			[{ capabilities: { droid: "yes" as unknown as boolean } }, "工程能力开关格式错误"],
 			[{ verifiersEnabled: "no" as unknown as boolean }, "验证者开关格式错误"],
+			[{ manualStart: "yes" as unknown as boolean }, "手动启动开关格式错误"],
+			[
+				{ manualStart: true, schedule: { timezone: "UTC", startAt: START + HOUR } },
+				"不能同时设置定时计划和手动启动",
+			],
 		];
 		for (const [override, message] of cases) {
 			await expect(h.manager.createEngine(project(h.dir), input(override)), message).rejects.toThrow(message);

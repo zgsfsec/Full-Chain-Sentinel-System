@@ -4092,4 +4092,6 @@ export interface SentinelEngineCreateInput {
 	gateMode?: SentinelEngineGateMode;
 	capabilities?: Partial<SentinelEngineCapabilities>;
 	schedule?: SentinelEngineScheduleInput;
+	/** Save the run without starting it; the operator starts it later with `engine_resume`. Cannot be combined with `schedule`. */
+	manualStart?: boolean;
 }
