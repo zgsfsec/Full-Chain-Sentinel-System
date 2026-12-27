@@ -52,6 +52,7 @@ interface Harness {
 	requests: Array<{ deviceId: string; req: IosRequestInput }>;
 	pushes: Array<{ path: string }>;
 	guarded: string[];
+	tunnels: Array<{ deviceId: string; host: string; port: number }>;
 }
 
 function harness(
@@ -61,10 +62,15 @@ function harness(
 	const requests: Harness["requests"] = [];
 	const pushes: Harness["pushes"] = [];
 	const guarded: string[] = [];
+	const tunnels: Harness["tunnels"] = [];
 	const gateway: IosGatewayPort = {
 		onlineDevices: () => (device ? [device] : []),
-		openTunnel: async () =>
-			options.tunnelOk === true ? { ok: true, port: 41000, tunnelId: "it1" } : { ok: false, error: "设备不在线" },
+		openTunnel: async (deviceId, host, port) => {
+			tunnels.push({ deviceId, host, port });
+			return options.tunnelOk === true
+				? { ok: true, port: 41000, tunnelId: "it1" }
+				: { ok: false, error: "设备不在线" };
+		},
 		request: async (deviceId, req) => {
 			requests.push({ deviceId, req });
 			return options.reply?.(req) ?? { ok: true, code: 0, stdout: "", stderr: "" };
@@ -88,6 +94,7 @@ function harness(
 		requests,
 		pushes,
 		guarded,
+		tunnels,
 	};
 }
 
@@ -139,6 +146,42 @@ test("ios_frida_setup uses /usr/bin on a rootful device", async () => {
 	const rooted: IosToolContext = { ...ctx, workDir: () => dir };
 	await run(rooted, "ios_frida_setup", {});
 	expect(pushes.map((push) => push.path)).toEqual(["/usr/sbin/frida-server"]);
+});
+
+// Regression test for #15
+test("ios_frida_ps tunnels to the configured Frida port", async () => {
+	const { ctx, tunnels } = harness(deviceOf());
+	const configured: IosToolContext = { ...ctx, fridaPort: () => 47042 };
+	await run(configured, "ios_frida_ps", {});
+	expect(tunnels).toEqual([{ deviceId: "dev-1", host: "127.0.0.1", port: 47042 }]);
+});
+
+// Regression test for #15
+test("ios_frida_setup starts frida-server on the configured port and tunnels to it", async () => {
+	const dir = workDir();
+	writeFileSync(join(dir, "frida-server"), "fake");
+	const { ctx, requests, tunnels } = harness(deviceOf({ jailbreakForm: "rootless" }));
+	const configured: IosToolContext = { ...ctx, workDir: () => dir, fridaPort: () => 47042 };
+	const result = await run(configured, "ios_frida_setup", {});
+	expect(result.isError).toBe(true);
+	expect(textOf(result)).toContain("隧道建立失败");
+	const start = requests.find((entry) => entry.req.t === "exec");
+	if (start?.req.t !== "exec") throw new Error("expected an exec request");
+	expect(start.req.cmd).toContain("-l 127.0.0.1:47042");
+	expect(tunnels.map((tunnel) => tunnel.port)).toEqual([47042, 47042]);
+});
+
+// Regression test for #15
+test("ios_frida_setup keeps the default 27042 when no port is configured", async () => {
+	const dir = workDir();
+	writeFileSync(join(dir, "frida-server"), "fake");
+	const { ctx, requests, tunnels } = harness(deviceOf({ jailbreakForm: "rootless" }));
+	const rooted: IosToolContext = { ...ctx, workDir: () => dir };
+	await run(rooted, "ios_frida_setup", {});
+	const start = requests.find((entry) => entry.req.t === "exec");
+	if (start?.req.t !== "exec") throw new Error("expected an exec request");
+	expect(start.req.cmd).toContain("-l 127.0.0.1:27042");
+	expect(tunnels.map((tunnel) => tunnel.port)).toEqual([27042, 27042]);
 });
 
 test("ios_http_log needs frida-server before it can capture", async () => {

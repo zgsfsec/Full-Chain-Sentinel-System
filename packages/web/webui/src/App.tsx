@@ -607,6 +607,7 @@ export function App() {
 		listenConfig: { host: string; port: number } | null;
 		lanIps: string[];
 		certPin: string | null;
+		fridaPort: number;
 	}>({
 		enabled: false,
 		devices: [],
@@ -615,6 +616,7 @@ export function App() {
 		listenConfig: null,
 		lanIps: [],
 		certPin: null,
+		fridaPort: 27042,
 	});
 	/** iOS devices: tokens and the reverse gateway's device list. */
 	const [iosState, setIosState] = useState<{
@@ -625,6 +627,7 @@ export function App() {
 		listenConfig: { host: string; port: number } | null;
 		lanIps: string[];
 		certPin: string | null;
+		fridaPort: number;
 	}>({
 		enabled: false,
 		devices: [],
@@ -633,6 +636,7 @@ export function App() {
 		listenConfig: null,
 		lanIps: [],
 		certPin: null,
+		fridaPort: 27042,
 	});
 	/** Business modeling: the records of the active project, and the open drill-down. */
 	const [apiModels, setApiModels] = useState<SentinelApiModelSummary[]>([]);
@@ -1860,6 +1864,7 @@ export function App() {
 						listenConfig: message.listenConfig,
 						lanIps: message.lanIps,
 						certPin: message.certPin,
+						fridaPort: message.fridaPort,
 					});
 					break;
 				case "ios_state":
@@ -1871,6 +1876,7 @@ export function App() {
 						listenConfig: message.listenConfig,
 						lanIps: message.lanIps,
 						certPin: message.certPin,
+						fridaPort: message.fridaPort,
 					});
 					break;
 				case "api_model":
@@ -4175,6 +4181,7 @@ export function App() {
 							listen={droidState.listen}
 							listenConfig={droidState.listenConfig}
 							lanIps={droidState.lanIps}
+							fridaPort={droidState.fridaPort}
 							consoleUrl={location.origin}
 							send={send}
 						/>
@@ -4187,6 +4194,7 @@ export function App() {
 							listenConfig={iosState.listenConfig}
 							lanIps={iosState.lanIps}
 							certPin={iosState.certPin}
+							fridaPort={iosState.fridaPort}
 							consoleUrl={location.origin}
 							send={send}
 						/>

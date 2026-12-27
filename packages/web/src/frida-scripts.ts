@@ -287,8 +287,11 @@ export const FRIDA_SCRIPTS: Record<string, FridaScript> = {
 	anti_frida_bypass: {
 		name: "anti_frida_bypass",
 		summary:
-			"反调试/反 frida 绕过：ptrace 恒 0、strstr 拦 frida/gum/gadget 字符串、27042 端口 connect 探测失效。app 闪退或自行检测到 frida 时先跑这个（放在脚本列表第一个）",
+			"反调试/反 frida 绕过：ptrace 恒 0、strstr 拦 frida/gum/gadget 字符串、拦截对 Frida 端口（默认 27042，参数 port= 可改）的 connect 探测。app 闪退或自行检测到 frida 时先跑这个（放在脚本列表第一个）",
 		source: `(function () {
+  var ports = [27042];
+  var configured = parseInt(sp("port", "27042"), 10);
+  if (!isNaN(configured) && configured > 0 && configured <= 65535 && ports.indexOf(configured) < 0) ports.push(configured);
   var ptrace = Module.findExportByName(null, "ptrace");
   if (ptrace) {
     Interceptor.replace(ptrace, new NativeCallback(function () { return 0; }, "long", ["int", "int", "pointer", "pointer"]));
@@ -312,12 +315,10 @@ export const FRIDA_SCRIPTS: Record<string, FridaScript> = {
   if (connect) {
     Interceptor.attach(connect, {
       onEnter: function (args) {
-        // sockaddr_in: family(u16), port(u16, big-endian). 27042 = 0x69A2.
-        this.blocked =
-          Memory.readU16(args[1]) === 2 &&
-          Memory.readU8(args[1].add(2)) === 0x69 &&
-          Memory.readU8(args[1].add(3)) === 0xa2;
-        if (this.blocked) console.log("[*] blocked connect to 27042 (frida port probe)");
+        // sockaddr_in: family(u16), port(u16, big-endian).
+        var port = (Memory.readU8(args[1].add(2)) << 8) | Memory.readU8(args[1].add(3));
+        this.blocked = Memory.readU16(args[1]) === 2 && ports.indexOf(port) >= 0;
+        if (this.blocked) console.log("[*] blocked connect to " + port + " (frida port probe)");
       },
       onLeave: function (ret) { if (this.blocked) ret.replace(-1); },
     });
@@ -388,9 +389,12 @@ export function builtinScript(name: string): FridaScript | undefined {
  * Resolve one spec ("name", "name?key=value", or a custom path) into JS source.
  * Builtin names get the parameter prelude and an output banner; anything else
  * is returned unchanged so the caller can treat it as a work-directory path.
+ * `defaults` fills parameters the spec did not name, so the tool can pass the
+ * console-wide Frida port without requiring `?port=` on every call.
  */
 export function resolveBuiltinScript(
 	spec: string,
+	defaults: Record<string, string> = {},
 ): { name: string; source: string } | { path: string } | { error: string } {
 	const parsed = parseScriptSpec(spec);
 	const builtin = FRIDA_SCRIPTS[parsed.name];
@@ -402,6 +406,6 @@ export function resolveBuiltinScript(
 	}
 	return {
 		name: builtin.name,
-		source: `${prelude(parsed.params)}console.log("\\n===== ${scriptBanner(builtin.name)} =====");\n${builtin.source}`,
+		source: `${prelude({ ...defaults, ...parsed.params })}console.log("\\n===== ${scriptBanner(builtin.name)} =====");\n${builtin.source}`,
 	};
 }

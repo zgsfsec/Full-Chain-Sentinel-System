@@ -3206,6 +3206,10 @@ export const EN_MESSAGES: Record<string, string> = {
 	监听地址不能为空: "The listen address cannot be empty",
 	监听失败: "Failed to listen",
 	"监听失败：{error}": "Listen failed: {error}",
+	"Frida 端口": "Frida port",
+	保存端口: "Save port",
+	"安卓与 iOS 共用，默认 27042。droid_frida_setup / ios_frida_setup 会以 -l 127.0.0.1:<端口> 启动 frida-server，内置反调试脚本也按该端口注入。":
+		"Shared by Android and iOS; defaults to 27042. droid_frida_setup / ios_frida_setup start frida-server with -l 127.0.0.1:<port>, and the built-in anti-debugging scripts use the same port.",
 	监督: "Supervision",
 	"监督 episode 数据损坏": "Supervision episode data is corrupted",
 	"监督 · 调用输出": "Supervision · call output",

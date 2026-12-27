@@ -4,9 +4,9 @@
 
 | 项目 | 说明 |
 | --- | --- |
-| 上行消息 | 14 种 |
+| 上行消息 | 15 种 |
 | 下行消息 | 2 种 |
-| 处理代码 | `packages/web/src/server.ts` 第 4507–4519、4520–4523、4524–4531、4532–4539、4540–4547、4548–4551、4552–4559、4560–4567、4568–4581、4582–4585、4586–4593、4594–4601、4620–4623、4507–4519、4568–4581行 |
+| 处理代码 | `packages/web/src/server.ts` 第 4510–4523、4524–4527、4528–4535、4536–4543、4544–4551、4552–4555、4556–4563、4564–4571、4572–4579、4580–4594、4595–4598、4599–4606、4607–4614、4633–4636、4510–4523、4580–4594行 |
 
 字段形状以 `packages/web/src/protocol.ts` 为准（浏览器视角在 `packages/web/webui/src/types.ts`）。通用约定见 [README](README.md)。「字段」一行给出字段名、类型和类型定义里的注释。
 
@@ -174,6 +174,26 @@
 }
 ```
 
+### `set_frida_port`
+
+设置控制台全局 Frida 端口，安卓与 iOS 的 Frida 工具和内置反调试脚本共用（默认 27042）。
+
+| 项目 | 内容 |
+| --- | --- |
+| 字段 | `port`：number。frida-server 监听端口（1-65535），安卓与 iOS 共用，默认 27042 |
+| 回复请求方 | `error` |
+| 广播 | `droid_state`、`ios_state` |
+| 失败文案 | `端口必须在 1-65535 之间` |
+
+这条消息没有成功时的直接回复。保存成功后向所有控制台广播 `droid_state`、`ios_state`；处理中抛出的其它异常，原文作为 `error` 的文案返回。
+
+```json
+{
+	"type": "set_frida_port",
+	"port": 47042
+}
+```
+
 ### `ios_state`
 
 取 iOS 设备的状态，包括证书指纹。
@@ -301,7 +321,7 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 字段 | `enabled`：boolean。The viewed conversation's switch; device and token lists are global.；`devices`：DroidDevice[]；`tokens`：DroidToken[]；`listen`：{ host: string; port: number } | null。The dedicated reverse listener, when it is bound.；`listenConfig`：{ host: string; port: number } | null。What the operator picked (may differ from `listen` when it failed to bind).；`lanIps`：string[]。Non-internal IPv4 addresses of the server, for the listen picker. |
+| 字段 | `enabled`：boolean。The viewed conversation's switch; device and token lists are global.；`devices`：DroidDevice[]；`tokens`：DroidToken[]；`listen`：{ host: string; port: number } | null。The dedicated reverse listener, when it is bound.；`listenConfig`：{ host: string; port: number } | null。What the operator picked (may differ from `listen` when it failed to bind).；`lanIps`：string[]。Non-internal IPv4 addresses of the server, for the listen picker.；`fridaPort`：number。Console-wide frida-server port, shared by Android and iOS tools; default 27042. |
 | 发送时机 | 回复 `droid_state` 时，只发给发出消息的连接；由 `broadcastDroidDevices` 发送 |
 
 ```json
@@ -365,7 +385,8 @@
 	"lanIps": [
 		"192.168.10.43",
 		"10.211.55.2"
-	]
+	],
+	"fridaPort": 27042
 }
 ```
 
@@ -375,7 +396,7 @@ iOS 设备的状态：设备、令牌、监听地址、本机的局域网地址�
 
 | 项目 | 内容 |
 | --- | --- |
-| 字段 | `enabled`：boolean。The viewed conversation's switch; device and token lists are global.；`devices`：IosDevice[]；`tokens`：IosToken[]；`listen`：{ host: string; port: number } | null；`listenConfig`：{ host: string; port: number } | null；`lanIps`：string[]；`certPin`：string | null。SHA-256 of the console's leaf certificate, for wss pinning. |
+| 字段 | `enabled`：boolean。The viewed conversation's switch; device and token lists are global.；`devices`：IosDevice[]；`tokens`：IosToken[]；`listen`：{ host: string; port: number } | null；`listenConfig`：{ host: string; port: number } | null；`lanIps`：string[]；`certPin`：string | null。SHA-256 of the console's leaf certificate, for wss pinning.；`fridaPort`：number。Console-wide frida-server port, shared by Android and iOS tools; default 27042. |
 | 发送时机 | 回复 `ios_state` 时，只发给发出消息的连接；由 `broadcastIosDevices` 发送 |
 
 ```json
@@ -448,6 +469,7 @@ iOS 设备的状态：设备、令牌、监听地址、本机的局域网地址�
 		"192.168.10.43",
 		"10.211.55.2"
 	],
-	"certPin": "9a5c3f7e1b8d2a4f6c0e9b7d5a3c1f8e2b6d4a0c8f7e5b3d1a9c6f4e2b0d8a6c"
+	"certPin": "9a5c3f7e1b8d2a4f6c0e9b7d5a3c1f8e2b6d4a0c8f7e5b3d1a9c6f4e2b0d8a6c",
+	"fridaPort": 27042
 }
 ```

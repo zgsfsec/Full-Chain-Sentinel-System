@@ -28,7 +28,7 @@ function device(overrides: Partial<DroidDevice> = {}): DroidDevice {
 	};
 }
 
-function render(devices: DroidDevice[]): string {
+function render(devices: DroidDevice[], fridaPort = 27042): string {
 	return renderToStaticMarkup(
 		createElement(DroidPage, {
 			connected: true,
@@ -37,6 +37,7 @@ function render(devices: DroidDevice[]): string {
 			listen: { host: "0.0.0.0", port: 9944 },
 			listenConfig: { host: "0.0.0.0", port: 9944 },
 			lanIps: ["192.168.1.10"],
+			fridaPort,
 			consoleUrl: "http://127.0.0.1:9944",
 			send: () => {},
 		}),
@@ -61,4 +62,12 @@ test("a disconnected device stays 离线 with its last seen time", () => {
 	const html = render([device({ online: false })]);
 	expect(html).toContain("离线 ·");
 	expect(html).toContain("0/1 台在线");
+});
+
+// Regression test for #15
+test("the page shows the console-wide Frida port card", () => {
+	const html = render([], 47042);
+	expect(html).toContain("Frida 端口");
+	expect(html).toContain("47042");
+	expect(html).toContain("保存端口");
 });

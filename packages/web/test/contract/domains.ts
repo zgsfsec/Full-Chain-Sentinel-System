@@ -312,6 +312,7 @@ export const DOMAINS = {
 			"droid_set_enabled",
 			"droid_set_listen",
 			"ios_set_listen",
+			"set_frida_port",
 			"ios_state",
 			"ios_token_create",
 			"ios_device_rename",

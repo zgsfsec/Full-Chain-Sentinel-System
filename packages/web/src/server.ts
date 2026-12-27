@@ -245,6 +245,7 @@ const LOCAL_DISABLED_MESSAGES = new Set<string>([
 	"droid_device_remove",
 	"droid_set_enabled",
 	"droid_set_listen",
+	"set_frida_port",
 	"ios_set_listen",
 	"ios_state",
 	"ios_token_create",
@@ -1116,6 +1117,7 @@ export async function startSentinelServer(
 			listen: droidGateway.listenInfo() ?? null,
 			listenConfig: runtime.droidListenConfig(),
 			lanIps: lanIps(),
+			fridaPort: runtime.getFridaPort(),
 		});
 	}
 
@@ -1131,6 +1133,7 @@ export async function startSentinelServer(
 			listenConfig: runtime.iosListenConfig(),
 			lanIps: lanIps(),
 			certPin,
+			fridaPort: runtime.getFridaPort(),
 		});
 	}
 
@@ -4514,6 +4517,7 @@ export async function startSentinelServer(
 						listen: droidGateway.listenInfo() ?? null,
 						listenConfig: runtime.droidListenConfig(),
 						lanIps: lanIps(),
+						fridaPort: runtime.getFridaPort(),
 					});
 					return;
 				}
@@ -4565,6 +4569,14 @@ export async function startSentinelServer(
 					}
 					return;
 				}
+				case "set_frida_port": {
+					try {
+						runtime.setFridaPort(message.port);
+					} catch (error) {
+						sendError(socket, error instanceof Error ? error.message : String(error));
+					}
+					return;
+				}
 				case "ios_state": {
 					const state = runtime.iosState();
 					sendTo(socket, {
@@ -4576,6 +4588,7 @@ export async function startSentinelServer(
 						listenConfig: runtime.iosListenConfig(),
 						lanIps: lanIps(),
 						certPin,
+						fridaPort: runtime.getFridaPort(),
 					});
 					return;
 				}

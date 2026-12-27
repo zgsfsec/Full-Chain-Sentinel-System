@@ -35,13 +35,13 @@
 | [资产测绘与 Web 搜索配置](discovery.md) | 9 | 4 |
 | [POC 库与订阅](pocs.md) | 8 | 5 |
 | [业务建模](modeling.md) | 7 | 4 |
-| [安卓与 iOS 设备](devices.md) | 14 | 2 |
+| [安卓与 iOS 设备](devices.md) | 15 | 2 |
 | [凭证、报告开关与 MCP 服务器](credentials-mcp.md) | 8 | 2 |
 | [代码情报](code-intel.md) | 19 | 8 |
 | [工程模式](engine.md) | 22 | 11 |
 | [插件与插件主机](plugins.md) | 20 | 9 |
 | [监督](supervisor.md) | 11 | 9 |
-| 合计 | 254 | 137 |
+| 合计 | 255 | 137 |
 
 ## 每份文档的结构
 

@@ -54,6 +54,8 @@ export interface DroidToolContext {
 	 * Chinese reason when it must not.
 	 */
 	guard: (deviceName: string, command: string) => Promise<string>;
+	/** Console-wide frida-server port; omitted means 27042 (unit tests). */
+	fridaPort?: () => number;
 }
 
 function failure(text: string): AgentToolResult<{ ok: boolean }> {

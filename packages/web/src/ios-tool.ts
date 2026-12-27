@@ -103,6 +103,8 @@ export interface IosToolContext {
 	 * Chinese reason when it must not.
 	 */
 	guard: (deviceName: string, command: string) => Promise<string>;
+	/** Console-wide frida-server port; omitted means 27042 (unit tests). */
+	fridaPort?: () => number;
 	/**
 	 * The active project, for tools that write into the evidence store
 	 * (ios_http_log, ios_capture_pull). Absent in unit tests and when the

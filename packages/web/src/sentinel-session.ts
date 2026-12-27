@@ -109,6 +109,7 @@ import {
 	toContainerWorkPath,
 	writeFile,
 } from "./files.ts";
+import { readFridaConfig, writeFridaConfig } from "./frida-config.ts";
 import { createFridaTools, FRIDA_TOOL_NAMES } from "./frida-tool.ts";
 import {
 	buildJudgeInput,
@@ -3624,6 +3625,19 @@ export class SentinelRuntime {
 		this.hooks.onDroidChange();
 	}
 
+	/** The console-wide Frida port shared by the Android and iOS Frida tools. */
+	getFridaPort(): number {
+		return readFridaConfig(this.agentDir).port;
+	}
+
+	/** Persist the global Frida port and push the new value to both device pages. */
+	setFridaPort(port: number): void {
+		if (!Number.isInteger(port) || port < 1 || port > 65_535) throw new Error(t("端口必须在 1-65535 之间"));
+		writeFridaConfig(this.agentDir, { port });
+		this.hooks.onDroidChange();
+		this.hooks.onIosChange();
+	}
+
 	private createDroidToolContext(managed: ManagedSession): DroidToolContext {
 		return {
 			gateway: () => this.droidGateway,
@@ -3632,6 +3646,7 @@ export class SentinelRuntime {
 			containerRoot: () => managed.containerRoot,
 			workDir: () => managed.projectWorkDir,
 			guard: (deviceName, command) => this.guardDroidCommand(managed, deviceName, command),
+			fridaPort: () => this.getFridaPort(),
 		};
 	}
 
@@ -3925,6 +3940,7 @@ export class SentinelRuntime {
 			project: () =>
 				managed.projectId ? { id: managed.projectId, name: managed.projectName ?? t("未命名项目") } : null,
 			store: () => this.captures,
+			fridaPort: () => this.getFridaPort(),
 		};
 	}
 

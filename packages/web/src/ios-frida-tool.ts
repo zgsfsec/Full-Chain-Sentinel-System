@@ -3,9 +3,10 @@
  *
  * The plumbing is the Android one: frida-server runs on the device, the
  * container's frida CLI reaches it through a loopback tunnel the gateway
- * bridges to the device's 127.0.0.1:27042. iOS differs in two places: the
- * binary path depends on the jailbreak form (rootless lives under /var/jb) and
- * the builtin scripts are Objective-C level, not Java.
+ * bridges to the device's 127.0.0.1:<port>, where the port is the console-wide
+ * Frida setting (default 27042). iOS differs in two places: the binary path
+ * depends on the jailbreak form (rootless lives under /var/jb) and the builtin
+ * scripts are Objective-C level, not Java.
  */
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -14,6 +15,7 @@ import type { AgentToolResult, ToolDefinition } from "@earendil-works/pi-coding-
 import { defineTool } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { containerPathFor, execInContainer } from "./docker.ts";
+import { normalizeFridaPort } from "./frida-config.ts";
 import { iosBuiltinScriptNames, resolveIosBuiltinScript } from "./frida-scripts-ios.ts";
 import { sectionOutput } from "./frida-tool.ts";
 import type { IosDevice } from "./ios.ts";
@@ -31,10 +33,14 @@ export const IOS_FRIDA_TOOL_NAMES: readonly string[] = [
 ];
 
 const CONTAINER_HOST = "host.docker.internal";
-const FRIDA_PORT = 27042;
 
 function failure(text: string): AgentToolResult<{ ok: boolean }> {
 	return { content: [{ type: "text", text }], details: { ok: false }, isError: true };
+}
+
+/** The configured frida-server port on the device (default 27042). */
+function fridaPort(ctx: IosToolContext): number {
+	return normalizeFridaPort(ctx.fridaPort?.());
 }
 
 /** Same picking rule as the iOS tools, but the caller needs the whole record. */
@@ -64,8 +70,9 @@ function deviceFridaPath(device: IosDevice): string {
 async function tunnelAddress(
 	gateway: IosGatewayPort,
 	deviceId: string,
+	targetPort: number,
 ): Promise<{ ok: true; address: string; port: number } | { ok: false; error: string }> {
-	const opened = await gateway.openTunnel(deviceId, "127.0.0.1", FRIDA_PORT);
+	const opened = await gateway.openTunnel(deviceId, "127.0.0.1", targetPort);
 	if (!opened.ok || !opened.port) return { ok: false, error: opened.error ?? "隧道建立失败" };
 	return { ok: true, address: `${CONTAINER_HOST}:${opened.port}`, port: opened.port };
 }
@@ -124,7 +131,7 @@ export async function runFrida(
 ): Promise<{ ok: true; text: string; output: string } | { ok: false; error: string }> {
 	const gateway = ctx.gateway();
 	if (!gateway) return { ok: false, error: "设备网关未启动" };
-	const tunnel = await tunnelAddress(gateway, device.id);
+	const tunnel = await tunnelAddress(gateway, device.id, fridaPort(ctx));
 	if (!tunnel.ok) return { ok: false, error: `隧道建立失败：${tunnel.error}（先运行 ios_frida_setup）` };
 	const materialized = materializeScripts(ctx, specs);
 	if ("error" in materialized) return { ok: false, error: materialized.error };
@@ -150,7 +157,7 @@ export function createIosFridaTools(ctx: IosToolContext): ToolDefinition[] {
 		label: "Push and start frida-server on the iPhone",
 		defaultActive: false,
 		description:
-			"Push frida-server to the jailbroken iPhone and start it, then verify the version through the tunnel. Expects the binary at /work/frida-server in the work directory; download the ios-arm64 or ios-arm64e build matching the container's frida version. The target path follows the jailbreak form (/var/jb/usr/bin for rootless, /usr/bin for rootful). Safe to re-run: it restarts the daemon.",
+			"Push frida-server to the jailbroken iPhone and start it listening on 127.0.0.1:<configured Frida port> (default 27042, set in the 安卓设备/iOS 设备 page), then verify the version through the tunnel. Expects the binary at /work/frida-server in the work directory; download the ios-arm64 or ios-arm64e build matching the container's frida version. The target path follows the jailbreak form (/var/jb/usr/bin for rootless, /usr/bin for rootful). Safe to re-run: it restarts the daemon.",
 		promptSnippet: "Push and start frida-server on the iPhone",
 		promptGuidelines: [
 			"Check the container's frida version first (frida --version) and download the matching frida-server ios-arm64 build",
@@ -169,7 +176,8 @@ export function createIosFridaTools(ctx: IosToolContext): ToolDefinition[] {
 			if (!gateway) return failure("设备网关未启动");
 			// The device may already run the official re.frida.server package: probe
 			// through the tunnel before demanding a local binary to push.
-			const existing = await tunnelAddress(gateway, picked.id);
+			const port = fridaPort(ctx);
+			const existing = await tunnelAddress(gateway, picked.id, port);
 			if (existing.ok) {
 				const probe = await inContainer(ctx, `frida-ps -H ${existing.address} | head -3`, 20_000);
 				if (probe.code === 0) {
@@ -202,14 +210,14 @@ export function createIosFridaTools(ctx: IosToolContext): ToolDefinition[] {
 				picked.id,
 				{
 					t: "exec",
-					cmd: `chmod 755 ${remote}; nohup ${remote} > /var/log/frida-server.log 2>&1 & sleep 2; (pgrep -f frida-server || ps -A | grep frida-server) | head -5; tail -5 /var/log/frida-server.log 2>/dev/null`,
+					cmd: `chmod 755 ${remote}; nohup ${remote} -l 127.0.0.1:${port} > /var/log/frida-server.log 2>&1 & sleep 2; (pgrep -f frida-server || ps -A | grep frida-server) | head -5; tail -5 /var/log/frida-server.log 2>/dev/null`,
 					asRoot: false,
 					timeoutMs: 30_000,
 				},
 				{ timeoutMs: 40_000 },
 			);
 			if (!start.ok) return failure(`启动失败：${start.error ?? "未知错误"}`);
-			const tunnel = await tunnelAddress(gateway, picked.id);
+			const tunnel = await tunnelAddress(gateway, picked.id, port);
 			if (!tunnel.ok) return failure(`隧道建立失败：${tunnel.error}`);
 			const version = await inContainer(ctx, `frida-ps -H ${tunnel.address} | head -5`, 30_000);
 			if (version.code !== 0) {
@@ -245,7 +253,7 @@ export function createIosFridaTools(ctx: IosToolContext): ToolDefinition[] {
 			if (typeof picked === "string") return failure(picked);
 			const gateway = ctx.gateway();
 			if (!gateway) return failure("设备网关未启动");
-			const tunnel = await tunnelAddress(gateway, picked.id);
+			const tunnel = await tunnelAddress(gateway, picked.id, fridaPort(ctx));
 			if (!tunnel.ok) return failure(`隧道建立失败：${tunnel.error}（先运行 ios_frida_setup）`);
 			const flags = params.applications === true ? "-ai" : "";
 			const result = await inContainer(ctx, `frida-ps -H ${tunnel.address} ${flags} | head -150`, 30_000);

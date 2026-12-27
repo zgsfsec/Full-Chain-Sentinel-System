@@ -23349,6 +23349,21 @@
 				"executorId"
 			]
 		},
+		"Ws.client.set_frida_port": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "set_frida_port"
+				},
+				"port": {
+					"type": "number"
+				}
+			},
+			"required": [
+				"type",
+				"port"
+			]
+		},
 		"Ws.client.set_global_mode": {
 			"type": "object",
 			"properties": {
@@ -25157,6 +25172,10 @@
 					"type": "boolean",
 					"description": "The viewed conversation's switch; device and token lists are global."
 				},
+				"fridaPort": {
+					"type": "number",
+					"description": "Console-wide frida-server port, shared by Android and iOS tools; default 27042."
+				},
 				"lanIps": {
 					"type": "array",
 					"description": "Non-internal IPv4 addresses of the server, for the listen picker.",
@@ -25216,7 +25235,8 @@
 				"tokens",
 				"listen",
 				"listenConfig",
-				"lanIps"
+				"lanIps",
+				"fridaPort"
 			]
 		},
 		"Ws.server.engine_board": {
@@ -25841,6 +25861,10 @@
 					"type": "boolean",
 					"description": "The viewed conversation's switch; device and token lists are global."
 				},
+				"fridaPort": {
+					"type": "number",
+					"description": "Console-wide frida-server port, shared by Android and iOS tools; default 27042."
+				},
 				"lanIps": {
 					"type": "array",
 					"items": {
@@ -25898,7 +25922,8 @@
 				"listen",
 				"listenConfig",
 				"lanIps",
-				"certPin"
+				"certPin",
+				"fridaPort"
 			]
 		},
 		"Ws.server.judge_test_result": {
@@ -28343,6 +28368,9 @@
 		"Ws.client.set_executor_proxy": {
 			"$ref": "#/$defs/Ws.client.set_executor_proxy"
 		},
+		"Ws.client.set_frida_port": {
+			"$ref": "#/$defs/Ws.client.set_frida_port"
+		},
 		"Ws.client.set_global_mode": {
 			"$ref": "#/$defs/Ws.client.set_global_mode"
 		},
@@ -28951,7 +28979,7 @@
 		}
 	},
 	"typesSource": {
-		"hash": "af8486a18a605dd824d39c47842be15723f4acd69ca1e87526cefb3eab33cae0",
+		"hash": "0e183e9b04541c92c76ad0648e57e663aee1ad66551b0fdbd7ed715a0c8f542d",
 		"files": [
 			"packages/agent/src/agent-loop.ts",
 			"packages/agent/src/agent.ts",
@@ -29549,6 +29577,7 @@
 			"packages/web/src/engine.ts",
 			"packages/web/src/executors.ts",
 			"packages/web/src/files.ts",
+			"packages/web/src/frida-config.ts",
 			"packages/web/src/frida-scripts-ios.ts",
 			"packages/web/src/frida-scripts.ts",
 			"packages/web/src/frida-tool.ts",

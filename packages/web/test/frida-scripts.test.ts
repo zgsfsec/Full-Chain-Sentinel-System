@@ -58,6 +58,26 @@ test("ssl_pinning_bypass covers the OkHttp 4.x renamed check", () => {
 	expect(script?.source).toContain("NetworkSecurityTrustManager");
 });
 
+// Regression test for #15
+test("resolveBuiltinScript fills default params and lets explicit params win", () => {
+	const defaults = resolveBuiltinScript("anti_frida_bypass", { port: "47042" });
+	if (!("name" in defaults)) throw new Error(`expected builtin, got ${JSON.stringify(defaults)}`);
+	expect(defaults.source).toContain('{"port":"47042"}');
+	expect(defaults.source).toContain('sp("port"');
+
+	const explicit = resolveBuiltinScript("anti_frida_bypass?port=48000", { port: "47042" });
+	if (!("name" in explicit)) throw new Error(`expected builtin, got ${JSON.stringify(explicit)}`);
+	expect(explicit.source).toContain('{"port":"48000"}');
+	expect(explicit.source).not.toContain('"47042"');
+});
+
+test("anti_frida_bypass blocks both 27042 and the configured port", () => {
+	const script = builtinScript("anti_frida_bypass");
+	expect(script?.source).toContain("var ports = [27042]");
+	expect(script?.source).toContain('sp("port", "27042")');
+	expect(script?.source).toContain("ports.indexOf(port) >= 0");
+});
+
 test("every builtin declares a summary and mentions its failure mode", () => {
 	const names = builtinScriptNames();
 	expect(names.length).toBeGreaterThanOrEqual(8);

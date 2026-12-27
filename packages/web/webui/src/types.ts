@@ -2553,6 +2553,7 @@ export type SentinelClientMessage =
 	| { type: "droid_device_remove"; id: string }
 	| { type: "droid_set_enabled"; enabled: boolean }
 	| { type: "droid_set_listen"; host: string; port: number }
+	| { type: "set_frida_port"; port: number }
 	/** The iOS device page: tokens and devices (no dedicated listener). */
 	| { type: "ios_state" }
 	| { type: "ios_token_create"; label: string }
@@ -2799,6 +2800,7 @@ export type SentinelServerMessage =
 			listenConfig: { host: string; port: number } | null;
 			lanIps: string[];
 			certPin: string | null;
+			fridaPort: number;
 	  }
 	| {
 			type: "ios_state";
@@ -2809,6 +2811,7 @@ export type SentinelServerMessage =
 			listenConfig: { host: string; port: number } | null;
 			lanIps: string[];
 			certPin: string | null;
+			fridaPort: number;
 	  }
 	| { type: "supervisor_state"; supervisor: SentinelSupervisorView | null }
 	| { type: "supervisor_episode"; episode: SentinelSupervisorEpisode; calls: SentinelSupervisorCall[] }

@@ -3,9 +3,10 @@
  *
  * frida-server runs on the rooted device; the agent's frida CLI runs in the
  * project container and reaches it through a loopback TCP tunnel the gateway
- * bridges into the device's 127.0.0.1:27042. The tools hide that plumbing: setup
- * pushes and starts frida-server, the other tools open the tunnel (reusing a live
- * one for the same port) and run the CLI inside the container.
+ * bridges into the device's 127.0.0.1:<port>. The port is the console-wide
+ * Frida setting (default 27042). The tools hide that plumbing: setup pushes and
+ * starts frida-server, the other tools open the tunnel (reusing a live one for
+ * the same port) and run the CLI inside the container.
  */
 
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync, writeSync } from "node:fs";
@@ -15,6 +16,7 @@ import { defineTool } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { containerPathFor, execInContainer } from "./docker.ts";
 import type { DroidToolContext } from "./droid-tool.ts";
+import { normalizeFridaPort } from "./frida-config.ts";
 import { builtinScriptNames, resolveBuiltinScript, scriptBanner } from "./frida-scripts.ts";
 
 export const FRIDA_TOOL_NAMES: readonly string[] = [
@@ -31,6 +33,11 @@ const SCRIPT_OUTPUT_BUDGET = 6000;
 
 function failure(text: string): AgentToolResult<{ ok: boolean }> {
 	return { content: [{ type: "text", text }], details: { ok: false }, isError: true };
+}
+
+/** The configured frida-server port on the device (default 27042). */
+function fridaPort(ctx: DroidToolContext): number {
+	return normalizeFridaPort(ctx.fridaPort?.());
 }
 
 /** Same device picking rule as the droid tools; kept local to avoid a cycle. */
@@ -85,7 +92,7 @@ async function materializeScripts(
 	const names: string[] = [];
 	for (let index = 0; index < specs.length; index++) {
 		const spec = specs[index]!.trim();
-		const resolved = resolveBuiltinScript(spec);
+		const resolved = resolveBuiltinScript(spec, { port: String(fridaPort(ctx)) });
 		if ("error" in resolved) return { error: resolved.error };
 		if ("name" in resolved) {
 			// Params make the same builtin resolve differently; index keeps runs apart.
@@ -136,7 +143,7 @@ export function createFridaTools(ctx: DroidToolContext): ToolDefinition[] {
 		label: "Push and start frida-server",
 		defaultActive: false,
 		description:
-			"Push frida-server to the device and start it as root, then verify the version through the tunnel. Expects the frida-server binary at /work/frida-server in the work directory (download the android-arm64 build matching the container's frida version; the error names both when missing). Safe to re-run: it restarts the daemon.",
+			"Push frida-server to the device and start it as root listening on 127.0.0.1:<configured Frida port> (default 27042, set in the 安卓设备/iOS 设备 page), then verify the version through the tunnel. Expects the frida-server binary at /work/frida-server in the work directory (download the android-arm64 build matching the container's frida version; the error names both when missing). Safe to re-run: it restarts the daemon.",
 		promptSnippet: "Push and start frida-server on the device, verified through the tunnel",
 		promptGuidelines: [
 			"Check the container's frida version first (frida --version) and download the matching frida-server android-arm64 build",
@@ -166,14 +173,15 @@ export function createFridaTools(ctx: DroidToolContext): ToolDefinition[] {
 				timeoutMs: 120_000,
 			});
 			if (!push.ok) return failure(`推送失败：${push.error ?? "未知错误"}`);
+			const port = fridaPort(ctx);
 			const start = await gateway.request(picked.id, {
 				t: "exec",
-				cmd: `chmod 755 ${DEVICE_FRIDA}; su -c "nohup ${DEVICE_FRIDA} > /dev/null 2>&1 &"; sleep 1; su -c "netstat -tlnp 2>/dev/null | grep 27042 || ps -A | grep frida"`,
+				cmd: `chmod 755 ${DEVICE_FRIDA}; su -c "nohup ${DEVICE_FRIDA} -l 127.0.0.1:${port} > /dev/null 2>&1 &"; sleep 1; su -c "netstat -tlnp 2>/dev/null | grep ${port} || ps -A | grep frida"`,
 				asRoot: false,
 				timeoutMs: 20_000,
 			});
 			if (!start.ok) return failure(`启动失败：${start.error ?? "未知错误"}`);
-			const tunnel = await tunnelAddress(ctx, picked.id, 27042);
+			const tunnel = await tunnelAddress(ctx, picked.id, port);
 			if (!tunnel.ok) return failure(`隧道建立失败：${tunnel.error}`);
 			const version = await inContainer(ctx, `frida-ps -H ${tunnel.address} | head -5`, 30_000);
 			if (version.code !== 0) {
@@ -205,7 +213,7 @@ export function createFridaTools(ctx: DroidToolContext): ToolDefinition[] {
 		async execute(_toolCallId, params): Promise<AgentToolResult<{ ok: boolean }>> {
 			const picked = pickDevice(ctx, params.device);
 			if (typeof picked === "string") return failure(picked);
-			const tunnel = await tunnelAddress(ctx, picked.id, 27042);
+			const tunnel = await tunnelAddress(ctx, picked.id, fridaPort(ctx));
 			if (!tunnel.ok) return failure(`隧道建立失败：${tunnel.error}（先运行 droid_frida_setup）`);
 			const flags = params.applications === true ? "-aiai" : "-ai";
 			const version = await inContainer(ctx, `frida-ps -H ${tunnel.address} ${flags} | head -120`, 30_000);
@@ -249,7 +257,7 @@ export function createFridaTools(ctx: DroidToolContext): ToolDefinition[] {
 		async execute(_toolCallId, params): Promise<AgentToolResult<{ ok: boolean }>> {
 			const picked = pickDevice(ctx, params.device);
 			if (typeof picked === "string") return failure(picked);
-			const tunnel = await tunnelAddress(ctx, picked.id, 27042);
+			const tunnel = await tunnelAddress(ctx, picked.id, fridaPort(ctx));
 			if (!tunnel.ok) return failure(`隧道建立失败：${tunnel.error}（先运行 droid_frida_setup）`);
 
 			const materialized = await materializeScripts(ctx, params.scripts);
@@ -306,7 +314,7 @@ export function createFridaTools(ctx: DroidToolContext): ToolDefinition[] {
 			if (typeof picked === "string") return failure(picked);
 			const gateway = ctx.gateway();
 			if (!gateway) return failure("设备网关未启动");
-			const tunnel = await tunnelAddress(ctx, picked.id, 27042);
+			const tunnel = await tunnelAddress(ctx, picked.id, fridaPort(ctx));
 			if (!tunnel.ok) return failure(`隧道建立失败：${tunnel.error}（先运行 droid_frida_setup）`);
 
 			const resolved = resolveBuiltinScript("dex_dump");

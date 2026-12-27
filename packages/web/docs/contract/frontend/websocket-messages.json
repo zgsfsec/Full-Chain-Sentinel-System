@@ -2,7 +2,7 @@
 	"$schema": "https://json-schema.org/draft/2020-12/schema",
 	"$comment": "由 scripts/generate-contract-api.mjs 生成，不要手改。WebSocket `/ws` 上每一种消息的结构、样例和服务端的回应。",
 	"title": "全链哨兵 WebSocket 消息",
-	"description": "一帧一条 JSON 对象，`type` 是消息名，其余字段平铺在同一层。`messages.client` 是浏览器发给服务端的 254 种，`messages.server` 是服务端发给浏览端的 137 种。\n每条的 `schema` 指向 `$defs` 里的 JSON Schema（draft 2020-12），`example` 是一个符合它的样例。\n上行消息另有 `replies`（只回给发出消息的连接的消息）、`broadcasts`（发给所有连接的消息）、`failures`（处理失败时回的 `error` 文案）；\n下行消息另有 `sentWhen`（什么情况下发出）。`domain` 是功能域，完整说明在 docs/contract/websocket/<domain>.md。\n每种消息的完整说明在 docs/contract/websocket/ 下，先读 connection.md。",
+	"description": "一帧一条 JSON 对象，`type` 是消息名，其余字段平铺在同一层。`messages.client` 是浏览器发给服务端的 255 种，`messages.server` 是服务端发给浏览端的 137 种。\n每条的 `schema` 指向 `$defs` 里的 JSON Schema（draft 2020-12），`example` 是一个符合它的样例。\n上行消息另有 `replies`（只回给发出消息的连接的消息）、`broadcasts`（发给所有连接的消息）、`failures`（处理失败时回的 `error` 文案）；\n下行消息另有 `sentWhen`（什么情况下发出）。`domain` 是功能域，完整说明在 docs/contract/websocket/<domain>.md。\n每种消息的完整说明在 docs/contract/websocket/ 下，先读 connection.md。",
 	"connection": {
 		"path": "/ws",
 		"url": "{{wsHost}}/ws",
@@ -124,7 +124,7 @@
 		"devices": {
 			"title": "安卓与 iOS 设备",
 			"document": "../websocket/devices.md",
-			"client": 14,
+			"client": 15,
 			"server": 2
 		},
 		"credentials-mcp": {
@@ -3615,6 +3615,26 @@
 					"type": "ios_set_listen",
 					"host": "0.0.0.0",
 					"port": 9945
+				}
+			},
+			"set_frida_port": {
+				"domain": "devices",
+				"description": "设置控制台全局 Frida 端口，安卓与 iOS 的 Frida 工具和内置反调试脚本共用（默认 27042）。",
+				"fields": "`port`：number。frida-server 监听端口（1-65535），安卓与 iOS 共用，默认 27042",
+				"replies": [
+					"error"
+				],
+				"broadcasts": [
+					"droid_state",
+					"ios_state"
+				],
+				"failures": "`端口必须在 1-65535 之间`",
+				"schema": {
+					"$ref": "#/$defs/Ws.client.set_frida_port"
+				},
+				"example": {
+					"type": "set_frida_port",
+					"port": 47042
 				}
 			},
 			"ios_state": {
@@ -9579,7 +9599,7 @@
 			"droid_state": {
 				"domain": "devices",
 				"description": "安卓设备的状态：设备、令牌、监听地址和本机的局域网地址。",
-				"fields": "`enabled`：boolean。The viewed conversation's switch; device and token lists are global.；`devices`：DroidDevice[]；`tokens`：DroidToken[]；`listen`：{ host: string; port: number } | null。The dedicated reverse listener, when it is bound.；`listenConfig`：{ host: string; port: number } | null。What the operator picked (may differ from `listen` when it failed to bind).；`lanIps`：string[]。Non-internal IPv4 addresses of the server, for the listen picker.",
+				"fields": "`enabled`：boolean。The viewed conversation's switch; device and token lists are global.；`devices`：DroidDevice[]；`tokens`：DroidToken[]；`listen`：{ host: string; port: number } | null。The dedicated reverse listener, when it is bound.；`listenConfig`：{ host: string; port: number } | null。What the operator picked (may differ from `listen` when it failed to bind).；`lanIps`：string[]。Non-internal IPv4 addresses of the server, for the listen picker.；`fridaPort`：number。Console-wide frida-server port, shared by Android and iOS tools; default 27042.",
 				"sentWhen": "回复 `droid_state` 时，只发给发出消息的连接；由 `broadcastDroidDevices` 发送",
 				"schema": {
 					"$ref": "#/$defs/Ws.server.droid_state"
@@ -9644,13 +9664,14 @@
 					"lanIps": [
 						"192.168.10.43",
 						"10.211.55.2"
-					]
+					],
+					"fridaPort": 27042
 				}
 			},
 			"ios_state": {
 				"domain": "devices",
 				"description": "iOS 设备的状态：设备、令牌、监听地址、本机的局域网地址和证书指纹。",
-				"fields": "`enabled`：boolean。The viewed conversation's switch; device and token lists are global.；`devices`：IosDevice[]；`tokens`：IosToken[]；`listen`：{ host: string; port: number } | null；`listenConfig`：{ host: string; port: number } | null；`lanIps`：string[]；`certPin`：string | null。SHA-256 of the console's leaf certificate, for wss pinning.",
+				"fields": "`enabled`：boolean。The viewed conversation's switch; device and token lists are global.；`devices`：IosDevice[]；`tokens`：IosToken[]；`listen`：{ host: string; port: number } | null；`listenConfig`：{ host: string; port: number } | null；`lanIps`：string[]；`certPin`：string | null。SHA-256 of the console's leaf certificate, for wss pinning.；`fridaPort`：number。Console-wide frida-server port, shared by Android and iOS tools; default 27042.",
 				"sentWhen": "回复 `ios_state` 时，只发给发出消息的连接；由 `broadcastIosDevices` 发送",
 				"schema": {
 					"$ref": "#/$defs/Ws.server.ios_state"
@@ -9724,7 +9745,8 @@
 						"192.168.10.43",
 						"10.211.55.2"
 					],
-					"certPin": "9a5c3f7e1b8d2a4f6c0e9b7d5a3c1f8e2b6d4a0c8f7e5b3d1a9c6f4e2b0d8a6c"
+					"certPin": "9a5c3f7e1b8d2a4f6c0e9b7d5a3c1f8e2b6d4a0c8f7e5b3d1a9c6f4e2b0d8a6c",
+					"fridaPort": 27042
 				}
 			},
 			"mcp_servers": {
@@ -27724,6 +27746,21 @@
 				"port"
 			]
 		},
+		"Ws.client.set_frida_port": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "set_frida_port"
+				},
+				"port": {
+					"type": "number"
+				}
+			},
+			"required": [
+				"type",
+				"port"
+			]
+		},
 		"Ws.client.ios_state": {
 			"type": "object",
 			"properties": {
@@ -27830,6 +27867,10 @@
 					"type": "boolean",
 					"description": "The viewed conversation's switch; device and token lists are global."
 				},
+				"fridaPort": {
+					"type": "number",
+					"description": "Console-wide frida-server port, shared by Android and iOS tools; default 27042."
+				},
 				"lanIps": {
 					"type": "array",
 					"description": "Non-internal IPv4 addresses of the server, for the listen picker.",
@@ -27889,7 +27930,8 @@
 				"tokens",
 				"listen",
 				"listenConfig",
-				"lanIps"
+				"lanIps",
+				"fridaPort"
 			]
 		},
 		"DroidDevice": {
@@ -28001,6 +28043,10 @@
 					"type": "boolean",
 					"description": "The viewed conversation's switch; device and token lists are global."
 				},
+				"fridaPort": {
+					"type": "number",
+					"description": "Console-wide frida-server port, shared by Android and iOS tools; default 27042."
+				},
 				"lanIps": {
 					"type": "array",
 					"items": {
@@ -28058,7 +28104,8 @@
 				"listen",
 				"listenConfig",
 				"lanIps",
-				"certPin"
+				"certPin",
+				"fridaPort"
 			]
 		},
 		"IosDevice": {

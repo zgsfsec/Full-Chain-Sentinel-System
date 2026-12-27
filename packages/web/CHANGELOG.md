@@ -89,6 +89,7 @@
 - 修复表格固定右列在纵向滚动时盖住吸顶表头：项目页和执行器页的「操作」列会浮到表头前面，看起来像表头和操作按钮错位。固定列的表头单元格现在高于表体固定单元格，操作按钮只在对应行内显示。
 - 修复通过侧边栏打开的插件独立页面底部大面积留白、iframe 高度不随主内容区自适应的问题：页内卡片、卡片主体和 iframe 沿 flex 布局撑满主内容区剩余高度，不再固定为 `72vh`；窗口缩放与窄屏换行时同步调整，插件内容超出时仍在 iframe 内部滚动。浮层（Modal）模式与 iframe 沙箱不变。
 - 工程 worker 按工程创建时开启的安卓/iOS 能力挂载抓包工具：安卓成员现在有 `droid_capture_start` / `droid_capture_status` / `droid_capture_pull`，安卓或 iOS 成员有 `capture_import` / `capture_search` / `capture_get` / `capture_replay`（[#20](https://github.com/zgsfsec/Full-Chain-Sentinel-System/issues/20)）。此前 `createCaptureTools` 只给普通对话构建，工程 worker 按思路做移动端网络层取证时找不到抓包工具。
+- Android 与 iOS 的 Frida 端口改为控制台全局设置（默认 27042，存 `<配置目录>/frida.json`）：安卓和 iOS 设备页都能修改，`droid_frida_ps` / `droid_frida` / `droid_unpack` / `ios_frida_ps` / `ios_frida` 的隧道、`droid_frida_setup` / `ios_frida_setup` 的 `-l 127.0.0.1:<端口>` 启动参数以及内置 `anti_frida_bypass` 脚本统一使用该端口（脚本显式 `?port=` 仍优先），便于配合非标准端口的 frida-server 保持设备隐蔽基线（[#15](https://github.com/zgsfsec/Full-Chain-Sentinel-System/issues/15)）。新增 WebSocket 消息 `set_frida_port`，`droid_state` / `ios_state` 新增 `fridaPort` 字段。
 
 ### Added
 

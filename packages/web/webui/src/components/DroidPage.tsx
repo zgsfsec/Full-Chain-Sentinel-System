@@ -29,6 +29,7 @@ export function DroidPage({
 	listen,
 	listenConfig,
 	lanIps,
+	fridaPort,
 	consoleUrl,
 	send,
 }: {
@@ -39,6 +40,8 @@ export function DroidPage({
 	listen: { host: string; port: number } | null;
 	listenConfig: { host: string; port: number } | null;
 	lanIps: string[];
+	/** Console-wide Frida port shared with the iOS page; 27042 by default. */
+	fridaPort: number;
 	consoleUrl: string;
 	send(message: SentinelClientMessage): void;
 }) {
@@ -47,6 +50,7 @@ export function DroidPage({
 	const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null);
 	const [listenHost, setListenHost] = useState("0.0.0.0");
 	const [listenPort, setListenPort] = useState("9944");
+	const [fridaPortInput, setFridaPortInput] = useState(String(fridaPort));
 	const [qrToken, setQrToken] = useState<DroidToken | null>(null);
 
 	useEffect(() => {
@@ -55,6 +59,10 @@ export function DroidPage({
 			setListenPort(String(listenConfig.port));
 		}
 	}, [listenConfig]);
+
+	useEffect(() => {
+		setFridaPortInput(String(fridaPort));
+	}, [fridaPort]);
 
 	// The server only pushes `droid_state` when something changes, so a page that
 	// merely opens shows whatever the last broadcast happened to carry — after a
@@ -229,6 +237,34 @@ export function DroidPage({
 									))}
 								</div>
 							)}
+						</Card>
+
+						<Card
+							size="small"
+							title={
+								<Space size={8}>
+									{t("Frida 端口")}
+									<Tag variant="filled">{fridaPort}</Tag>
+								</Space>
+							}
+						>
+							<div className="droidhub-inline">
+								<Input
+									value={fridaPortInput}
+									onChange={(event) => setFridaPortInput(event.target.value.replace(/\D/g, ""))}
+									placeholder="27042"
+								/>
+								<Button
+									type="primary"
+									disabled={!fridaPortInput}
+									onClick={() => send({ type: "set_frida_port", port: Number(fridaPortInput) })}
+								>
+									{t("保存端口")}
+								</Button>
+							</div>
+							<Text type="secondary" className="droidhub-hint">
+								{t("安卓与 iOS 共用，默认 27042。droid_frida_setup / ios_frida_setup 会以 -l 127.0.0.1:<端口> 启动 frida-server，内置反调试脚本也按该端口注入。")}
+							</Text>
 						</Card>
 					</Space>
 				</Col>

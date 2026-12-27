@@ -190,7 +190,7 @@ URLSession 的 `didReceive challenge` 里比对证书 SHA-256 指纹，指纹来
 与安卓相同：`data` 帧带 `reqId/seq/b64/done`；push 1MB 分片；单帧 8MB；单流 256MB。不要为新平台另开格式。
 
 **Q44. TCP 隧道怎么用？**
-与安卓相同：`tcp_open/send/close` 与 `tcp_opened/tcp_data/tcp_closed`；服务端起回环监听，容器经 `host.docker.internal` 连。frida-server 的 27042 是第一个用户。
+与安卓相同：`tcp_open/send/close` 与 `tcp_opened/tcp_data/tcp_closed`；服务端起回环监听，容器经 `host.docker.internal` 连。frida-server 端口是第一个用户：默认 27042，可在控制台「iOS 设备」或「安卓设备」页改为全局 Frida 端口（1-65535，安卓与 iOS 共用）。
 
 **Q45. 新增哪些帧？**
 `syslog`、`apps`、`app_info`、`ipa_pull`、`profiles`、`decrypt`、`keychain`、`install_ipa`、`uninstall_app`、`set_proxy`。读取类返回 `result` + `data` 分片，写入类只返回 `result`。
@@ -276,7 +276,7 @@ FairPlay 只能 dump 运行时已解密的页：frida spawn 目标 App，读 `__
 优先用设备已有的 `/usr/sbin/tcpdump`（rootful）或 `/var/jb/usr/sbin/tcpdump`（rootless）；没有就推静态编译的二进制。先 `tcpdump -D` 列接口，默认抓 `en0`（蜂窝是 `pdp_ip0`），不要假设 `-i any` 可用。`tcpdump -i en0 -w /tmp/x.pcap -s 0`，停止后 pull，容器里用 tshark 解析；`ios_capture_pull` 会把明文 HTTP 用 `-T json` 转成 `captures.db` 条目，`capture_import` 也支持 `pcap` 格式。HTTPS 仍要用 `ios_http_log` 从 NSURLSession 层取。
 
 **Q63. frida 怎么部署？**
-与安卓同：推 `frida-server` 到 `/usr/bin` 或 `/var/jb/usr/bin`，`chmod 755`，root 启动，隧道到 27042。版本必须与容器 frida 一致；rootless 用 `fruity-frida` 的 rootless 构建（[fruity-frida](https://github.com/ChiChou/fruity-frida)）。
+与安卓同：推 `frida-server` 到 `/usr/bin` 或 `/var/jb/usr/bin`，`chmod 755`，root 启动，隧道到配置的 Frida 端口（默认 27042，可用 `ios_frida_setup` 以 `-l 127.0.0.1:<端口>` 启动，非标准端口需先在设备页改全局 Frida 端口）。版本必须与容器 frida 一致；rootless 用 `fruity-frida` 的 rootless 构建（[fruity-frida](https://github.com/ChiChou/fruity-frida)）。
 
 **Q64. SSL pinning bypass 与明文日志脚本？**
 内置 `ios_ssl_bypass`（SSLKillSwitch 思路，hook `SecTrustEvaluate`/`SecTrustEvaluateWithError`/BoringSSL）、`ios_jailbreak_bypass`、`ios_nslog`、`ios_class_dump`、`ios_decrypt_dump`、`ios_http_log`（NSURLSession/NSURLConnection 请求、响应、头、body、状态码；不需要代理/CA）。`ios_http_log` 的结果由 `ios_http_log` 工具解析并写入 `captures.db`；`ios_crypto_log` 仍未实现。和安卓脚本库同一目录管理。

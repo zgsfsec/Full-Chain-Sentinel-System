@@ -25,6 +25,7 @@ export const client = {
 	ios_device_remove: { type: "ios_device_remove", id: "3c5d8e1f-2b4a-4c6d-8e0f-9a1b3c5d7e9f" },
 	ios_set_enabled: { type: "ios_set_enabled", enabled: true },
 	ios_set_listen: { type: "ios_set_listen", host: "0.0.0.0", port: 9945 },
+	set_frida_port: { type: "set_frida_port", port: 47042 },
 } satisfies Partial<{ [K in SentinelClientMessage["type"]]: ClientExample<K> }>;
 
 /** One valid example of each server-to-browser message described in devices.md. */
@@ -81,6 +82,7 @@ export const server = {
 		listen: { host: "0.0.0.0", port: 9944 },
 		listenConfig: { host: "0.0.0.0", port: 9944 },
 		lanIps: ["192.168.10.43", "10.211.55.2"],
+		fridaPort: 27042,
 	},
 	ios_state: {
 		type: "ios_state",
@@ -143,5 +145,6 @@ export const server = {
 		listenConfig: { host: "0.0.0.0", port: 9945 },
 		lanIps: ["192.168.10.43", "10.211.55.2"],
 		certPin: "9a5c3f7e1b8d2a4f6c0e9b7d5a3c1f8e2b6d4a0c8f7e5b3d1a9c6f4e2b0d8a6c",
+		fridaPort: 27042,
 	},
 } satisfies Partial<{ [K in SentinelServerMessage["type"]]: ServerExample<K> }>;
