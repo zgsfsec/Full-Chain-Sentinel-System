@@ -14,6 +14,7 @@ import {
 	capabilitiesForCreate,
 	composeTeamBrief,
 	CreateEngineForm,
+	DoctrineManager,
 	EnginePage,
 	EngineReportTemplate,
 	EngineReportTemplateBody,
@@ -287,6 +288,31 @@ test("the team wizard puts split tasks beside the task brief, disabled until two
 	const trigger = html.match(/<span class="enginewiz-split-trigger">[\s\S]*?<\/button>/)?.[0] ?? "";
 	expect(trigger).toContain("拆分任务");
 	expect(trigger).toContain("disabled");
+});
+
+test("the doctrine manager offers edit on custom doctrines and copy on built-ins", () => {
+	const html = renderToStaticMarkup(
+		createElement(DoctrineManager, {
+			doctrines: [
+				{ id: "attack-defense-web", name: "攻防Web渗透打点", text: "第一行", builtin: true },
+				{
+					id: "custom-1",
+					name: "内网打点",
+					text: "先打点，再横向。",
+					builtin: false,
+					nameHint: "如：内网一批 Web 目标",
+					targetsHint: "10.0.0.1",
+					defaultCapabilities: { droid: true },
+				},
+			],
+			onClose: () => {},
+			onSave: async () => null,
+			onDelete: () => {},
+		}),
+	);
+	expect(html).toContain("编辑");
+	expect(html).toContain("删除");
+	expect(html).toContain("复制为自定义思路");
 });
 
 test("the acceptance goal is appended to the task brief on submission", () => {

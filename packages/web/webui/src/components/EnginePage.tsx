@@ -324,6 +324,8 @@ function formatRemaining(at: number, now: number): string {
 
 /** What the doctrine editor sends; the hints and defaults are optional. */
 interface DoctrineInput {
+	/** Present only when editing an existing custom doctrine; omitted creates a new one. */
+	id?: string;
 	name: string;
 	text: string;
 	/** Placeholder of the 工程名称 field when this doctrine is picked. */
@@ -3264,7 +3266,9 @@ export function CreateEngineForm(props: {
 	);
 }
 
-function DoctrineManager(props: {
+type DoctrineDialog = { mode: "create" } | { mode: "edit"; id: string } | { mode: "copy" };
+
+export function DoctrineManager(props: {
 	doctrines: SentinelDoctrineView[];
 	onClose(): void;
 	onSave(input: DoctrineInput): Promise<string | null>;
@@ -3281,7 +3285,7 @@ function DoctrineManager(props: {
 		localBoard: true,
 		hives: false,
 	});
-	const [creating, setCreating] = useState(false);
+	const [dialog, setDialog] = useState<DoctrineDialog | null>(null);
 	const [saving, setSaving] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const [query, setQuery] = useState("");
@@ -3289,12 +3293,67 @@ function DoctrineManager(props: {
 		`${doctrine.name}\n${doctrine.text}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()),
 	);
 	const createLabel = getLanguage() === "en" ? "Add command doctrine" : "新增指挥思路";
+	const editing = dialog?.mode === "edit";
+	const modalTitle =
+		dialog?.mode === "edit"
+			? t("编辑指挥思路")
+			: dialog?.mode === "copy"
+				? t("复制为自定义思路")
+				: createLabel;
+	const resetForm = () => {
+		setName("");
+		setText("");
+		setNameHint("");
+		setTargetsHint("");
+		setDefaultCapabilities({ droid: false, ios: false, credentials: false, localBoard: true, hives: false });
+	};
+	const openCreate = () => {
+		resetForm();
+		setError(null);
+		setDialog({ mode: "create" });
+	};
+	const openEdit = (doctrine: SentinelDoctrineView) => {
+		setName(doctrine.name);
+		setText(doctrine.text);
+		setNameHint(doctrine.nameHint ?? "");
+		setTargetsHint(doctrine.targetsHint ?? "");
+		setDefaultCapabilities({
+			droid: doctrine.defaultCapabilities?.droid === true,
+			ios: doctrine.defaultCapabilities?.ios === true,
+			credentials: doctrine.defaultCapabilities?.credentials === true,
+			localBoard: true,
+			hives: doctrine.defaultCapabilities?.hives === true,
+		});
+		setError(null);
+		setDialog({ mode: "edit", id: doctrine.id });
+	};
+	const openCopy = (doctrine: SentinelDoctrineView) => {
+		setName(getLanguage() === "en" ? `${doctrine.name} copy` : `${doctrine.name} 副本`);
+		setText(doctrine.text);
+		setNameHint(doctrine.nameHint ?? "");
+		setTargetsHint(doctrine.targetsHint ?? "");
+		setDefaultCapabilities({
+			droid: doctrine.defaultCapabilities?.droid === true,
+			ios: doctrine.defaultCapabilities?.ios === true,
+			credentials: doctrine.defaultCapabilities?.credentials === true,
+			localBoard: true,
+			hives: doctrine.defaultCapabilities?.hives === true,
+		});
+		setError(null);
+		setDialog({ mode: "copy" });
+	};
+	const closeDialog = () => {
+		if (saving) return;
+		setDialog(null);
+		setError(null);
+	};
 	const submit = async () => {
-		if (!name.trim() || !text.trim() || saving) return;
+		if (!dialog || !name.trim() || !text.trim() || saving) return;
 		setSaving(true);
 		setError(null);
 		try {
 			const message = await props.onSave({
+				...(dialog.mode === "edit" ? { id: dialog.id } : {}),
 				name: name.trim(),
 				text: text.trim(),
 				...(nameHint.trim() ? { nameHint: nameHint.trim() } : {}),
@@ -3305,12 +3364,8 @@ function DoctrineManager(props: {
 				setError(message);
 				return;
 			}
-			setCreating(false);
-			setName("");
-			setText("");
-			setNameHint("");
-			setTargetsHint("");
-			setDefaultCapabilities({ droid: false, ios: false, credentials: false, localBoard: true, hives: false });
+			setDialog(null);
+			resetForm();
 		} catch (cause) {
 			setError(cause instanceof Error ? cause.message : String(cause));
 		} finally {
@@ -3329,14 +3384,7 @@ function DoctrineManager(props: {
 			extra={
 				<Space size={8} wrap>
 					<Button onClick={props.onClose}>{t("返回")}</Button>
-					<Button
-						type="primary"
-						icon={<PlusOutlined />}
-						onClick={() => {
-							setError(null);
-							setCreating(true);
-						}}
-					>
+					<Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
 						{createLabel}
 					</Button>
 				</Space>
@@ -3380,19 +3428,37 @@ function DoctrineManager(props: {
 										</Text>
 									</div>
 								),
-								extra: doctrine.builtin ? null : (
-									<Popconfirm
-										title={t("删除思路")}
-										description={t("删除思路「{name}」？", { name: doctrine.name })}
-										okText={t("删除")}
-										okButtonProps={{ danger: true }}
-										cancelText={t("取消")}
-										onConfirm={() => props.onDelete(doctrine.id)}
-									>
-										<Button size="small" type="text" danger onClick={(event) => event.stopPropagation()}>
-											{t("删除")}
-										</Button>
-									</Popconfirm>
+								extra: (
+									<Space size={4} onClick={(event) => event.stopPropagation()}>
+										{doctrine.builtin ? (
+											<Button size="small" type="text" onClick={() => openCopy(doctrine)}>
+												{t("复制为自定义思路")}
+											</Button>
+										) : (
+											<>
+												<Button size="small" type="text" onClick={() => openEdit(doctrine)}>
+													{t("编辑")}
+												</Button>
+												<Popconfirm
+													title={t("删除思路")}
+													description={t("删除思路「{name}」？", { name: doctrine.name })}
+													okText={t("删除")}
+													okButtonProps={{ danger: true }}
+													cancelText={t("取消")}
+													onConfirm={() => props.onDelete(doctrine.id)}
+												>
+													<Button
+														size="small"
+														type="text"
+														danger
+														onClick={(event) => event.stopPropagation()}
+													>
+														{t("删除")}
+													</Button>
+												</Popconfirm>
+											</>
+										)}
+									</Space>
 								),
 								children: <pre className="doctrine-manager__text">{doctrine.text}</pre>,
 							}))}
@@ -3401,8 +3467,8 @@ function DoctrineManager(props: {
 				</section>
 			</div>
 			<Modal
-				open={creating}
-				title={createLabel}
+				open={dialog !== null}
+				title={modalTitle}
 				width={720}
 				okText={t("保存")}
 				cancelText={t("取消")}
@@ -3412,9 +3478,19 @@ function DoctrineManager(props: {
 				closable={!saving}
 				mask={{ closable: !saving }}
 				keyboard={!saving}
-				onCancel={() => setCreating(false)}
+				onCancel={closeDialog}
 				onOk={() => void submit()}
 			>
+				{editing ? (
+					<Alert
+						type="info"
+						showIcon
+						className="ui-page__alert"
+						title={t(
+							"保存后立即生效：之后新建的工程会使用新内容；已有工程在暂停后继续、恢复、重新启动或定时到点启动时会读取修改后的思路（重建协调者），当前正在运行的协调者不会热更新。思路 ID 不变，已有工程对它的引用保留。",
+						)}
+					/>
+				) : null}
 				{error ? <Alert type="error" showIcon title={error} className="ui-page__alert" /> : null}
 				<Form layout="vertical" requiredMark={false} disabled={saving} onFinish={() => void submit()}>
 					<Form.Item label={t("思路名称")} required>

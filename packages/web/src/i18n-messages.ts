@@ -2454,6 +2454,10 @@ export const EN_MESSAGES: Record<string, string> = {
 	"协调者还没有动作。": "The coordinator has not acted yet.",
 	指挥已就绪: "Command ready",
 	指挥思路: "Command doctrine",
+	编辑指挥思路: "Edit command doctrine",
+	复制为自定义思路: "Copy as custom doctrine",
+	"保存后立即生效：之后新建的工程会使用新内容；已有工程在暂停后继续、恢复、重新启动或定时到点启动时会读取修改后的思路（重建协调者），当前正在运行的协调者不会热更新。思路 ID 不变，已有工程对它的引用保留。":
+		"Takes effect immediately: new engagements use the new text, and existing engagements read it after a pause/resume, restart, or scheduled start (the coordinator is re-created). A coordinator that is already running is not hot-updated. The doctrine ID is unchanged, so existing engagements keep their reference.",
 	"按 CVSS 3.1 指标重新计算等级与分数。这条如果已被手动改过等级（或状态），也会一并覆盖，时间线里会记录":
 		"Recompute severity and score from the CVSS 3.1 metrics. Any manual severity (or status) change on this record is overwritten too; the timeline keeps a record",
 	"按字符粗略估算，用于发现过大的预设": "Rough estimate from character count, for spotting oversized presets",
