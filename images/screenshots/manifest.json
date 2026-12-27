@@ -1,212 +1,230 @@
 {
-  "version": "2.3.0",
-  "sourceCommit": "c5a9b37c87eac3576e73c82b78a9cd4fe803536d",
-  "capturedOn": "2026-11-06",
+  "version": "2.4.0",
+  "sourceCommit": "ae8850c8c7c8a7106d858046dea07d21e0da0e79",
+  "capturedOn": "2026-12-27",
   "timezone": "Asia/Shanghai",
   "locale": "zh-CN",
+  "mockData": true,
+  "notes": "README screenshots re-captured with seeded fictional demo data on an isolated console instance; no real credentials or live model/external API calls.",
   "images": [
     {
       "file": "android.png",
       "navigation": "资产与工具 → 安卓设备",
       "width": 1600,
       "height": 1000,
-      "sha256": "75e9cc932356915a599a2cebc68cf9847c8417f770236ce24b1e55339df8b9bf"
+      "sha256": "5f0051ea6e268a6ec53f5873c0f2d0de42696a30282e92316b4693b9b297cd53"
     },
     {
       "file": "api-modeling.png",
       "navigation": "资产与工具 → 业务建模",
       "width": 1600,
       "height": 1000,
-      "sha256": "80eb55d89f0367869805f639e45cc4533876d4ac46bca5284ec5a6f2413c2b70"
+      "sha256": "7ea4b51b3d0dbb20ce3fa2488ddf0421f53326429f61d3546df0c6df64a2ffee"
     },
     {
       "file": "approvals.png",
       "navigation": "执行与审计 → 审批",
       "width": 1600,
       "height": 1000,
-      "sha256": "bb57dc9aaa56c5b4440d63008115f6585ad041ed28378e577163ebc3d8dff82a"
+      "sha256": "fa91e3968106925cdbeb264a95d0b0ac32e5cf2e2a525e64c4e546086798341b"
     },
     {
       "file": "asset-discovery.png",
       "navigation": "设置 → 资产测绘",
       "width": 1600,
       "height": 1000,
-      "sha256": "638d58dc8414c50195d6ca05d7049bce6ecaa4095669549d95d90680fbb87d36"
+      "sha256": "5644f1eaa37ab88a0787c7842c429d67e95041cdacce59e5eea9174c2badc41f"
     },
     {
       "file": "assets.png",
       "navigation": "资产与工具 → 资产库",
       "width": 1600,
       "height": 1000,
-      "sha256": "5bc2ac10ba71c875d4910ff6c5238f55da83bf7be1d2189b23a118111d95768d"
+      "sha256": "ed79fe769c7e1b480c6ece5fd855fdd8a118aa0a37183b218513b6e2ef556fd3"
     },
     {
       "file": "chat.png",
       "navigation": "工作台 → 对话",
       "width": 1600,
       "height": 1000,
-      "sha256": "265f3c9a465f6d95aca8d35f19fcb95dac0a80153f1b7e83d3a8e5f985f7b71c"
+      "sha256": "8e8bc2bea67101b405ff039e6ca94ea955b36e146926f02f0d093f05255ef223"
     },
     {
       "file": "code-intel-create.png",
       "navigation": "情报 → 开源情报 → 新增监控",
       "width": 1600,
       "height": 1400,
-      "sha256": "2274383713f2844eb12ee505c4651c7729248686d409e584b5358410e21b1935"
+      "sha256": "dc6995e6a9d44b2723ccf343c13eaf259a86967bbd222f158b5c3925167496b6"
     },
     {
       "file": "code-intel.png",
       "navigation": "情报 → 开源情报",
       "width": 1600,
       "height": 1000,
-      "sha256": "bbd04d0c1d4cd2c7310a6b4a5d5f5468f1cb756ad46c2e9a41c4382ce04dba83"
+      "sha256": "d83f284cc5930eb4dcd8059092e424ff1d4b08942d8f4df66d52bb982495eea2"
     },
     {
       "file": "consent.png",
       "navigation": "首次访问 → 授权与风险承诺",
       "width": 1600,
       "height": 1000,
-      "sha256": "f16db19da321af0803b55156055508fb2a065908336652fb7417cd68cdecf61c"
+      "sha256": "f16db19da321af0803b55156055508fb2a065908336652fb7417cd68cdecf61c",
+      "version": "2.3.0",
+      "capturedOn": "2026-11-06",
+      "sourceCommit": "c5a9b37c87eac3576e73c82b78a9cd4fe803536d",
+      "sourceNotes": "Not re-captured in the 2.4.0 batch; retained from the earlier capture."
     },
     {
       "file": "dashboard.png",
       "navigation": "工作台 → 项目概览",
       "width": 1600,
       "height": 1000,
-      "sha256": "5bbb95ccfb9c7aac0457ecbd904abab0dd2a3103111068ba412c3a03e1773a7e"
+      "sha256": "e4c980ec343a68967fff0b3f041e6f2b4a4d79519bc0d8589421793400302af0"
     },
     {
       "file": "engagement-create.png",
-      "navigation": "执行与审计 → 工程 → 新建工程",
+      "navigation": "工作台 → 工程 → 新建工程",
       "width": 1600,
       "height": 1000,
-      "sha256": "11eeb20d37281131017b1d660090a3b15e7a881dcd7267fb5caa71b584b48981"
+      "sha256": "32a4b775de77d2b741a34a58155c3a4437ee49c462b0a2486dab52d2537d50b9"
     },
     {
       "file": "environment.png",
       "navigation": "设置 → 环境",
       "width": 1600,
       "height": 1000,
-      "sha256": "1994c12a291fc63efa214b666cf6a202c63310ba67f12acd2736b31652440c66"
+      "sha256": "d6f5509aa5047b001ea57afc21df75464e7d1eec455dfdaf116764ff47c84bed"
     },
     {
       "file": "files.png",
-      "navigation": "对话 → 文件",
+      "navigation": "工作台 → 对话 → 更多 → 文件",
       "width": 1600,
       "height": 1000,
-      "sha256": "172dc9a902259de9f32454a4ba3eb2a56d0cbb6cabc78f3bbf4de6d1f81ab805"
+      "sha256": "a4bca482f3631f41c949610c34e579a369515387fb0abae5592915dc9dadd915"
     },
     {
       "file": "ios.png",
       "navigation": "资产与工具 → iOS 设备",
       "width": 1600,
       "height": 1000,
-      "sha256": "a5b901291e10173d9ad9f6e1ab55469c5cd99a8046650f7f2c01743890330f06"
+      "sha256": "3b773930c006f764de6718ae80add642cbe69422a1fc932b47633c8fd3bdbb32"
     },
     {
       "file": "mcp.png",
       "navigation": "设置 → MCP",
       "width": 1600,
       "height": 1000,
-      "sha256": "5190817cf921aa8bddb6f0ac58b34808fdbe3585dc015612bbc91c3c9f35a96d"
+      "sha256": "f3bf9de9f14bee98d0ce2b7447ec315c22aad9b75b646530d2551692ad2fa8ef"
     },
     {
       "file": "mitm.png",
       "navigation": "资产与工具 → MITM 中心",
       "width": 1600,
       "height": 1000,
-      "sha256": "316da1713c740abcb490238126fd71e7cb0d01a793753f14707d75293d1f6444"
+      "sha256": "474f2943570d48fd206b551489596d338b1c72d5b9807323b1b24e1031a104e3"
     },
     {
       "file": "model-roles.png",
       "navigation": "设置 → 模型 → 角色分配",
       "width": 1600,
       "height": 1000,
-      "sha256": "da9db801b439a19e43560cfb4d30afaca96ce65d7b7ae25e881cd00fedafd2f1"
+      "sha256": "1249f77bb0d88b1fe4b07a95aa728cc191308f3b8c49ad04e8c005bacdd8cc47"
     },
     {
       "file": "models.png",
       "navigation": "设置 → 模型 → 模型库",
       "width": 1600,
       "height": 1000,
-      "sha256": "c5dff497e1550d4f2b2530031600d17cdc72e54f70c8aa6454127faf1cdd4ddd"
+      "sha256": "12b431113f3d359ac4644cd89faecdc0123bf7f9f974af2e76b9d56118fbd15c"
     },
     {
       "file": "notifications.png",
       "navigation": "设置 → 通知",
       "width": 1600,
       "height": 1000,
-      "sha256": "90f45b98c0d3d2547fc18104d52a596aa2c66290d487a3c092a250c08e851a75"
+      "sha256": "409fab4b552e8f0329fbe7ec14436bc007efac59d207b2e5c6159e7a664c33ae"
     },
     {
       "file": "official-plugins.png",
       "navigation": "设置 → 插件 → 官方插件",
       "width": 1600,
       "height": 1000,
-      "sha256": "fe5818719ba24fad690cf92599750a7d41add614b9ba8b49c7bb7e555efcd5f3"
+      "sha256": "bde3084072a09c62ed7338e4ab1331de8e376190253b239af4171f4325c891d8"
     },
     {
       "file": "permissions.png",
       "navigation": "设置 → 权限",
       "width": 1600,
       "height": 1000,
-      "sha256": "6210e3848e237b59cc17f0d9e6032e36dc144cce0979f595f0a3055fb61d6122"
+      "sha256": "0a0f5c231fd958c884462f100d44446dea56d3f75c6fd4940276fd227736dfda"
     },
     {
       "file": "plugin-development.png",
       "navigation": "设置 → 插件 → 开发文档",
       "width": 1600,
       "height": 1000,
-      "sha256": "fa3b7462e4a9c4e422c4302241a88e4ebb5bba3a3a5ebb70f5aa212de3860d23"
+      "sha256": "fa3b7462e4a9c4e422c4302241a88e4ebb5bba3a3a5ebb70f5aa212de3860d23",
+      "version": "2.3.0",
+      "capturedOn": "2026-11-06",
+      "sourceCommit": "c5a9b37c87eac3576e73c82b78a9cd4fe803536d",
+      "sourceNotes": "Not re-captured in the 2.4.0 batch; retained from the earlier capture."
     },
     {
       "file": "plugins.png",
       "navigation": "设置 → 插件 → 已安装",
       "width": 1600,
       "height": 1000,
-      "sha256": "7e6f4d7a95a5069dfaf2773fb2eb4becf16be64f2fba943c0a8057bf9d9dd875"
+      "sha256": "7e6f4d7a95a5069dfaf2773fb2eb4becf16be64f2fba943c0a8057bf9d9dd875",
+      "version": "2.3.0",
+      "capturedOn": "2026-11-06",
+      "sourceCommit": "c5a9b37c87eac3576e73c82b78a9cd4fe803536d",
+      "sourceNotes": "Not re-captured in the 2.4.0 batch; retained from the earlier capture."
     },
     {
       "file": "poc-feeds.png",
       "navigation": "设置 → POC 订阅",
       "width": 1600,
       "height": 1000,
-      "sha256": "89fafa42f84314a6694a0f0c49d900473ba47e88799b1be04151798efead5389"
+      "sha256": "8d57baa1885ad7076b62523397729de11aa5ed7ba59ae10eba788a5784d0c55a"
     },
     {
       "file": "pocs.png",
       "navigation": "资产与工具 → POC 库",
       "width": 1600,
       "height": 1000,
-      "sha256": "84bac6065d56bc27ab467872279da2a1f5879eccffd22f3be549205588fbb8e3"
+      "sha256": "125baf4764f0ad85cd63bf40a0fa9f4c7fac62ac60702f570338899845bebc0d"
     },
     {
       "file": "presets.png",
       "navigation": "设置 → 预设 Agent",
       "width": 1600,
       "height": 1000,
-      "sha256": "d5e994e1f5459f9ff60222b656b426d82d8d9b4c95458db2dc5677f3dd009910"
+      "sha256": "5c93507c423bd12864ff993c4cd38df86f3c93b8a68be239d466e0467fd4ea48"
     },
     {
       "file": "project-create.png",
       "navigation": "项目 → 新建项目",
       "width": 1600,
       "height": 1000,
-      "sha256": "4ad07d89735f86f58ff8936cc73737d860312cf41b5dcaa39c898ee9f43b945b"
+      "sha256": "4ad07d89735f86f58ff8936cc73737d860312cf41b5dcaa39c898ee9f43b945b",
+      "version": "2.3.0",
+      "capturedOn": "2026-11-06",
+      "sourceCommit": "c5a9b37c87eac3576e73c82b78a9cd4fe803536d",
+      "sourceNotes": "Not re-captured in the 2.4.0 batch; retained from the earlier capture."
     },
     {
       "file": "projects.png",
       "navigation": "工作台 → 项目",
       "width": 1600,
       "height": 1000,
-      "sha256": "0ed65a9801c0513ed6122f47d4ccb56631efb859dab55f6e3481502f5e9d4bb2"
+      "sha256": "f3f8fdc598f8f33a14b160e82f47638454f274597ccb18dee187d81eae3c7aa1"
     },
     {
       "file": "proxies.png",
       "navigation": "系统 → 代理",
       "width": 1600,
       "height": 1000,
-      "sha256": "e86726743390393e1b99d4c9d392a5d9d3e0b61b547755e6e36358cf109dc1e4"
+      "sha256": "ccec189a7d7c9499fd2e5dd65ba7c3ee6b8e9b2bfd551c795ba9a466f648b6d0"
     },
     {
       "file": "setup.png",
@@ -214,68 +232,58 @@
       "width": 1600,
       "height": 1000,
       "sha256": "c95a9cfc8adce8d9ed7d75b8575c86e11b5233999d8ae2efc453b0b277ff0c4d",
-      "sourceCommit": "af211ff97496973c66aa0032105b2fe62edf17ec"
+      "version": "2.3.0",
+      "sourceCommit": "af211ff97496973c66aa0032105b2fe62edf17ec",
+      "sourceNotes": "Not re-captured in the 2.4.0 batch; retained from the earlier capture."
     },
     {
       "file": "supervision.png",
       "navigation": "执行与审计 → 监督",
       "width": 1600,
       "height": 1000,
-      "sha256": "417972aaee998b738e88ae0c79f622f82b6eda26754c5dcd89cb5abbd6d5f17f"
+      "sha256": "48ba830b71a86648bd0a4afbb9046356f0438e415037c12590ef8eb81f93d342"
     },
     {
       "file": "vulnerabilities.png",
       "navigation": "资产与工具 → 漏洞",
       "width": 1600,
       "height": 1000,
-      "sha256": "898881a8c4c61f9048e1b14d799da05c61a02d8d33bbee64e90805df5af443ca"
+      "sha256": "2c8272c17c942c399c3d837de9cb1fdd4be4e6385d5f89ad0b7010be33234b4c"
     },
     {
       "file": "web-search.png",
       "navigation": "设置 → Web 搜索",
       "width": 1600,
       "height": 1000,
-      "sha256": "8436d56a3dbe608c7975c7315341df0be03accaa30443a5256b6653c7d70c701"
+      "sha256": "e32095902711fb75316fa0afa625f3c14b0ca6b5ac7e8e986d8b02b7349f29ee"
     },
     {
       "file": "webfuzz.png",
       "navigation": "资产与工具 → WebFuzz",
       "width": 1600,
       "height": 1000,
-      "sha256": "c82e3f3cd0c89ad55012b5c99dafa8502c0b8b4a07da5cbff796bf71ddc1cd85"
+      "sha256": "76da5ab8f0fcd8359cbcfa26d1b688f09a62b2f884d5424dd90f7bc1e56f9461"
     },
     {
       "file": "report-templates.jpg",
-      "navigation": "报告中心 → 报告模板",
+      "navigation": "资产与工具 → 报告中心 → Markdown 模板",
       "width": 1600,
       "height": 1000,
-      "sha256": "170e3fcf8fd81eb3ad084357d4510d8f0ad7802c49de93e69735a74c99e8551a",
-      "version": "2.3.4",
-      "capturedOn": "2026-11-22",
-      "sourceCommit": "3ab4d1b958aabf5f8e485997fcaead1ea599dcf5",
-      "sourceNotes": "Version metadata updated to 2.3.4 and Web console rebuilt; isolated demo project and template, no model calls or assessment results."
+      "sha256": "13188b5599a7e1872b9da896ef56894d03974b7895f77185b61b7bdb3ea91d4b"
     },
     {
       "file": "report-template-editor.jpg",
-      "navigation": "报告中心 → 报告模板 → 编辑",
+      "navigation": "资产与工具 → 报告中心 → Markdown 模板 → 编辑",
       "width": 1600,
       "height": 1200,
-      "sha256": "2e118e2ef49277b0ee7540f04984246ff04934ad3a5a7db3a57810f97d53271e",
-      "version": "2.3.4",
-      "capturedOn": "2026-11-22",
-      "sourceCommit": "3ab4d1b958aabf5f8e485997fcaead1ea599dcf5",
-      "sourceNotes": "Version metadata updated to 2.3.4 and Web console rebuilt; isolated demo project and template, no model calls or assessment results."
+      "sha256": "45d672e10b17b93d9493ee405a0213f27be6b33c839760f595e97f37f50e1fad"
     },
     {
       "file": "chat-report-template.jpg",
-      "navigation": "对话 → 报告中心 → 模板设置",
+      "navigation": "工作台 → 对话 → 报告类型与模板设置",
       "width": 1600,
       "height": 1000,
-      "sha256": "2cb25384ad908ba657874c47041e52f680fed8e132272d75f21b85606d3c4817",
-      "version": "2.3.4",
-      "capturedOn": "2026-11-22",
-      "sourceCommit": "3ab4d1b958aabf5f8e485997fcaead1ea599dcf5",
-      "sourceNotes": "Version metadata updated to 2.3.4 and Web console rebuilt; isolated demo project and template, no model calls or assessment results."
+      "sha256": "fea65970e4b3ab27fe04d1d47884bd51d0ec1cadd5eb4fb1eade7d2418ca663e"
     }
   ]
 }

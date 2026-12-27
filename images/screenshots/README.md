@@ -2,37 +2,25 @@
 
 [中文首页](../../README.md) · [English README](../../README.en.md)
 
-本目录存放当前控制台的真实浏览器截图，供首页与使用、部署、移动端指南共用。
+本目录存放当前控制台的截图，供首页与使用、部署、移动端指南共用。
 
-## 2.3.4 报告模板截图
+## 2.4.0 模拟数据截图（2026-12-27）
 
-- 截图日期：2026-11-22（Asia/Shanghai），版本 2.3.4；代码基准为 `3ab4d1b958aabf5f8e485997fcaead1ea599dcf5`，加上本次版本元数据与前端资源重建。
-- 使用 `npm --prefix packages/web run build` 生成的完整控制台，由正式 `startSentinelServer` 监听 `http://127.0.0.1:17888`；没有拼装局部组件、修改 DOM 或伪造 API。
-- 独立临时配置目录，演示账号和授权记录通过应用自带的初始化函数预置，浏览器实际登录后截图。项目「README 报告模板演示」通过正式项目创建逻辑生成，使用真实 Kali 工作容器与网关；原有控制台、项目与用户数据未用于截图。
-- `report-templates.jpg` 展示全局模板列表和项目默认选择；`report-template-editor.jpg` 展示 Markdown 编辑与实时预览；`chat-report-template.jpg` 展示对话中的紧凑报告按钮与模板设置浮层。
-- 「Web 安全测试报告（演示）」通过页面新建并保存，仅包含章节与填写要求，是文档演示内容，不是内置模板或测试结果。没有调用模型、生成对话回复或提交漏洞与报告；对话中的模型未配置提示按实际状态保留。
-- 浏览器为 Codex 内置浏览器。列表与对话视口 1600 × 1000，编辑器 1600 × 1200。图片直接保存为 JPEG，尺寸与 SHA-256 记录在 [manifest.json](manifest.json) 的对应条目中。
-- 截图后清理本次独立服务、演示容器与临时数据。其余图片保留下面记录的历史来源与版本，不代表重新截取。
+- 截图日期：2026-12-27（Asia/Shanghai），控制台版本 **2.4.0**；源码基准为 `ae8850c8c7c8a7106d858046dea07d21e0da0e79`。
+- 使用源码启动的完整控制台：`node packages/web/src/index.ts --host 127.0.0.1 --port 17999 --no-gate --no-consent --no-tls`，配置目录、项目目录与工作目录通过 `SENTINEL_CODING_AGENT_DIR`、`SENTINEL_PROJECTS_DIR` 指向独立临时目录，演示账号通过应用自带的初始化逻辑预置后实际登录截图。没有拼装局部组件、修改 DOM 或拦截并伪造 API。
+- 截图由 Playwright 驱动的无头 Chromium 浏览器访问上述完整控制台截取，中文界面。视口为 1600 × 1000；`code-intel-create.png` 为 1600 × 1400，`report-template-editor.jpg` 为 1600 × 1200。`report-templates.jpg`、`report-template-editor.jpg`、`chat-report-template.jpg` 直接保存为 JPEG，其余为 PNG。
+- **页面数据均为预置的模拟演示数据**：两个虚构项目「示例商城外部渗透」「示例能源内网评估」，以及对应的演示会话与工作目录文件、漏洞、资产、审批流水、监督记录、业务建模、开源情报监控、报告模板、安卓/iOS 设备、MITM 与 WebFuzz 记录、模型库、代理、通知组、MCP 服务器、POC 模板与订阅等。域名使用 `.example` 示例域，IP 使用文档示例网段，密钥、令牌、账号与 webhook 均为演示占位值，不含真实凭据；未调用真实模型或外网 API，页面中的在线设备、请求响应、同步结果与统计数字均为模拟数据展示，不代表真实测试结果。
+- 部分画面通过页面交互展示状态：对话选中「商城订单与支付接口评估」；WebFuzz 从发送历史恢复订单查询请求与 200 响应；新建工程向导填写示例工程名称与目标清单但未提交；开源情报打开「新增监控」并填写示例仓库地址但未提交；文件面板进入 `evidence/` 并打开 `summary.md`；报告模板编辑打开自定义模板「Web 安全测试报告（示例商城）」；`chat-report-template.jpg` 打开对话中的报告类型与模板设置浮层。
+- 截图后清理本次独立服务、临时数据与演示容器。原有控制台、项目与用户数据未用于截图。
 
-## 2.3.0 基础截图
+## 未更新的文档引用截图
 
-- 截图日期：2026-11-06（Asia/Shanghai）。
-- 控制台版本：2.3.0；源码基准：`c5a9b37c87eac3576e73c82b78a9cd4fe803536d`，采用当前黑白界面与统一表格样式。
-- `setup.png` 在 `af211ff` 重新截取，展示浅色登录与初始化布局；该图片的源码基准单独记录在清单对应条目的 `sourceCommit` 中。
-- 前端：仓库 `packages/web/webui` 的完整 Vite 应用，入口为 `src/main.tsx`；没有单独拼装组件、替换组件、修改 DOM 或拦截并伪造 API。
-- 后端：`node packages/web/src/index.ts --host 127.0.0.1 --port 17777 --no-gate --no-tls`，配置目录与项目目录通过 `SENTINEL_CODING_AGENT_DIR`、`SENTINEL_PROJECTS_DIR` 指向独立临时目录。主系统原有数据未用于截图。
-- 前端监听本机 `14187`，通过临时 Vite 配置将 `/api`、`/ws` 代理到 `17777`。这是源码开发服务，没有修改仓库运行配置或重新生成内嵌资源；原有 `7777` 服务未用于截图。
-- 浏览器：Playwright 驱动本机 Google Chrome；大部分视口为 1600 × 1000、设备缩放 1，监控配置表单使用 1600 × 1400 展示全部字段，授权页使用整页截图。
-- 项目：通过控制台创建的「README 本地演示」，真实 Kali 工作容器与网关均成功启动，Docker 环境检查通过。
+`setup.png`、`consent.png`、`project-create.png`、`plugins.png`、`plugin-development.png` 仅由部署与使用指南引用，不在本次重截范围内，保留此前记录：
 
-## 数据与画面
+- `setup.png` 展示浅色登录与初始化布局，源码基准为 `af211ff97496973c66aa0032105b2fe62edf17ec`（2026-11-06）。
+- `consent.png`、`project-create.png`、`plugins.png`、`plugin-development.png` 来自 2.3.0 基础截图（2026-11-06，源码基准 `c5a9b37c87eac3576e73c82b78a9cd4fe803536d`）。
 
-- 没有配置模型 API，也没有生成虚构对话、漏洞、资产、建模结果、审批流水、工程结果或设备连接。空列表和未配置提示就是截图时的真实状态。
-- `mitm.png` 展示通过真实项目代理请求本机文档服务 `http://host.docker.internal:18787/security.md` 得到的 HTTP 200 记录。未修改状态码或结果。
-- `webfuzz.png` 是通过项目网络向同一本机文档服务发送 `GET /security.md` 后的真实 200 响应。响应文本按原样展示，未执行响应脚本。
-- `code-intel.png` 展示独立环境的首次使用引导，`code-intel-create.png` 展示填写本项目公开仓库地址后的真实表单；未创建后台监控、触发模型判定或伪造安全更新。
-- DroidBridge、Sileo 和 SentinelBridge 的设备安装图及交流群图片属于独立的安装／联系资料；它们不属于本次更新的 34 张 Web 控制台截图。
-- 中英文 README 共用这组中文控制台截图，功能说明与图片替代文本分别提供中英文。
+各图片的尺寸、SHA-256 与版本信息记录在 [manifest.json](manifest.json) 对应条目中；`mockData: true` 表示 2.4.0 这组截图使用了模拟数据。
 
 ## 图片索引
 
@@ -44,14 +32,14 @@
 | [asset-discovery.png](asset-discovery.png) | 设置 → 资产测绘 | 1600 × 1000 |
 | [assets.png](assets.png) | 资产与工具 → 资产库 | 1600 × 1000 |
 | [chat.png](chat.png) | 工作台 → 对话 | 1600 × 1000 |
-| [chat-report-template.jpg](chat-report-template.jpg) | 对话 → 报告中心 → 模板设置（2.3.4） | 1600 × 1000 |
+| [chat-report-template.jpg](chat-report-template.jpg) | 工作台 → 对话 → 报告类型与模板设置 | 1600 × 1000 |
 | [code-intel-create.png](code-intel-create.png) | 情报 → 开源情报 → 新增监控 | 1600 × 1400 |
 | [code-intel.png](code-intel.png) | 情报 → 开源情报 | 1600 × 1000 |
 | [consent.png](consent.png) | 首次访问 → 授权与风险承诺 | 1600 × 1000 |
 | [dashboard.png](dashboard.png) | 工作台 → 项目概览 | 1600 × 1000 |
-| [engagement-create.png](engagement-create.png) | 执行与审计 → 工程 → 新建工程 | 1600 × 1000 |
+| [engagement-create.png](engagement-create.png) | 工作台 → 工程 → 新建工程 | 1600 × 1000 |
 | [environment.png](environment.png) | 设置 → 环境 | 1600 × 1000 |
-| [files.png](files.png) | 对话 → 文件 | 1600 × 1000 |
+| [files.png](files.png) | 工作台 → 对话 → 更多 → 文件 | 1600 × 1000 |
 | [ios.png](ios.png) | 资产与工具 → iOS 设备 | 1600 × 1000 |
 | [mcp.png](mcp.png) | 设置 → MCP | 1600 × 1000 |
 | [mitm.png](mitm.png) | 资产与工具 → MITM 中心 | 1600 × 1000 |
@@ -68,8 +56,8 @@
 | [project-create.png](project-create.png) | 项目 → 新建项目 | 1600 × 1000 |
 | [projects.png](projects.png) | 工作台 → 项目 | 1600 × 1000 |
 | [proxies.png](proxies.png) | 系统 → 代理 | 1600 × 1000 |
-| [report-templates.jpg](report-templates.jpg) | 报告中心 → 报告模板（2.3.4） | 1600 × 1000 |
-| [report-template-editor.jpg](report-template-editor.jpg) | 报告中心 → 报告模板 → 编辑（2.3.4） | 1600 × 1200 |
+| [report-templates.jpg](report-templates.jpg) | 资产与工具 → 报告中心 → Markdown 模板 | 1600 × 1000 |
+| [report-template-editor.jpg](report-template-editor.jpg) | 资产与工具 → 报告中心 → Markdown 模板 → 编辑 | 1600 × 1200 |
 | [setup.png](setup.png) | 首次访问 → 创建管理员账号 | 1600 × 1000 |
 | [supervision.png](supervision.png) | 执行与审计 → 监督 | 1600 × 1000 |
 | [vulnerabilities.png](vulnerabilities.png) | 资产与工具 → 漏洞 | 1600 × 1000 |
@@ -80,6 +68,6 @@
 
 1. 使用当前源码启动完整控制台，配置独立数据目录；保留真实登录、授权、项目与 Docker 路径。
 2. 从对应导航进入页面，等待后端加载完成和字体就绪再截图；表单通过页面按钮打开。
-3. 涉及请求或抓包的画面必须来自实际请求；无法连接的设备或未完成的模型任务按真实状态展示。
+3. 若截图使用模拟数据，必须在本文档说明模拟范围，并确保不含真实凭据、真实客户数据或真实外网结果；若展示真实请求或设备，不得伪造响应或连接状态。
 4. 直接覆盖对应的可读文件名，同时更新本页版本、日期、尺寸及 [manifest.json](manifest.json) 中的 SHA-256。
 5. 检查中英文 README 和相关指南的所有图片能够加载，并检查功能介绍与当前页面一致。

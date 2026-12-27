@@ -66,7 +66,7 @@ Enable additional capabilities as needed: **Traffic audit** on the Projects page
 
 ## Capabilities
 
-The screenshots below show the complete console running from source, using separate local projects and the real backend and Docker containers. Report template screenshots have been updated to **v2.3.4**; other captures retain their recorded versions. Empty records and disconnected devices are shown as captured. [Capture details](images/screenshots/README.md).
+The screenshots below were captured from the complete console running from source in an isolated temporary data directory with the real backend and Docker containers, using a headless browser. Page content shows seeded fictional demo data. Captures are updated to **v2.4.0**; a few images referenced only by the docs (`setup.png`, `consent.png`, `project-create.png`, `plugins.png`, `plugin-development.png`) keep their recorded versions. See [Capture details](images/screenshots/README.md).
 
 ### 1. Project overview
 
@@ -115,15 +115,15 @@ Start a project HTTP proxy, install its HTTPS inspection CA, and browse live tra
 <details>
 <summary>View screenshots</summary>
 
-![Actual captured proxy traffic](images/screenshots/mitm.png)
+![Proxy traffic records](images/screenshots/mitm.png)
 
 </details>
 
 ### 6. WebFuzz request workspace
 
-Edit raw HTTP requests in tabs, select the project, direct, or MITM route, inspect response messages, bodies, and headers, search responses, and revisit history. This capture shows an actual 200 response from a local documentation server.
+Edit raw HTTP requests in tabs, select the project, direct, or MITM route, inspect response messages, bodies, and headers, search responses, and revisit history. The screenshot shows a request to an order endpoint and its 200 response in a seeded demo project.
 
-![Raw request and actual response](images/screenshots/webfuzz.png)
+![Raw request and response](images/screenshots/webfuzz.png)
 
 ### 7. API modeling
 
@@ -158,7 +158,7 @@ Add GitHub or GitHub Enterprise repositories and branches in batches and watch c
 <details>
 <summary>View screenshots</summary>
 
-![Open-source intelligence onboarding](images/screenshots/code-intel.png)
+![Open-source intelligence monitors and activity](images/screenshots/code-intel.png)
 
 ![Repository monitor configuration](images/screenshots/code-intel-create.png)
 
@@ -166,7 +166,7 @@ Add GitHub or GitHub Enterprise repositories and branches in batches and watch c
 
 ### 10. Android and iOS devices
 
-Connect test devices through DroidBridge or SentinelBridge, manage reverse-connection credentials and device status, and enable shell, files, capture, dynamic debugging, and app analysis per conversation. Android requires root; iOS requires jailbreak. No devices were connected during capture.
+Connect test devices through DroidBridge or SentinelBridge, manage reverse-connection credentials and device status, and enable shell, files, capture, dynamic debugging, and app analysis per conversation. Android requires root; iOS requires jailbreak. Devices and connection states in the screenshots are seeded demo data.
 
 <details>
 <summary>View screenshots</summary>
@@ -225,9 +225,9 @@ Configure model-specific request headers, reasoning levels, and compatibility op
 
 ![Model library](images/screenshots/models.png)
 
-![Model roles (historical screenshot)](images/screenshots/model-roles.png)
+![Model roles](images/screenshots/model-roles.png)
 
-![Actual Docker checks and network settings](images/screenshots/environment.png)
+![Docker environment checks and network settings](images/screenshots/environment.png)
 
 </details>
 
