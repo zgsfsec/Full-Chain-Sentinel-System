@@ -88,6 +88,7 @@
 - 本机项目刷新或重新连上控制台时不再弹出「本机执行器不支持此操作」：此前每次建立 WebSocket 连接都会顺手请求 `list_code_monitors`，本机执行器不允许代码监控而立即报错。现在只在容器项目的「开源情报」页按需读取代码监控；本机执行器同时禁用该导航入口，并在切换成本机项目或本机项目刷新时离开仅容器可用的页面，避免其他禁用请求被误发。
 - 修复表格固定右列在纵向滚动时盖住吸顶表头：项目页和执行器页的「操作」列会浮到表头前面，看起来像表头和操作按钮错位。固定列的表头单元格现在高于表体固定单元格，操作按钮只在对应行内显示。
 - 修复通过侧边栏打开的插件独立页面底部大面积留白、iframe 高度不随主内容区自适应的问题：页内卡片、卡片主体和 iframe 沿 flex 布局撑满主内容区剩余高度，不再固定为 `72vh`；窗口缩放与窄屏换行时同步调整，插件内容超出时仍在 iframe 内部滚动。浮层（Modal）模式与 iframe 沙箱不变。
+- 工程 worker 按工程创建时开启的安卓/iOS 能力挂载抓包工具：安卓成员现在有 `droid_capture_start` / `droid_capture_status` / `droid_capture_pull`，安卓或 iOS 成员有 `capture_import` / `capture_search` / `capture_get` / `capture_replay`（[#20](https://github.com/zgsfsec/Full-Chain-Sentinel-System/issues/20)）。此前 `createCaptureTools` 只给普通对话构建，工程 worker 按思路做移动端网络层取证时找不到抓包工具。
 
 ### Added
 

@@ -1582,7 +1582,11 @@ export class SentinelRuntime {
 			// Report screenshots and replay history follow the conversation's report
 			// switch; engineering workers do not receive these tools.
 			...(!local && !task ? createReplayTools(this.createReplayToolContext(managed)) : []),
-			...(local || task
+			// Capture tooling covers the Android device tcpdump workflow and the
+			// shared HTTP evidence store. A worker mounts it only when its engine was
+			// created with Android or iOS capability; plain conversations always
+			// mount it so the evidence store stays available.
+			...(local || (task && !managed.droidOn && !managed.iosOn)
 				? []
 				: createCaptureTools({
 						gateway: () => this.droidGateway,

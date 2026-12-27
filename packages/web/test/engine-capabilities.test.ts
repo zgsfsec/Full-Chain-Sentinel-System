@@ -15,6 +15,7 @@ import { join } from "node:path";
 import type { AgentSessionEvent, SessionManager } from "@earendil-works/pi-coding-agent";
 import { afterEach, expect, test, vi } from "vitest";
 import { ASSET_TOOL_NAME_LIST } from "../src/asset-tool.ts";
+import { CAPTURE_TOOL_NAMES, DROID_CAPTURE_TOOL_NAMES, HTTP_EVIDENCE_TOOL_NAMES } from "../src/capture-tool.ts";
 import { CREDENTIAL_TOOL_NAMES } from "../src/credential-tool.ts";
 import { listDoctrines, saveDoctrine } from "../src/doctrines.ts";
 import { DROID_TOOL_NAMES } from "../src/droid-tool.ts";
@@ -464,6 +465,10 @@ test("a member session mounts only the toolsets its run's capabilities allow, an
 	expect(mount(DROID_TOOL_NAMES, plainTools)).toEqual([]);
 	expect(mount(IOS_TOOL_NAMES, plainTools)).toEqual([]);
 	expect(mount(CREDENTIAL_TOOL_NAMES, plainTools)).toEqual([]);
+	// Capture tooling follows the mobile toolsets: a plain worker has neither
+	// device tcpdump nor the HTTP evidence store mounted.
+	expect(mount(CAPTURE_TOOL_NAMES, plainTools)).toEqual([]);
+	expect(plain.session.getAllTools().map((tool) => tool.name)).not.toContain("droid_capture_start");
 	// Members work under their own name; a sub-agent would be an unnamed, unsupervised worker.
 	expect(plainTools).not.toContain("spawn_agent");
 	plain.release();
@@ -476,7 +481,28 @@ test("a member session mounts only the toolsets its run's capabilities allow, an
 	expect(vault.session.getActiveToolNames()).toEqual(expect.arrayContaining([...CREDENTIAL_TOOL_NAMES]));
 	expect(mount(DROID_TOOL_NAMES, vault.session.getActiveToolNames())).toEqual([]);
 	expect(mount(IOS_TOOL_NAMES, vault.session.getActiveToolNames())).toEqual([]);
+	expect(mount(CAPTURE_TOOL_NAMES, vault.session.getActiveToolNames())).toEqual([]);
 	vault.release();
+
+	const android = await runtime.acquireMemberSession({
+		...options,
+		memberId: "recon-android",
+		capabilities: { droid: true, ios: false, credentials: false, localBoard: true, hives: false },
+	});
+	const androidTools = android.session.getActiveToolNames();
+	expect(androidTools).toEqual(expect.arrayContaining([...DROID_CAPTURE_TOOL_NAMES, ...HTTP_EVIDENCE_TOOL_NAMES]));
+	expect(androidTools).not.toContain("ios_capture_start");
+	android.release();
+
+	const ios = await runtime.acquireMemberSession({
+		...options,
+		memberId: "recon-ios",
+		capabilities: { droid: false, ios: true, credentials: false, localBoard: true, hives: false },
+	});
+	const ioTools = ios.session.getActiveToolNames();
+	expect(ioTools).toEqual(expect.arrayContaining([...HTTP_EVIDENCE_TOOL_NAMES, "ios_capture_start"]));
+	expect(ioTools).not.toContain("droid_capture_start");
+	ios.release();
 
 	const mobile = await runtime.acquireMemberSession({
 		...options,
@@ -486,7 +512,40 @@ test("a member session mounts only the toolsets its run's capabilities allow, an
 	const mobileTools = mobile.session.getActiveToolNames();
 	expect(mobileTools).toEqual(expect.arrayContaining([...DROID_TOOL_NAMES, ...IOS_TOOL_NAMES]));
 	expect(mount(CREDENTIAL_TOOL_NAMES, mobileTools)).toEqual([]);
+	expect(mobileTools).toEqual(expect.arrayContaining([...DROID_CAPTURE_TOOL_NAMES, ...HTTP_EVIDENCE_TOOL_NAMES]));
 	mobile.release();
+});
+
+// Regression test for #20: engineering workers need droid_capture_* when the
+// run has the Android capability.
+test("a member session mounts capture tools only when its run has a mobile capability", async () => {
+	const { runtime, options } = setupRuntime();
+	const mount = (names: readonly string[], active: string[]) => names.filter((name) => active.includes(name));
+
+	const plain = await runtime.acquireMemberSession(options);
+	expect(mount(CAPTURE_TOOL_NAMES, plain.session.getActiveToolNames())).toEqual([]);
+	expect(plain.session.getAllTools().map((tool) => tool.name)).not.toContain("droid_capture_start");
+	plain.release();
+
+	const android = await runtime.acquireMemberSession({
+		...options,
+		memberId: "recon-android",
+		capabilities: { droid: true, ios: false, credentials: false, localBoard: true, hives: false },
+	});
+	const androidTools = android.session.getActiveToolNames();
+	expect(androidTools).toEqual(expect.arrayContaining([...DROID_CAPTURE_TOOL_NAMES, ...HTTP_EVIDENCE_TOOL_NAMES]));
+	expect(androidTools).not.toContain("ios_capture_start");
+	android.release();
+
+	const ios = await runtime.acquireMemberSession({
+		...options,
+		memberId: "recon-ios",
+		capabilities: { droid: false, ios: true, credentials: false, localBoard: true, hives: false },
+	});
+	const ioTools = ios.session.getActiveToolNames();
+	expect(ioTools).toEqual(expect.arrayContaining([...HTTP_EVIDENCE_TOOL_NAMES, "ios_capture_start"]));
+	expect(ioTools).not.toContain("droid_capture_start");
+	ios.release();
 });
 
 // ---------------------------------------------------------------------------
