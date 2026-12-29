@@ -581,7 +581,7 @@ Swarm 工程与蜂群（`engagement` 与 `team`）的协调者都有一个只属
 
 `members` 是团队成员，第一项是协调者。每个成员有角色 `role`（`coordinator`、`executor`、`verifier`）、名字 `name` 和用于提及的小写句柄 `handle`、可选的分组 `groupName`、可选的预设（成员按角色使用「设置 → 模型 → 工程角色分配」里的执行者或验证者模型，成员记录不单独保存模型；协调者使用该页的协调者模型）、对外状态 `status`（`working` 工作中、`waiting` 等待、`removed` 已移除），以及停在当前状态的细化原因 `stateReason`（`idle` 空闲、`working` 执行中、`queued_slot` 等并发槽位、`paused` 已暂停、`model_error` 模型错误、`quota_error` 额度耗尽、`budget_exhausted` 预算用尽、`removed` 已移除、`stopped` 已停止）和补充说明 `stateDetail`。`hiveId` 是成员所属蜂巢：开启多蜂巢分区时由协调者在添加成员时指定，协调者成员和未开启多蜂巢分区的成员为 `null`。`usage` 是累计用量，`vulns` 是提交到漏洞中枢的条数，`sessionId` 是成员会话的 ID。
 
-`assignments` 是公开分工（事项）：负责人 `ownerMemberId`、可选的独立验证者 `verifierMemberId`、范围与禁止操作 `scopeRules`、验收要求 `criteria`、是否必须独立复核 `requiresReview`，以及状态 `status`（`assigned` 已分配、`in_progress` 进行中、`submitted` 已提交成果、`in_review` 复核中、`approved` 复核通过、`rework_required` 需返工、`insufficient_evidence` 证据不足、`cancelled` 已取消）。免复核的分工在提交成果后就算结案，状态仍是 `submitted`。`objectId` 是关联的工作对象（为空表示全局事项）；`kind` 是开放词表的事项类型（默认 `general`，常见值有 `test`、`audit`、`check`、`incident`、`remediate`、`model`，也可自定义）；`sourceArtifactId` 和 `sourceReviewId` 二选一，记录这个事项是从哪份成果或哪条复核派生出来的，二者同时为空表示不是派生事项。`hiveId` 是分工所属蜂巢：开启多蜂巢分区后，派生分工的来源成果与复核、负责人和验证者都必须和分工在同一蜂巢。
+`assignments` 是公开分工（事项）：负责人 `ownerMemberId`、可选的独立验证者 `verifierMemberId`、范围与禁止操作 `scopeRules`、验收要求 `criteria`、是否必须独立复核 `requiresReview`、是否由协调者为本分工开启多意图并发派发 `parallelIntents`（默认 `false`，通过 `swarm_assign` / `swarm_spawn_group` 任务的 `parallel_intents` 或 `swarm_update_assignment` 显式开关），以及状态 `status`（`assigned` 已分配、`in_progress` 进行中、`submitted` 已提交成果、`in_review` 复核中、`approved` 复核通过、`rework_required` 需返工、`insufficient_evidence` 证据不足、`cancelled` 已取消）。免复核的分工在提交成果后就算结案，状态仍是 `submitted`。`objectId` 是关联的工作对象（为空表示全局事项）；`kind` 是开放词表的事项类型（默认 `general`，常见值有 `test`、`audit`、`check`、`incident`、`remediate`、`model`，也可自定义）；`sourceArtifactId` 和 `sourceReviewId` 二选一，记录这个事项是从哪份成果或哪条复核派生出来的，二者同时为空表示不是派生事项。`hiveId` 是分工所属蜂巢：开启多蜂巢分区后，派生分工的来源成果与复核、负责人和验证者都必须和分工在同一蜂巢。
 
 `artifacts` 是候选成果（结论或画像），按分工带版本号 `version`；同一分工提交新版本时旧版本变为 `superseded`，旧版本上的复核通过不会沿用到新版本。`kind` 是结论类型，固定为 `general`（未分类）、`finding`（发现）、`profile`（画像）或 `record`（记录），提交后不可更改。`reviews` 是验证者的复核记录，绑定具体的成果版本。开启多蜂巢分区后，成果与复核都带 `hiveId`，继承自所属分工的蜂巢。
 
@@ -780,6 +780,7 @@ Swarm 工程与蜂群（`engagement` 与 `team`）的协调者都有一个只属
 					"提供复现请求与响应"
 				],
 				"requiresReview": true,
+				"parallelIntents": false,
 				"status": "approved",
 				"latestArtifactId": "art-1",
 				"latestReviewId": "rev-1",
@@ -1422,6 +1423,7 @@ Swarm 工程与蜂群（`engagement` 与 `team`）的协调者都有一个只属
 						"提供复现请求与响应"
 					],
 					"requiresReview": true,
+					"parallelIntents": false,
 					"status": "approved",
 					"latestArtifactId": "art-1",
 					"latestReviewId": "rev-1",

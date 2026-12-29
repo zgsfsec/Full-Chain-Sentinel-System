@@ -356,7 +356,12 @@ async function addWaiting(
 	await h.settle(name);
 }
 
-async function assignTo(h: Harness, owner: string, title = `${owner} 的分工`): Promise<string> {
+async function assignTo(
+	h: Harness,
+	owner: string,
+	title = `${owner} 的分工`,
+	options: { parallelIntents?: boolean } = {},
+): Promise<string> {
 	const port = h.internals.coordinatorPort(h.internals.live.get(h.engineId) as EngineLiveInternals) as {
 		assign(input: Record<string, unknown>): Promise<{ error?: string; assignment?: { id: string } }>;
 	};
@@ -368,6 +373,7 @@ async function assignTo(h: Harness, owner: string, title = `${owner} 的分工`)
 		scopeRules: "",
 		criteria: ["提供复现请求与响应"],
 		requiresReview: true,
+		...(options.parallelIntents ? { parallelIntents: true } : {}),
 	});
 	if (res.error || !res.assignment) throw new Error(res.error ?? "assign failed");
 	await drain();
@@ -3064,12 +3070,108 @@ describe("intent concurrency dispatch", () => {
 		return { options, port: options.intentDispatchPort };
 	}
 
+	test("parallel_intents defaults off and update_assignment gates claims, hints, and wake prompts", async () => {
+		vi.stubEnv("SENTINEL_SWARM_INTENT_PROMPT", "");
+		vi.stubEnv("SENTINEL_SWARM_INTENT_DISPATCH", "blocking");
+		try {
+			const h = await setup();
+			await addWaiting(h, "alice");
+			const assignmentId = await assignTo(h, "alice", "默认关闭并发");
+			const first = await h.use("alice", "local_board", {
+				action: "upsert",
+				kind: "intent",
+				key: "one",
+				content: "first direction",
+			});
+			expect(first.text).not.toContain("并发提示");
+			await h.use("alice", "local_board", {
+				action: "upsert",
+				kind: "intent",
+				key: "two",
+				content: "second direction",
+			});
+			const second = await h.use("alice", "local_board", {
+				action: "upsert",
+				kind: "fact",
+				key: "f1",
+				content: "value",
+			});
+			expect(second.text).not.toContain("并发提示");
+			expect(second.text).not.toContain("explore_intents");
+
+			const { options, port } = dispatchOptions(h, "alice");
+			expect(options.appendPrompt).not.toContain("explore_intents");
+			expect(h.session("alice").prompts.some((prompt) => prompt.includes("explore_intents"))).toBe(false);
+			const rejected = await port.claimLocalBoardIntents({ maxCount: 2 });
+			expect(rejected.error).toContain("未开启多意图并发");
+			expect(rejected.claimed ?? []).toEqual([]);
+
+			const portTools = h.internals.coordinatorPort(h.internals.live.get(h.engineId) as EngineLiveInternals) as {
+				updateAssignment(
+					input: Record<string, unknown>,
+				): Promise<{ error?: string; assignment?: { parallelIntents?: boolean } }>;
+			};
+			const enabled = await portTools.updateAssignment({ assignmentId, parallelIntents: true });
+			expect(enabled.error).toBeUndefined();
+			expect(enabled.assignment?.parallelIntents).toBe(true);
+			await drain();
+
+			const hinted = await h.use("alice", "local_board", {
+				action: "upsert",
+				kind: "fact",
+				key: "f2",
+				content: "value 2",
+			});
+			expect(hinted.text).toContain("本分工已开启多意图并发");
+			expect(hinted.text).toContain("explore_intents");
+			const claimed = await port.claimLocalBoardIntents({ maxCount: 1 });
+			expect(claimed.error).toBeUndefined();
+			expect(claimed.claimed?.map((item) => item.key)).toEqual(["two"]);
+			await port.releaseLocalBoardIntentClaims({ assignmentId, intentKeys: ["two"] });
+
+			const disabled = await portTools.updateAssignment({ assignmentId, parallelIntents: false });
+			expect(disabled.assignment?.parallelIntents).toBe(false);
+			const rejectedAgain = await port.claimLocalBoardIntents({ maxCount: 1 });
+			expect(rejectedAgain.error).toContain("未开启多意图并发");
+		} finally {
+			vi.unstubAllEnvs();
+		}
+	});
+
+	test("wake prompt includes full explore_intents guidance only for opted-in assignments", async () => {
+		vi.stubEnv("SENTINEL_SWARM_INTENT_PROMPT", "");
+		vi.stubEnv("SENTINEL_SWARM_INTENT_DISPATCH", "blocking");
+		try {
+			const h = await setup();
+			await addWaiting(h, "bob");
+			await assignTo(h, "bob", "默认关闭唤醒");
+			expect(h.session("bob").prompts.some((prompt) => prompt.includes("explore_intents"))).toBe(false);
+			await h.post("@bob 继续排查");
+			await vi.waitFor(() =>
+				expect(h.session("bob").prompts.some((prompt) => prompt.includes("继续排查"))).toBe(true),
+			);
+			expect(h.session("bob").prompts.some((prompt) => prompt.includes("explore_intents"))).toBe(false);
+
+			const h2 = await setup();
+			await addWaiting(h2, "carol");
+			await assignTo(h2, "carol", "开启并发唤醒", { parallelIntents: true });
+			const wakePrompt = [...h2.session("carol").prompts]
+				.reverse()
+				.find((prompt) => prompt.includes("意图并发探索（explore_intents）"));
+			expect(wakePrompt).toBeDefined();
+			expect(wakePrompt).toContain("已开启多意图并发");
+			expect(wakePrompt).toContain("立即调用一次 explore_intents");
+		} finally {
+			vi.unstubAllEnvs();
+		}
+	});
+
 	test("dispatch port claims open intents by recency, skips blocked/duplicates, and releases claims", async () => {
 		vi.stubEnv("SENTINEL_SWARM_INTENT_DISPATCH", "blocking");
 		try {
 			const h = await setup();
 			await addWaiting(h, "alice");
-			const assignmentId = await assignTo(h, "alice", "并发意图");
+			const assignmentId = await assignTo(h, "alice", "并发意图", { parallelIntents: true });
 			await h.use("alice", "local_board", {
 				action: "upsert",
 				kind: "intent",
@@ -3096,13 +3198,19 @@ describe("intent concurrency dispatch", () => {
 			expect(blockedWrite.text).toContain("explore_intents");
 			const { options, port } = dispatchOptions(h, "alice");
 			expect(options.localBoardPort).toBeDefined();
-			expect(options.appendPrompt).toContain("意图并发探索（explore_intents）");
+			expect(options.appendPrompt).not.toContain("explore_intents");
 			expect(options.memberTools.find((tool) => tool.name === "local_board")?.description).toContain(
-				"explore_intents",
+				"parallel_intents",
 			);
-			expect(h.session("alice").prompts.some((prompt) => prompt.includes("立即调用一次 explore_intents"))).toBe(
-				true,
-			);
+			expect(
+				h
+					.session("alice")
+					.prompts.some(
+						(prompt) =>
+							prompt.includes("意图并发探索（explore_intents）") &&
+							prompt.includes("立即调用一次 explore_intents"),
+					),
+			).toBe(true);
 
 			const rawClaim = port.claimLocalBoardIntents({ maxCount: 2 });
 			expect(rawClaim instanceof Promise).toBe(false);
@@ -3177,7 +3285,7 @@ describe("intent concurrency dispatch", () => {
 		try {
 			const h = await setup();
 			await addWaiting(h, "alice");
-			await assignTo(h, "alice", "并发去重");
+			await assignTo(h, "alice", "并发去重", { parallelIntents: true });
 			await h.use("alice", "local_board", {
 				action: "upsert",
 				kind: "intent",
@@ -3241,7 +3349,7 @@ describe("intent concurrency dispatch", () => {
 		try {
 			const h = await setup();
 			await addWaiting(h, "alice");
-			const assignmentId = await assignTo(h, "alice", "并发执行");
+			const assignmentId = await assignTo(h, "alice", "并发执行", { parallelIntents: true });
 			for (const [key, content] of [
 				["fact-intent", "probe rce"],
 				["dead-intent", "dead path"],
@@ -3462,7 +3570,7 @@ describe("intent concurrency dispatch", () => {
 		try {
 			const h = await setup();
 			await addWaiting(h, "alice");
-			const assignmentId = await assignTo(h, "alice", "中止兜底");
+			const assignmentId = await assignTo(h, "alice", "中止兜底", { parallelIntents: true });
 			await h.use("alice", "local_board", {
 				action: "upsert",
 				kind: "intent",
@@ -3527,7 +3635,7 @@ describe("intent concurrency dispatch", () => {
 		try {
 			const h = await setup();
 			await addWaiting(h, "alice");
-			const assignmentId = await assignTo(h, "alice", "心跳保护");
+			const assignmentId = await assignTo(h, "alice", "心跳保护", { parallelIntents: true });
 			await h.use("alice", "local_board", {
 				action: "upsert",
 				kind: "intent",
@@ -3577,7 +3685,7 @@ describe("intent concurrency dispatch", () => {
 		try {
 			const h = await setup();
 			await addWaiting(h, "alice");
-			const assignmentId = await assignTo(h, "alice", "写回隔离");
+			const assignmentId = await assignTo(h, "alice", "写回隔离", { parallelIntents: true });
 			await h.use("alice", "local_board", {
 				action: "upsert",
 				kind: "intent",
@@ -3666,6 +3774,38 @@ describe("intent concurrency dispatch", () => {
 		try {
 			const on = hook({ ...input, checkpointsSent: 1 });
 			expect(on?.text).toContain("同一条消息批量 spawn_agent");
+			expect(on?.text.length ?? 0).toBeLessThanOrEqual(700);
+		} finally {
+			vi.unstubAllEnvs();
+		}
+	});
+
+	test("checkpoint hook gates the explore_intents cue on the active assignment opt-in", async () => {
+		vi.stubEnv("SENTINEL_SWARM_INTENT_PROMPT", "");
+		vi.stubEnv("SENTINEL_SWARM_INTENT_DISPATCH", "blocking");
+		try {
+			const h = await setup();
+			await addWaiting(h, "alice");
+			const assignmentId = await assignTo(h, "alice", "checkpoint gated cue");
+			await h.post("@alice 继续排查");
+			const working = h.session("alice");
+			await vi.waitFor(() => expect(working.isStreaming).toBe(true));
+			const entry = h.internals.live.get(h.engineId) as EngineLiveInternals;
+			const hook = h.internals.createLocalBoardCheckpointHook(entry, h.member("alice").id);
+			const input = {
+				toolEndsSinceLocalBoard: 12,
+				toolEndsSinceCheckpoint: 12,
+				elapsedMs: 60_000,
+				checkpointsSent: 0,
+				writesThisTurn: 0,
+			};
+			expect(hook(input)?.text).not.toContain("explore_intents");
+			const coordPort = h.internals.coordinatorPort(entry) as {
+				updateAssignment(input: Record<string, unknown>): Promise<{ error?: string }>;
+			};
+			expect((await coordPort.updateAssignment({ assignmentId, parallelIntents: true })).error).toBeUndefined();
+			const on = hook({ ...input, checkpointsSent: 1 });
+			expect(on?.text).toContain("立即调用一次 explore_intents");
 			expect(on?.text.length ?? 0).toBeLessThanOrEqual(700);
 		} finally {
 			vi.unstubAllEnvs();

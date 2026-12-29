@@ -17146,6 +17146,10 @@
 				"ownerName": {
 					"type": "string"
 				},
+				"parallelIntents": {
+					"type": "boolean",
+					"description": "Whether the coordinator enabled multi-intent dispatch (explore_intents) for this assignment. Defaults to false; only the coordinator can turn it on or off."
+				},
 				"requiresReview": {
 					"type": "boolean",
 					"description": "Whether an independent verifier review is required before finishing the engine."
@@ -17215,6 +17219,7 @@
 				"scopeRules",
 				"criteria",
 				"requiresReview",
+				"parallelIntents",
 				"sourceArtifactId",
 				"sourceReviewId",
 				"status",
@@ -28996,7 +29001,7 @@
 		}
 	},
 	"typesSource": {
-		"hash": "42ec1dc313a8fafb42f0375f43cf07df02f865120b337c4cf6aff1d55300dc84",
+		"hash": "96db203652876572fabc1579c2104e961ce7b315e962690252674689d5a22307",
 		"files": [
 			"packages/agent/src/agent-loop.ts",
 			"packages/agent/src/agent.ts",

@@ -2040,6 +2040,11 @@ export interface SentinelSwarmAssignment {
 	criteria: string[];
 	/** Whether an independent verifier review is required before finishing the engine. */
 	requiresReview: boolean;
+	/**
+	 * Whether the coordinator enabled multi-intent dispatch (explore_intents) for this
+	 * assignment. Defaults to false; only the coordinator can turn it on or off.
+	 */
+	parallelIntents: boolean;
 	/** Artifact version this assignment was derived from; immutable after creation. */
 	sourceArtifactId: string | null;
 	/** Review this assignment was derived from; immutable after creation. */

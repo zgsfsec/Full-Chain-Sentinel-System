@@ -213,6 +213,7 @@ const sampleAssignment = {
 	scopeRules: "只测目标域名",
 	criteria: ["提供复现请求与响应"],
 	requiresReview: true,
+	parallelIntents: false,
 	status: "approved" as const,
 	latestArtifactId: "art-1",
 	latestReviewId: "rev-1",

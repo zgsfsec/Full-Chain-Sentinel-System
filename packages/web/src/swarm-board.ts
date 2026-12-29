@@ -370,7 +370,7 @@ export function formatSwarmAssignments(
 			? `，最新成果：${artifact.id} v${artifact.version}（${artifactKindLabel(artifact.kind)}，${artifact.status}）`
 			: "";
 		const reviewNote = review ? `，最新复核：${VERDICT_LABELS[review.verdict]}（@${review.verifierName}）` : "";
-		return `- [${ASSIGNMENT_STATUS_LABELS[assignment.status]}] ${assignment.id}「${assignment.title}」负责人：@${assignment.ownerName}${verifier}，目标：${assignment.target ?? "全局"}${objectNote}${kindNote}${sourceNote}${assignment.requiresReview ? "，需独立复核" : "，免复核"}${artifactNote}${reviewNote}`;
+		return `- [${ASSIGNMENT_STATUS_LABELS[assignment.status]}] ${assignment.id}「${assignment.title}」负责人：@${assignment.ownerName}${verifier}，目标：${assignment.target ?? "全局"}${objectNote}${kindNote}${sourceNote}${assignment.requiresReview ? "，需独立复核" : "，免复核"}${assignment.parallelIntents ? "，多意图并发" : ""}${artifactNote}${reviewNote}`;
 	});
 	if (visible.length === 0 && foldSettled) {
 		lines.push("（当前无未结案分工）");

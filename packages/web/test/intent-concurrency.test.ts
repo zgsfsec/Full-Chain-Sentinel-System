@@ -119,7 +119,10 @@ function stubBoardPort(board: SentinelSwarmLocalBoard): SwarmLocalBoardPort {
 	};
 }
 
-function writeBoardPort(board: SentinelSwarmLocalBoard): SwarmLocalBoardPort {
+function writeBoardPort(
+	board: SentinelSwarmLocalBoard,
+	options: { intentDispatchEnabled?: boolean } = {},
+): SwarmLocalBoardPort {
 	const result = { board, mirrorPath: "/work/.swarm/local-board.md" };
 	return {
 		readLocalBoard: () => result,
@@ -135,6 +138,7 @@ function writeBoardPort(board: SentinelSwarmLocalBoard): SwarmLocalBoardPort {
 		removeLocalBoardItem: () => ({ ...result, changed: true }),
 		clearLocalBoard: () => result,
 		setLocalBoardGoal: () => result,
+		intentDispatchEnabled: () => options.intentDispatchEnabled === true,
 	};
 }
 
@@ -388,18 +392,24 @@ describe("intent concurrency env helpers", () => {
 		vi.stubEnv("SENTINEL_SWARM_INTENT_PROMPT", "");
 		vi.stubEnv("SENTINEL_SWARM_INTENT_DISPATCH", "blocking");
 		const dispatchPrompt = executorAppendPrompt(false, true);
-		expect(dispatchPrompt).toContain("必须使用");
-		expect(dispatchPrompt).toContain("禁止");
-		expect(dispatchPrompt).toContain("串行逐条探测");
-		expect(dispatchPrompt).toContain("硬时间上限");
-		expect(dispatchPrompt).toContain("提前返回");
-		expect(swarmIntentExecutorPrompt()).toContain("意图并发探索（explore_intents）");
+		expect(dispatchPrompt).toBe(EXECUTOR_APPEND_PROMPT);
+		expect(dispatchPrompt).not.toContain("explore_intents");
+		const optInPrompt = swarmIntentExecutorPrompt();
+		expect(optInPrompt).toContain("意图并发探索（explore_intents）");
+		expect(optInPrompt).toContain("已开启多意图并发");
+		expect(optInPrompt).toContain("串行逐条探测");
+		expect(optInPrompt).toContain("硬时间上限");
+		expect(optInPrompt).toContain("提前返回");
+		expect(optInPrompt).not.toContain("必须使用");
+		expect(swarmIntentExecutorPrompt(false)).toBe("");
 		expect(swarmIntentWakeCue()).toContain("立即调用一次 explore_intents");
 		expect(swarmIntentWakeCue()).toContain("批量记为 open intent");
+		expect(swarmIntentWakeCue(false)).toBeUndefined();
 		expect(swarmIntentCheckpointCue()).toContain("立即调用一次 explore_intents");
 		expect(swarmIntentCheckpointCue()).toContain("不要串行逐条探测");
+		expect(swarmIntentCheckpointCue(false)).toBeUndefined();
 		vi.stubEnv("SENTINEL_SWARM_INTENT_DISPATCH", "");
-		expect(executorAppendPrompt(false, true)).toBe(dispatchPrompt);
+		expect(executorAppendPrompt(false, true)).toBe(EXECUTOR_APPEND_PROMPT);
 	});
 });
 
@@ -545,7 +555,7 @@ describe("local_board format json", () => {
 		expect(parseCodemodeSource("return 1;").options).toEqual({});
 	});
 
-	test("dispatch defaults on, adds explore_intents guidance to local_board and nudges after multi-intent writes", async () => {
+	test("assignment opt-in adds explore_intents guidance to local_board and nudges after multi-intent writes", async () => {
 		vi.stubEnv("SENTINEL_SWARM_INTENT_PROMPT", "");
 		vi.stubEnv("SENTINEL_SWARM_INTENT_DISPATCH", "");
 		expect(swarmIntentDispatchMode()).toBe("blocking");
@@ -563,9 +573,9 @@ describe("local_board format json", () => {
 				},
 			],
 		});
-		const tool = createLocalBoardTool(writeBoardPort(twoOpenBoard));
-		expect(tool.description).toContain("explore_intents");
-		expect(tool.promptGuidelines?.join("\n")).toContain("explore_intents");
+		const tool = createLocalBoardTool(writeBoardPort(twoOpenBoard, { intentDispatchEnabled: true }));
+		expect(tool.description).toContain("parallel_intents");
+		expect(tool.promptGuidelines?.join("\n")).toContain("parallel_intents");
 
 		const batch = await callTool(tool, {
 			action: "upsert",
@@ -573,6 +583,7 @@ describe("local_board format json", () => {
 		});
 		expect(batch.isError).toBe(false);
 		expect(batch.text).toContain("并发提示：当前有 2 条未阻塞 open intent");
+		expect(batch.text).toContain("本分工已开启多意图并发");
 		expect(batch.text).toContain("explore_intents");
 
 		const single = await callTool(tool, { action: "upsert", kind: "fact", key: "f-new", content: "val" });
@@ -580,12 +591,22 @@ describe("local_board format json", () => {
 		const conclude = await callTool(tool, { action: "conclude", key: "i-open", content: "done" });
 		expect(conclude.text).toContain("explore_intents");
 
-		const readOnly = createLocalBoardTool(writeBoardPort(twoOpenBoard), { readOnly: true });
+		const disabledAssignment = createLocalBoardTool(writeBoardPort(twoOpenBoard));
+		const disabledBatch = await callTool(disabledAssignment, {
+			action: "upsert",
+			items: [{ kind: "intent", key: "i-new", content: "probe" }],
+		});
+		expect(disabledBatch.text).not.toContain("并发提示");
+		expect(disabledBatch.text).not.toContain("explore_intents");
+
+		const readOnly = createLocalBoardTool(writeBoardPort(twoOpenBoard, { intentDispatchEnabled: true }), {
+			readOnly: true,
+		});
 		expect(readOnly.description).not.toContain("explore_intents");
 		expect(readOnly.promptGuidelines).toBeUndefined();
 
 		vi.stubEnv("SENTINEL_SWARM_INTENT_DISPATCH", "off");
-		const offTool = createLocalBoardTool(writeBoardPort(twoOpenBoard));
+		const offTool = createLocalBoardTool(writeBoardPort(twoOpenBoard, { intentDispatchEnabled: true }));
 		expect(offTool.description).not.toContain("explore_intents");
 		expect(offTool.promptGuidelines).toBeUndefined();
 		const offBatch = await callTool(offTool, {
@@ -1573,15 +1594,15 @@ describe("explore_intents tool", () => {
 		expect(port.claimCalls).toHaveLength(0);
 	});
 
-	test("tool description and guidelines strongly direct next-call adoption", () => {
+	test("tool description and guidelines require assignment opt-in while directing next-call adoption", () => {
 		const tool = createExploreIntentsTool({
 			port: fakeDispatchPort(),
 			runChild: async () => ({ status: "done", resultText: "", turns: 0 }),
 		});
-		expect(tool.description).toContain("instead of serial probing");
+		expect(tool.description).toContain("Only usable when the coordinator enabled parallel_intents");
 		expect(tool.description).toContain("immediately call explore_intents next");
 		const guidelines = (tool.promptGuidelines ?? []).join("\n");
-		expect(guidelines).toContain("Actively call explore_intents instead of probing serially");
+		expect(guidelines).toContain("Only call explore_intents when the coordinator enabled parallel_intents");
 		expect(guidelines).toContain("batch-record every candidate as an open local_board intent");
 		expect(guidelines).toContain("explicit intent_keys claim all listed keys");
 	});

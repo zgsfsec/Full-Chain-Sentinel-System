@@ -299,11 +299,12 @@ describe("pure helpers", () => {
 				expect(prompt).not.toContain("local-board");
 				expect(prompt).toContain("等待不消耗 token");
 			}
-			// Dispatch guidance is on by default only when the local board is enabled.
+			// explore_intents dispatch guidance is per-assignment and injected at wake,
+			// never in the stable executor system prompt.
 			vi.stubEnv("SENTINEL_SWARM_INTENT_DISPATCH", "");
 			const withDispatch = executorAppendPrompt(false, true);
-			expect(withDispatch.startsWith(`${EXECUTOR_APPEND_PROMPT}\n`)).toBe(true);
-			expect(withDispatch).toContain("explore_intents");
+			expect(withDispatch).toBe(EXECUTOR_APPEND_PROMPT);
+			expect(withDispatch).not.toContain("explore_intents");
 			expect(executorAppendPrompt(false, false)).not.toContain("explore_intents");
 		} finally {
 			vi.unstubAllEnvs();

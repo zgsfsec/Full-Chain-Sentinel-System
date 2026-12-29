@@ -1526,7 +1526,7 @@ describe("building the team", () => {
 			members: [{ name: "s1" }, { name: "s2", group: "web" }, { name: "s3", role: "verifier" }],
 			tasks: [
 				{ title: "任务一", objective: "修复登录校验", requires_review: false },
-				{ title: "任务二", objective: "修复越权读取", requires_review: false },
+				{ title: "任务二", objective: "修复越权读取", requires_review: false, parallel_intents: true },
 			],
 		});
 		await drain();
@@ -1541,9 +1541,11 @@ describe("building the team", () => {
 		expect(existsSync(join(h.dir, "engines", engineSeg, "members", "s1"))).toBe(true);
 		expect(existsSync(join(h.dir, "engines", engineSeg, "members", "s2"))).toBe(true);
 		expect(existsSync(join(h.dir, "engines", engineSeg, "members", "s3"))).toBe(false);
-		expect(board.assignments.map((item) => [item.ownerName, item.title, item.requiresReview])).toEqual([
-			["s1", "任务一", false],
-			["s2", "任务二", false],
+		expect(
+			board.assignments.map((item) => [item.ownerName, item.title, item.requiresReview, item.parallelIntents]),
+		).toEqual([
+			["s1", "任务一", false, false],
+			["s2", "任务二", false, true],
 		]);
 
 		const posts = h.posts(run);
@@ -1561,6 +1563,7 @@ describe("building the team", () => {
 			h.member(run, "s3").id,
 		]);
 		expect(posts[1]?.body).toContain(`【公开分工 ${board.assignments[0]?.id}】「任务一」`);
+		expect(posts[2]?.body).toContain("多意图并发：已开启");
 
 		// Each assignment is already on the board when the member wakes, so its first
 		// wake carries both the shared brief and its own assignment.
@@ -3342,6 +3345,7 @@ describe("objects and derived assignments", () => {
 			scopeRules: "只测目标域名",
 			criteria: [],
 			requiresReview: true,
+			parallelIntents: false,
 			sourceArtifactId: artifact.id,
 			sourceReviewId: null,
 		});
@@ -3479,6 +3483,7 @@ describe("objects and derived assignments", () => {
 			scopeRules: "不修改数据",
 			criteria: [],
 			requiresReview: true,
+			parallelIntents: false,
 			sourceArtifactId: artifact.id,
 			sourceReviewId: null,
 		});
@@ -4312,5 +4317,141 @@ describe("multi-hive partitioning", () => {
 			noProgressStreak: 0,
 		});
 		expect(resumed.hives?.[0]?.goal?.pauseReason).toBeUndefined();
+	});
+});
+
+describe("multi-intent dispatch per assignment", () => {
+	test("coordinator toggles parallel_intents and executor prompts, local_board hints, and claims follow it", async () => {
+		vi.stubEnv("SENTINEL_SWARM_INTENT_PROMPT", "");
+		vi.stubEnv("SENTINEL_SWARM_INTENT_DISPATCH", "blocking");
+		try {
+			const h = await setup();
+			const run = h.first;
+			const brief = buildCoordinatorBrief(
+				h.board(run),
+				resolveDoctrines(h.dir, ["attack-defense-web"]),
+				[],
+				"initial",
+			);
+			expect(brief).toContain("多意图并发（explore_intents）默认关闭");
+			expect(brief).toContain("parallel_intents: true");
+			await addWaiting(h, run, "alice");
+			await addWaiting(h, run, "bob");
+
+			const plain = await call(toolNamed(h.tools(run), "swarm_assign"), {
+				title: "常规综合排查",
+				objective: "按顺序排查所有入口并提交结论",
+				owner: "alice",
+				requires_review: false,
+			});
+			expect(plain.isError).toBe(false);
+			await drain();
+			await h.settle(run, "alice");
+			const plainAssignment = h.board(run).assignments.find((item) => item.title === "常规综合排查");
+			if (!plainAssignment) throw new Error("missing plain assignment");
+			expect(plainAssignment.parallelIntents).toBe(false);
+			const aliceAwake = h.session(run, "alice").prompts.at(-1) ?? "";
+			expect(aliceAwake).not.toContain("explore_intents");
+			expect(aliceAwake).toContain("私有小黑板");
+
+			const aliceIntents = await h.use(run, "alice", "local_board", {
+				action: "upsert",
+				items: [
+					{ kind: "intent", key: "dir-a", content: "检查登录接口" },
+					{ kind: "intent", key: "dir-b", content: "检查管理接口" },
+				],
+			});
+			expect(aliceIntents.isError).toBe(false);
+			const aliceFact = await h.use(run, "alice", "local_board", {
+				action: "upsert",
+				kind: "fact",
+				key: "f1",
+				content: "入口已确认",
+			});
+			expect(aliceFact.text).not.toContain("并发提示");
+			expect(aliceFact.text).not.toContain("explore_intents");
+			const aliceOptions = [...h.asks].reverse().find((ask) => ask.memberId === h.member(run, "alice").id);
+			if (!aliceOptions?.intentDispatchPort) throw new Error("alice has no intent dispatch port");
+			expect(aliceOptions.appendPrompt).not.toContain("explore_intents");
+			const aliceRejected = await aliceOptions.intentDispatchPort.claimLocalBoardIntents({ maxCount: 2 });
+			expect(aliceRejected.error).toContain("未开启多意图并发");
+
+			const optIn = await call(toolNamed(h.tools(run), "swarm_assign"), {
+				title: "只读多方向探测",
+				objective: "对三个只读入口并行验证",
+				owner: "bob",
+				requires_review: false,
+				parallel_intents: true,
+			});
+			expect(optIn.isError).toBe(false);
+			await drain();
+			const bobAssignment = h.board(run).assignments.find((item) => item.title === "只读多方向探测");
+			if (!bobAssignment) throw new Error("missing opt-in assignment");
+			expect(bobAssignment.parallelIntents).toBe(true);
+			const bobAwake = h.session(run, "bob").prompts.at(-1) ?? "";
+			expect(bobAwake).toContain("意图并发探索（explore_intents）— 本分工已开启多意图并发");
+			expect(bobAwake).toContain("并发提示：当前分工已开启多意图并发");
+
+			await h.use(run, "bob", "local_board", {
+				action: "upsert",
+				items: [
+					{ kind: "intent", key: "dir-c", content: "验证入口 C" },
+					{ kind: "intent", key: "dir-d", content: "验证入口 D" },
+				],
+			});
+			const bobFact = await h.use(run, "bob", "local_board", {
+				action: "upsert",
+				kind: "fact",
+				key: "f2",
+				content: "响应一致",
+			});
+			expect(bobFact.text).toContain("并发提示：当前有 2 条未阻塞 open intent");
+			expect(bobFact.text).toContain("本分工已开启多意图并发");
+			const bobOptions = [...h.asks].reverse().find((ask) => ask.memberId === h.member(run, "bob").id);
+			if (!bobOptions?.intentDispatchPort) throw new Error("bob has no intent dispatch port");
+			const bobClaimed = await bobOptions.intentDispatchPort.claimLocalBoardIntents({ maxCount: 2 });
+			expect(bobClaimed.error).toBeUndefined();
+			expect(bobClaimed.claimed?.map((item) => item.key)).toEqual(["dir-c", "dir-d"]);
+
+			// Coordinator switches an existing assignment on, then off, mid-run.
+			await call(toolNamed(h.tools(run), "swarm_update_assignment"), {
+				assignment_id: plainAssignment.id,
+				parallel_intents: true,
+			});
+			await drain();
+			await h.post(run, "@alice 继续排查");
+			await drain();
+			const aliceEnabledWake = h.session(run, "alice").prompts.at(-1) ?? "";
+			expect(aliceEnabledWake).toContain("本分工已开启多意图并发");
+			await h.settle(run, "alice");
+			const aliceHint = await h.use(run, "alice", "local_board", {
+				action: "upsert",
+				kind: "fact",
+				key: "f3",
+				content: "继续写入",
+			});
+			expect(aliceHint.text).toContain("本分工已开启多意图并发");
+			const aliceEnabledClaim = await aliceOptions.intentDispatchPort.claimLocalBoardIntents({ maxCount: 1 });
+			expect(aliceEnabledClaim.error).toBeUndefined();
+			expect(aliceEnabledClaim.claimed?.map((item) => item.key)).toEqual(["dir-a"]);
+			await aliceOptions.intentDispatchPort.releaseLocalBoardIntentClaims({
+				assignmentId: plainAssignment.id,
+				intentKeys: ["dir-a"],
+			});
+
+			await call(toolNamed(h.tools(run), "swarm_update_assignment"), {
+				assignment_id: plainAssignment.id,
+				parallel_intents: false,
+			});
+			await drain();
+			await h.post(run, "@alice 最后确认");
+			await drain();
+			const aliceDisabledWake = h.session(run, "alice").prompts.at(-1) ?? "";
+			expect(aliceDisabledWake).not.toContain("explore_intents");
+			const aliceDisabledClaim = await aliceOptions.intentDispatchPort.claimLocalBoardIntents({ maxCount: 1 });
+			expect(aliceDisabledClaim.error).toContain("未开启多意图并发");
+		} finally {
+			vi.unstubAllEnvs();
+		}
 	});
 });

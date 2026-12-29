@@ -122,24 +122,29 @@ const CODEMODE_PROMPT_SECTION = [
 ].join("\n");
 
 const DISPATCH_PROMPT_SECTION = [
-	"【意图并发探索（explore_intents）— 必须使用】",
-	'- 强制流程：只要本轮面对 ≥2 个待验证方向（或即使只有 1 个耗时较长/可独立委派的方向），先用一次 local_board({action:"upsert", kind:"intent", items:[...]}) 把所有候选方向批量记为 open intent（每条一个稳定 key），然后下一步立刻调用一次 explore_intents（省略 intent_keys 会自动认领当前板上最多 max_parallel 条未阻塞 open intent；也可显式指定 intent_keys）；禁止把多个方向留在小黑板上却自己用 bash/read 串行逐条探测，也不要手工重复 spawn_agent。',
+	"【意图并发探索（explore_intents）— 本分工已开启多意图并发】",
+	'- 流程：当前分工已由协调者开启多意图并发（parallel_intents）。只要本轮面对 ≥2 个待验证方向（或即使只有 1 个耗时较长/可独立委派的方向），先用一次 local_board({action:"upsert", kind:"intent", items:[...]}) 把所有候选方向批量记为 open intent（每条一个稳定 key），然后下一步立刻调用一次 explore_intents（省略 intent_keys 会自动认领当前板上最多 max_parallel 条未阻塞 open intent；也可显式指定 intent_keys）；不要把多个方向留在小黑板上却自己用 bash/read 串行逐条探测，也不要手工重复 spawn_agent。',
 	"- explore_intents 会认领意图、为每个子代理附上分工上下文与小黑板摘要，并按子代理最终 JSON 自动写回（fact -> conclude、dead_end -> 同 key 死路、blocked -> 阻塞+requires、inconclusive/error -> 保持 open）；返回后根据摘要继续推进即可。",
 	"- 每个子代理有硬时间上限（默认约 5 分钟）：到 80% 会收到收尾提醒，到点后给约 45 秒宽限期再中止，中止前已有的助手文本、最近工具输出与工作区证据文件会保留并按 fact/hint 写回；任一子代理产出 fact 时会提前返回并取消其余拖尾（未完成的意图保持 open，剩余子代理的部分输出会作为 hint 保留，可直接再次调用 explore_intents 继续）。",
 ].join("\n");
 
-/** Full executor prompt section for the active prompt/dispatch modes; empty when off. */
-export function swarmIntentExecutorPrompt(): string {
+/**
+ * Full executor prompt section for the active prompt/dispatch modes; empty when off.
+ * Call sites that build the stable system prompt pass `includeDispatch=false`:
+ * explore_intents guidance is injected per wake only when the assignment opted in
+ * via `parallelIntents`.
+ */
+export function swarmIntentExecutorPrompt(includeDispatch = true): string {
 	const sections: string[] = [];
 	const promptMode = swarmIntentPromptMode();
 	if (promptMode === "spawn_batch") sections.push(SPAWN_BATCH_PROMPT_SECTION);
 	else if (promptMode === "codemode") sections.push(CODEMODE_PROMPT_SECTION);
-	if (swarmIntentDispatchMode() === "blocking") sections.push(DISPATCH_PROMPT_SECTION);
+	if (includeDispatch && swarmIntentDispatchMode() === "blocking") sections.push(DISPATCH_PROMPT_SECTION);
 	return sections.join("\n");
 }
 
 /** Short wake/checkpoint cue; undefined when both modes are off. */
-export function swarmIntentWakeCue(): string | undefined {
+export function swarmIntentWakeCue(includeDispatch = true): string | undefined {
 	const cues: string[] = [];
 	const promptMode = swarmIntentPromptMode();
 	if (promptMode === "spawn_batch") {
@@ -151,21 +156,21 @@ export function swarmIntentWakeCue(): string | undefined {
 			'并发提示：若有 ≥2 条未阻塞的 open intent，请用一次 codemode（local_board({action:"get", format:"json"}) 读取 + Promise.allSettled(tools.spawn_agent) + tools.local_board({action:"upsert", items:[...]}) 批量写回；首行 // @options 设 timeout_ms>=1200000（如 1800000）或省略、max_output_tokens 20000）并行探索。',
 		);
 	}
-	if (swarmIntentDispatchMode() === "blocking") {
+	if (includeDispatch && swarmIntentDispatchMode() === "blocking") {
 		cues.push(
-			'并发提示：若本轮有 ≥2 条待探索方向（或 1 条较重的独立方向），先用 local_board({action:"upsert", kind:"intent", items:[...]}) 批量记为 open intent，随后立即调用一次 explore_intents（省略 intent_keys 自动认领最多 max_parallel 条）并行执行；不要串行逐条探测，也不要手工重复派发。',
+			'并发提示：当前分工已开启多意图并发；若本轮有 ≥2 条待探索方向（或 1 条较重的独立方向），先用 local_board({action:"upsert", kind:"intent", items:[...]}) 批量记为 open intent，随后立即调用一次 explore_intents（省略 intent_keys 自动认领最多 max_parallel 条）并行执行；不要串行逐条探测，也不要手工重复派发。',
 		);
 	}
 	return cues.length > 0 ? cues.join("\n") : undefined;
 }
 
 /** Short checkpoint instruction addendum; undefined when both modes are off. */
-export function swarmIntentCheckpointCue(): string | undefined {
+export function swarmIntentCheckpointCue(includeDispatch = true): string | undefined {
 	const modes: string[] = [];
 	const promptMode = swarmIntentPromptMode();
 	if (promptMode === "spawn_batch") modes.push("同一条消息批量 spawn_agent");
 	else if (promptMode === "codemode") modes.push("codemode Promise.allSettled 调用 tools.spawn_agent");
-	if (swarmIntentDispatchMode() === "blocking") modes.push("立即调用一次 explore_intents");
+	if (includeDispatch && swarmIntentDispatchMode() === "blocking") modes.push("立即调用一次 explore_intents");
 	if (modes.length === 0) return undefined;
 	if (promptMode === "codemode") {
 		return `若有 ≥2 条未阻塞的 open intent，请按当前模式并发探索（${modes.join(" / ")}）并批量写回；codemode 首行 // @options 的 timeout_ms 留足（如 1800000）或省略，不要设 300000。`;

@@ -10652,6 +10652,7 @@
 									"提供复现请求与响应"
 								],
 								"requiresReview": true,
+								"parallelIntents": false,
 								"status": "approved",
 								"latestArtifactId": "art-1",
 								"latestReviewId": "rev-1",
@@ -11269,6 +11270,7 @@
 										"提供复现请求与响应"
 									],
 									"requiresReview": true,
+									"parallelIntents": false,
 									"status": "approved",
 									"latestArtifactId": "art-1",
 									"latestReviewId": "rev-1",
@@ -31264,6 +31266,10 @@
 				"ownerName": {
 					"type": "string"
 				},
+				"parallelIntents": {
+					"type": "boolean",
+					"description": "Whether the coordinator enabled multi-intent dispatch (explore_intents) for this assignment. Defaults to false; only the coordinator can turn it on or off."
+				},
 				"requiresReview": {
 					"type": "boolean",
 					"description": "Whether an independent verifier review is required before finishing the engine."
@@ -31333,6 +31339,7 @@
 				"scopeRules",
 				"criteria",
 				"requiresReview",
+				"parallelIntents",
 				"sourceArtifactId",
 				"sourceReviewId",
 				"status",

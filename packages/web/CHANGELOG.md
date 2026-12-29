@@ -12,6 +12,10 @@
 - 报告分两类，模板也分两类，一份报告只属于一类：启用报告的对话和新建的工程必须先选类型（Markdown 报告或 HTML 报告），再选该类型的一个模板。没有默认模板，「项目默认模板」设置和 `PUT /api/reports/templates/default`、`PUT /api/reports/html-templates/default` 两个接口随之删除。`engine_create` 和安全检查提交的 `reportTemplateId` 必填；`engine_set_report_template` 只带 `templateId`，`reports_set_enabled` 只带 `templateId`；`snapshot` 和工程的 `reportTemplate` 是冻结的那一个模板（带 `kind`），不再有第二个 HTML 模板。没有模板的旧对话不能提交报告，没有模板的旧工程不能启动或继续，先选一个即可。Markdown 报告不再有 HTML 视图，也不导出 HTML。
 - 工程模式从「指挥官派发一次性任务」改为 Swarm 协作，接口随之变化。`SentinelEngine` 新增 `architecture`（`swarm` / `legacy`）和 `members`、`assignments`、`artifacts`、`reviews`、`postCount`，去掉 `supervision` 和 `syncWorkLinks`；`SentinelEngineCreateInput` 去掉 `supervision`、`recordWorkLinks`、`syncWorkLinks`。上行消息删掉 `engine_abort_task` 和 `engine_steer_commander`，新增 `engine_steer_coordinator`（向协调者追加要求）、`engine_board`（拉取黑板）、`engine_member_events` 和 `engine_open_member_session`；下行新增 `engine_post`、`engine_board`、`engine_member_event`、`engine_member_events`，`engine_commander_event` / `engine_commander_events` 改指协调者，`engine_task_events` / `engine_open_task_session` 只用于旧工程。权限配置去掉 `commander` 组（协调者不再有 bash / read 开关），旧 `permissions.json` 里的这一段读取时丢弃；监督配置去掉 `engineTaskEpisodesPerHour` 和 `engineAnalysesPerHour`。旧指挥官架构的工程保留为只读历史：能看总报告、旧任务记录和事件，能删除，不能恢复或修改。工作链路接口（`/api/work-processes…`）的 `kind` 只接受 `session`，带 `kind=engine` 的请求回 `400`。模型库里的「指挥端点」角色改名为「协调者」，并归入「工程角色分配」（配置里的角色名仍是 `commander`）。
 
+### Changed
+
+- 多意图并发派发（`explore_intents`）改为按分工开关、默认关闭：`SentinelSwarmAssignment` 新增 `parallelIntents`（默认 `false`），`swarm_assign`、`swarm_spawn_group` 的任务和 `swarm_update_assignment` 新增 `parallel_intents` 参数，由协调者显式开启或关闭；`swarm_derive_assignment` 派生的分工默认关闭。未开启的分工认领 `explore_intents` 会被拒绝，执行者提示（每轮唤醒、检查点、`local_board` 写后提示）只在当前分工开启时出现；协调者提示词加入开启条件（只读/幂等、≥2 个独立方向、无共享可变状态、不占用独占资源、不需要子代理写大白板），旧数据库自动补 `parallel_intents` 列。
+
 ### Breaking Changes
 
 - The console has no default directory any more: without a project there is no container, so the chat is replaced by a full-screen project-required screen with inline project creation and the project list

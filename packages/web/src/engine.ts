@@ -46,7 +46,12 @@ import { EngineStore, isEngineGateMode, localBoardEnvDefault, normalizeCapabilit
 import { type EngineSubmission, prepareSubmissionInput, submissionBrief } from "./engine-submission.ts";
 import { resolveJudgeEndpoint } from "./gatekeeper.ts";
 import { t } from "./i18n.ts";
-import { resolveSwarmIntentDispatchMode, swarmIntentCheckpointCue, swarmIntentWakeCue } from "./intent-concurrency.ts";
+import {
+	resolveSwarmIntentDispatchMode,
+	swarmIntentCheckpointCue,
+	swarmIntentExecutorPrompt,
+	swarmIntentWakeCue,
+} from "./intent-concurrency.ts";
 import type {
 	IntentDispatchAssignmentContext,
 	IntentDispatchClaimInput,
@@ -1640,9 +1645,20 @@ export class EngineManager {
 							pointerOnly: wakeDigestUnchanged,
 						})
 					: undefined;
-			const intentWakeCue = freshMember.role === "executor" && localBoardOn ? swarmIntentWakeCue() : undefined;
+			const intentDispatchOn =
+				freshMember.role === "executor" &&
+				localBoardOn &&
+				wakeAssignment?.parallelIntents === true &&
+				resolveSwarmIntentDispatchMode() === "blocking";
+			const intentExecutorPrompt = intentDispatchOn ? swarmIntentExecutorPrompt(true) : undefined;
+			const intentWakeCue =
+				freshMember.role === "executor" && localBoardOn
+					? swarmIntentWakeCue(wakeAssignment?.parallelIntents === true)
+					: undefined;
 			const localBoardPrompt = localBoardSection
-				? [localBoardSection, hygieneNote, intentWakeCue].filter((part): part is string => Boolean(part)).join("\n")
+				? [localBoardSection, intentExecutorPrompt, hygieneNote, intentWakeCue]
+						.filter((part): part is string => Boolean(part))
+						.join("\n")
 				: undefined;
 			const playbookMode = resolveSwarmPlaybookMode();
 			const playbookWake = this.memberPlaybookWakePrompt(entry, freshMember, wakeAssignmentId, playbookMode);
@@ -2447,13 +2463,14 @@ export class EngineManager {
 			}
 			if (!this.localBoardEnabled(engineNow)) return undefined;
 			const activeAssignmentId = entry.activeAssignmentByMember.get(memberId) ?? null;
+			const activeAssignment = activeAssignmentId ? this.store.getAssignment(activeAssignmentId) : undefined;
 			const signature = this.localBoardDigestSignature(engineNow, memberNow, activeAssignmentId);
 			const lastKnown = entry.lastLocalBoardDigestSignature.get(memberId) ?? input.boardSignature;
 			const unchanged = lastKnown !== undefined && lastKnown === signature;
 			const checkpointNumber = input.checkpointsSent + 1;
 			const toolEnds = input.toolEndsSinceLocalBoard;
 			const minutes = Math.max(1, Math.round(input.elapsedMs / 60_000));
-			const intentCheckpointCue = swarmIntentCheckpointCue();
+			const intentCheckpointCue = swarmIntentCheckpointCue(activeAssignment?.parallelIntents === true);
 			const intentCueSuffix = intentCheckpointCue ? ` ${intentCheckpointCue}` : "";
 			// Let the concurrency cue consume its own share of the checkpoint budget
 			// instead of pushing the pending-notice block out of the 700-char cap.
@@ -3176,6 +3193,10 @@ export class EngineManager {
 					return fail(errorText(error));
 				}
 			},
+			intentDispatchEnabled: (input) => {
+				const ctx = resolve(input.assignmentId);
+				return ctx.assignment?.parallelIntents === true;
+			},
 		};
 	}
 
@@ -3250,6 +3271,11 @@ export class EngineManager {
 			}
 			if (ctx.assignment.status === "cancelled") {
 				return { error: `分工 ${ctx.assignment.id} 已取消，不能派发意图探索` };
+			}
+			if (!ctx.assignment.parallelIntents) {
+				return {
+					error: `分工 ${ctx.assignment.id} 未开启多意图并发（parallel_intents），不能派发意图探索；请按顺序自行推进，或请协调者用 swarm_update_assignment 开启 parallel_intents`,
+				};
 			}
 			const maxCount = Math.max(1, Math.floor(input.maxCount));
 			const includeBlocked = input.includeBlocked === true;
@@ -4159,7 +4185,7 @@ export class EngineManager {
 					`【派生分工 ${assignment.id}】「${assignment.title}」`,
 					sourceLine,
 					`负责人：@${owner.name}${verifier ? `｜独立验证者：${verifier.name}` : ""}${object ? `｜对象：${object.label}` : assignment.target ? `｜目标：${assignment.target}` : ""}`,
-					`事项类型：${assignmentKindLabel(assignment.kind)}${assignment.requiresReview ? "｜需独立复核" : "｜免复核"}`,
+					`事项类型：${assignmentKindLabel(assignment.kind)}${assignment.requiresReview ? "｜需独立复核" : "｜免复核"}${assignment.parallelIntents ? "｜多意图并发：已开启" : ""}`,
 					`任务说明：\n${assignment.objective}`,
 					...(assignment.scopeRules ? [`范围与禁止项：\n${assignment.scopeRules}`] : []),
 					owner.id === liveMember.id
@@ -4570,6 +4596,7 @@ export class EngineManager {
 			scopeRules: string;
 			criteria: string[];
 			requiresReview: boolean;
+			parallelIntents?: boolean;
 			hiveId?: string | null;
 			exclusiveResources?: string[];
 			sourceArtifactId?: string | null;
@@ -4596,6 +4623,7 @@ export class EngineManager {
 					scopeRules: input.scopeRules,
 					criteria: input.criteria,
 					requiresReview: input.requiresReview,
+					parallelIntents: input.parallelIntents === true,
 					sourceArtifactId: input.sourceArtifactId ?? null,
 					sourceReviewId: input.sourceReviewId ?? null,
 				});
@@ -4627,7 +4655,7 @@ export class EngineManager {
 				const body = [
 					`【公开分工 ${assignment.id}】「${assignment.title}」`,
 					`负责人：@${input.owner.name}${input.verifier ? `｜独立验证者：${input.verifier.name}（成果提交后自动唤醒）` : ""}${object ? `｜对象：${object.label}` : assignment.target ? `｜目标：${assignment.target}` : ""}${sourceLine}`,
-					`事项类型：${assignmentKindLabel(assignment.kind)}${assignment.requiresReview ? "｜需独立复核" : "｜免复核"}`,
+					`事项类型：${assignmentKindLabel(assignment.kind)}${assignment.requiresReview ? "｜需独立复核" : "｜免复核"}${assignment.parallelIntents ? "｜多意图并发：已开启" : ""}`,
 					`任务说明：\n${assignment.objective}`,
 					...(assignment.scopeRules ? [`范围与禁止项：\n${assignment.scopeRules}`] : []),
 					...(assignment.criteria.length > 0
@@ -5041,6 +5069,7 @@ export class EngineManager {
 					scopeRules: string;
 					criteria: string[];
 					requiresReview: boolean;
+					parallelIntents: boolean;
 					exclusiveResources?: string[];
 				};
 				const preparedTasks: PreparedTask[] = [];
@@ -5143,6 +5172,7 @@ export class EngineManager {
 						scopeRules: task.scopeRules,
 						criteria: task.criteria,
 						requiresReview: verifiersEnabled ? task.requiresReview : false,
+						parallelIntents: task.parallelIntents === true,
 						exclusiveResources: task.exclusiveResources,
 					});
 				}
@@ -5282,6 +5312,7 @@ export class EngineManager {
 									scopeRules: task.scopeRules,
 									criteria: task.criteria,
 									requiresReview: verifiersEnabled ? task.requiresReview : false,
+									parallelIntents: task.parallelIntents,
 									exclusiveResources: task.exclusiveResources,
 								});
 							} catch (error) {
@@ -5515,6 +5546,7 @@ export class EngineManager {
 						scopeRules: input.scopeRules,
 						criteria: input.criteria,
 						requiresReview: verifiersEnabled ? input.requiresReview : false,
+						parallelIntents: input.parallelIntents === true,
 						exclusiveResources: input.exclusiveResources,
 						sourceArtifactId,
 						sourceReviewId,
@@ -5606,6 +5638,7 @@ export class EngineManager {
 				if (input.criteria !== undefined) patch.criteria = input.criteria;
 				if (input.requiresReview !== undefined)
 					patch.requiresReview = verifiersEnabled ? input.requiresReview : false;
+				if (input.parallelIntents !== undefined) patch.parallelIntents = input.parallelIntents;
 
 				const updated = this.store.runInTransaction(() => {
 					const saved = this.store.updateAssignment(existing.id, patch);
@@ -7557,6 +7590,7 @@ function buildTeamCoordinatorBrief(
 		verifiersEnabled
 			? "- 使用 swarm_assign 发布公开分工（事项），写清目标范围、禁止事项、验收标准、负责执行者和独立验证者；涉及共享账号/设备/输出目录冲突时声明 exclusive_resources。可用 object_id 挂到已有对象，用 kind 标明事项类型（general/test/audit/check/incident/remediate/model 或自定义）；填写 target 会自动建立并关联对象。"
 			: "- 使用 swarm_assign 发布公开分工（事项），写清目标范围、禁止事项、验收标准与负责执行者（本蜂群已关闭独立验证者，分工自动免复核，不要指定 verifier）；涉及共享账号/设备/输出目录冲突时声明 exclusive_resources。可用 object_id 挂到已有对象，用 kind 标明事项类型（general/test/audit/check/incident/remediate/model 或自定义）；填写 target 会自动建立并关联对象。",
+		"- 多意图并发（explore_intents）默认关闭：仅当某个分工是只读/幂等、存在 ≥2 个彼此独立且无共享可变状态的验证方向、不占用 exclusive_resources、不需要子代理写大白板、预计几分钟内可收口时，才在该分工的 swarm_assign / swarm_spawn_group 任务 / swarm_update_assignment 中传入 parallel_intents: true；拿不准就保持关闭，能拆成公开分工的优先拆公开分工。派生分工默认关闭，需要时可再用 swarm_update_assignment 开启。",
 		"- 需要新建、改类型或补备注对象时用 swarm_object 管理；对象只是分组用的工作对象，不设状态，也不要和项目的资产库混用。",
 		verifiersEnabled
 			? "- 需要把某个成果或复核延伸出的新工作单独拆出来时，可用 swarm_assign 的 source_artifact_id 或 source_review_id 标注派生来源（二选一）。成员也可以调用 swarm_derive_assignment 派生；执行者派生归自己，验证者派生归来源成果作者。返工不是派生，仍在原事项提交新版本。"
@@ -7673,6 +7707,7 @@ export function buildCoordinatorBrief(
 		verifiersEnabled
 			? "- 使用 swarm_assign 发布公开分工（事项），写清目标范围、禁止事项、验收标准、负责执行者和独立验证者；涉及共享账号/设备/输出目录冲突时声明 exclusive_resources。可用 object_id 挂到已有对象，用 kind 标明事项类型（general/test/audit/check/incident/remediate/model 或自定义）；填写 target 会自动建立并关联对象。"
 			: "- 使用 swarm_assign 发布公开分工（事项），写清目标范围、禁止事项、验收标准与负责执行者（本工程已关闭独立验证者，分工自动免复核，不要指定 verifier）；涉及共享账号/设备/输出目录冲突时声明 exclusive_resources。可用 object_id 挂到已有对象，用 kind 标明事项类型（general/test/audit/check/incident/remediate/model 或自定义）；填写 target 会自动建立并关联对象。",
+		"- 多意图并发（explore_intents）默认关闭：仅当某个分工是只读/幂等、存在 ≥2 个彼此独立且无共享可变状态的验证方向、不占用 exclusive_resources、不需要子代理写大白板、预计几分钟内可收口时，才在该分工的 swarm_assign / swarm_spawn_group 任务 / swarm_update_assignment 中传入 parallel_intents: true；拿不准就保持关闭，能拆成公开分工的优先拆公开分工。派生分工默认关闭，需要时可再用 swarm_update_assignment 开启。",
 		"- 需要新建、改类型或补备注对象时用 swarm_object 管理；对象只是分组用的工作对象，不设状态，也不要和项目的资产库混用。",
 		verifiersEnabled
 			? "- 需要把某个成果或复核延伸出的新工作单独拆出来时，可用 swarm_assign 的 source_artifact_id 或 source_review_id 标注派生来源（二选一）。成员也可以调用 swarm_derive_assignment 派生；执行者派生归自己，验证者派生归来源成果作者。返工不是派生，仍在原事项提交新版本。"

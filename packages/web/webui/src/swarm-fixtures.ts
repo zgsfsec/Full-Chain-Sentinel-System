@@ -116,6 +116,7 @@ export const ASSIGNMENT: SentinelSwarmAssignment = {
 	scopeRules: "不修改任何数据",
 	criteria: ["提供复现请求与响应"],
 	requiresReview: true,
+	parallelIntents: false,
 	status: "approved",
 	latestArtifactId: "art-2",
 	latestReviewId: "rev-2",

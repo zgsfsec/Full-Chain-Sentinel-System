@@ -186,6 +186,7 @@ export interface SwarmCoordinatorPort extends SwarmCommonPort {
 			scopeRules: string;
 			criteria: string[];
 			requiresReview: boolean;
+			parallelIntents?: boolean;
 			exclusiveResources?: string[];
 		}>;
 	}): MaybePromise<{
@@ -208,6 +209,7 @@ export interface SwarmCoordinatorPort extends SwarmCommonPort {
 		scopeRules: string;
 		criteria: string[];
 		requiresReview: boolean;
+		parallelIntents?: boolean;
 		exclusiveResources?: string[];
 		sourceArtifactId?: string | null;
 		sourceReviewId?: string | null;
@@ -236,6 +238,7 @@ export interface SwarmCoordinatorPort extends SwarmCommonPort {
 		scopeRules?: string;
 		criteria?: string[];
 		requiresReview?: boolean;
+		parallelIntents?: boolean;
 		cancelReason?: string;
 	}): MaybePromise<{ assignment?: SentinelSwarmAssignment; error?: string }>;
 	readSubmissionInput(input: { section?: string; offset?: number; limit?: number; ruleId?: string }): string;
@@ -354,6 +357,8 @@ export interface SwarmLocalBoardPort {
 		kind?: SentinelSwarmLocalBoardItemKind;
 	}): MaybePromise<SwarmLocalBoardResult>;
 	setLocalBoardGoal(input: { assignmentId?: string | null; goal: string }): MaybePromise<SwarmLocalBoardResult>;
+	/** Whether the coordinator enabled parallel_intents for the resolved assignment. */
+	intentDispatchEnabled?(input: { assignmentId?: string | null }): MaybePromise<boolean>;
 }
 
 export interface SwarmExecutorPort extends SwarmDerivePort {
@@ -429,7 +434,7 @@ function formatBoardRead(
 				: "";
 		sections.push(
 			`【分工 ${assignment.id}】「${assignment.title}」状态：${assignment.status}`,
-			`负责人：@${assignment.ownerName}${assignment.verifierName ? `，验证者：@${assignment.verifierName}` : ""}，目标：${assignment.target ?? "全局"}，事项类型：${assignmentKindLabel(assignment.kind)}，需独立复核：${assignment.requiresReview ? "是" : "否"}`,
+			`负责人：@${assignment.ownerName}${assignment.verifierName ? `，验证者：@${assignment.verifierName}` : ""}，目标：${assignment.target ?? "全局"}，事项类型：${assignmentKindLabel(assignment.kind)}，需独立复核：${assignment.requiresReview ? "是" : "否"}，多意图并发：${assignment.parallelIntents ? "已开启" : "关闭"}`,
 			object ? `对象：${object.label}（${objectKindLabel(object.kind)}）` : "",
 			source,
 			`任务说明：\n${assignment.objective}`,
@@ -869,6 +874,7 @@ export function createSwarmCoordinatorTools(port: SwarmCoordinatorPort): ToolDef
 			"Prefer swarm_spawn_group over repeated swarm_add_member + swarm_assign when starting a batch of parallel work: new members wake once with their own assignment already on the board.",
 			"Omit `owner` on tasks to shard them round-robin across the new executors in `members` order, or set `owner` to an existing executor to reuse someone already on the team.",
 			"Set `workspace: true` when new executors will edit source code or write files so each gets its own working directory, or set `workspace` on one member explicitly; omit it for read-only or web-only work.",
+			"Multi-intent dispatch (explore_intents) is off by default per task: set a task's `parallel_intents: true` only when it is read-only/idempotent, has 2+ independent directions with no shared mutable state, holds no exclusive_resources, and sub-agents do not need to write the public board; if unsure leave it off or split public assignments instead.",
 			verifiersEnabled
 				? "Set `requires_review: false` only when an external system or the operator can judge correctness deterministically; leave it unset to require an independent verifier review."
 				: "Independent verifiers are disabled for this run: all tasks are automatically review-waived and no verifier can be assigned.",
@@ -993,6 +999,12 @@ export function createSwarmCoordinatorTools(port: SwarmCoordinatorPort): ToolDef
 									: "Ignored: tasks are always review-waived because independent verifiers are disabled for this run.",
 							}),
 						),
+						parallel_intents: Type.Optional(
+							Type.Boolean({
+								description:
+									"Enable multi-intent dispatch (explore_intents) for this task. Default false; turn on only for read-only/idempotent work with 2+ independent directions and no shared mutable state or exclusive resources.",
+							}),
+						),
 						exclusive_resources: Type.Optional(Type.Array(Type.String())),
 					}),
 					{
@@ -1108,6 +1120,7 @@ export function createSwarmCoordinatorTools(port: SwarmCoordinatorPort): ToolDef
 							? task.requires_review !== false
 							: defaultRequiresReview
 						: false,
+					parallelIntents: task.parallel_intents === true,
 					exclusiveResources: task.exclusive_resources,
 				});
 			}
@@ -1229,6 +1242,12 @@ export function createSwarmCoordinatorTools(port: SwarmCoordinatorPort): ToolDef
 						: "Ignored: assignments are always review-waived because independent verifiers are disabled for this run.",
 				}),
 			),
+			parallel_intents: Type.Optional(
+				Type.Boolean({
+					description:
+						"Enable multi-intent dispatch (explore_intents) for this assignment. Default false; turn on only for read-only/idempotent work with 2+ independent directions and no shared mutable state or exclusive resources.",
+				}),
+			),
 			exclusive_resources: Type.Optional(
 				Type.Array(Type.String(), {
 					description: "Exclusive resources (account/device/target/output path) locked to this owner.",
@@ -1262,6 +1281,7 @@ export function createSwarmCoordinatorTools(port: SwarmCoordinatorPort): ToolDef
 				scopeRules: params.scope_rules?.trim() ?? "",
 				criteria: (params.criteria ?? []).map((item) => item.trim()).filter(Boolean),
 				requiresReview: verifiersEnabled ? params.requires_review !== false : false,
+				parallelIntents: params.parallel_intents === true,
 				exclusiveResources: params.exclusive_resources,
 				sourceArtifactId: params.source_artifact_id?.trim() || null,
 				sourceReviewId: params.source_review_id?.trim() || null,
@@ -1310,6 +1330,12 @@ export function createSwarmCoordinatorTools(port: SwarmCoordinatorPort): ToolDef
 						: "Ignored: assignments are always review-waived because independent verifiers are disabled for this run.",
 				}),
 			),
+			parallel_intents: Type.Optional(
+				Type.Boolean({
+					description:
+						"Turn multi-intent dispatch (explore_intents) on or off for this assignment. Default false; only enable for read-only/idempotent work with 2+ independent directions and no shared mutable state or exclusive resources.",
+				}),
+			),
 			cancel_reason: Type.Optional(
 				Type.String({ description: "When set, marks the assignment cancelled with this public reason." }),
 			),
@@ -1327,6 +1353,7 @@ export function createSwarmCoordinatorTools(port: SwarmCoordinatorPort): ToolDef
 				scopeRules: params.scope_rules,
 				criteria: params.criteria,
 				requiresReview: verifiersEnabled ? params.requires_review : false,
+				parallelIntents: params.parallel_intents,
 				cancelReason: params.cancel_reason?.trim() || undefined,
 			});
 			if (res.error || !res.assignment) {
@@ -2036,7 +2063,7 @@ export function createLocalBoardTool(
 			}`
 		: baseDescription;
 	const description = dispatchGuidanceEnabled
-		? `${modeDescription} Active dispatcher: when 2+ unblocked open intents exist, call explore_intents next to run them in parallel instead of probing them serially.`
+		? `${modeDescription} Multi-intent dispatch: only when the coordinator enabled parallel_intents for the current assignment and 2+ unblocked open intents exist, call explore_intents next to run them in parallel instead of probing serially (otherwise claims are rejected).`
 		: modeDescription;
 	const promptGuidelines: string[] = [];
 	if (jsonFormatEnabled) {
@@ -2047,7 +2074,7 @@ export function createLocalBoardTool(
 	}
 	if (dispatchGuidanceEnabled) {
 		promptGuidelines.push(
-			"When 2+ unblocked open intents exist (or one long independent direction), call explore_intents next instead of probing them serially; it auto-claims up to max_parallel open intents and writes results back automatically",
+			"Only when the coordinator enabled parallel_intents for the current assignment and 2+ unblocked open intents exist (or one long independent direction), call explore_intents next instead of probing them serially; it auto-claims up to max_parallel open intents and writes results back automatically",
 		);
 	}
 	return defineTool({
@@ -2156,14 +2183,16 @@ export function createLocalBoardTool(
 				details: undefined,
 				isError: true,
 			});
-			const openIntentHint = (board: SentinelSwarmLocalBoard): string => {
+			const assignmentId = params.assignment_id?.trim() || null;
+			const openIntentHint = async (board: SentinelSwarmLocalBoard): Promise<string> => {
 				if (!dispatchGuidanceEnabled) return "";
+				const enabled = (await port.intentDispatchEnabled?.({ assignmentId })) === true;
+				if (!enabled) return "";
 				const openCount = board.intents.filter((item) => item.status !== "blocked").length;
 				return openCount >= 2
-					? `\n并发提示：当前有 ${openCount} 条未阻塞 open intent，下一步请立即调用一次 explore_intents（省略 intent_keys 自动认领最多 max_parallel 条）并行探索，不要串行逐条探测。`
+					? `\n并发提示：当前有 ${openCount} 条未阻塞 open intent，本分工已开启多意图并发，下一步请立即调用一次 explore_intents（省略 intent_keys 自动认领最多 max_parallel 条）并行探索，不要串行逐条探测。`
 					: "";
 			};
-			const assignmentId = params.assignment_id?.trim() || null;
 			if (params.action === "get") {
 				const res = await port.readLocalBoard({
 					assignmentId,
@@ -2370,7 +2399,7 @@ export function createLocalBoardTool(
 					lines.push(`淘汰 ${evicted.length} 条：${evicted.map((item) => `${item.kind}:${item.key}`).join("、")}`);
 				}
 				return {
-					content: [{ type: "text", text: lines.join("\n") + openIntentHint(board) }],
+					content: [{ type: "text", text: lines.join("\n") + (await openIntentHint(board)) }],
 					details: undefined,
 				};
 			}
@@ -2397,7 +2426,7 @@ export function createLocalBoardTool(
 					content: [
 						{
 							type: "text",
-							text: `已结案意图 [intent:${key}] → 事实 [fact:${factKey ?? key}]（rev ${res.board.revision}）；当前 ${boardCountsText(res.board)}${res.mirrorPath ? `\n镜像：${res.mirrorPath}` : ""}${openIntentHint(res.board)}`,
+							text: `已结案意图 [intent:${key}] → 事实 [fact:${factKey ?? key}]（rev ${res.board.revision}）；当前 ${boardCountsText(res.board)}${res.mirrorPath ? `\n镜像：${res.mirrorPath}` : ""}${await openIntentHint(res.board)}`,
 						},
 					],
 					details: undefined,
@@ -2445,7 +2474,7 @@ export function createLocalBoardTool(
 				content: [
 					{
 						type: "text",
-						text: `已写入 [${kind}:${key}]（rev ${res.board.revision}）；当前 ${boardCountsText(res.board)}${res.mirrorPath ? `\n镜像：${res.mirrorPath}` : ""}${openIntentHint(res.board)}`,
+						text: `已写入 [${kind}:${key}]（rev ${res.board.revision}）；当前 ${boardCountsText(res.board)}${res.mirrorPath ? `\n镜像：${res.mirrorPath}` : ""}${await openIntentHint(res.board)}`,
 					},
 				],
 				details: undefined,

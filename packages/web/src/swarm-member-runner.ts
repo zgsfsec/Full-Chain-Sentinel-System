@@ -252,7 +252,9 @@ export function executorAppendPrompt(team: boolean, localBoardEnabled: boolean, 
 				EXECUTOR_CLOSING_LINE,
 			].join("\n");
 	if (!localBoardEnabled) return base;
-	const intentSection = swarmIntentExecutorPrompt();
+	// spawn_batch/codemode env prompt sections stay stable; the explore_intents
+	// dispatch section is injected per wake only when the active assignment opted in.
+	const intentSection = swarmIntentExecutorPrompt(false);
 	return intentSection ? `${base}\n${intentSection}` : base;
 }
 

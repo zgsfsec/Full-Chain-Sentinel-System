@@ -282,6 +282,7 @@ CREATE TABLE IF NOT EXISTS swarm_assignments (
   scope_rules TEXT NOT NULL DEFAULT '',
   criteria TEXT NOT NULL DEFAULT '[]',
   requires_review INTEGER NOT NULL DEFAULT 1,
+  parallel_intents INTEGER NOT NULL DEFAULT 0,
   source_artifact_id TEXT,
   source_review_id TEXT,
   status TEXT NOT NULL,
@@ -510,6 +511,7 @@ interface AssignmentRow {
 	scope_rules: string;
 	criteria: string;
 	requires_review: number;
+	parallel_intents: number;
 	source_artifact_id: string | null;
 	source_review_id: string | null;
 	status: string;
@@ -666,6 +668,7 @@ export class EngineStore {
 		for (const [name, ddl] of [
 			["object_id", "object_id TEXT"],
 			["kind", "kind TEXT NOT NULL DEFAULT 'general'"],
+			["parallel_intents", "parallel_intents INTEGER NOT NULL DEFAULT 0"],
 			["source_artifact_id", "source_artifact_id TEXT"],
 			["source_review_id", "source_review_id TEXT"],
 		] as const) {
@@ -1799,6 +1802,8 @@ export class EngineStore {
 		scopeRules?: string;
 		criteria?: readonly string[];
 		requiresReview?: boolean;
+		/** Coordinator opt-in for explore_intents dispatch on this assignment. Defaults to false. */
+		parallelIntents?: boolean;
 		sourceArtifactId?: string | null;
 		sourceReviewId?: string | null;
 	}): SentinelSwarmAssignment {
@@ -1863,14 +1868,15 @@ export class EngineStore {
 			const id = `assign-${randomUUID()}`;
 			const criteria = [...new Set((input.criteria ?? []).map((item) => item.trim()).filter(Boolean))].slice(0, 30);
 			const requiresReview = input.requiresReview !== false;
+			const parallelIntents = input.parallelIntents === true;
 			this.db
 				.prepare(
 					`INSERT INTO swarm_assignments (
 						id, engine_id, hive_id, seq, title, objective, target, object_id, kind, owner_member_id, owner_name,
-						verifier_member_id, verifier_name, scope_rules, criteria, requires_review,
+						verifier_member_id, verifier_name, scope_rules, criteria, requires_review, parallel_intents,
 						source_artifact_id, source_review_id, status, latest_artifact_id, latest_review_id,
 						created_at, updated_at
-					) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'assigned', NULL, NULL, ?, ?)`,
+					) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'assigned', NULL, NULL, ?, ?)`,
 				)
 				.run(
 					id,
@@ -1889,6 +1895,7 @@ export class EngineStore {
 					(input.scopeRules ?? "").trim(),
 					JSON.stringify(criteria),
 					requiresReview ? 1 : 0,
+					parallelIntents ? 1 : 0,
 					sourceArtifactId,
 					sourceReviewId,
 					now,
@@ -1911,6 +1918,7 @@ export class EngineStore {
 				scopeRules: (input.scopeRules ?? "").trim(),
 				criteria,
 				requiresReview,
+				parallelIntents,
 				sourceArtifactId,
 				sourceReviewId,
 				status: "assigned",
@@ -1974,6 +1982,7 @@ export class EngineStore {
 				| "scopeRules"
 				| "criteria"
 				| "requiresReview"
+				| "parallelIntents"
 				| "status"
 				| "latestArtifactId"
 				| "latestReviewId"
@@ -1996,7 +2005,7 @@ export class EngineStore {
 				`UPDATE swarm_assignments SET
 					title = ?, objective = ?, target = ?, owner_member_id = ?, owner_name = ?,
 					verifier_member_id = ?, verifier_name = ?, scope_rules = ?, criteria = ?,
-					requires_review = ?, status = ?, latest_artifact_id = ?, latest_review_id = ?,
+					requires_review = ?, parallel_intents = ?, status = ?, latest_artifact_id = ?, latest_review_id = ?,
 					updated_at = ?
 				 WHERE id = ?`,
 			)
@@ -2011,6 +2020,7 @@ export class EngineStore {
 				next.scopeRules,
 				JSON.stringify(next.criteria),
 				next.requiresReview ? 1 : 0,
+				next.parallelIntents ? 1 : 0,
 				next.status,
 				next.latestArtifactId,
 				next.latestReviewId,
@@ -3026,6 +3036,7 @@ function assignmentFromRow(row: AssignmentRow): SentinelSwarmAssignment {
 		scopeRules: row.scope_rules,
 		criteria: parseJson(row.criteria, []) as string[],
 		requiresReview: row.requires_review !== 0,
+		parallelIntents: row.parallel_intents === 1,
 		sourceArtifactId: row.source_artifact_id,
 		sourceReviewId: row.source_review_id,
 		status: row.status as SentinelSwarmAssignmentStatus,

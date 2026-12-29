@@ -136,6 +136,7 @@ const assignment: SentinelSwarmAssignment = {
 	scopeRules: "只测目标域名",
 	criteria: ["提供复现请求与响应"],
 	requiresReview: true,
+	parallelIntents: false,
 	status: "rework_required",
 	latestArtifactId: "art2",
 	latestReviewId: "rev2",
@@ -486,7 +487,7 @@ describe("coordinator tools", () => {
 			members: [{ name: "a" }, { name: "b", role: "executor" }, { name: "v", role: "verifier", preset: " audit " }],
 			tasks: [
 				{ title: " 第1批 ", objective: " 做 1-2 题 ", criteria: [" 单独验收 ", ""], requires_review: false },
-				{ title: "第2批", objective: "做 3-4 题" },
+				{ title: "第2批", objective: "做 3-4 题", parallel_intents: true },
 				{ title: "第3批", objective: "做 5-6 题", owner: "b" },
 			],
 		});
@@ -510,6 +511,7 @@ describe("coordinator tools", () => {
 					scopeRules: "只测目标",
 					criteria: ["单独验收"],
 					requiresReview: false,
+					parallelIntents: false,
 					exclusiveResources: undefined,
 				},
 				{
@@ -523,6 +525,7 @@ describe("coordinator tools", () => {
 					scopeRules: "只测目标",
 					criteria: ["默认验收"],
 					requiresReview: true,
+					parallelIntents: true,
 					exclusiveResources: undefined,
 				},
 				{
@@ -536,6 +539,7 @@ describe("coordinator tools", () => {
 					scopeRules: "只测目标",
 					criteria: ["默认验收"],
 					requiresReview: true,
+					parallelIntents: false,
 					exclusiveResources: undefined,
 				},
 			],
@@ -631,6 +635,7 @@ describe("coordinator tools", () => {
 					scopeRules: "",
 					criteria: ["提供复现请求与响应"],
 					requiresReview: true,
+					parallelIntents: false,
 					exclusiveResources: ["account:admin"],
 					sourceArtifactId: null,
 					sourceReviewId: null,
@@ -654,9 +659,10 @@ describe("coordinator tools", () => {
 			objective: "o",
 			owner: "recon",
 			requires_review: false,
+			parallel_intents: true,
 			target: "  ",
 		});
-		expect(seen[0]).toMatchObject({ requiresReview: false, target: null });
+		expect(seen[0]).toMatchObject({ requiresReview: false, parallelIntents: true, target: null });
 	});
 
 	test("swarm_update_assignment distinguishes an omitted verifier from a cleared one", async () => {
@@ -672,11 +678,20 @@ describe("coordinator tools", () => {
 		await call(tool, { assignment_id: " a1 " });
 		await call(tool, { assignment_id: "a1", verifier: "auditor" });
 		await call(tool, { assignment_id: "a1", verifier: "  " });
+		await call(tool, { assignment_id: "a1", parallel_intents: true });
 		const last = await call(tool, { assignment_id: "a1", cancel_reason: " 目标已下线 " });
 		expect(seen.map((item) => (item as { verifier?: string | null }).verifier)).toEqual([
 			undefined,
 			"auditor",
 			null,
+			undefined,
+			undefined,
+		]);
+		expect(seen.map((item) => (item as { parallelIntents?: boolean }).parallelIntents)).toEqual([
+			undefined,
+			undefined,
+			undefined,
+			true,
 			undefined,
 		]);
 		expect(last.text).toBe("已更新分工 a1（状态：cancelled）。");
@@ -1301,6 +1316,8 @@ describe("objects and derived assignments", () => {
 					scopeRules: "",
 					criteria: [],
 					requiresReview: true,
+					parallelIntents: false,
+					exclusiveResources: undefined,
 					sourceArtifactId: "art-1",
 					sourceReviewId: null,
 				},

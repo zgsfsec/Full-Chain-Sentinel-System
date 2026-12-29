@@ -3704,6 +3704,7 @@ export interface SentinelSwarmAssignment {
 	scopeRules: string;
 	criteria: string[];
 	requiresReview: boolean;
+	parallelIntents: boolean;
 	sourceArtifactId: string | null;
 	sourceReviewId: string | null;
 	status: SentinelSwarmAssignmentStatus;

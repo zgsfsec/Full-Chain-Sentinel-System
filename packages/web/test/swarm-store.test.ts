@@ -568,20 +568,28 @@ describe("assignments, artifacts and reviews", () => {
 		const { assignment } = team(store, engine.id);
 		expect(assignment.status).toBe("assigned");
 		expect(assignment.requiresReview).toBe(true);
+		expect(assignment.parallelIntents).toBe(false);
 		expect(assignment.latestArtifactId).toBeNull();
 		// Duplicates and blanks are dropped from the acceptance criteria.
 		expect(assignment.criteria).toEqual(["给出请求与响应"]);
-		expect(
-			store.createAssignment({
-				engineId: engine.id,
-				title: "b",
-				objective: "o",
-				target: null,
-				ownerMemberId: "x",
-				ownerName: "x",
-				requiresReview: false,
-			}).seq,
-		).toBe(2);
+		const optedIn = store.createAssignment({
+			engineId: engine.id,
+			title: "b",
+			objective: "o",
+			target: null,
+			ownerMemberId: "x",
+			ownerName: "x",
+			requiresReview: false,
+			parallelIntents: true,
+		});
+		expect(optedIn.seq).toBe(2);
+		expect(optedIn.parallelIntents).toBe(true);
+		// Persisted round-trip and update toggle.
+		expect(store.getAssignment(optedIn.id)?.parallelIntents).toBe(true);
+		store.updateAssignment(optedIn.id, { parallelIntents: false });
+		expect(store.getAssignment(optedIn.id)?.parallelIntents).toBe(false);
+		store.updateAssignment(optedIn.id, { parallelIntents: true });
+		expect(store.getAssignment(optedIn.id)?.parallelIntents).toBe(true);
 	});
 
 	test("a review-free assignment is settled by its submission, and is still marked submitted", () => {
