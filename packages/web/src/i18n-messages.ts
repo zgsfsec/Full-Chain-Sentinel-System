@@ -5164,6 +5164,12 @@ export const EN_MESSAGES: Record<string, string> = {
 	"任务组内任务不能单独删除，请在任务组中管理":
 		"Tasks in a task group cannot be deleted individually; manage them from the task group",
 	已完成或已终止的任务组不能调整并发上限: "Completed or stopped task groups cannot change their concurrency limit",
+	请选择要操作的任务: "Select tasks to operate on",
+	选中的任务不属于该任务组: "A selected task does not belong to this task group",
+	"任务组尚未启动，请先启动任务组": "The task group has not been started; start the task group first",
+	选中的任务中没有排队中的任务: "None of the selected tasks is queued",
+	选中的任务中没有已暂停的任务: "None of the selected tasks is paused",
+	选中的任务中没有运行中的任务: "None of the selected tasks is running",
 	已完成或已终止的任务组不能终止: "Completed or stopped task groups cannot be stopped",
 	只有已终止或已完成的任务组才能删除: "Only stopped or completed task groups can be deleted",
 	只有调度中的任务组才能暂停调度: "Only an actively scheduled task group can pause scheduling",
@@ -5206,8 +5212,13 @@ export const EN_MESSAGES: Record<string, string> = {
 		"{count} tasks in total, up to {concurrency} running at once; the other {queued} wait in order and start as each finishes or stops.",
 	"运行中和已暂停的任务都占名额；暂停任务组只暂停调度，不影响正在运行的任务。":
 		"Running and paused tasks both use a slot; pausing a task group pauses scheduling only and does not affect running tasks.",
-	"拆分出的任务组只支持立即启动或手动启动，不支持定时启动。":
-		"Split task groups support immediate or manual start only; scheduled start is not supported.",
+	"拆分出的任务组可立即启动或手动开启，不支持定时启动。":
+		"Split task groups can start immediately or wait for manual start; scheduled start is not supported.",
+	"先保存任务组，成员保持排队；稍后在任务组里点「启动任务组」才开始调度。":
+		"Save the task group with its tasks queued; start dispatching later from the task group's Start task group button.",
+	手动开启: "Manual start",
+	"已选 {count} 个任务": "{count} selected",
+	"选择任务 {name}": "Select task {name}",
 	"这里的执行上限作用于每个任务自身；任务组同时运行几个任务由「任务并发上限」决定。":
 		"These limits apply to each task separately; how many tasks run at once is set by the task concurrency limit.",
 	"拆分并保存任务组（{count} 个任务 · 并发 {concurrency}）→":

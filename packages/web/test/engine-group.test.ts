@@ -729,6 +729,152 @@ describe("task group failures and controls", () => {
 		await expect(h.manager.deleteEngine(two.id)).rejects.toThrow("任务组内的任务不能单独删除，请在任务组中管理");
 	});
 
+	test("batch start fills free slots with selected queued members in group order", async () => {
+		const h = setup();
+		const group = h.createGroup({ inputs: groupInputs(4), concurrency: 2 });
+		await drain();
+		const [one, two, three, four] = h.engines(group.id);
+		if (!one || !two || !three || !four) throw new Error("Missing group members");
+		expect(h.names(group.id)).toEqual([
+			["任务 1", "running"],
+			["任务 2", "running"],
+			["任务 3", "queued"],
+			["任务 4", "queued"],
+		]);
+
+		h.manager.pauseGroupScheduling(group.id);
+		await h.manager.startGroupMembers(group.id, [four.id]);
+		await drain();
+		expect(h.hooks.beforeStart).toHaveBeenCalledTimes(1);
+		expect(h.manager.getEngine(four.id)?.status).toBe("queued");
+
+		expect((await h.finish(one.id)).isError).toBe(false);
+		await drain();
+		expect(h.manager.getGroup(group.id)).toMatchObject({ status: "paused", pauseNote: "操作员暂停调度" });
+		expect(h.manager.getEngine(three.id)?.status).toBe("queued");
+		expect(h.manager.getEngine(four.id)?.status).toBe("queued");
+
+		await h.manager.startGroupMembers(group.id, [four.id, three.id]);
+		await drain();
+		expect(h.hooks.beforeStart).toHaveBeenCalledTimes(2);
+		expect(h.manager.getGroup(group.id)).toMatchObject({ status: "paused", pauseNote: "操作员暂停调度" });
+		expect(h.names(group.id)).toEqual([
+			["任务 1", "completed"],
+			["任务 2", "running"],
+			["任务 3", "running"],
+			["任务 4", "queued"],
+		]);
+
+		await expect(h.manager.startGroupMembers(group.id, [])).rejects.toThrow("请选择要操作的任务");
+		await expect(h.manager.startGroupMembers(group.id, ["missing"])).rejects.toThrow("选中的任务不属于该任务组");
+		await expect(h.manager.startGroupMembers(group.id, [two.id])).rejects.toThrow("选中的任务中没有排队中的任务");
+		await expect(h.manager.startGroupMembers("missing", [three.id])).rejects.toThrow("任务组不存在");
+	});
+
+	test("batch start pauses the group when its environment check fails", async () => {
+		const h = setup();
+		const group = h.createGroup({ inputs: groupInputs(3), concurrency: 1 });
+		await drain();
+		const [one, two, three] = h.engines(group.id);
+		if (!one || !two || !three) throw new Error("Missing group members");
+		h.manager.pauseGroupScheduling(group.id);
+		expect((await h.finish(one.id)).isError).toBe(false);
+		await drain();
+		expect(h.manager.getGroup(group.id)?.status).toBe("paused");
+		expect(h.names(group.id)).toEqual([
+			["任务 1", "completed"],
+			["任务 2", "queued"],
+			["任务 3", "queued"],
+		]);
+
+		h.hooks.beforeStart.mockResolvedValueOnce({ ok: false, error: "容器未运行" });
+		await expect(h.manager.startGroupMembers(group.id, [two.id])).rejects.toThrow("启动前环境检查失败：容器未运行");
+		expect(h.manager.getGroup(group.id)).toMatchObject({
+			status: "paused",
+			pauseNote: "启动前环境检查失败：容器未运行",
+		});
+		expect(h.names(group.id)).toEqual([
+			["任务 1", "completed"],
+			["任务 2", "queued"],
+			["任务 3", "queued"],
+		]);
+		expect(h.hooks.beforeStart).toHaveBeenCalledTimes(2);
+	});
+
+	test("batch pause keeps slots and batch resume works while scheduling is paused", async () => {
+		const h = setup();
+		const group = h.createGroup({ inputs: groupInputs(4), concurrency: 2 });
+		await drain();
+		const [one, two, three, four] = h.engines(group.id);
+		if (!one || !two || !three || !four) throw new Error("Missing group members");
+		h.manager.pauseGroupScheduling(group.id);
+
+		await h.manager.pauseGroupMembers(group.id, [one.id]);
+		expect(h.manager.getEngine(one.id)).toMatchObject({ status: "paused", pauseNote: "操作员暂停" });
+		await h.manager.startGroupMembers(group.id, [three.id]);
+		await drain();
+		expect(h.manager.getEngine(three.id)?.status).toBe("queued");
+
+		await expect(h.manager.pauseGroupMembers(group.id, [three.id])).rejects.toThrow("选中的任务中没有运行中的任务");
+		await expect(h.manager.pauseGroupMembers(group.id, [])).rejects.toThrow("请选择要操作的任务");
+		await expect(h.manager.pauseGroupMembers(group.id, ["missing"])).rejects.toThrow("选中的任务不属于该任务组");
+
+		h.attach(one.id);
+		const resuming = h.manager.resumeGroupMembers(group.id, [one.id, two.id]);
+		await drain();
+		expect(h.manager.getEngine(one.id)?.status).toBe("running");
+		expect(h.manager.getEngine(two.id)?.status).toBe("running");
+		expect(h.manager.getEngine(three.id)?.status).toBe("queued");
+		expect(h.manager.getGroup(group.id)).toMatchObject({ status: "paused", pauseNote: "操作员暂停调度" });
+		h.internals.live.get(one.id)?.coordinator?.finish();
+		await resuming;
+
+		await expect(h.manager.resumeGroupMembers(group.id, [two.id])).rejects.toThrow("选中的任务中没有已暂停的任务");
+		await expect(h.manager.resumeGroupMembers(group.id, [])).rejects.toThrow("请选择要操作的任务");
+		await expect(h.manager.resumeGroupMembers(group.id, ["missing"])).rejects.toThrow("选中的任务不属于该任务组");
+	});
+
+	test("batch member actions reject manually saved and terminal task groups", async () => {
+		const h = setup();
+		const pending = h.createGroup({ inputs: groupInputs(2), concurrency: 1, start: "manual" });
+		const [pendingOne, pendingTwo] = h.engines(pending.id);
+		if (!pendingOne || !pendingTwo) throw new Error("Missing group members");
+		await expect(h.manager.startGroupMembers(pending.id, [pendingOne.id])).rejects.toThrow(
+			"任务组尚未启动，请先启动任务组",
+		);
+		await expect(h.manager.resumeGroupMembers(pending.id, [pendingOne.id])).rejects.toThrow(
+			"任务组尚未启动，请先启动任务组",
+		);
+		await expect(h.manager.pauseGroupMembers(pending.id, [pendingOne.id])).rejects.toThrow(
+			"选中的任务中没有运行中的任务",
+		);
+		await expect(h.manager.startGroupMembers(pending.id, [pendingTwo.id, "missing"])).rejects.toThrow(
+			"选中的任务不属于该任务组",
+		);
+
+		const stopped = h.createGroup({ inputs: groupInputs(2), concurrency: 2 });
+		await drain();
+		const [stoppedOne, stoppedTwo] = h.engines(stopped.id);
+		if (!stoppedOne || !stoppedTwo) throw new Error("Missing group members");
+		await h.manager.stopEngineGroup(stopped.id);
+		await expect(h.manager.startGroupMembers(stopped.id, [stoppedOne.id])).rejects.toThrow("任务组已终止，不能继续");
+		await expect(h.manager.resumeGroupMembers(stopped.id, [stoppedOne.id])).rejects.toThrow("任务组已终止，不能继续");
+
+		const completed = h.createGroup({ inputs: groupInputs(2), concurrency: 2 });
+		await drain();
+		const [completedOne, completedTwo] = h.engines(completed.id);
+		if (!completedOne || !completedTwo) throw new Error("Missing group members");
+		expect((await h.finish(completedOne.id)).isError).toBe(false);
+		expect((await h.finish(completedTwo.id)).isError).toBe(false);
+		expect(h.manager.getGroup(completed.id)?.status).toBe("completed");
+		await expect(h.manager.startGroupMembers(completed.id, [completedOne.id])).rejects.toThrow(
+			"任务组已结束，不能继续",
+		);
+		await expect(h.manager.resumeGroupMembers(completed.id, [completedOne.id])).rejects.toThrow(
+			"任务组已结束，不能继续",
+		);
+	});
+
 	test("purgeProject removes task groups and their members", async () => {
 		const h = setup();
 		const group = h.createGroup({ inputs: groupInputs(2), concurrency: 1, start: "manual" });

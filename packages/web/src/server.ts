@@ -5143,6 +5143,30 @@ export async function startSentinelServer(
 					await engines.deleteEngineGroup(message.id);
 					broadcastEngines();
 					return;
+				case "engine_group_start_members":
+					if (!engines) {
+						sendError(socket, t("未配置配置目录，无法使用工程模式"));
+						return;
+					}
+					await engines.startGroupMembers(message.id, message.ids);
+					broadcastEngines();
+					return;
+				case "engine_group_resume_members":
+					if (!engines) {
+						sendError(socket, t("未配置配置目录，无法使用工程模式"));
+						return;
+					}
+					await engines.resumeGroupMembers(message.id, message.ids);
+					broadcastEngines();
+					return;
+				case "engine_group_pause_members":
+					if (!engines) {
+						sendError(socket, t("未配置配置目录，无法使用工程模式"));
+						return;
+					}
+					await engines.pauseGroupMembers(message.id, message.ids);
+					broadcastEngines();
+					return;
 				case "engine_set_gate_mode": {
 					if (!engines) {
 						sendError(socket, t("未配置配置目录，无法使用工程模式"));

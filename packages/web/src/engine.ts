@@ -982,6 +982,91 @@ export class EngineManager {
 		this.store.deleteGroup(id);
 	}
 
+	async startGroupMembers(id: string, ids: string[]): Promise<void> {
+		const { group, members, selected } = this.groupMemberSelection(id, ids);
+		if (group.status === "stopped") throw new Error(t("任务组已终止，不能继续"));
+		if (group.status === "completed") throw new Error(t("任务组已结束，不能继续"));
+		if (group.status === "paused" && group.startedAt === null) {
+			throw new Error(t("任务组尚未启动，请先启动任务组"));
+		}
+		const selectedIds = new Set(selected.map((member) => member.id));
+		const queued = members.filter((member) => selectedIds.has(member.id) && member.status === "queued");
+		if (queued.length === 0) throw new Error(t("选中的任务中没有排队中的任务"));
+		const occupied = members.filter((member) => member.status === "running" || member.status === "paused").length;
+		if (group.concurrency - occupied <= 0) return;
+		let check: { ok: boolean; error?: string } | undefined;
+		try {
+			check = await this.hooks.beforeStart?.(queued[0]);
+		} catch (error) {
+			check = { ok: false, error: errorText(error) };
+		}
+		if (this.disposed) return;
+		const freshGroup = this.store.getGroup(id);
+		if (
+			!freshGroup ||
+			freshGroup.status === "stopped" ||
+			freshGroup.status === "completed" ||
+			(freshGroup.status === "paused" && freshGroup.startedAt === null)
+		) {
+			return;
+		}
+		if (check && !check.ok) {
+			const message = t("启动前环境检查失败：{error}", { error: check.error ?? t("环境检查未通过") });
+			this.setGroupState(id, "paused", message, freshGroup.endedAt);
+			throw new Error(message);
+		}
+		const freshMembers = this.store.listGroupEngines(id);
+		const freshQueued = freshMembers.filter((member) => selectedIds.has(member.id) && member.status === "queued");
+		const freshOccupied = freshMembers.filter(
+			(member) => member.status === "running" || member.status === "paused",
+		).length;
+		const free = freshGroup.concurrency - freshOccupied;
+		if (free <= 0) return;
+		const toStart = freshQueued.slice(0, free);
+		if (toStart.length === 0) return;
+		this.launchGroupMembers(toStart);
+	}
+
+	async resumeGroupMembers(id: string, ids: string[]): Promise<void> {
+		const { group, members, selected } = this.groupMemberSelection(id, ids);
+		if (group.status === "stopped") throw new Error(t("任务组已终止，不能继续"));
+		if (group.status === "completed") throw new Error(t("任务组已结束，不能继续"));
+		if (group.status === "paused" && group.startedAt === null) {
+			throw new Error(t("任务组尚未启动，请先启动任务组"));
+		}
+		const selectedIds = new Set(selected.map((member) => member.id));
+		const paused = members.filter((member) => selectedIds.has(member.id) && member.status === "paused");
+		if (paused.length === 0) throw new Error(t("选中的任务中没有已暂停的任务"));
+		await Promise.all(paused.map((member) => this.resumeEngine(member.id)));
+	}
+
+	async pauseGroupMembers(id: string, ids: string[]): Promise<void> {
+		const { members, selected } = this.groupMemberSelection(id, ids);
+		const selectedIds = new Set(selected.map((member) => member.id));
+		const running = members.filter((member) => selectedIds.has(member.id) && member.status === "running");
+		if (running.length === 0) throw new Error(t("选中的任务中没有运行中的任务"));
+		await Promise.all(running.map((member) => this.pauseEngine(member.id)));
+	}
+
+	private groupMemberSelection(
+		id: string,
+		ids: string[],
+	): { group: SentinelEngineGroup; members: SentinelEngine[]; selected: SentinelEngine[] } {
+		const group = this.store.getGroup(id);
+		if (!group) throw new Error(t("任务组不存在"));
+		const wanted = Array.isArray(ids) ? [...new Set(ids)] : [];
+		if (wanted.length === 0) throw new Error(t("请选择要操作的任务"));
+		const members = this.store.listGroupEngines(id);
+		const byId = new Map(members.map((member) => [member.id, member]));
+		const selected: SentinelEngine[] = [];
+		for (const memberId of wanted) {
+			const member = typeof memberId === "string" ? byId.get(memberId) : undefined;
+			if (!member) throw new Error(t("选中的任务不属于该任务组"));
+			selected.push(member);
+		}
+		return { group, members, selected };
+	}
+
 	private setGroupState(
 		groupId: string,
 		status: SentinelEngineGroupStatus,
@@ -1064,9 +1149,13 @@ export class EngineManager {
 		if (free <= 0) return;
 		const selected = freshMembers.filter((m) => m.status === "queued").slice(0, free);
 		if (selected.length === 0) return;
+		this.launchGroupMembers(selected);
+	}
+
+	private launchGroupMembers(members: SentinelEngine[]): void {
 		const now = Date.now();
 		const started: EngineLive[] = [];
-		for (const engine of selected) {
+		for (const engine of members) {
 			this.store.setEngineStatus(engine.id, "running", null, null);
 			this.store.setEngineStartedAt(engine.id, now);
 			const entry = this.live.get(engine.id) ?? this.emptyLive(this.store.getEngine(engine.id) ?? engine);
@@ -1076,9 +1165,7 @@ export class EngineManager {
 			this.hooks.onChange(entry.engine);
 			started.push(entry);
 		}
-		for (const entry of started) {
-			void this.startGroupMember(entry);
-		}
+		for (const entry of started) void this.startGroupMember(entry);
 	}
 
 	private async startGroupMember(entry: EngineLive): Promise<void> {

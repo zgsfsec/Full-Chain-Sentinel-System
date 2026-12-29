@@ -8,7 +8,7 @@
 | --- | --- |
 | 上行消息 | 3 种 |
 | 下行消息 | 2 种 |
-| 处理代码 | `packages/web/src/server.ts` 第 5391–5393、5394–5397、5398–5403行 |
+| 处理代码 | `packages/web/src/server.ts` 第 5495–5497、5498–5501、5502–5507行 |
 | 运行时方法 | `packages/web/src/sentinel-session.ts` 的 `getCommandRules` 到 `testCommandRules`，第 4592–4604行 |
 | 规则本体 | `packages/web/src/command-rules.ts`（内置规则与判定）、`packages/web/src/command-rules-config.ts`（`command-rules.json` 的读写） |
 

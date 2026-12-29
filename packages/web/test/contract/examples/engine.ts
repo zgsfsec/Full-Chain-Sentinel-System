@@ -535,6 +535,21 @@ export const client = {
 		type: "engine_group_delete",
 		id: "group-1",
 	},
+	engine_group_start_members: {
+		type: "engine_group_start_members",
+		id: "group-1",
+		ids: ["id-1"],
+	},
+	engine_group_resume_members: {
+		type: "engine_group_resume_members",
+		id: "group-1",
+		ids: ["id-1"],
+	},
+	engine_group_pause_members: {
+		type: "engine_group_pause_members",
+		id: "group-1",
+		ids: ["id-1"],
+	},
 	engine_set_gate_mode: {
 		type: "engine_set_gate_mode",
 		id: "id-1",

@@ -3,7 +3,7 @@
  * live sections (occupying slots, queued, ended).
  */
 
-import { Alert, Button, Card, InputNumber, Popconfirm, Progress, Space, Table, Tag, Typography } from "antd";
+import { Alert, Button, Card, Checkbox, InputNumber, Popconfirm, Progress, Space, Table, Tag, Typography } from "antd";
 import type { TableColumnsType } from "antd";
 import { useEffect, useState } from "react";
 import { t } from "../i18n.ts";
@@ -87,6 +87,132 @@ export function engineGroupStatusColor(group: SentinelEngineGroup, engines: Sent
 	return allCompleted ? "green" : "default";
 }
 
+export interface EngineGroupBatchSelection {
+	/** Selected members that have not ended yet. */
+	selected: SentinelEngine[];
+	/** Selected queued members that may start now, in group order. */
+	start: string[];
+	/** Selected paused members that may resume now. */
+	resume: string[];
+	/** Selected running members that may pause now. */
+	pause: string[];
+}
+
+/** What the batch buttons may do with the current selection in this group. */
+export function engineGroupBatchSelection(
+	group: SentinelEngineGroup,
+	engines: SentinelEngine[],
+	selectedIds: readonly string[],
+): EngineGroupBatchSelection {
+	const wanted = new Set(selectedIds);
+	const selected = engineGroupMembers(group.id, engines).filter(
+		(member) => wanted.has(member.id) && member.status !== "completed" && member.status !== "stopped",
+	);
+	const dispatchable = group.status === "active" || group.status === "paused";
+	const canDispatch = dispatchable && !engineGroupPendingStart(group);
+	const counts = engineGroupCounts(group, engines);
+	const hasFreeSlot = counts.occupied < group.concurrency;
+	return {
+		selected,
+		start:
+			canDispatch && hasFreeSlot
+				? selected.filter((member) => member.status === "queued").map((member) => member.id)
+				: [],
+		resume: canDispatch ? selected.filter((member) => member.status === "paused").map((member) => member.id) : [],
+		pause: dispatchable ? selected.filter((member) => member.status === "running").map((member) => member.id) : [],
+	};
+}
+
+/** Selection state keyed to one group; switching groups starts with nothing selected. */
+export function useEngineGroupSelection(groupId: string): {
+	selectedIds: string[];
+	toggle: (id: string, checked: boolean) => void;
+} {
+	const [selectedIds, setSelectedIds] = useState<string[]>([]);
+	useEffect(() => {
+		setSelectedIds([]);
+	}, [groupId]);
+	return {
+		selectedIds,
+		toggle: (id, checked) =>
+			setSelectedIds((previous) => {
+				if (!checked) return previous.filter((item) => item !== id);
+				return previous.includes(id) ? previous : [...previous, id];
+			}),
+	};
+}
+
+/** Checkbox column for selecting group members; ended rows disable selection. */
+export function engineGroupSelectionColumn(
+	selectedIds: readonly string[],
+	onToggle: (id: string, checked: boolean) => void,
+	blocked?: (engine: SentinelEngine) => boolean,
+): TableColumnsType<SentinelEngine>[number] {
+	return {
+		title: "",
+		key: "select",
+		width: 36,
+		render: (_, engine) => {
+			const disabled = blocked?.(engine) === true;
+			return (
+				<span className="engine-group-select" onClick={(event) => event.stopPropagation()}>
+					<Checkbox
+						checked={!disabled && selectedIds.includes(engine.id)}
+						disabled={disabled}
+						aria-label={t("选择任务 {name}", { name: engine.name })}
+						onChange={(event) => onToggle(engine.id, event.target.checked)}
+					/>
+				</span>
+			);
+		},
+	};
+}
+
+/** Batch actions for the checked members of a task group. */
+export function EngineGroupBatchBar({
+	group,
+	engines,
+	selectedIds,
+	onSend,
+}: {
+	group: SentinelEngineGroup;
+	engines: SentinelEngine[];
+	selectedIds: readonly string[];
+	onSend: (message: unknown) => void;
+}) {
+	const batch = engineGroupBatchSelection(group, engines, selectedIds);
+	return (
+		<div className="engine-group-batch">
+			<Text type="secondary" className="engine-group-batch__count">
+				{t("已选 {count} 个任务", { count: batch.selected.length })}
+			</Text>
+			<Space size={6} wrap>
+				<Button
+					size="small"
+					disabled={batch.start.length === 0}
+					onClick={() => onSend({ type: "engine_group_start_members", id: group.id, ids: batch.start })}
+				>
+					{t("开始")}
+				</Button>
+				<Button
+					size="small"
+					disabled={batch.resume.length === 0}
+					onClick={() => onSend({ type: "engine_group_resume_members", id: group.id, ids: batch.resume })}
+				>
+					{t("继续")}
+				</Button>
+				<Button
+					size="small"
+					disabled={batch.pause.length === 0}
+					onClick={() => onSend({ type: "engine_group_pause_members", id: group.id, ids: batch.pause })}
+				>
+					{t("暂停")}
+				</Button>
+			</Space>
+		</div>
+	);
+}
+
 function formatTime(at: number | null): string {
 	return at === null ? "—" : new Date(at).toLocaleString("zh-CN", { hour12: false });
 }
@@ -108,6 +234,7 @@ export function EngineGroupDetail({
 	const pending = engineGroupPendingStart(group);
 	const dispatchable = group.status === "active" || group.status === "paused";
 	const terminal = group.status === "completed" || group.status === "stopped";
+	const selection = useEngineGroupSelection(group.id);
 	const [concurrencyDraft, setConcurrencyDraft] = useState(group.concurrency);
 	useEffect(() => {
 		setConcurrencyDraft(group.concurrency);
@@ -145,6 +272,7 @@ export function EngineGroupDetail({
 		render: (_, engine) => engine.groupSeq ?? "—",
 	};
 	const occupiedColumns: TableColumnsType<SentinelEngine> = [
+		engineGroupSelectionColumn(selection.selectedIds, selection.toggle),
 		seqColumn,
 		nameColumn,
 		{
@@ -180,6 +308,7 @@ export function EngineGroupDetail({
 		},
 	];
 	const queuedColumns: TableColumnsType<SentinelEngine> = [
+		engineGroupSelectionColumn(selection.selectedIds, selection.toggle),
 		seqColumn,
 		nameColumn,
 		{
@@ -398,6 +527,12 @@ export function EngineGroupDetail({
 					</Text>
 				</div>
 				<Progress percent={counts.percent} size="small" />
+				<EngineGroupBatchBar
+					group={group}
+					engines={engines}
+					selectedIds={selection.selectedIds}
+					onSend={onSend}
+				/>
 				<Card
 					size="small"
 					title={t("正在运行（占名额）· {count}", { count: occupiedMembers.length })}
@@ -409,7 +544,7 @@ export function EngineGroupDetail({
 						columns={occupiedColumns}
 						dataSource={occupiedMembers}
 						pagination={pagination}
-						scroll={{ x: 720 }}
+						scroll={{ x: 760 }}
 						onRow={rowClick}
 						locale={{
 							emptyText:
@@ -430,7 +565,7 @@ export function EngineGroupDetail({
 						columns={queuedColumns}
 						dataSource={queuedMembers}
 						pagination={pagination}
-						scroll={{ x: 720 }}
+						scroll={{ x: 760 }}
 						onRow={rowClick}
 						locale={{ emptyText: t("队列为空。") }}
 					/>

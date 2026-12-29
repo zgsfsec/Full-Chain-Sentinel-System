@@ -21127,6 +21127,28 @@
 				"id"
 			]
 		},
+		"Ws.client.engine_group_pause_members": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "engine_group_pause_members"
+				},
+				"id": {
+					"type": "string"
+				},
+				"ids": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				}
+			},
+			"required": [
+				"type",
+				"id",
+				"ids"
+			]
+		},
 		"Ws.client.engine_group_resume": {
 			"type": "object",
 			"properties": {
@@ -21140,6 +21162,28 @@
 			"required": [
 				"type",
 				"id"
+			]
+		},
+		"Ws.client.engine_group_resume_members": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "engine_group_resume_members"
+				},
+				"id": {
+					"type": "string"
+				},
+				"ids": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				}
+			},
+			"required": [
+				"type",
+				"id",
+				"ids"
 			]
 		},
 		"Ws.client.engine_group_set_concurrency": {
@@ -21159,6 +21203,28 @@
 				"type",
 				"id",
 				"concurrency"
+			]
+		},
+		"Ws.client.engine_group_start_members": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "engine_group_start_members"
+				},
+				"id": {
+					"type": "string"
+				},
+				"ids": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				}
+			},
+			"required": [
+				"type",
+				"id",
+				"ids"
 			]
 		},
 		"Ws.client.engine_group_stop": {
@@ -28226,11 +28292,20 @@
 		"Ws.client.engine_group_pause": {
 			"$ref": "#/$defs/Ws.client.engine_group_pause"
 		},
+		"Ws.client.engine_group_pause_members": {
+			"$ref": "#/$defs/Ws.client.engine_group_pause_members"
+		},
 		"Ws.client.engine_group_resume": {
 			"$ref": "#/$defs/Ws.client.engine_group_resume"
 		},
+		"Ws.client.engine_group_resume_members": {
+			"$ref": "#/$defs/Ws.client.engine_group_resume_members"
+		},
 		"Ws.client.engine_group_set_concurrency": {
 			"$ref": "#/$defs/Ws.client.engine_group_set_concurrency"
+		},
+		"Ws.client.engine_group_start_members": {
+			"$ref": "#/$defs/Ws.client.engine_group_start_members"
 		},
 		"Ws.client.engine_group_stop": {
 			"$ref": "#/$defs/Ws.client.engine_group_stop"
@@ -29248,7 +29323,7 @@
 		}
 	},
 	"typesSource": {
-		"hash": "0d6dbc48190437395676181e69b013e251dd5ce0aa6d5cf029ab820c27730632",
+		"hash": "0150005d8e1352744735f2c7c04614bb50abbeb4cae037aa4b38a76386484e60",
 		"files": [
 			"packages/agent/src/agent-loop.ts",
 			"packages/agent/src/agent.ts",

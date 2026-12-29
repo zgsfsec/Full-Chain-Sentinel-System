@@ -60,6 +60,30 @@
 	color: var(--ant-color-text-quaternary);
 }
 
+.engine-group-modal__table .ant-table-pagination.ant-pagination {
+	margin: 10px 0 0;
+}
+
+.engine-group-batch {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 8px 12px;
+	padding: 8px 10px;
+	border: 1px solid var(--ant-color-border-secondary, #e4e4e7);
+	border-radius: 6px;
+	background: var(--ant-color-fill-quaternary, #fafafa);
+}
+
+.engine-group-batch__count {
+	font-size: 12.5px;
+}
+
+.engine-group-select {
+	display: inline-flex;
+	align-items: center;
+}
+
 .engine-group-modal__seq {
 	color: var(--ant-color-text-tertiary);
 	font-size: 12px;

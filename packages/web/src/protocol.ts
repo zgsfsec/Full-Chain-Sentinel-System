@@ -3221,6 +3221,12 @@ export type SentinelClientMessage =
 	| { type: "engine_group_stop"; id: string }
 	/** Delete an ended or stopped task group together with all its member runs. */
 	| { type: "engine_group_delete"; id: string }
+	/** Start the selected queued members within the group's free concurrency slots, in group order. */
+	| { type: "engine_group_start_members"; id: string; ids: string[] }
+	/** Resume the selected paused members of a task group; the group's scheduling state is unchanged. */
+	| { type: "engine_group_resume_members"; id: string; ids: string[] }
+	/** Pause the selected running members of a task group; paused members keep occupying slots. */
+	| { type: "engine_group_pause_members"; id: string; ids: string[] }
 	/** Change an engine's command gate; refused while a member is working. */
 	| { type: "engine_set_gate_mode"; id: string; gateMode: SentinelEngineGateMode }
 	/**

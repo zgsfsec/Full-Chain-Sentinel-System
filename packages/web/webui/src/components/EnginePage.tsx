@@ -82,11 +82,14 @@ import { Page } from "../ui/Page.tsx";
 import type { UploadedFile } from "../uploads.ts";
 import { CommanderFeed } from "./EngineCommander.tsx";
 import {
+	EngineGroupBatchBar,
 	EngineGroupDetail,
 	engineGroupCounts,
 	engineGroupPendingStart,
+	engineGroupSelectionColumn,
 	engineGroupStatusColor,
 	engineGroupStatusLabel,
+	useEngineGroupSelection,
 } from "./EngineGroupView.tsx";
 import { EngineTargetFiles } from "./EngineTargetFiles.tsx";
 import { MarkdownText } from "./MessageView.tsx";
@@ -1477,6 +1480,7 @@ export function EngineGroupModalBody({
 	const counts = engineGroupCounts(group, engines);
 	const pending = engineGroupPendingStart(group);
 	const dispatchable = group.status === "active" || group.status === "paused";
+	const selection = useEngineGroupSelection(group.id);
 	const totalSubmitted = counts.members.reduce((sum, member) => sum + engineSubmittedCount(member), 0);
 	const [concurrencyDraft, setConcurrencyDraft] = useState(group.concurrency);
 	useEffect(() => {
@@ -1499,6 +1503,11 @@ export function EngineGroupModalBody({
 		return null;
 	};
 	const memberColumns: TableColumnsType<SentinelEngine> = [
+		engineGroupSelectionColumn(
+			selection.selectedIds,
+			selection.toggle,
+			(member) => member.status === "completed" || member.status === "stopped",
+		),
 		{
 			title: t("序号"),
 			key: "seq",
@@ -1609,14 +1618,25 @@ export function EngineGroupModalBody({
 					{t("中枢提交")} <b>{t("{count} 条", { count: totalSubmitted })}</b>
 				</span>
 			</div>
+			<EngineGroupBatchBar
+				group={group}
+				engines={engines}
+				selectedIds={selection.selectedIds}
+				onSend={onSend}
+			/>
 			<Table<SentinelEngine>
 				className="engine-group-modal__table"
 				rowKey="id"
 				size="small"
 				columns={memberColumns}
 				dataSource={counts.members}
-				pagination={false}
-				scroll={{ x: 780, y: 360 }}
+				pagination={{
+					pageSize: 20,
+					showSizeChanger: false,
+					hideOnSinglePage: true,
+					size: "small",
+				}}
+				scroll={{ x: 820, y: 360 }}
 				onRow={(member) => ({
 					onClick: () => onOpenBoard(member.id),
 					style: { cursor: "pointer" },
@@ -2546,6 +2566,41 @@ export function defaultVerifiersEnabled(): boolean {
 	return false;
 }
 
+/** How a new run starts; "manual" saves a split task group for the operator to start later. */
+export type EngineCreateStartMode = "now" | "scheduled" | "manual";
+
+/** The start-mode choices offered by the launchpad. */
+export function engineCreateStartOptions(splitActive: boolean): Array<{
+	value: EngineCreateStartMode;
+	label: string;
+	disabled?: boolean;
+}> {
+	if (splitActive) {
+		return [
+			{ value: "now", label: t("立即启动") },
+			{ value: "manual", label: t("手动开启") },
+			{ value: "scheduled", label: t("定时启动"), disabled: true },
+		];
+	}
+	return [
+		{ value: "now", label: t("立即启动") },
+		{ value: "scheduled", label: t("定时启动") },
+		{ value: "manual", label: t("手动启动") },
+	];
+}
+
+/** A split task group starts now unless the operator chose manual start. */
+export function splitGroupStart(startMode: EngineCreateStartMode): "now" | "manual" {
+	return startMode === "manual" ? "manual" : "now";
+}
+
+/** Primary button label for submitting a split task group. */
+export function splitSubmitLabel(startMode: EngineCreateStartMode, count: number, concurrency: number): string {
+	return startMode === "manual"
+		? t("拆分并保存任务组（{count} 个任务 · 并发 {concurrency}）→", { count, concurrency })
+		: t("拆分并启动任务组（{count} 个任务 · 并发 {concurrency}）→", { count, concurrency });
+}
+
 export function CreateEngineForm(props: {
 	securityCheck: boolean;
 	/** Two-step generic swarm team wizard (新建蜂群): task brief + optional report, then run settings. */
@@ -2640,7 +2695,7 @@ export function CreateEngineForm(props: {
 	useEffect(() => {
 		if (isRuleMode(gateMode)) lastRuleGate.current = gateMode;
 	}, [gateMode]);
-	const [startMode, setStartMode] = useState<"now" | "scheduled" | "manual">("now");
+	const [startMode, setStartMode] = useState<EngineCreateStartMode>("now");
 	const [scheduleDraft, setScheduleDraft] = useState<ScheduleDraft>(() => emptyScheduleDraft());
 	const [groupName, setGroupName] = useState("");
 	const [groupConcurrency, setGroupConcurrency] = useState(3);
@@ -2861,7 +2916,7 @@ export function CreateEngineForm(props: {
 				props.onSubmit(inputs, {
 					name: groupName.trim() || defaultGroupName || t("任务组"),
 					concurrency: Math.max(1, Math.min(groupConcurrency, inputs.length)),
-					start: startMode === "manual" ? "manual" : "now",
+					start: splitGroupStart(startMode),
 				});
 				return;
 			}
@@ -2935,15 +2990,7 @@ export function CreateEngineForm(props: {
 						? t("保存检查")
 						: "提交检查"
 					: splitActive
-						? startMode === "manual"
-							? t("拆分并保存任务组（{count} 个任务 · 并发 {concurrency}）→", {
-									count: splitCount,
-									concurrency: effectiveGroupConcurrency,
-								})
-							: t("拆分并启动任务组（{count} 个任务 · 并发 {concurrency}）→", {
-									count: splitCount,
-									concurrency: effectiveGroupConcurrency,
-								})
+						? splitSubmitLabel(startMode, splitCount, effectiveGroupConcurrency)
 						: startMode === "manual"
 							? team
 								? t("保存蜂群")
@@ -3466,18 +3513,16 @@ export function CreateEngineForm(props: {
 											block
 											value={startMode}
 											onChange={(value) => {
-												setStartMode(value as "now" | "scheduled" | "manual");
+												const next = value as EngineCreateStartMode;
+												if (next === "scheduled" && splitActive) return;
+												setStartMode(next);
 												setFormError(null);
 											}}
-											options={[
-												{ value: "now", label: t("立即启动") },
-												{ value: "scheduled", label: t("定时启动"), disabled: splitActive },
-												{ value: "manual", label: t("手动启动") },
-											]}
+											options={engineCreateStartOptions(splitActive)}
 										/>
 										{splitActive ? (
 											<Text type="secondary" className="enginewiz-hint">
-												{t("拆分出的任务组只支持立即启动或手动启动，不支持定时启动。")}
+												{t("拆分出的任务组可立即启动或手动开启，不支持定时启动。")}
 											</Text>
 										) : null}
 										{startMode === "scheduled" ? (
@@ -3492,6 +3537,10 @@ export function CreateEngineForm(props: {
 													showTimezone={false}
 												/>
 											</div>
+										) : splitActive && startMode === "manual" ? (
+											<Text type="secondary" className="enginewiz-hint">
+												{t("先保存任务组，成员保持排队；稍后在任务组里点「启动任务组」才开始调度。")}
+											</Text>
 										) : startMode === "manual" ? (
 											<Text type="secondary" className="enginewiz-hint">
 												{t("保存后不启动、不检查 Docker 环境；打开工程后点击「启动」再运行。")}

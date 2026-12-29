@@ -6,6 +6,7 @@
  * history left no task record, whatever the run's status was.
  */
 
+import { Segmented } from "antd";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test } from "vitest";
@@ -16,7 +17,9 @@ import type {
 	SentinelEngineTaskStatus,
 } from "../types.ts";
 import {
+	EngineGroupBatchBar,
 	EngineGroupDetail,
+	engineGroupBatchSelection,
 	engineGroupCounts,
 	engineGroupMembers,
 	engineGroupPendingStart,
@@ -30,6 +33,7 @@ import {
 	CreateEngineForm,
 	defaultVerifiersEnabled,
 	DoctrineManager,
+	engineCreateStartOptions,
 	EngineGroupModalBody,
 	EnginePage,
 	EngineReportTemplate,
@@ -37,6 +41,8 @@ import {
 	engineElapsedMs,
 	enginePendingStart,
 	engineStatusLabel,
+	splitGroupStart,
+	splitSubmitLabel,
 	TaskBoard,
 } from "./EnginePage.tsx";
 
@@ -524,6 +530,125 @@ test("a manual-start member inside a group is not a pending standalone task", ()
 	expect(engineStatusLabel(queued)).toBe("已暂停");
 });
 
+test("task group batch selection limits actions by state, selection and free slots", () => {
+	const group = fixtureGroup({ concurrency: 2 });
+	const engines = [
+		groupMember("e1", "任务 1", "running", group.id, 1),
+		groupMember("e2", "任务 2", "paused", group.id, 2),
+		groupMember("e3", "任务 3", "queued", group.id, 3),
+		groupMember("e4", "任务 4", "completed", group.id, 4),
+		groupMember("e5", "任务 5", "stopped", group.id, 5),
+	];
+	const all = ["e1", "e2", "e3", "e4", "e5", "missing"];
+	const full = engineGroupBatchSelection(group, engines, all);
+	expect(full.selected.map((member) => member.id)).toEqual(["e1", "e2", "e3"]);
+	expect(full.start).toEqual([]);
+	expect(full.resume).toEqual(["e2"]);
+	expect(full.pause).toEqual(["e1"]);
+
+	const withSlot = engineGroupBatchSelection(fixtureGroup({ concurrency: 3 }), engines, ["e1", "e2", "e3"]);
+	expect(withSlot.start).toEqual(["e3"]);
+	expect(withSlot.resume).toEqual(["e2"]);
+	expect(withSlot.pause).toEqual(["e1"]);
+
+	const pausedScheduling = engineGroupBatchSelection(
+		fixtureGroup({ concurrency: 3, status: "paused", pauseNote: "操作员暂停调度" }),
+		engines,
+		["e1", "e2", "e3"],
+	);
+	expect(pausedScheduling.start).toEqual(["e3"]);
+	expect(pausedScheduling.resume).toEqual(["e2"]);
+	expect(pausedScheduling.pause).toEqual(["e1"]);
+
+	const pending = engineGroupBatchSelection(
+		fixtureGroup({ concurrency: 3, status: "paused", startedAt: null }),
+		[groupMember("e3", "任务 3", "queued", group.id, 3)],
+		["e3"],
+	);
+	expect(pending.start).toEqual([]);
+	expect(pending.resume).toEqual([]);
+	expect(pending.pause).toEqual([]);
+
+	const terminal = engineGroupBatchSelection(
+		fixtureGroup({ concurrency: 3, status: "stopped", endedAt: 1 }),
+		engines,
+		["e1", "e2", "e3"],
+	);
+	expect(terminal.start).toEqual([]);
+	expect(terminal.resume).toEqual([]);
+	expect(terminal.pause).toEqual([]);
+});
+
+test("task group dialog and detail offer member checkboxes and batch buttons", () => {
+	const group = fixtureGroup({ concurrency: 2 });
+	const engines = [
+		groupMember("e1", "任务一", "running", group.id, 1),
+		groupMember("e2", "任务二", "paused", group.id, 2),
+		groupMember("e3", "任务三", "queued", group.id, 3),
+		groupMember("e4", "任务四", "completed", group.id, 4),
+	];
+	const detail = renderToStaticMarkup(
+		createElement(EngineGroupDetail, {
+			group,
+			engines,
+			onBack: () => {},
+			onOpenBoard: () => {},
+			onSend: () => {},
+		}),
+	);
+	expect(detail).toContain("已选 0 个任务");
+	expect(detail).toContain("选择任务 任务一");
+	expect(detail).toContain("选择任务 任务二");
+	expect(detail).toContain("选择任务 任务三");
+	expect(detail).not.toContain("选择任务 任务四");
+	expect(detail).toMatch(/开\s*始/);
+	expect(detail).toMatch(/继\s*续/);
+	expect(detail).toMatch(/暂\s*停/);
+
+	const modal = renderToStaticMarkup(
+		createElement(EngineGroupModalBody, {
+			group,
+			engines,
+			onClose: () => {},
+			onOpenBoard: () => {},
+			onOpenGroupPage: () => {},
+			onSend: () => {},
+		}),
+	);
+	expect(modal).toContain("已选 0 个任务");
+	expect(modal).toContain("选择任务 任务一");
+	expect(modal).toContain("选择任务 任务四");
+
+	const bar = renderToStaticMarkup(
+		createElement(EngineGroupBatchBar, {
+			group,
+			engines,
+			selectedIds: ["e1"],
+			onSend: () => {},
+		}),
+	);
+	expect(bar).toContain("已选 1 个任务");
+});
+
+test("the split wizard offers manual start and disables scheduled start", () => {
+	const options = engineCreateStartOptions(true);
+	expect(options.map((option) => [option.value, option.label, option.disabled === true])).toEqual([
+		["now", "立即启动", false],
+		["manual", "手动开启", false],
+		["scheduled", "定时启动", true],
+	]);
+	const html = renderToStaticMarkup(createElement(Segmented, { block: true, value: "manual", options }));
+	expect(html).toContain("立即启动");
+	expect(html).toContain("手动开启");
+	expect(html).toContain("定时启动");
+	expect(engineCreateStartOptions(false).map((option) => option.value)).toEqual(["now", "scheduled", "manual"]);
+	expect(splitGroupStart("manual")).toBe("manual");
+	expect(splitGroupStart("now")).toBe("now");
+	expect(splitGroupStart("scheduled")).toBe("now");
+	expect(splitSubmitLabel("manual", 3, 2)).toBe("拆分并保存任务组（3 个任务 · 并发 2）→");
+	expect(splitSubmitLabel("now", 3, 2)).toBe("拆分并启动任务组（3 个任务 · 并发 2）→");
+});
+
 test("task group dialog shows live counts and offers actions that fit the state", () => {
 	const group = fixtureGroup();
 	const engines = [
@@ -624,6 +749,27 @@ test("task group dialog member table shows its own columns and operational notes
 	expect(html).toContain("任务四");
 	expect(html).toContain("已完成");
 	expect(html).toContain("#5");
+	expect(html).not.toContain("ant-pagination");
+});
+
+test("task group dialog member table pages groups with more than 20 members", () => {
+	const group = fixtureGroup({ concurrency: 2 });
+	const engines = Array.from({ length: 25 }, (_, index) =>
+		groupMember(`e${index + 1}`, `任务 ${index + 1}`, "queued", group.id, index + 1),
+	);
+	const html = renderToStaticMarkup(
+		createElement(EngineGroupModalBody, {
+			group,
+			engines,
+			onClose: () => {},
+			onOpenBoard: () => {},
+			onOpenGroupPage: () => {},
+			onSend: () => {},
+		}),
+	);
+	expect(html).toContain("ant-pagination");
+	expect(html).toContain("任务 20");
+	expect(html).not.toContain("任务 21");
 });
 
 test("task group detail splits occupying, queued and ended members", () => {
