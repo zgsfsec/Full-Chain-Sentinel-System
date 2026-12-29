@@ -292,6 +292,25 @@ test("the team wizard puts split tasks beside the task brief, disabled until two
 	expect(trigger).toContain("disabled");
 });
 
+test("a new team wizard starts with independent verifiers disabled", () => {
+	const html = renderToStaticMarkup(
+		createElement(CreateEngineForm, {
+			securityCheck: false,
+			team: true,
+			doctrines: [],
+			presets: [],
+			hasProject: true,
+			project: null,
+			judgeAvailable: false,
+			onCancel: () => {},
+			onSubmit: () => {},
+			onSecurityCreated: () => {},
+		}),
+	);
+	expect(html).toContain("已关闭独立验证者");
+	expect(html).not.toContain("组建具名团队，通过共享黑板协作与独立验证完成任务");
+});
+
 test("the doctrine manager offers edit on custom doctrines and copy on built-ins", () => {
 	const html = renderToStaticMarkup(
 		createElement(DoctrineManager, {

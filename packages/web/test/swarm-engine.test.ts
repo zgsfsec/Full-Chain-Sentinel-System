@@ -692,6 +692,7 @@ describe("starting a run", () => {
 			[],
 			null,
 		]);
+		expect(engine.verifiersEnabled).toBe(false);
 	});
 
 	test("a team is driven by its task brief and finishes with a final conclusion when it has no template", async () => {
@@ -2125,9 +2126,9 @@ describe("running without independent verifiers", () => {
 		expect(h.board(run).reviews).toEqual([]);
 	});
 
-	test("a team with verifiers disabled runs and finishes without review", async () => {
+	test("a team defaults to verifiers disabled and runs and finishes without review", async () => {
 		const h = await setup({
-			input: { kind: "team", brief: "整理接口文档", reportTemplateId: undefined, verifiersEnabled: false },
+			input: { kind: "team", brief: "整理接口文档", reportTemplateId: undefined },
 		});
 		const run = h.first;
 		expect(h.board(run).verifiersEnabled).toBe(false);
@@ -3828,6 +3829,7 @@ describe("multi-hive partitioning", () => {
 				kind: "team",
 				brief: "多蜂巢任务说明",
 				reportTemplateId: undefined,
+				verifiersEnabled: true,
 				capabilities: { hives: true, localBoard: false },
 				...overrides,
 			},

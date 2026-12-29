@@ -899,7 +899,7 @@ export class EngineStore {
 		});
 		const presetIds = input.presetIds ?? [];
 		const presetOptional = input.presetOptional ?? true;
-		const verifiersEnabled = input.verifiersEnabled !== false;
+		const verifiersEnabled = input.verifiersEnabled ?? kind !== "team";
 		const reportTemplate = input.reportTemplate ?? null;
 
 		this.inTransaction(() => {

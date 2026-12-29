@@ -2102,8 +2102,8 @@ export function CreateEngineForm(props: {
 	const [presetQuery, setPresetQuery] = useState("");
 	/** A task may run without a preset; allowing it is the default. */
 	const [presetOptional, setPresetOptional] = useState(true);
-	/** Independent verifier members/reviews are enabled by default at create time. */
-	const [verifiersEnabled, setVerifiersEnabled] = useState(true);
+	/** Independent verifier members/reviews default off for a swarm team and on for an engagement. */
+	const [verifiersEnabled, setVerifiersEnabled] = useState(!team);
 	/** The kind of report the run writes and the template it follows. Nothing is chosen by default. */
 	const [reportChoice, setReportChoice] = useState<ReportTemplateChoice | undefined>();
 	const [concurrency, setConcurrency] = useState(10);

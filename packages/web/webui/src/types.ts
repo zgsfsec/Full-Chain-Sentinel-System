@@ -4001,7 +4001,7 @@ export interface SentinelEngine {
 	doctrines: string[];
 	presetIds: string[];
 	presetOptional: boolean;
-	/** Whether independent verifiers and reviews are enabled for this run; omitted/old records mean enabled. */
+	/** Whether independent verifiers and reviews are enabled for this run; older records without it read as enabled. */
 	verifiersEnabled?: boolean;
 	limits: SentinelEngineLimits;
 	gateMode: SentinelEngineGateMode;
@@ -4089,7 +4089,7 @@ export interface SentinelEngineCreateInput {
 	doctrines?: string[];
 	presetIds?: string[];
 	presetOptional?: boolean;
-	/** Whether independent verifiers and reviews are enabled; omitted means enabled. */
+	/** Whether independent verifiers and reviews are enabled; omitted defaults off for a team (蜂群) and on for an engagement. */
 	verifiersEnabled?: boolean;
 	limits: SentinelEngineLimits;
 	gateMode?: SentinelEngineGateMode;

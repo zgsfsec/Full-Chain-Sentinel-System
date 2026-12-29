@@ -2369,7 +2369,7 @@ export interface SentinelEngine {
 	 * Whether a member may run without a preset, as the default agent.
 	 */
 	presetOptional: boolean;
-	/** Whether this run may use independent verifier members and reviews. Defaults true when omitted. */
+	/** Whether this run may use independent verifier members and reviews. Older records without it read as enabled. */
 	verifiersEnabled?: boolean;
 	limits: SentinelEngineLimits;
 	/** How this engine's member commands are gated; see SentinelEngineGateMode. */
@@ -4349,7 +4349,7 @@ export interface SentinelEngineCreateInput {
 	presetIds?: string[];
 	/** Whether a member may run without a preset; omitted means it may. */
 	presetOptional?: boolean;
-	/** Whether this run may use independent verifiers and reviews; omitted means enabled. */
+	/** Whether this run may use independent verifiers and reviews; omitted defaults off for a team (蜂群) and on for an engagement. */
 	verifiersEnabled?: boolean;
 	limits: SentinelEngineLimits;
 	/** Defaults to `auto` when omitted. */

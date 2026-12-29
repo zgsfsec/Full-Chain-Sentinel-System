@@ -117,7 +117,7 @@ describe("runs and their coordinator", () => {
 		expect(engine.goal).toBeNull();
 	});
 
-	test("verifiersEnabled defaults on and round-trips false", () => {
+	test("verifiersEnabled defaults on for an engagement, off for a team, and round-trips", () => {
 		const path = join(tempDir(), "engines.db");
 		const store = new EngineStore(path);
 		const defaultRun = run(store);
@@ -134,10 +134,37 @@ describe("runs and their coordinator", () => {
 			verifiersEnabled: false,
 		});
 		expect(noVerifier.verifiersEnabled).toBe(false);
+		const teamDefault = store.createEngine({
+			kind: "team",
+			brief: "整理接口文档",
+			projectId: "p1",
+			projectName: "靶场",
+			name: "蜂群默认",
+			targets: [],
+			doctrines: [],
+			limits: LIMITS,
+			gateMode: "auto",
+		});
+		expect(teamDefault.verifiersEnabled).toBe(false);
+		const teamWithVerifier = store.createEngine({
+			kind: "team",
+			brief: "整理接口文档",
+			projectId: "p1",
+			projectName: "靶场",
+			name: "蜂群开启验证者",
+			targets: [],
+			doctrines: [],
+			limits: LIMITS,
+			gateMode: "auto",
+			verifiersEnabled: true,
+		});
+		expect(teamWithVerifier.verifiersEnabled).toBe(true);
 		store.close();
 		const reopened = storeAt(path);
 		expect(reopened.getEngine(defaultRun.id)?.verifiersEnabled).toBe(true);
 		expect(reopened.getEngine(noVerifier.id)?.verifiersEnabled).toBe(false);
+		expect(reopened.getEngine(teamDefault.id)?.verifiersEnabled).toBe(false);
+		expect(reopened.getEngine(teamWithVerifier.id)?.verifiersEnabled).toBe(true);
 	});
 
 	test("a team goal round-trips through the engines table", () => {

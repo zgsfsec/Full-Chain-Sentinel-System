@@ -6019,7 +6019,7 @@
 				},
 				"verifiersEnabled": {
 					"type": "boolean",
-					"description": "Whether this run may use independent verifiers and reviews; omitted means enabled."
+					"description": "Whether this run may use independent verifiers and reviews; omitted defaults off for a team (蜂群) and on for an engagement."
 				}
 			},
 			"required": [
@@ -10921,7 +10921,7 @@
 				},
 				"verifiersEnabled": {
 					"type": "boolean",
-					"description": "Whether this run may use independent verifier members and reviews. Defaults true when omitted."
+					"description": "Whether this run may use independent verifier members and reviews. Older records without it read as enabled."
 				}
 			},
 			"required": [
@@ -11067,7 +11067,7 @@
 				},
 				"verifiersEnabled": {
 					"type": "boolean",
-					"description": "Whether this run may use independent verifiers and reviews; omitted means enabled."
+					"description": "Whether this run may use independent verifiers and reviews; omitted defaults off for a team (蜂群) and on for an engagement."
 				}
 			},
 			"required": [
@@ -28979,7 +28979,7 @@
 		}
 	},
 	"typesSource": {
-		"hash": "a5d44ad52e4100464b70395067e9b8de39a4f01805c042b53fedc3c8eb311723",
+		"hash": "af57f42cfe44dfa1051150275b65ae69d476781d3115458ea3dde2bb2c8da19a",
 		"files": [
 			"packages/agent/src/agent-loop.ts",
 			"packages/agent/src/agent.ts",

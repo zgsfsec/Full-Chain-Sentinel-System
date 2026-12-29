@@ -716,7 +716,7 @@ export class EngineManager {
 			doctrines: doctrines.map((doctrine) => doctrine.id),
 			presetIds: normalizePresetIds(this.agentDir, input.presetIds),
 			presetOptional: input.presetOptional,
-			verifiersEnabled: input.verifiersEnabled !== false,
+			verifiersEnabled: input.verifiersEnabled ?? !team,
 			limits,
 			gateMode,
 			capabilities: normalizeCapabilities(input.capabilities, {
