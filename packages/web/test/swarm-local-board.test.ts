@@ -72,6 +72,8 @@ function input(overrides: Partial<SentinelEngineCreateInput> = {}): SentinelEngi
 		targets: "10.0.0.5",
 		doctrines: ["attack-defense-web"],
 		presetOptional: true,
+		// These tests exercise verifier local-board behavior, so keep verifiers on explicitly.
+		verifiersEnabled: true,
 		limits: LIMITS,
 		gateMode: "auto",
 		...overrides,

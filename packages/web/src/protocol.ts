@@ -4357,7 +4357,7 @@ export interface SentinelEngineCreateInput {
 	presetIds?: string[];
 	/** Whether a member may run without a preset; omitted means it may. */
 	presetOptional?: boolean;
-	/** Whether this run may use independent verifiers and reviews; omitted defaults off for a team (蜂群) and on for an engagement. */
+	/** Whether this run may use independent verifiers and reviews; omitted defaults off for a new run (both team and engagement). */
 	verifiersEnabled?: boolean;
 	limits: SentinelEngineLimits;
 	/** Defaults to `auto` when omitted. */

@@ -902,7 +902,7 @@ export class EngineStore {
 		});
 		const presetIds = input.presetIds ?? [];
 		const presetOptional = input.presetOptional ?? true;
-		const verifiersEnabled = input.verifiersEnabled ?? kind !== "team";
+		const verifiersEnabled = input.verifiersEnabled === true;
 		const reportTemplate = input.reportTemplate ?? null;
 
 		this.inTransaction(() => {

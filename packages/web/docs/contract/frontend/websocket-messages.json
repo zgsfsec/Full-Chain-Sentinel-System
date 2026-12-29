@@ -30378,7 +30378,7 @@
 				},
 				"verifiersEnabled": {
 					"type": "boolean",
-					"description": "Whether this run may use independent verifiers and reviews; omitted defaults off for a team (蜂群) and on for an engagement."
+					"description": "Whether this run may use independent verifiers and reviews; omitted defaults off for a new run (both team and engagement)."
 				}
 			},
 			"required": [

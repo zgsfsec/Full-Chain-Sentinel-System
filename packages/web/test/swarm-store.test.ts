@@ -117,11 +117,11 @@ describe("runs and their coordinator", () => {
 		expect(engine.goal).toBeNull();
 	});
 
-	test("verifiersEnabled defaults on for an engagement, off for a team, and round-trips", () => {
+	test("verifiersEnabled defaults off for a new run and round-trips both modes", () => {
 		const path = join(tempDir(), "engines.db");
 		const store = new EngineStore(path);
 		const defaultRun = run(store);
-		expect(defaultRun.verifiersEnabled).toBe(true);
+		expect(defaultRun.verifiersEnabled).toBe(false);
 		const noVerifier = store.createEngine({
 			projectId: "p1",
 			projectName: "靶场",
@@ -134,6 +134,18 @@ describe("runs and their coordinator", () => {
 			verifiersEnabled: false,
 		});
 		expect(noVerifier.verifiersEnabled).toBe(false);
+		const engagementWithVerifier = store.createEngine({
+			projectId: "p1",
+			projectName: "靶场",
+			name: "工程开启验证者",
+			targets: [{ target: "10.0.0.5" }],
+			doctrines: ["pentest"],
+			limits: LIMITS,
+			gateMode: "auto",
+			reportTemplate: TEMPLATE,
+			verifiersEnabled: true,
+		});
+		expect(engagementWithVerifier.verifiersEnabled).toBe(true);
 		const teamDefault = store.createEngine({
 			kind: "team",
 			brief: "整理接口文档",
@@ -161,8 +173,9 @@ describe("runs and their coordinator", () => {
 		expect(teamWithVerifier.verifiersEnabled).toBe(true);
 		store.close();
 		const reopened = storeAt(path);
-		expect(reopened.getEngine(defaultRun.id)?.verifiersEnabled).toBe(true);
+		expect(reopened.getEngine(defaultRun.id)?.verifiersEnabled).toBe(false);
 		expect(reopened.getEngine(noVerifier.id)?.verifiersEnabled).toBe(false);
+		expect(reopened.getEngine(engagementWithVerifier.id)?.verifiersEnabled).toBe(true);
 		expect(reopened.getEngine(teamDefault.id)?.verifiersEnabled).toBe(false);
 		expect(reopened.getEngine(teamWithVerifier.id)?.verifiersEnabled).toBe(true);
 	});

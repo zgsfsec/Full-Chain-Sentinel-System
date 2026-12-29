@@ -4093,7 +4093,7 @@ export interface SentinelEngineCreateInput {
 	doctrines?: string[];
 	presetIds?: string[];
 	presetOptional?: boolean;
-	/** Whether independent verifiers and reviews are enabled; omitted defaults off for a team (蜂群) and on for an engagement. */
+	/** Whether independent verifiers and reviews are enabled; omitted defaults off for a new run (both team and engagement). */
 	verifiersEnabled?: boolean;
 	limits: SentinelEngineLimits;
 	gateMode?: SentinelEngineGateMode;

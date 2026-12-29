@@ -61,12 +61,15 @@ const START = Date.UTC(2026, 11, 14, 1, 0, 0);
 const HOUR = 3_600_000;
 
 function input(overrides: Partial<SentinelEngineCreateInput> = {}): SentinelEngineCreateInput {
+	const kind = overrides.kind === "team" ? "team" : "engagement";
 	return {
 		name: "内网打点",
 		reportTemplateId: "builtin-pentest",
 		targets: "10.0.0.5\nexample.test 外网入口",
 		doctrines: ["attack-defense-web"],
 		presetOptional: true,
+		// Existing engagement tests assume independent verifiers are on; new tasks default off in production.
+		...(kind === "engagement" ? { verifiersEnabled: true } : {}),
 		limits: LIMITS,
 		gateMode: "auto",
 		...overrides,
@@ -554,6 +557,13 @@ function memberState(h: Harness, run: Run, name: string): string[] {
 }
 
 describe("starting a run", () => {
+	test("a new run defaults to independent verifiers disabled when the field is omitted", async () => {
+		const h = await setup({
+			input: { verifiersEnabled: undefined },
+		});
+		expect(h.board(h.first).verifiersEnabled).toBe(false);
+	});
+
 	test("a new run is a Swarm run with a briefed coordinator and nobody else", async () => {
 		const h = await setup();
 		const run = h.first;

@@ -14,6 +14,7 @@ import {
 	capabilitiesForCreate,
 	composeTeamBrief,
 	CreateEngineForm,
+	defaultVerifiersEnabled,
 	DoctrineManager,
 	EnginePage,
 	EngineReportTemplate,
@@ -309,6 +310,10 @@ test("a new team wizard starts with independent verifiers disabled", () => {
 	);
 	expect(html).toContain("已关闭独立验证者");
 	expect(html).not.toContain("组建具名团队，通过共享黑板协作与独立验证完成任务");
+});
+
+test("a new task defaults to independent verifiers disabled", () => {
+	expect(defaultVerifiersEnabled()).toBe(false);
 });
 
 test("the doctrine manager offers edit on custom doctrines and copy on built-ins", () => {

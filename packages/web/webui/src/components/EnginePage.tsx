@@ -2027,6 +2027,11 @@ function ScheduleModal({
 
 export { composeTeamBrief };
 
+/** Independent verifiers start off for every new run; the operator can enable them in execution settings. */
+export function defaultVerifiersEnabled(): boolean {
+	return false;
+}
+
 export function CreateEngineForm(props: {
 	securityCheck: boolean;
 	/** Two-step generic swarm team wizard (新建蜂群): task brief + optional report, then run settings. */
@@ -2102,8 +2107,8 @@ export function CreateEngineForm(props: {
 	const [presetQuery, setPresetQuery] = useState("");
 	/** A task may run without a preset; allowing it is the default. */
 	const [presetOptional, setPresetOptional] = useState(true);
-	/** Independent verifier members/reviews default off for a swarm team and on for an engagement. */
-	const [verifiersEnabled, setVerifiersEnabled] = useState(!team);
+	/** Independent verifier members/reviews default off for a new run (both team and engagement). */
+	const [verifiersEnabled, setVerifiersEnabled] = useState<boolean>(defaultVerifiersEnabled);
 	/** The kind of report the run writes and the template it follows. Nothing is chosen by default. */
 	const [reportChoice, setReportChoice] = useState<ReportTemplateChoice | undefined>();
 	const [concurrency, setConcurrency] = useState(10);
