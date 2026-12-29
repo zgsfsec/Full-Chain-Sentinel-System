@@ -111,6 +111,7 @@ import type {
 	SentinelCommandRules,
 	SentinelDoctrineView,
 	SentinelEngine,
+	SentinelEngineGroup,
 	SentinelSwarmBoardSnapshot,
 	SentinelSwarmLocalBoard,
 	SentinelEnvReport,
@@ -646,6 +647,7 @@ export function App() {
 	const [vulnPreview, setVulnPreview] = useState<SentinelFilePreview | null>(null);
 	/** Engineering mode: engines, doctrines, and mirrored event logs. */
 	const [engines, setEngines] = useState<SentinelEngine[]>([]);
+	const [engineGroups, setEngineGroups] = useState<SentinelEngineGroup[]>([]);
 	const [engineEntryId, setEngineEntryId] = useState<string | null>(null);
 	const [doctrines, setDoctrines] = useState<SentinelDoctrineView[]>([]);
 	const doctrineSaveResolverRef = useRef<((error: string | null) => void) | null>(null);
@@ -1298,6 +1300,7 @@ export function App() {
 					break;
 				case "engines":
 					setEngines(message.engines);
+					setEngineGroups(message.groups ?? []);
 					break;
 				case "engine_update":
 					setEngines((prev) => {
@@ -1305,6 +1308,15 @@ export function App() {
 						if (index === -1) return [message.engine, ...prev];
 						const next = [...prev];
 						next[index] = message.engine;
+						return next;
+					});
+					break;
+				case "engine_group_update":
+					setEngineGroups((prev) => {
+						const index = prev.findIndex((group) => group.id === message.group.id);
+						if (index === -1) return [message.group, ...prev];
+						const next = [...prev];
+						next[index] = message.group;
 						return next;
 					});
 					break;
@@ -4215,6 +4227,11 @@ export function App() {
 								snapshot?.project
 									? engines.filter((engine) => engine.projectId === snapshot.project?.id)
 									: engines
+							}
+							groups={
+								snapshot?.project
+									? engineGroups.filter((group) => group.projectId === snapshot.project?.id)
+									: engineGroups
 							}
 							doctrines={doctrines}
 							project={snapshot?.project ?? null}

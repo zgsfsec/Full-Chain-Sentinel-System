@@ -294,6 +294,20 @@ const sampleHive = {
 	updatedAt: 1763973000000,
 };
 
+const sampleGroup = {
+	id: "group-1",
+	projectId: "project-1",
+	projectName: "示例文本",
+	name: "示例文本",
+	kind: "team" as const,
+	concurrency: 2,
+	status: "active" as const,
+	pauseNote: null,
+	createdAt: 1763973000000,
+	startedAt: 1763973000000,
+	endedAt: null,
+};
+
 const sampleEngine = {
 	reportTemplate: {
 		name: "示例文本",
@@ -311,6 +325,8 @@ const sampleEngine = {
 	projectId: "project-1",
 	projectName: "示例文本",
 	name: "示例文本",
+	groupId: "group-1",
+	groupSeq: 1,
 	status: "completed" as const,
 	pauseNote: "示例文本",
 	targets: [
@@ -444,6 +460,81 @@ export const client = {
 			},
 		},
 	},
+	engine_group_create: {
+		type: "engine_group_create",
+		name: "示例文本",
+		concurrency: 2,
+		inputs: [
+			{
+				kind: "team",
+				brief: "示例文本",
+				name: "示例文本 1",
+				presetIds: ["preset-1"],
+				presetOptional: false,
+				verifiersEnabled: false,
+				limits: {
+					concurrency: 2,
+					roundLimit: 3,
+					tokenLimit: 3,
+					timeLimitMin: 3,
+					maxRetries: 100,
+				},
+				gateMode: "ai",
+				capabilities: {
+					droid: false,
+					ios: false,
+					credentials: true,
+					localBoard: false,
+					hives: false,
+				},
+			},
+			{
+				kind: "team",
+				brief: "示例文本",
+				name: "示例文本 2",
+				presetIds: ["preset-1"],
+				presetOptional: false,
+				verifiersEnabled: false,
+				limits: {
+					concurrency: 2,
+					roundLimit: 3,
+					tokenLimit: 3,
+					timeLimitMin: 3,
+					maxRetries: 100,
+				},
+				gateMode: "ai",
+				capabilities: {
+					droid: false,
+					ios: false,
+					credentials: true,
+					localBoard: false,
+					hives: false,
+				},
+			},
+		],
+		start: "now",
+	},
+	engine_group_set_concurrency: {
+		type: "engine_group_set_concurrency",
+		id: "group-1",
+		concurrency: 2,
+	},
+	engine_group_pause: {
+		type: "engine_group_pause",
+		id: "group-1",
+	},
+	engine_group_resume: {
+		type: "engine_group_resume",
+		id: "group-1",
+	},
+	engine_group_stop: {
+		type: "engine_group_stop",
+		id: "group-1",
+	},
+	engine_group_delete: {
+		type: "engine_group_delete",
+		id: "group-1",
+	},
 	engine_set_gate_mode: {
 		type: "engine_set_gate_mode",
 		id: "id-1",
@@ -548,6 +639,10 @@ export const server = {
 		type: "engine_update",
 		engine: sampleEngine,
 	},
+	engine_group_update: {
+		type: "engine_group_update",
+		group: sampleGroup,
+	},
 	engine_commander_event: {
 		type: "engine_commander_event",
 		engineId: "engine-1",
@@ -609,6 +704,7 @@ export const server = {
 	engines: {
 		type: "engines",
 		engines: [sampleEngine],
+		groups: [sampleGroup],
 	},
 	engine_task_events: {
 		type: "engine_task_events",

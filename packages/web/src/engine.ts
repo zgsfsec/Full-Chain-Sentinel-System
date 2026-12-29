@@ -101,6 +101,8 @@ import type {
 	SentinelEngineCreateInput,
 	SentinelEngineEvent,
 	SentinelEngineGateMode,
+	SentinelEngineGroup,
+	SentinelEngineGroupStatus,
 	SentinelEngineScheduleFinishReason,
 	SentinelEngineScheduleInput,
 	SentinelGoalUsage,
@@ -291,6 +293,8 @@ export interface EngineHooks {
 		version: number,
 	): Promise<void>;
 	onChange(engine: SentinelEngine): void;
+	/** A task group's scheduling state, concurrency or pause note changed. */
+	onGroupChange?(group: SentinelEngineGroup): void;
 	onCoordinatorEvent(engineId: string, event: SentinelEngineEvent): void;
 	onMemberEvent(memberId: string, event: SentinelEngineEvent): void;
 	onPost(engineId: string, post: SentinelSwarmPost): void;
@@ -300,6 +304,24 @@ export interface EngineHooks {
 export type RuntimeAcquireMemberSession = (
 	options: MemberSessionOptions,
 ) => Promise<{ session: SwarmMemberSession; manager: SessionManager; release(): void }>;
+
+interface PreparedEngineCreate {
+	kind: "engagement" | "team";
+	team: boolean;
+	name: string;
+	brief: string | null;
+	targets: SentinelEngine["targets"];
+	doctrines: string[];
+	presetIds: string[];
+	presetOptional?: boolean;
+	verifiersEnabled: boolean;
+	limits: SentinelEngine["limits"];
+	gateMode: SentinelEngineGateMode;
+	capabilities: NonNullable<SentinelEngine["capabilities"]>;
+	reportTemplate: AnyReportTemplateSnapshot | null;
+	manual: boolean;
+	schedule: SentinelEngine["schedule"];
+}
 
 interface PendingCoordinatorPrompt {
 	text: string;
@@ -435,6 +457,10 @@ export class EngineManager {
 	private scheduleTimer: NodeJS.Timeout | undefined;
 	private stallTimer: NodeJS.Timeout | undefined;
 	private schedulerBusy = false;
+	/** Task groups whose dispatch loop is currently running (one pass at a time per group). */
+	private readonly groupDispatchBusy = new Set<string>();
+	/** Task groups asked to dispatch again while their current pass was running. */
+	private readonly groupDispatchAgain = new Set<string>();
 	private disposed = false;
 
 	constructor(agentDir: string, hooks: EngineHooks, acquireMemberSession: RuntimeAcquireMemberSession) {
@@ -489,6 +515,14 @@ export class EngineManager {
 			this.live.set(engine.id, this.emptyLive(engine));
 		}
 		this.armScheduler();
+		// Active groups resume filling slots after a restart; running members were
+		// turned paused above and still occupy their slots.
+		queueMicrotask(() => {
+			if (this.disposed) return;
+			for (const group of this.store.listGroups()) {
+				if (group.status === "active" && group.startedAt !== null) this.requestGroupDispatch(group.id);
+			}
+		});
 	}
 
 	// --- read APIs -----------------------------------------------------------
@@ -501,6 +535,16 @@ export class EngineManager {
 	getEngine(id: string): SentinelEngine | undefined {
 		if (this.disposed) return undefined;
 		return this.store.getEngine(id);
+	}
+
+	listGroups(projectId?: string): SentinelEngineGroup[] {
+		if (this.disposed) return [];
+		return this.store.listGroups(projectId);
+	}
+
+	getGroup(id: string): SentinelEngineGroup | undefined {
+		if (this.disposed) return undefined;
+		return this.store.getGroup(id);
 	}
 
 	boardSnapshot(engineId: string): SentinelSwarmBoardSnapshot {
@@ -668,19 +712,6 @@ export class EngineManager {
 		input: SentinelEngineCreateInput,
 		submission?: EngineSubmission,
 	): Promise<SentinelEngine> {
-		for (const key of ["droid", "ios", "credentials", "localBoard", "hives"] as const) {
-			const value = input.capabilities?.[key];
-			if (value !== undefined && typeof value !== "boolean") throw new Error(t("工程能力开关格式错误"));
-		}
-		if (input.verifiersEnabled !== undefined && typeof input.verifiersEnabled !== "boolean") {
-			throw new Error(t("验证者开关格式错误"));
-		}
-		if (input.manualStart !== undefined && typeof input.manualStart !== "boolean") {
-			throw new Error(t("手动启动开关格式错误"));
-		}
-		if (input.manualStart && input.schedule) {
-			throw new Error(t("不能同时设置定时计划和手动启动"));
-		}
 		if (submission) {
 			const existing = this.store.findSubmittedEngine(submission.source, submission.key);
 			if (existing) {
@@ -688,49 +719,28 @@ export class EngineManager {
 				return existing;
 			}
 		}
-		const kind = input.kind === "team" ? "team" : "engagement";
-		const team = kind === "team";
-		const name = input.name.trim();
-		if (!name) throw new Error(team ? t("请填写蜂群名称") : t("工程名称不能为空"));
-		const brief = team ? (input.brief ?? "").trim() : "";
-		if (team && !brief) throw new Error(t("请填写任务说明"));
-		const targets = team ? [] : parseTargetLines(input.targets ?? "");
-		if (!team && targets.length === 0) throw new Error(t("目标列表不能为空（一行一个目标，可带备注）"));
-		const limits = normalizeLimits(input.limits);
-		const doctrines = team ? [] : (submission?.doctrines ?? resolveDoctrines(this.agentDir, input.doctrines ?? []));
-		if (!team && doctrines.length === 0) throw new Error(t("请至少选择一个指挥思路"));
-		const gateMode: SentinelEngineGateMode = isEngineGateMode(input.gateMode) ? input.gateMode : "auto";
-		if (gateMode === "ai" && !this.judgeAvailable()) {
-			throw new Error(
-				t("未配置守门模型：请在 设置 → 模型 给「守门模型」选一条模型（或让它跟随主模型）后再选「AI 裁判」"),
-			);
-		}
-		const reportTemplateId = input.reportTemplateId?.trim() ?? "";
-		if (!team && !reportTemplateId) throw new Error(t("请选择报告类型和模板"));
-		const manual = input.manualStart === true;
-		const schedule = input.schedule ? normalizeSchedule(input.schedule, Date.now()) : null;
+		const prepared = this.prepareEngineCreate(input, submission);
+		const { manual, schedule } = prepared;
 		const stored = this.store.createEngine({
 			architecture: "swarm",
-			kind,
-			brief: team ? brief : null,
-			reportTemplate: reportTemplateId ? resolveReportTemplate(this.agentDir, reportTemplateId) : null,
+			kind: prepared.kind,
+			brief: prepared.brief,
+			reportTemplate: prepared.reportTemplate,
 			projectId: project.id,
 			projectName: project.name,
-			name,
-			targets,
-			doctrines: doctrines.map((doctrine) => doctrine.id),
-			presetIds: normalizePresetIds(this.agentDir, input.presetIds),
-			presetOptional: input.presetOptional,
-			verifiersEnabled: input.verifiersEnabled === true,
-			limits,
-			gateMode,
-			capabilities: normalizeCapabilities(input.capabilities, {
-				localBoardDefault: localBoardEnvDefault(),
-			}),
+			name: prepared.name,
+			targets: prepared.targets,
+			doctrines: prepared.doctrines,
+			presetIds: prepared.presetIds,
+			presetOptional: prepared.presetOptional,
+			verifiersEnabled: prepared.verifiersEnabled,
+			limits: prepared.limits,
+			gateMode: prepared.gateMode,
+			capabilities: prepared.capabilities,
 			status: manual ? "paused" : schedule ? "scheduled" : "running",
 			startedAt: manual || schedule ? null : Date.now(),
 			schedule,
-			submission: team ? undefined : submission,
+			submission: prepared.team ? undefined : submission,
 		});
 		if (manual) {
 			this.store.setEngineStatus(stored.id, "paused", t("已保存，等待手动启动"), null);
@@ -759,6 +769,346 @@ export class EngineManager {
 		return this.getEngine(stored.id) ?? stored;
 	}
 
+	private prepareEngineCreate(input: SentinelEngineCreateInput, submission?: EngineSubmission): PreparedEngineCreate {
+		for (const key of ["droid", "ios", "credentials", "localBoard", "hives"] as const) {
+			const value = input.capabilities?.[key];
+			if (value !== undefined && typeof value !== "boolean") throw new Error(t("工程能力开关格式错误"));
+		}
+		if (input.verifiersEnabled !== undefined && typeof input.verifiersEnabled !== "boolean") {
+			throw new Error(t("验证者开关格式错误"));
+		}
+		if (input.manualStart !== undefined && typeof input.manualStart !== "boolean") {
+			throw new Error(t("手动启动开关格式错误"));
+		}
+		if (input.manualStart && input.schedule) {
+			throw new Error(t("不能同时设置定时计划和手动启动"));
+		}
+		const kind = input.kind === "team" ? "team" : "engagement";
+		const team = kind === "team";
+		const name = input.name.trim();
+		if (!name) throw new Error(team ? t("请填写蜂群名称") : t("工程名称不能为空"));
+		const brief = team ? (input.brief ?? "").trim() : "";
+		if (team && !brief) throw new Error(t("请填写任务说明"));
+		const targets = team ? [] : parseTargetLines(input.targets ?? "");
+		if (!team && targets.length === 0) throw new Error(t("目标列表不能为空（一行一个目标，可带备注）"));
+		const limits = normalizeLimits(input.limits);
+		const doctrines = team ? [] : (submission?.doctrines ?? resolveDoctrines(this.agentDir, input.doctrines ?? []));
+		if (!team && doctrines.length === 0) throw new Error(t("请至少选择一个指挥思路"));
+		const gateMode: SentinelEngineGateMode = isEngineGateMode(input.gateMode) ? input.gateMode : "auto";
+		if (gateMode === "ai" && !this.judgeAvailable()) {
+			throw new Error(
+				t("未配置守门模型：请在 设置 → 模型 给「守门模型」选一条模型（或让它跟随主模型）后再选「AI 裁判」"),
+			);
+		}
+		const reportTemplateId = input.reportTemplateId?.trim() ?? "";
+		if (!team && !reportTemplateId) throw new Error(t("请选择报告类型和模板"));
+		return {
+			kind,
+			team,
+			name,
+			brief: team ? brief : null,
+			targets,
+			doctrines: doctrines.map((doctrine) => doctrine.id),
+			presetIds: normalizePresetIds(this.agentDir, input.presetIds),
+			presetOptional: input.presetOptional,
+			verifiersEnabled: input.verifiersEnabled === true,
+			limits,
+			gateMode,
+			capabilities: normalizeCapabilities(input.capabilities, {
+				localBoardDefault: localBoardEnvDefault(),
+			}),
+			reportTemplate: reportTemplateId ? resolveReportTemplate(this.agentDir, reportTemplateId) : null,
+			manual: input.manualStart === true,
+			schedule: input.schedule ? normalizeSchedule(input.schedule, Date.now()) : null,
+		};
+	}
+
+	// --- task groups ---------------------------------------------------------
+
+	createEngineGroup(
+		project: SentinelProjectInfo,
+		input: { name: string; concurrency: number; inputs: SentinelEngineCreateInput[]; start?: "now" | "manual" },
+	): SentinelEngineGroup {
+		const name = input.name.trim();
+		if (!name) throw new Error(t("任务组名称不能为空"));
+		const inputs = Array.isArray(input.inputs) ? input.inputs : [];
+		if (inputs.length < 2) throw new Error(t("任务组至少需要 2 个任务"));
+		const prepared = inputs.map((item) => {
+			if (item.schedule || item.manualStart !== undefined) {
+				throw new Error(t("任务组内任务不能单独设置启动方式"));
+			}
+			return this.prepareEngineCreate(item);
+		});
+		const kind = prepared[0]?.kind ?? "engagement";
+		if (prepared.some((item) => item.kind !== kind)) throw new Error(t("任务组内任务的类型必须一致"));
+		if (!Number.isInteger(input.concurrency) || input.concurrency < 1 || input.concurrency > inputs.length) {
+			throw new Error(t("任务组并发上限超出范围"));
+		}
+		const start = input.start === "manual" ? "manual" : "now";
+		const now = Date.now();
+		const created = this.store.runInTransaction(() => {
+			const group = this.store.createGroup({
+				projectId: project.id,
+				projectName: project.name,
+				name,
+				kind,
+				concurrency: input.concurrency,
+				status: start === "manual" ? "paused" : "active",
+				pauseNote: start === "manual" ? t("已保存，等待手动启动") : null,
+				startedAt: start === "manual" ? null : now,
+				endedAt: null,
+			});
+			const memberEngineIds: string[] = [];
+			prepared.forEach((item, index) => {
+				const stored = this.store.createEngine({
+					architecture: "swarm",
+					kind: item.kind,
+					brief: item.brief,
+					reportTemplate: item.reportTemplate,
+					projectId: project.id,
+					projectName: project.name,
+					name: item.name,
+					groupId: group.id,
+					groupSeq: index + 1,
+					targets: item.targets,
+					doctrines: item.doctrines,
+					presetIds: item.presetIds,
+					presetOptional: item.presetOptional,
+					verifiersEnabled: item.verifiersEnabled,
+					limits: item.limits,
+					gateMode: item.gateMode,
+					capabilities: item.capabilities,
+					status: "queued",
+					startedAt: null,
+					schedule: null,
+				});
+				memberEngineIds.push(stored.id);
+			});
+			return { group, memberEngineIds };
+		});
+		for (const engineId of created.memberEngineIds) {
+			const engine = this.store.getEngine(engineId);
+			if (engine) this.live.set(engineId, this.emptyLive(engine));
+		}
+		this.hooks.onGroupChange?.(created.group);
+		if (start === "now") this.requestGroupDispatch(created.group.id);
+		return created.group;
+	}
+
+	setGroupConcurrency(id: string, concurrency: number): void {
+		const group = this.store.getGroup(id);
+		if (!group) throw new Error(t("任务组不存在"));
+		if (group.status === "completed" || group.status === "stopped") {
+			throw new Error(t("已完成或已终止的任务组不能调整并发上限"));
+		}
+		const count = this.store.listGroupEngines(id).length;
+		if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > Math.max(count, 1)) {
+			throw new Error(t("任务组并发上限超出范围"));
+		}
+		if (group.concurrency === concurrency) return;
+		this.store.setGroupConcurrency(id, concurrency);
+		const updated = this.store.getGroup(id) ?? group;
+		this.hooks.onGroupChange?.(updated);
+		if (updated.status === "active" && updated.startedAt !== null) this.requestGroupDispatch(id);
+	}
+
+	pauseGroupScheduling(id: string): void {
+		const group = this.store.getGroup(id);
+		if (!group) throw new Error(t("任务组不存在"));
+		if (group.status !== "active") throw new Error(t("只有调度中的任务组才能暂停调度"));
+		this.setGroupState(id, "paused", t("操作员暂停调度"), null);
+	}
+
+	resumeGroupScheduling(id: string): void {
+		const group = this.store.getGroup(id);
+		if (!group) throw new Error(t("任务组不存在"));
+		if (group.status === "stopped") throw new Error(t("任务组已终止，不能继续"));
+		if (group.status === "completed") throw new Error(t("任务组已结束，不能继续"));
+		if (group.status === "active") return;
+		const startedAt = group.startedAt ?? Date.now();
+		this.store.setGroupStartedAt(id, startedAt);
+		this.setGroupState(id, "active", null, null);
+		this.requestGroupDispatch(id);
+	}
+
+	async stopEngineGroup(id: string): Promise<void> {
+		const group = this.store.getGroup(id);
+		if (!group) throw new Error(t("任务组不存在"));
+		if (group.status === "completed" || group.status === "stopped") {
+			throw new Error(t("已完成或已终止的任务组不能终止"));
+		}
+		const now = Date.now();
+		// Mark the group stopped first so member aborts never trigger another dispatch.
+		this.setGroupState(id, "stopped", t("操作员终止任务组"), now);
+		const members = this.store.listGroupEngines(id);
+		for (const member of members) {
+			if (member.status !== "queued") continue;
+			this.store.setEngineStatus(member.id, "stopped", t("任务组已终止，任务未启动"), now);
+			const entry = this.live.get(member.id);
+			if (entry) {
+				entry.engine = this.store.getEngine(member.id) ?? entry.engine;
+				this.hooks.onChange(entry.engine);
+			}
+		}
+		const abortable = members.filter((member) => member.status === "running" || member.status === "paused");
+		await Promise.all(
+			abortable.map(async (member) => {
+				if (!this.live.has(member.id)) {
+					this.store.setEngineStatus(member.id, "stopped", t("任务组已终止"), now);
+					return;
+				}
+				try {
+					await this.abortEngine(member.id);
+				} catch {
+					const entry = this.live.get(member.id);
+					if (!entry) return;
+					this.store.setEngineStatus(member.id, "stopped", t("任务组已终止"), now);
+					entry.engine = this.store.getEngine(member.id) ?? entry.engine;
+					this.hooks.onChange(entry.engine);
+				}
+			}),
+		);
+	}
+
+	async deleteEngineGroup(id: string): Promise<void> {
+		const group = this.store.getGroup(id);
+		if (!group) throw new Error(t("任务组不存在"));
+		if (group.status !== "completed" && group.status !== "stopped") {
+			throw new Error(t("只有已终止或已完成的任务组才能删除"));
+		}
+		for (const member of this.store.listGroupEngines(id)) {
+			await this.deleteEngineInternal(member.id);
+		}
+		this.store.deleteGroup(id);
+	}
+
+	private setGroupState(
+		groupId: string,
+		status: SentinelEngineGroupStatus,
+		pauseNote: string | null,
+		endedAt: number | null,
+	): SentinelEngineGroup | undefined {
+		this.store.setGroupStatus(groupId, status, pauseNote, endedAt);
+		const group = this.store.getGroup(groupId);
+		if (group) this.hooks.onGroupChange?.(group);
+		return group;
+	}
+
+	private completeGroupIfAllSettled(groupId: string): boolean {
+		const group = this.store.getGroup(groupId);
+		if (!group) return false;
+		if (group.status === "completed" || group.status === "stopped") return true;
+		const members = this.store.listGroupEngines(groupId);
+		if (members.length === 0) return false;
+		if (!members.every((member) => member.status === "completed" || member.status === "stopped")) return false;
+		this.setGroupState(groupId, "completed", null, Date.now());
+		return true;
+	}
+
+	private handleGroupMemberSettled(groupId: string): void {
+		if (this.disposed) return;
+		if (this.completeGroupIfAllSettled(groupId)) return;
+		const group = this.store.getGroup(groupId);
+		if (group?.status === "active" && group.startedAt !== null) this.requestGroupDispatch(groupId);
+	}
+
+	private requestGroupDispatch(groupId: string): void {
+		if (this.disposed) return;
+		if (this.groupDispatchBusy.has(groupId)) {
+			this.groupDispatchAgain.add(groupId);
+			return;
+		}
+		this.groupDispatchBusy.add(groupId);
+		void this.dispatchGroupLoop(groupId)
+			.catch((error: unknown) => {
+				console.error("[engine] task group dispatch failed:", error);
+			})
+			.finally(() => {
+				this.groupDispatchBusy.delete(groupId);
+				if (this.groupDispatchAgain.delete(groupId)) this.requestGroupDispatch(groupId);
+			});
+	}
+
+	private async dispatchGroupLoop(groupId: string): Promise<void> {
+		if (this.disposed) return;
+		const group = this.store.getGroup(groupId);
+		if (!group || group.status !== "active" || group.startedAt === null) return;
+		if (this.completeGroupIfAllSettled(groupId)) return;
+		const members = this.store.listGroupEngines(groupId);
+		const occupied = members.filter((m) => m.status === "running" || m.status === "paused").length;
+		if (group.concurrency - occupied <= 0) return;
+		const queued = members.filter((m) => m.status === "queued");
+		if (queued.length === 0) return;
+		let check: { ok: boolean; error?: string } | undefined;
+		try {
+			check = await this.hooks.beforeStart?.(queued[0]);
+		} catch (error) {
+			check = { ok: false, error: errorText(error) };
+		}
+		if (this.disposed) return;
+		// The group may have been paused, stopped or resized while the check ran.
+		const freshGroup = this.store.getGroup(groupId);
+		if (!freshGroup || freshGroup.status !== "active" || freshGroup.startedAt === null) return;
+		if (check && !check.ok) {
+			this.setGroupState(
+				groupId,
+				"paused",
+				t("启动前环境检查失败：{error}", { error: check.error ?? t("环境检查未通过") }),
+				freshGroup.endedAt,
+			);
+			return;
+		}
+		const freshMembers = this.store.listGroupEngines(groupId);
+		const freshOccupied = freshMembers.filter((m) => m.status === "running" || m.status === "paused").length;
+		const free = freshGroup.concurrency - freshOccupied;
+		if (free <= 0) return;
+		const selected = freshMembers.filter((m) => m.status === "queued").slice(0, free);
+		if (selected.length === 0) return;
+		const now = Date.now();
+		const started: EngineLive[] = [];
+		for (const engine of selected) {
+			this.store.setEngineStatus(engine.id, "running", null, null);
+			this.store.setEngineStartedAt(engine.id, now);
+			const entry = this.live.get(engine.id) ?? this.emptyLive(this.store.getEngine(engine.id) ?? engine);
+			this.live.set(engine.id, entry);
+			entry.engine = this.store.getEngine(engine.id) ?? entry.engine;
+			entry.nudges = 0;
+			this.hooks.onChange(entry.engine);
+			started.push(entry);
+		}
+		for (const entry of started) {
+			void this.startGroupMember(entry);
+		}
+	}
+
+	private async startGroupMember(entry: EngineLive): Promise<void> {
+		const id = entry.engine.id;
+		try {
+			await this.startCoordinator(entry, "initial");
+			if (!this.disposed && this.live.get(id) === entry && entry.engine.status === "running") {
+				this.hooks.onChange(this.getEngine(id) ?? entry.engine);
+			}
+		} catch (error) {
+			if (this.disposed || this.live.get(id) !== entry || entry.deleting) return;
+			if (entry.engine.status !== "running") return;
+			await this.pauseEngineInternal(entry, t("启动失败：{error}", { error: errorText(error) }), "manual");
+			if (this.disposed || this.live.get(id) !== entry) return;
+			this.store.setEngineStartedAt(id, null);
+			entry.engine = this.store.getEngine(id) ?? entry.engine;
+			this.hooks.onChange(entry.engine);
+			const groupId = entry.engine.groupId;
+			if (!groupId) return;
+			const group = this.store.getGroup(groupId);
+			if (group?.status !== "active") return;
+			this.setGroupState(
+				groupId,
+				"paused",
+				t("任务「{name}」启动失败：{error}", { name: entry.engine.name, error: errorText(error) }),
+				null,
+			);
+		}
+	}
+
 	async pauseEngine(id: string): Promise<void> {
 		const entry = this.live.get(id);
 		if (!entry) throw new Error(t("工程不存在"));
@@ -773,6 +1123,17 @@ export class EngineManager {
 		const entry = this.live.get(id);
 		if (!entry) throw new Error(t("工程不存在"));
 		this.requireSwarm(entry);
+		if (entry.engine.groupId) {
+			const group = this.store.getGroup(entry.engine.groupId);
+			if (entry.engine.status === "queued") {
+				throw new Error(t("任务正在任务组排队，达到并发上限后会自动启动"));
+			}
+			if (entry.engine.status === "stopped") {
+				throw new Error(t("任务组内已终止的任务不能单独继续"));
+			}
+			if (group?.status === "stopped") throw new Error(t("任务组已终止，不能继续任务"));
+			if (group?.status === "completed") throw new Error(t("任务组已结束，不能继续任务"));
+		}
 		const resumableStoppedTeam = entry.engine.status === "stopped" && entry.engine.kind === "team";
 		if (entry.engine.status !== "paused" && !resumableStoppedTeam) {
 			throw new Error(t("只有已暂停的工程或已终止的蜂群才能继续"));
@@ -798,6 +1159,13 @@ export class EngineManager {
 		const entry = this.live.get(id);
 		if (!entry) throw new Error(t("工程不存在"));
 		this.requireSwarm(entry);
+		if (entry.engine.status === "queued") {
+			this.store.setEngineStatus(id, "stopped", t("操作员取消排队"), Date.now());
+			entry.engine = this.store.getEngine(id) ?? entry.engine;
+			this.hooks.onChange(entry.engine);
+			if (entry.engine.groupId) this.handleGroupMemberSettled(entry.engine.groupId);
+			return;
+		}
 		if (entry.engine.status === "completed") {
 			await this.stopCoordinator(entry);
 			return;
@@ -814,6 +1182,7 @@ export class EngineManager {
 		this.store.setEngineStatus(id, "stopped", t("操作员终止"), Date.now());
 		entry.engine = this.store.getEngine(id) ?? entry.engine;
 		this.hooks.onChange(entry.engine);
+		if (entry.engine.groupId) this.handleGroupMemberSettled(entry.engine.groupId);
 		this.armScheduler();
 	}
 
@@ -851,6 +1220,16 @@ export class EngineManager {
 	async deleteEngine(id: string): Promise<void> {
 		const entry = this.live.get(id);
 		if (!entry) throw new Error(t("工程不存在"));
+		if (entry.engine.groupId) throw new Error(t("任务组内的任务不能单独删除，请在任务组中管理"));
+		await this.deleteEngineInternal(id);
+	}
+
+	private async deleteEngineInternal(id: string): Promise<void> {
+		const entry = this.live.get(id);
+		if (!entry) {
+			this.store.deleteEngine(id);
+			return;
+		}
 		entry.deleting = true;
 		clearQuietRetryTimer(entry);
 		clearIntentDispatchHeartbeats(entry);
@@ -1013,8 +1392,19 @@ export class EngineManager {
 
 	async purgeProject(projectId: string): Promise<number> {
 		let removed = 0;
+		for (const group of this.store.listGroups(projectId)) {
+			if (group.status === "active" || group.status === "paused") {
+				await this.stopEngineGroup(group.id);
+			}
+			for (const member of this.store.listGroupEngines(group.id)) {
+				await this.deleteEngineInternal(member.id);
+				removed += 1;
+			}
+			this.store.deleteGroup(group.id);
+		}
 		for (const engine of this.store.listEngines(projectId)) {
-			await this.deleteEngine(engine.id);
+			if (engine.groupId) continue;
+			await this.deleteEngineInternal(engine.id);
 			removed += 1;
 		}
 		return removed;
@@ -5851,6 +6241,7 @@ export class EngineManager {
 				entry.reportSettled = true;
 				this.hooks.onChange(entry.engine);
 				this.notifyEngineDone(entry.engine);
+				if (entry.engine.groupId) this.handleGroupMemberSettled(entry.engine.groupId);
 				if (completedSchedule?.repeatDaily && completedSchedule.phase !== "finished") {
 					try {
 						await this.scheduleNextDailyRun(entry.engine, completedSchedule);

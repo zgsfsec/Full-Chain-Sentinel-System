@@ -19,6 +19,8 @@ import type {
 	SentinelEngineCapabilities,
 	SentinelEngineEvent,
 	SentinelEngineGateMode,
+	SentinelEngineGroup,
+	SentinelEngineGroupStatus,
 	SentinelEngineKind,
 	SentinelEngineLimits,
 	SentinelEngineSchedule,
@@ -102,6 +104,8 @@ CREATE TABLE IF NOT EXISTS engines (
   project_id TEXT NOT NULL,
   project_name TEXT NOT NULL,
   name TEXT NOT NULL,
+  group_id TEXT,
+  group_seq INTEGER,
   status TEXT NOT NULL,
   pause_note TEXT,
   targets TEXT NOT NULL,
@@ -121,6 +125,19 @@ CREATE TABLE IF NOT EXISTS engines (
   report TEXT,
   reproduction TEXT,
   report_template TEXT
+);
+CREATE TABLE IF NOT EXISTS engine_groups (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL,
+  project_name TEXT NOT NULL,
+  name TEXT NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'engagement',
+  concurrency INTEGER NOT NULL,
+  status TEXT NOT NULL,
+  pause_note TEXT,
+  created_at INTEGER NOT NULL,
+  started_at INTEGER,
+  ended_at INTEGER
 );
 CREATE TABLE IF NOT EXISTS engine_tasks (
   id TEXT PRIMARY KEY,
@@ -364,6 +381,8 @@ interface EngineRow {
 	project_id: string;
 	project_name: string;
 	name: string;
+	group_id?: string | null;
+	group_seq?: number | null;
 	status: string;
 	pause_note: string | null;
 	targets: string;
@@ -381,6 +400,20 @@ interface EngineRow {
 	report: string | null;
 	reproduction: string | null;
 	report_template: string | null;
+}
+
+interface GroupRow {
+	id: string;
+	project_id: string;
+	project_name: string;
+	name: string;
+	kind: string | null;
+	concurrency: number;
+	status: string;
+	pause_note: string | null;
+	created_at: number;
+	started_at: number | null;
+	ended_at: number | null;
 }
 
 interface TaskRow {
@@ -634,6 +667,9 @@ export class EngineStore {
 		addEngineColumn("capabilities", "capabilities TEXT");
 		addEngineColumn("report_template", "report_template TEXT");
 		addEngineColumn("reproduction", "reproduction TEXT");
+		addEngineColumn("group_id", "group_id TEXT");
+		addEngineColumn("group_seq", "group_seq INTEGER");
+		this.db.exec("CREATE INDEX IF NOT EXISTS idx_engines_group ON engines(group_id, group_seq ASC)");
 
 		// A database created by an earlier Swarm schema lacks the budget/recovery columns.
 		const memberColumns = (this.db.prepare("PRAGMA table_info(swarm_members)").all() as Array<{ name: string }>).map(
@@ -870,6 +906,8 @@ export class EngineStore {
 		projectId: string;
 		projectName: string;
 		name: string;
+		groupId?: string | null;
+		groupSeq?: number | null;
 		targets: SentinelEngineTarget[];
 		doctrines: string[];
 		presetIds?: string[];
@@ -896,7 +934,8 @@ export class EngineStore {
 		const now = Date.now();
 		const id = `engine-${randomUUID()}`;
 		const status = input.status ?? "running";
-		const startedAt = input.startedAt !== undefined ? input.startedAt : status === "scheduled" ? null : now;
+		const startedAt =
+			input.startedAt !== undefined ? input.startedAt : status === "scheduled" || status === "queued" ? null : now;
 		const capabilities = normalizeCapabilities(input.capabilities, {
 			localBoardDefault: localBoardEnvDefault(),
 		});
@@ -909,10 +948,10 @@ export class EngineStore {
 			this.db
 				.prepare(
 					`INSERT INTO engines (
-						id, architecture, kind, brief, project_id, project_name, name, status, targets, doctrines,
-						preset_ids, preset_optional, verifiers_enabled, limits, gate_mode, capabilities, schedule,
-						created_at, started_at, report_template
-					) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+						id, architecture, kind, brief, project_id, project_name, name, group_id, group_seq,
+						status, targets, doctrines, preset_ids, preset_optional, verifiers_enabled, limits,
+						gate_mode, capabilities, schedule, created_at, started_at, report_template
+					) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 				)
 				.run(
 					id,
@@ -922,6 +961,8 @@ export class EngineStore {
 					input.projectId,
 					input.projectName,
 					input.name,
+					input.groupId ?? null,
+					input.groupSeq ?? null,
 					status,
 					JSON.stringify(input.targets),
 					JSON.stringify(input.doctrines),
@@ -986,6 +1027,90 @@ export class EngineStore {
 					)
 					.all()) as unknown as EngineRow[];
 		return rows.map((row) => this.hydrateEngine(row));
+	}
+
+	createGroup(input: {
+		projectId: string;
+		projectName: string;
+		name: string;
+		kind?: SentinelEngineKind;
+		concurrency: number;
+		status: SentinelEngineGroupStatus;
+		pauseNote?: string | null;
+		startedAt?: number | null;
+		endedAt?: number | null;
+	}): SentinelEngineGroup {
+		const id = `group-${randomUUID()}`;
+		this.db
+			.prepare(
+				`INSERT INTO engine_groups (
+					id, project_id, project_name, name, kind, concurrency, status, pause_note,
+					created_at, started_at, ended_at
+				) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			)
+			.run(
+				id,
+				input.projectId,
+				input.projectName,
+				input.name,
+				input.kind === "team" ? "team" : "engagement",
+				input.concurrency,
+				input.status,
+				input.pauseNote ?? null,
+				Date.now(),
+				input.startedAt ?? null,
+				input.endedAt ?? null,
+			);
+		const created = this.getGroup(id);
+		if (!created) throw new Error("任务组持久化读取失败");
+		return created;
+	}
+
+	getGroup(id: string): SentinelEngineGroup | undefined {
+		const row = this.db.prepare("SELECT * FROM engine_groups WHERE id = ?").get(id) as unknown as
+			| GroupRow
+			| undefined;
+		return row ? groupFromRow(row) : undefined;
+	}
+
+	listGroups(projectId?: string): SentinelEngineGroup[] {
+		const rows = (projectId
+			? this.db.prepare("SELECT * FROM engine_groups WHERE project_id = ? ORDER BY created_at DESC").all(projectId)
+			: this.db.prepare("SELECT * FROM engine_groups ORDER BY created_at DESC").all()) as unknown as GroupRow[];
+		return rows.map(groupFromRow);
+	}
+
+	listGroupEngines(groupId: string): SentinelEngine[] {
+		const rows = this.db
+			.prepare(
+				`SELECT engines.*, (SELECT source FROM engine_submissions WHERE engine_id = engines.id) AS submission_source
+				 FROM engines WHERE group_id = ? ORDER BY COALESCE(group_seq, 0) ASC, created_at ASC`,
+			)
+			.all(groupId) as unknown as EngineRow[];
+		return rows.map((row) => this.hydrateEngine(row));
+	}
+
+	setGroupStatus(
+		id: string,
+		status: SentinelEngineGroupStatus,
+		pauseNote: string | null,
+		endedAt: number | null,
+	): void {
+		this.db
+			.prepare("UPDATE engine_groups SET status = ?, pause_note = ?, ended_at = ? WHERE id = ?")
+			.run(status, pauseNote, endedAt, id);
+	}
+
+	setGroupStartedAt(id: string, startedAt: number | null): void {
+		this.db.prepare("UPDATE engine_groups SET started_at = ? WHERE id = ?").run(startedAt, id);
+	}
+
+	setGroupConcurrency(id: string, concurrency: number): void {
+		this.db.prepare("UPDATE engine_groups SET concurrency = ? WHERE id = ?").run(concurrency, id);
+	}
+
+	deleteGroup(id: string): void {
+		this.db.prepare("DELETE FROM engine_groups WHERE id = ?").run(id);
 	}
 
 	private hydrateEngine(row: EngineRow): SentinelEngine {
@@ -2871,6 +2996,8 @@ function engineFromRow(
 		projectId: row.project_id,
 		projectName: row.project_name,
 		name: row.name,
+		groupId: row.group_id ?? null,
+		groupSeq: row.group_seq ?? null,
 		status: row.status as SentinelEngineStatus,
 		pauseNote: row.pause_note,
 		targets: parseJson(row.targets, []) as SentinelEngineTarget[],
@@ -2896,6 +3023,24 @@ function engineFromRow(
 		reviews,
 		postCount,
 		tasks,
+	};
+}
+
+function groupFromRow(row: GroupRow): SentinelEngineGroup {
+	const status: SentinelEngineGroupStatus =
+		row.status === "active" || row.status === "completed" || row.status === "stopped" ? row.status : "paused";
+	return {
+		id: row.id,
+		projectId: row.project_id,
+		projectName: row.project_name,
+		name: row.name,
+		kind: row.kind === "team" ? "team" : "engagement",
+		concurrency: row.concurrency,
+		status,
+		pauseNote: row.pause_note,
+		createdAt: row.created_at,
+		startedAt: row.started_at,
+		endedAt: row.ended_at,
 	};
 }
 

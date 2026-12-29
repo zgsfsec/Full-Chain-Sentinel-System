@@ -375,6 +375,12 @@ export const DOMAINS = {
 		[
 			"list_engines",
 			"engine_create",
+			"engine_group_create",
+			"engine_group_set_concurrency",
+			"engine_group_pause",
+			"engine_group_resume",
+			"engine_group_stop",
+			"engine_group_delete",
 			"engine_set_gate_mode",
 			"engine_set_presets",
 			"engine_set_preset_optional",
@@ -398,6 +404,7 @@ export const DOMAINS = {
 		],
 		[
 			"engine_update",
+			"engine_group_update",
 			"engine_commander_event",
 			"engine_post",
 			"engine_board",

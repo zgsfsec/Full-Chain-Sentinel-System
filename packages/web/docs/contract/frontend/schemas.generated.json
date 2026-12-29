@@ -10765,6 +10765,20 @@
 						}
 					]
 				},
+				"groupId": {
+					"type": [
+						"string",
+						"null"
+					],
+					"description": "Task group this run belongs to; null when created on its own."
+				},
+				"groupSeq": {
+					"type": [
+						"number",
+						"null"
+					],
+					"description": "1-based order inside its task group; null outside a group."
+				},
 				"hives": {
 					"type": "array",
 					"description": "Hive partitions when multi-hive is enabled; empty otherwise and for legacy runs.",
@@ -11091,6 +11105,80 @@
 				"ai"
 			]
 		},
+		"SentinelEngineGroup": {
+			"type": "object",
+			"description": "One task group created from split tasks: at most `concurrency` member runs may occupy a slot (running or paused) at the same time; the rest wait in order and start as slots free up.",
+			"properties": {
+				"concurrency": {
+					"type": "number",
+					"description": "Max member runs occupying a slot (running or paused) at once."
+				},
+				"createdAt": {
+					"type": "number"
+				},
+				"endedAt": {
+					"type": [
+						"number",
+						"null"
+					]
+				},
+				"id": {
+					"type": "string"
+				},
+				"kind": {
+					"$ref": "#/$defs/SentinelEngineKind",
+					"description": "Run kind shared by every member of the group."
+				},
+				"name": {
+					"type": "string"
+				},
+				"pauseNote": {
+					"type": [
+						"string",
+						"null"
+					],
+					"description": "Why scheduling is paused; null when not paused."
+				},
+				"projectId": {
+					"type": "string"
+				},
+				"projectName": {
+					"type": "string"
+				},
+				"startedAt": {
+					"type": [
+						"number",
+						"null"
+					],
+					"description": "When scheduling first started; null while a manually saved group waits to start."
+				},
+				"status": {
+					"$ref": "#/$defs/SentinelEngineGroupStatus"
+				}
+			},
+			"required": [
+				"id",
+				"projectId",
+				"projectName",
+				"name",
+				"kind",
+				"concurrency",
+				"status",
+				"pauseNote",
+				"createdAt",
+				"startedAt",
+				"endedAt"
+			]
+		},
+		"SentinelEngineGroupStatus": {
+			"description": "Scheduling state of a task group created from split tasks.",
+			"enum": [
+				"completed",
+				"active",
+				"paused",
+				"stopped"
+			]
+		},
 		"SentinelEngineKind": {
 			"description": "What an execution is: a penetration-testing engagement (工程) bound to targets, doctrines and a report, or a generic multi-agent team (蜂群) driven by a task brief with an optional report.",
 			"enum": [
@@ -11267,9 +11355,10 @@
 			]
 		},
 		"SentinelEngineStatus": {
-			"description": "Lifecycle of one engineering run.",
+			"description": "Lifecycle of one engineering run. \"queued\" waits for a slot in its task group.",
 			"enum": [
 				"completed",
+				"queued",
 				"scheduled",
 				"running",
 				"paused",
@@ -20972,6 +21061,121 @@
 				"id"
 			]
 		},
+		"Ws.client.engine_group_create": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "engine_group_create"
+				},
+				"concurrency": {
+					"type": "number",
+					"description": "Max member runs occupying a slot (running or paused), 1..inputs.length."
+				},
+				"inputs": {
+					"type": "array",
+					"description": "One create input per task, in queue order; at least 2. Must not set schedule or manualStart.",
+					"items": {
+						"$ref": "#/$defs/SentinelEngineCreateInput"
+					}
+				},
+				"name": {
+					"type": "string",
+					"description": "Task group name, trimmed; required."
+				},
+				"start": {
+					"description": "\"manual\" saves the group pending; omitted or \"now\" starts dispatching immediately.",
+					"enum": [
+						"manual",
+						"now"
+					]
+				}
+			},
+			"required": [
+				"type",
+				"name",
+				"concurrency",
+				"inputs"
+			]
+		},
+		"Ws.client.engine_group_delete": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "engine_group_delete"
+				},
+				"id": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"type",
+				"id"
+			]
+		},
+		"Ws.client.engine_group_pause": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "engine_group_pause"
+				},
+				"id": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"type",
+				"id"
+			]
+		},
+		"Ws.client.engine_group_resume": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "engine_group_resume"
+				},
+				"id": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"type",
+				"id"
+			]
+		},
+		"Ws.client.engine_group_set_concurrency": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "engine_group_set_concurrency"
+				},
+				"concurrency": {
+					"type": "number"
+				},
+				"id": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"type",
+				"id",
+				"concurrency"
+			]
+		},
+		"Ws.client.engine_group_stop": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "engine_group_stop"
+				},
+				"id": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"type",
+				"id"
+			]
+		},
 		"Ws.client.engine_local_board": {
 			"type": "object",
 			"properties": {
@@ -25317,6 +25521,21 @@
 				"events"
 			]
 		},
+		"Ws.server.engine_group_update": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "engine_group_update"
+				},
+				"group": {
+					"$ref": "#/$defs/SentinelEngineGroup"
+				}
+			},
+			"required": [
+				"type",
+				"group"
+			]
+		},
 		"Ws.server.engine_local_board": {
 			"type": "object",
 			"properties": {
@@ -25470,11 +25689,18 @@
 					"items": {
 						"$ref": "#/$defs/SentinelEngine"
 					}
+				},
+				"groups": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/SentinelEngineGroup"
+					}
 				}
 			},
 			"required": [
 				"type",
-				"engines"
+				"engines",
+				"groups"
 			]
 		},
 		"Ws.server.environment": {
@@ -27991,6 +28217,24 @@
 		"Ws.client.engine_delete": {
 			"$ref": "#/$defs/Ws.client.engine_delete"
 		},
+		"Ws.client.engine_group_create": {
+			"$ref": "#/$defs/Ws.client.engine_group_create"
+		},
+		"Ws.client.engine_group_delete": {
+			"$ref": "#/$defs/Ws.client.engine_group_delete"
+		},
+		"Ws.client.engine_group_pause": {
+			"$ref": "#/$defs/Ws.client.engine_group_pause"
+		},
+		"Ws.client.engine_group_resume": {
+			"$ref": "#/$defs/Ws.client.engine_group_resume"
+		},
+		"Ws.client.engine_group_set_concurrency": {
+			"$ref": "#/$defs/Ws.client.engine_group_set_concurrency"
+		},
+		"Ws.client.engine_group_stop": {
+			"$ref": "#/$defs/Ws.client.engine_group_stop"
+		},
 		"Ws.client.engine_local_board": {
 			"$ref": "#/$defs/Ws.client.engine_local_board"
 		},
@@ -28684,6 +28928,9 @@
 		"Ws.server.engine_commander_events": {
 			"$ref": "#/$defs/Ws.server.engine_commander_events"
 		},
+		"Ws.server.engine_group_update": {
+			"$ref": "#/$defs/Ws.server.engine_group_update"
+		},
 		"Ws.server.engine_local_board": {
 			"$ref": "#/$defs/Ws.server.engine_local_board"
 		},
@@ -29001,7 +29248,7 @@
 		}
 	},
 	"typesSource": {
-		"hash": "fd92f64be573d3d85b9a2681672399633d8499866bb728ece6a1145ad69a1c2b",
+		"hash": "0d6dbc48190437395676181e69b013e251dd5ce0aa6d5cf029ab820c27730632",
 		"files": [
 			"packages/agent/src/agent-loop.ts",
 			"packages/agent/src/agent.ts",

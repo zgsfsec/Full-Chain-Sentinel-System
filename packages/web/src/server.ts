@@ -778,6 +778,7 @@ export async function startSentinelServer(
 						codeMonitors?.syncEngine(engine.id, engine.status);
 						void broadcastSessions();
 					},
+					onGroupChange: (group) => broadcast({ type: "engine_group_update", group }),
 					onCoordinatorEvent: (engineId, event) => broadcast({ type: "engine_commander_event", engineId, event }),
 					onMemberEvent: (memberId, event) => broadcast({ type: "engine_member_event", memberId, event }),
 					onPost: (engineId, post) => broadcast({ type: "engine_post", engineId, post }),
@@ -987,7 +988,11 @@ export async function startSentinelServer(
 	function broadcastEngines(socket?: WebSocket): void {
 		if (!engines) return;
 		codeMonitors?.syncEngines();
-		const view = { type: "engines", engines: engines.listEngines() } satisfies SentinelServerMessage;
+		const view = {
+			type: "engines",
+			engines: engines.listEngines(),
+			groups: engines.listGroups(),
+		} satisfies SentinelServerMessage;
 		if (socket) sendTo(socket, view);
 		else broadcast(view);
 	}
@@ -5064,6 +5069,80 @@ export async function startSentinelServer(
 						});
 					return;
 				}
+				case "engine_group_create": {
+					if (!engines) {
+						sendError(socket, t("未配置配置目录，无法使用工程模式"));
+						return;
+					}
+					const project = runtime.currentProject;
+					if (!project) {
+						sendError(socket, t("请先创建或选择一个项目，工程属于项目"));
+						return;
+					}
+					// A manually saved group checks the environment when it is started.
+					if (message.start !== "manual") {
+						const report = await ensureEnvironment();
+						if (!report.ok) {
+							sendError(socket, blockedReason(report));
+							broadcastEnvironment();
+							return;
+						}
+					}
+					engines.createEngineGroup(project, {
+						name: message.name,
+						concurrency: message.concurrency,
+						inputs: message.inputs,
+						start: message.start,
+					});
+					broadcastEngines();
+					return;
+				}
+				case "engine_group_set_concurrency":
+					if (!engines) {
+						sendError(socket, t("未配置配置目录，无法使用工程模式"));
+						return;
+					}
+					engines.setGroupConcurrency(message.id, message.concurrency);
+					broadcastEngines();
+					return;
+				case "engine_group_pause":
+					if (!engines) {
+						sendError(socket, t("未配置配置目录，无法使用工程模式"));
+						return;
+					}
+					engines.pauseGroupScheduling(message.id);
+					broadcastEngines();
+					return;
+				case "engine_group_resume": {
+					if (!engines) {
+						sendError(socket, t("未配置配置目录，无法使用工程模式"));
+						return;
+					}
+					const report = await ensureEnvironment();
+					if (!report.ok) {
+						sendError(socket, blockedReason(report));
+						return;
+					}
+					engines.resumeGroupScheduling(message.id);
+					broadcastEngines();
+					return;
+				}
+				case "engine_group_stop":
+					if (!engines) {
+						sendError(socket, t("未配置配置目录，无法使用工程模式"));
+						return;
+					}
+					await engines.stopEngineGroup(message.id);
+					broadcastEngines();
+					return;
+				case "engine_group_delete":
+					if (!engines) {
+						sendError(socket, t("未配置配置目录，无法使用工程模式"));
+						return;
+					}
+					await engines.deleteEngineGroup(message.id);
+					broadcastEngines();
+					return;
 				case "engine_set_gate_mode": {
 					if (!engines) {
 						sendError(socket, t("未配置配置目录，无法使用工程模式"));

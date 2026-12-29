@@ -16,9 +16,9 @@ Swarm 工程与蜂群（`engagement` 与 `team`）的协调者都有一个只属
 
 | 项目 | 说明 |
 | --- | --- |
-| 上行消息 | 22 种 |
-| 下行消息 | 11 种 |
-| 处理代码 | `packages/web/src/server.ts` 第 5033–5035、5036–5066、5067–5075、5076–5084、5085–5093、5094–5104、5105–5107、5108–5117、5118–5120、5121–5129、5130–5138、5139–5144、5145–5147、5148–5155、5156–5163、5164–5172、5173–5181、5182–5191、5192–5200、5201–5209、5210–5219、5220–5230行 |
+| 上行消息 | 28 种 |
+| 下行消息 | 12 种 |
+| 处理代码 | `packages/web/src/server.ts` 第 5038–5040、5041–5071、5072–5099、5100–5107、5108–5115、5116–5129、5130–5137、5138–5145、5146–5154、5155–5163、5164–5172、5173–5183、5184–5186、5187–5196、5197–5199、5200–5208、5209–5217、5218–5223、5224–5226、5227–5234、5235–5242、5243–5251、5252–5260、5261–5270、5271–5279、5280–5288、5289–5298、5299–5309行 |
 
 字段形状以 `packages/web/src/protocol.ts` 为准（浏览器视角在 `packages/web/webui/src/types.ts`）。通用约定见 [README](README.md)。「字段」一行给出字段名、类型和类型定义里的注释。
 
@@ -60,6 +60,8 @@ Swarm 工程与蜂群（`engagement` 与 `team`）的协调者都有一个只属
 `input.verifiersEnabled` 控制本次运行是否启用独立验证者：省略时为关闭（新建任务默认关闭）；`true` 为开启，`false` 为关闭，关闭后不能添加 `role='verifier'` 成员，所有分工强制免复核且不绑定验证者，收尾不要求独立复核（含 `oss-1day-repro` 的独立复核门槛）。创建后固定不变。不是布尔值回 `验证者开关格式错误`。
 
 `input.schedule` 和 `input.manualStart` 都不传（或 `manualStart` 为 `false`）表示立即启动：先检查运行环境，通过后写入工程、启动协调者。协调者模型没有配置，或者启动过程中的其它错误，会让工程停在 `paused`，`pauseNote` 是「启动失败：原因」，原因同时作为 `error` 回给请求方。传了 `schedule` 表示定时启动，创建时不检查环境，到点启动时再检查，计划规则见 `engine_set_schedule`。`input.manualStart` 为 `true` 表示手动启动：创建时不检查环境、不启动协调者，工程保存为 `paused`、`startedAt` 为 `null`、`schedule` 为 `null`，`pauseNote` 是「已保存，等待手动启动」；之后用 `engine_resume` 启动（启动前才检查环境）。`manualStart` 不是布尔值回 `手动启动开关格式错误`；与 `schedule` 同时设置回 `不能同时设置定时计划和手动启动`。
+
+拆分成多个任务时用 `engine_group_create` 一次创建任务组。
 
 | 项目 | 内容 |
 | --- | --- |
@@ -107,6 +109,191 @@ Swarm 工程与蜂群（`engagement` 与 `team`）的协调者都有一个只属
 			"repeatDaily": false
 		}
 	}
+}
+```
+
+### `engine_group_create`
+
+一次创建一个任务组，并把拆出来的多个任务按顺序放进队列。组内的任务一开始都是 `queued`（尚未启动，`startedAt` 为 `null`），任务组按 `concurrency` 并发上限自动调度：只有 `running` 和 `paused` 的任务占名额，`queued` 不占；名额空出时按组内顺序（`groupSeq`）启动下一个。已暂停（`paused`）的任务也继续占名额，直到它被继续、终止或重新完成。
+
+- `name` 是任务组名称，去掉首尾空白后必填，为空回 `任务组名称不能为空`。
+- `inputs` 至少 2 个，否则回 `任务组至少需要 2 个任务`；每个输入沿用 `engine_create` 的全部校验规则，任务的 `kind` 必须一致（否则回 `任务组内任务的类型必须一致`）。任务组内任务不接受单独的启动方式：任何一个输入带了 `schedule` 或 `manualStart` 都回 `任务组内任务不能单独设置启动方式`。
+- `concurrency` 是并发上限，必须是 1 到 `inputs.length` 之间的整数，否则回 `任务组并发上限超出范围`。
+- `start` 省略或为 `"now"` 时立即开始调度：先检查运行环境（与 `engine_create` 相同，检查失败回 `error` 并广播 `environment`，不创建任何记录），通过后在一个事务里写入任务组和全部任务；任务组状态为 `active`、`startedAt` 为当前时间。`start` 为 `"manual"` 时不检查环境、不创建任务运行，任务组保存为 `paused`、`startedAt` 为 `null`、`pauseNote` 为「已保存，等待手动启动」，之后用 `engine_group_resume` 启动。
+- 创建成功本身不会立即把成员改成 `running`：调度在后台进行，启动前环境检查失败时任务组变为 `paused`，`pauseNote` 为「启动前环境检查失败：原因」，队列和任务保持 `queued` 不变。单个任务启动失败时，该任务的 `status` 变为 `paused`、`startedAt` 回到 `null`、`pauseNote` 为「启动失败：原因」，继续占名额；任务组同时变为 `paused`，`pauseNote` 为「任务「任务名」启动失败：原因」，不启动新的排队任务。
+
+| 项目 | 内容 |
+| --- | --- |
+| 字段 | `name`：string；`concurrency`：number；`inputs`：SentinelEngineCreateInput[]；`start`：`"now" \| "manual"`（可选） |
+| 回复请求方 | `error` |
+| 广播 | `environment`、`engines`、`engine_group_update`、`engine_update`、`sessions` |
+| 失败文案 | `未配置配置目录，无法使用工程模式`、`请先创建或选择一个项目，工程属于项目`、`环境检查未通过`、`Docker 环境不可用（{detail}）。请在「设置 → 环境」中修复后复检。`、`任务组名称不能为空`、`任务组至少需要 2 个任务`、`任务组内任务不能单独设置启动方式`、`任务组内任务的类型必须一致`、`任务组并发上限超出范围`、`工程能力开关格式错误`、`验证者开关格式错误`、`工程名称不能为空`、`请填写蜂群名称`、`请填写任务说明`、`目标列表不能为空（一行一个目标，可带备注）`、`请至少选择一个指挥思路`、`未配置守门模型：请在 设置 → 模型 给「守门模型」选一条模型（或让它跟随主模型）后再选「AI 裁判」`、`请选择报告类型和模板`、`报告模板不存在或已删除，请重新选择。` |
+
+这条消息没有成功时的直接回复。创建成功后广播 `engine_group_update` 与 `engines`；后续调度启动或成员状态变化时按变化广播 `engine_update` 与 `sessions`。处理中抛出的其它异常，原文作为 `error` 的文案返回。
+
+```json
+{
+	"type": "engine_group_create",
+	"name": "示例文本",
+	"concurrency": 2,
+	"inputs": [
+		{
+			"kind": "team",
+			"brief": "示例文本",
+			"name": "示例文本 1",
+			"presetIds": [
+				"preset-1"
+			],
+			"presetOptional": false,
+			"verifiersEnabled": false,
+			"limits": {
+				"concurrency": 2,
+				"roundLimit": 3,
+				"tokenLimit": 3,
+				"timeLimitMin": 3,
+				"maxRetries": 100
+			},
+			"gateMode": "ai",
+			"capabilities": {
+				"droid": false,
+				"ios": false,
+				"credentials": true,
+				"localBoard": false,
+				"hives": false
+			}
+		},
+		{
+			"kind": "team",
+			"brief": "示例文本",
+			"name": "示例文本 2",
+			"presetIds": [
+				"preset-1"
+			],
+			"presetOptional": false,
+			"verifiersEnabled": false,
+			"limits": {
+				"concurrency": 2,
+				"roundLimit": 3,
+				"tokenLimit": 3,
+				"timeLimitMin": 3,
+				"maxRetries": 100
+			},
+			"gateMode": "ai",
+			"capabilities": {
+				"droid": false,
+				"ios": false,
+				"credentials": true,
+				"localBoard": false,
+				"hives": false
+			}
+		}
+	],
+	"start": "now"
+}
+```
+
+### `engine_group_set_concurrency`
+
+调整任务组的并发上限。只对 `active` 或 `paused` 的任务组有效；`completed` 或 `stopped` 的任务组回 `已完成或已终止的任务组不能调整并发上限`。`concurrency` 必须是 1 到组内任务数之间的整数，否则回 `任务组并发上限超出范围`；与当前值相同则不做任何事。
+
+调高不会终止已有任务，只会触发一次补位，按组内顺序启动排队任务直到占名额达到新上限；调低也不会终止已有任务，只是不再启动新的排队任务，直到占名额降到新上限以下。运行中与已暂停的任务都算占名额。
+
+| 项目 | 内容 |
+| --- | --- |
+| 字段 | `id`：string；`concurrency`：number |
+| 回复请求方 | `error` |
+| 广播 | `engines`、`engine_group_update`、`engine_update`、`sessions` |
+| 失败文案 | `未配置配置目录，无法使用工程模式`、`任务组不存在`、`已完成或已终止的任务组不能调整并发上限`、`任务组并发上限超出范围` |
+
+这条消息没有成功时的直接回复。有效变更后广播 `engine_group_update` 与 `engines`，补位启动成员时还会广播 `engine_update` 与 `sessions`。处理中抛出的其它异常，原文作为 `error` 的文案返回。
+
+```json
+{
+	"type": "engine_group_set_concurrency",
+	"id": "group-1",
+	"concurrency": 2
+}
+```
+
+### `engine_group_pause`
+
+只暂停任务组的调度，不停止正在运行的任务：已经在运行或已暂停的成员保持原状并继续占名额，排队中的任务不会启动。只有 `active` 的任务组可以暂停；其他状态回 `只有调度中的任务组才能暂停调度`。暂停后 `pauseNote` 为「操作员暂停调度」。之后用 `engine_group_resume` 继续调度；暂停期间成员自然结束，全部成员都结束时任务组也会自动变为 `completed`。
+
+| 项目 | 内容 |
+| --- | --- |
+| 字段 | `id`：string |
+| 回复请求方 | `error` |
+| 广播 | `engines`、`engine_group_update` |
+| 失败文案 | `未配置配置目录，无法使用工程模式`、`任务组不存在`、`只有调度中的任务组才能暂停调度` |
+
+这条消息没有成功时的直接回复。暂停后广播 `engine_group_update` 与 `engines`。处理中抛出的其它异常，原文作为 `error` 的文案返回。
+
+```json
+{
+	"type": "engine_group_pause",
+	"id": "group-1"
+}
+```
+
+### `engine_group_resume`
+
+启动一个手动保存、尚未启动的任务组，或恢复一个暂停调度的任务组。`stopped` 回 `任务组已终止，不能继续`，`completed` 回 `任务组已结束，不能继续`，已经 `active` 时直接返回（不重复触发调度）。首次启动会记录 `startedAt`；恢复时清除 `pauseNote` 与 `endedAt`，状态回到 `active`，然后立刻按组内顺序补位启动排队任务。
+
+恢复前先检查运行环境；检查失败时回 `error`（与 `engine_resume` 相同，不改变任务组状态）。检查通过后 `running` 与 `paused` 成员继续占名额，空位按顺序启动排队任务。暂停期间全部成员已结束时，恢复会先把任务组标记为 `completed`，不再启动任何任务。
+
+| 项目 | 内容 |
+| --- | --- |
+| 字段 | `id`：string |
+| 回复请求方 | `error` |
+| 广播 | `engines`、`engine_group_update`、`engine_update`、`sessions` |
+| 失败文案 | `未配置配置目录，无法使用工程模式`、`环境检查未通过`、`Docker 环境不可用（{detail}）。请在「设置 → 环境」中修复后复检。`、`任务组不存在`、`任务组已终止，不能继续`、`任务组已结束，不能继续` |
+
+这条消息没有成功时的直接回复。恢复后广播 `engine_group_update` 与 `engines`，补位启动成员时还会广播 `engine_update` 与 `sessions`。处理中抛出的其它异常，原文作为 `error` 的文案返回。
+
+```json
+{
+	"type": "engine_group_resume",
+	"id": "group-1"
+}
+```
+
+### `engine_group_stop`
+
+终止整个任务组：先把任务组本身标记为 `stopped`（`pauseNote` 为「操作员终止任务组」，记录 `endedAt`），再终止所有 `running` 与 `paused` 成员，并把 `queued` 成员直接标记为 `stopped`（`pauseNote` 为「任务组已终止，任务未启动」）。终止后任务组不能恢复，也不能再调整并发上限；`completed` 或 `stopped` 的任务组回 `已完成或已终止的任务组不能终止`。任务组内成员也可以按单任务规则单独终止，但整组终止请用这条消息。
+
+| 项目 | 内容 |
+| --- | --- |
+| 字段 | `id`：string |
+| 回复请求方 | `error` |
+| 广播 | `engines`、`engine_group_update`、`engine_update`、`sessions` |
+| 失败文案 | `未配置配置目录，无法使用工程模式`、`任务组不存在`、`已完成或已终止的任务组不能终止` |
+
+这条消息没有成功时的直接回复。终止后广播 `engine_group_update`、`engine_update` 与 `engines`。处理中抛出的其它异常，原文作为 `error` 的文案返回。
+
+```json
+{
+	"type": "engine_group_stop",
+	"id": "group-1"
+}
+```
+
+### `engine_group_delete`
+
+删除一个已结束的任务组，以及组内全部任务（成员、黑板消息、分工、成果、复核记录与报告版本一并删除）。只允许删除 `completed` 或 `stopped` 的任务组，否则回 `只有已终止或已完成的任务组才能删除`。删除后任务组从列表消失，相关任务也不能再单独访问。
+
+| 项目 | 内容 |
+| --- | --- |
+| 字段 | `id`：string |
+| 回复请求方 | `error` |
+| 广播 | `engines` |
+| 失败文案 | `未配置配置目录，无法使用工程模式`、`任务组不存在`、`只有已终止或已完成的任务组才能删除` |
+
+这条消息没有成功时的直接回复。同时向所有控制台广播 `engines`。处理中抛出的其它异常，原文作为 `error` 的文案返回。
+
+```json
+{
+	"type": "engine_group_delete",
+	"id": "group-1"
 }
 ```
 
@@ -242,12 +429,14 @@ Swarm 工程与蜂群（`engagement` 与 `team`）的协调者都有一个只属
 - 手动保存尚未启动的工程（`engine_create` 传了 `manualStart: true`，状态为 `paused`、`startedAt` 为 `null`、`schedule` 为 `null`）也通过这条消息首次启动：环境检查通过后清除 `pauseNote`、记录 `startedAt`，协调者按初始启动开始。
 - 已终止（`stopped`）的蜂群（`kind` 为 `team`）也可以用这条消息继续：保留原有成员、分工、成果、报告和协调者会话，清除 `pauseNote` 与 `endedAt`，状态回到 `running`；终止时作废的待处理通知不会恢复，等待中的成员从 `stopped` 状态解除，协调者恢复后重新检查黑板与未结案分工并继续推进。已终止的非蜂群工程不能继续。
 
+- 任务组内的任务：`queued` 的不能单独继续，回 `任务正在任务组排队，达到并发上限后会自动启动`；`stopped` 的不能单独继续，回 `任务组内已终止的任务不能单独继续`；所属任务组已终止或已结束时分别回 `任务组已终止，不能继续任务`、`任务组已结束，不能继续任务`。`paused` 的组内任务可以在任务组仍处于 `active` 或 `paused` 时单独继续，继续后仍占名额。
+
 | 项目 | 内容 |
 | --- | --- |
 | 字段 | `id`：string |
 | 回复请求方 | `error` |
 | 广播 | 无 |
-| 失败文案 | `环境检查未通过`、`Docker 环境不可用（{detail}）。请在「设置 → 环境」中修复后复检。`、`工程不存在`、`只有已暂停的工程或已终止的蜂群才能继续`、`工程还没有报告模板：请先选择报告类型和模板`、`协调者模型未配置：请先在「设置 → 模型 → 工程角色分配」给「协调者」选择模型（或让它跟随主模型）` |
+| 失败文案 | `环境检查未通过`、`Docker 环境不可用（{detail}）。请在「设置 → 环境」中修复后复检。`、`工程不存在`、`只有已暂停的工程或已终止的蜂群才能继续`、`工程还没有报告模板：请先选择报告类型和模板`、`协调者模型未配置：请先在「设置 → 模型 → 工程角色分配」给「协调者」选择模型（或让它跟随主模型）`、`任务正在任务组排队，达到并发上限后会自动启动`、`任务组内已终止的任务不能单独继续`、`任务组已终止，不能继续任务`、`任务组已结束，不能继续任务` |
 
 这条消息没有成功时的直接回复。处理中抛出的其它异常，原文作为 `error` 的文案返回。
 
@@ -262,7 +451,7 @@ Swarm 工程与蜂群（`engagement` 与 `team`）的协调者都有一个只属
 
 终止一个工程。若工程已完成，仅取消仍在进行的协调者对话，保留完成态及历史报告；后续仍可发送新消息。已经终止的工程不做任何事。
 
-终止时正在执行的成员停下，所有待处理的黑板通知作废，`pauseNote` 是「操作员终止」。生效中的定时计划同时停用。已终止的蜂群可以用 `engine_resume` 继续，保留原有成员、分工、成果、报告和协调者会话；已终止的非蜂群工程保持终止态。
+终止时正在执行的成员停下，所有待处理的黑板通知作废，`pauseNote` 是「操作员终止」。生效中的定时计划同时停用。已终止的蜂群可以用 `engine_resume` 继续，保留原有成员、分工、成果、报告和协调者会话；已终止的非蜂群工程保持终止态。任务组内的排队任务（`status` 为 `queued`）调用这条消息只会取消排队：任务变为 `stopped`，`pauseNote` 为「操作员取消排队」，不影响正在运行的任务，并触发任务组补位或完成判定；要一次终止整个任务组用 `engine_group_stop`。
 
 | 项目 | 内容 |
 | --- | --- |
@@ -333,14 +522,14 @@ Swarm 工程与蜂群（`engagement` 与 `team`）的协调者都有一个只属
 
 ### `engine_delete`
 
-删除一个工程。工程的成员、黑板消息、分工、成果、复核记录和各版总报告一并删除；运行中的工程先终止。
+删除一个工程。工程的成员、黑板消息、分工、成果、复核记录和各版总报告一并删除；运行中的工程先终止。任务组内的任务不能单独删除，会回 `任务组内的任务不能单独删除，请在任务组中管理`；删除整个任务组用 `engine_group_delete`。
 
 | 项目 | 内容 |
 | --- | --- |
 | 字段 | `id`：string |
 | 回复请求方 | 无 |
 | 广播 | `engines`、`sessions` |
-| 失败文案 | `工程不存在` |
+| 失败文案 | `工程不存在`、`任务组内的任务不能单独删除，请在任务组中管理` |
 
 这条消息没有成功时的直接回复。同时向所有控制台广播 `engines`。
 
@@ -565,6 +754,34 @@ Swarm 工程与蜂群（`engagement` 与 `team`）的协调者都有一个只属
 
 ## 下行消息（服务端 → 浏览器）
 
+### `engine_group_update`
+
+一个任务组的调度状态、并发上限、暂停说明或起止时间发生了变化。`group` 是完整的任务组：`id`、所属项目 `projectId`/`projectName`、名称 `name`、任务类型 `kind`（`engagement` 或 `team`）、并发上限 `concurrency`、状态 `status`（`active` 调度中、`paused` 已暂停调度、`completed` 全部成员已结束、`stopped` 已终止）、暂停说明 `pauseNote`、创建时间 `createdAt`、首次开始调度时间 `startedAt`（手动保存未启动时为 `null`）与结束时间 `endedAt`。`pauseNote` 会写明暂停原因（操作员暂停调度、启动前环境检查失败、某个任务启动失败、已保存等待手动启动等）。
+
+| 项目 | 内容 |
+| --- | --- |
+| 字段 | `group`：SentinelEngineGroup |
+| 发送时机 | 任务组状态、并发上限、暂停说明或起止时间变化时由工程管理器广播；`engine_group_create`、`engine_group_set_concurrency`、`engine_group_pause`、`engine_group_resume`、`engine_group_stop` 直接触发；成员全部结束、启动前环境检查失败或成员启动失败导致任务组变化时也会广播 |
+
+```json
+{
+	"type": "engine_group_update",
+	"group": {
+		"id": "group-1",
+		"projectId": "project-1",
+		"projectName": "示例文本",
+		"name": "示例文本",
+		"kind": "team",
+		"concurrency": 2,
+		"status": "active",
+		"pauseNote": null,
+		"createdAt": 1763973000000,
+		"startedAt": 1763973000000,
+		"endedAt": null
+	}
+}
+```
+
 ### `engine_update`
 
 一个工程的状态发生了变化。
@@ -572,6 +789,8 @@ Swarm 工程与蜂群（`engagement` 与 `team`）的协调者都有一个只属
 `architecture` 说明工程的架构：`swarm` 是新工程，`legacy` 是只读的旧版指挥官工程。
 
 `kind` 说明工程的类型：`engagement` 是渗透测试工程（工程），`team` 是通用多 Agent 团队（蜂群）。`brief` 是蜂群的必填任务说明；工程为 `null`。工程的 `targets` 是目标清单、`doctrines` 是指挥思路 id；蜂群两者都是空数组，任务说明在 `brief`。
+
+`status` 为 `queued` 表示任务在任务组里排队等待启动，此时 `startedAt` 为 `null`。`groupId` 是所属任务组的 id（独立任务为 `null`），`groupSeq` 是该任务在任务组内从 1 开始的顺序。
 
 `goal` 是蜂群协调者的 Goal：尚未提炼、工程（`engagement`）或旧版工程为 `null`。开启多蜂巢分区时 `goal` 恒为 `null`，每个蜂巢各自的 Goal 在 `hives[].goal`。已有 Goal 时包含 `id`、目标 `objective`、验收标准 `criteria`、状态 `status`（`active` 进行中、`completed` 已完成、`blocked` 已阻塞）、已用自动续跑轮次 `roundsUsed`、连续没有工具调用的续跑轮次 `noProgressStreak`、可选的自动暂停原因 `pauseReason`（`limit` 轮数上限、`no-progress` 空转熔断）、进度 `progress`（`done`、`todo`、`blockers`）、可选的完成记录 `completion`（`summary`、`evidence`、`criteria` 数组，每项含 `criterion`、`met`、`evidence`）、可选的阻塞记录 `blocked`（`reason`、`evidence`）、`createdAt`、`updatedAt` 和可选 `endedAt`。Goal 设定、更新、达成、阻塞或自动续跑轮次变化时都会广播 `engine_update`。
 
@@ -653,6 +872,8 @@ Swarm 工程与蜂群（`engagement` 与 `team`）的协调者都有一个只属
 		"projectId": "project-1",
 		"projectName": "示例文本",
 		"name": "示例文本",
+		"groupId": "group-1",
+		"groupSeq": 1,
 		"status": "completed",
 		"pauseNote": "示例文本",
 		"targets": [
@@ -1235,12 +1456,12 @@ Swarm 工程与蜂群（`engagement` 与 `team`）的协调者都有一个只属
 
 ### `engines`
 
-工程列表。每个工程的 `reportTemplate` 同 `engine_update`。
+工程列表与任务组列表。每个工程的 `reportTemplate` 同 `engine_update`；`groups` 是全部任务组，结构见 `engine_group_update`。
 
 | 项目 | 内容 |
 | --- | --- |
-| 字段 | `engines`：SentinelEngine[] |
-| 发送时机 | 由 `broadcastEngines` 发送：连接建立时发给新连接；回复 `list_engines` 时发给发出消息的连接；任何修改工程的 `engine_*` 消息处理之后广播 |
+| 字段 | `engines`：SentinelEngine[]；`groups`：SentinelEngineGroup[] |
+| 发送时机 | 由 `broadcastEngines` 发送：连接建立时发给新连接；回复 `list_engines` 时发给发出消息的连接；任何修改工程或任务组的消息（`engine_*` 与 `engine_group_*`）处理之后广播 |
 
 ```json
 {
@@ -1296,6 +1517,8 @@ Swarm 工程与蜂群（`engagement` 与 `team`）的协调者都有一个只属
 			"projectId": "project-1",
 			"projectName": "示例文本",
 			"name": "示例文本",
+			"groupId": "group-1",
+			"groupSeq": 1,
 			"status": "completed",
 			"pauseNote": "示例文本",
 			"targets": [
@@ -1517,6 +1740,21 @@ Swarm 工程与蜂群（`engagement` 与 `team`）的协调者都有一个只属
 					"autoResume": true
 				}
 			]
+		}
+	],
+	"groups": [
+		{
+			"id": "group-1",
+			"projectId": "project-1",
+			"projectName": "示例文本",
+			"name": "示例文本",
+			"kind": "team",
+			"concurrency": 2,
+			"status": "active",
+			"pauseNote": null,
+			"createdAt": 1763973000000,
+			"startedAt": 1763973000000,
+			"endedAt": null
 		}
 	]
 }

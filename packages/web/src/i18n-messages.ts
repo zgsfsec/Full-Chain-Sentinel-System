@@ -5118,6 +5118,115 @@ export const EN_MESSAGES: Record<string, string> = {
 	分类: "Category",
 	状态变更: "Status change",
 	资产编号: "Asset ID",
+	" · 并发上限 {concurrency} · 共 {count} 个任务": " · concurrency {concurrency} · {count} tasks",
+	"{project} · {count} 个工程 · {groups} 个任务组": "{project} · {count} projects · {groups} task groups",
+	"{count} 个蜂群任务": "{count} swarm tasks",
+	"{count} 个工程任务": "{count} project tasks",
+	"{count} 个任务": "{count} tasks",
+	任务组: "Task group",
+	任务组名称: "Task group name",
+	任务并发上限: "Task concurrency limit",
+	并发: "Concurrency",
+	"并发 {concurrency} / {count}": "Concurrency {concurrency} / {count}",
+	"并发上限 {concurrency}": "Concurrency limit {concurrency}",
+	应用并发: "Apply concurrency",
+	调度中: "Scheduling",
+	已暂停调度: "Scheduling paused",
+	暂停调度: "Pause scheduling",
+	继续调度: "Resume scheduling",
+	完整详情: "Full details",
+	启动任务组: "Start task group",
+	终止任务组: "Stop task group",
+	删除任务组: "Delete task group",
+	"删除任务组「{name}」及其 {count} 个任务？协作记录将一并删除。":
+		'Delete task group "{name}" and its {count} tasks? Their collaboration records will be deleted too.',
+	"终止后正在运行的任务会停止，排队任务不再启动，且不能恢复。确定？":
+		"Running tasks stop, queued tasks never start, and the group cannot be resumed. Continue?",
+	任务组不存在或已删除: "Task group not found or deleted",
+	"任务组已终止，不能再启动；删除任务组会一并删除其全部任务。":
+		"This task group was stopped and cannot be started again; deleting it also deletes all its tasks.",
+	"任务组已结束，全部任务均已结束。": "This task group has ended; all its tasks are finished.",
+	"任务组按并发上限依次启动；可随时暂停调度、调整并发上限或终止任务组。":
+		"Tasks in a group start in order up to the concurrency limit; pause scheduling, adjust the limit or stop the group at any time.",
+	任务组名称不能为空: "Task group name is required",
+	"任务组至少需要 2 个任务": "A task group needs at least 2 tasks",
+	任务组内任务不能单独设置启动方式: "Tasks in a task group cannot set their own start mode",
+	任务组内任务的类型必须一致: "All tasks in a task group must have the same kind",
+	任务组并发上限超出范围: "Task group concurrency limit is out of range",
+	任务组不存在: "Task group not found",
+	任务组已结束: "Task group has ended",
+	任务组已终止: "Task group stopped",
+	"任务组已终止，不能继续": "The task group was stopped and cannot be resumed",
+	"任务组已结束，不能继续": "The task group has ended and cannot be resumed",
+	"任务组已终止，不能继续任务": "The task group was stopped; its tasks cannot be resumed",
+	"任务组已结束，不能继续任务": "The task group has ended; its tasks cannot be resumed",
+	任务组内已终止的任务不能单独继续: "A stopped task in a task group cannot be resumed individually",
+	"任务组内任务不能单独删除，请在任务组中管理":
+		"Tasks in a task group cannot be deleted individually; manage them from the task group",
+	已完成或已终止的任务组不能调整并发上限: "Completed or stopped task groups cannot change their concurrency limit",
+	已完成或已终止的任务组不能终止: "Completed or stopped task groups cannot be stopped",
+	只有已终止或已完成的任务组才能删除: "Only stopped or completed task groups can be deleted",
+	只有调度中的任务组才能暂停调度: "Only an actively scheduled task group can pause scheduling",
+	"任务正在任务组排队，达到并发上限后会自动启动":
+		"The task is queued in its task group and starts automatically when a slot frees up",
+	"任务组已终止，任务未启动": "Task group was stopped; task never started",
+	操作员暂停调度: "Operator paused scheduling",
+	操作员终止任务组: "Operator stopped the task group",
+	操作员取消排队: "Operator cancelled queued task",
+	"启动前环境检查失败：{error}": "Pre-start environment check failed: {error}",
+	"任务「{name}」启动失败：{error}": 'Task "{name}" failed to start: {error}',
+	"任务组：{name} · 第 {index} / {total} 个": "Task group: {name} · #{index} of {total}",
+	"排队中：前面还有 {count} 个任务，任务组并发上限 {concurrency}，达到空位后自动启动。":
+		"Queued: {count} tasks ahead, group concurrency limit {concurrency}; starts automatically when a slot is free.",
+	"排队中 · {count}": "Queued · {count}",
+	"前面还有 {count} 个排队任务，达到空位后自动启动":
+		"{count} queued tasks ahead; starts automatically when a slot is free",
+	"正在运行（占名额）· {count}": "Running (using a slot) · {count}",
+	"已结束 · {count}": "Ended · {count}",
+	"当前没有占用名额的任务。": "No task is currently using a slot.",
+	"没有运行中的任务。": "No running tasks.",
+	"还没有结束的任务。": "No finished tasks yet.",
+	"队列为空。": "The queue is empty.",
+	占用: "Used",
+	占用名额: "Slot usage",
+	占用说明: "Slot note",
+	启动时间: "Started at",
+	结束时间: "Ended at",
+	"共 {count} 个任务": "{count} tasks",
+	"已完成 {count}": "Completed {count}",
+	"已暂停 {count}": "Paused {count}",
+	"已暂停（占名额）": "Paused (uses a slot)",
+	"已终止 {count}": "Stopped {count}",
+	"运行中 {count}": "Running {count}",
+	取消排队: "Cancel queueing",
+	"取消后该任务不再启动。确定？": "The task will not start. Continue?",
+	"当前占用的名额（运行中 + 已暂停）为 {occupied} 个，超过并发上限 {concurrency} 个；不会启动新的排队任务，直到占用降到上限以下。":
+		"Occupied slots (running + paused) is {occupied}, above the concurrency limit {concurrency}; no queued task starts until occupancy drops below the limit.",
+	"共 {count} 个任务，最多同时运行 {concurrency} 个；其余 {queued} 个按顺序排队，每完成或终止一个自动补入下一个。":
+		"{count} tasks in total, up to {concurrency} running at once; the other {queued} wait in order and start as each finishes or stops.",
+	"运行中和已暂停的任务都占名额；暂停任务组只暂停调度，不影响正在运行的任务。":
+		"Running and paused tasks both use a slot; pausing a task group pauses scheduling only and does not affect running tasks.",
+	"拆分出的任务组只支持立即启动或手动启动，不支持定时启动。":
+		"Split task groups support immediate or manual start only; scheduled start is not supported.",
+	"这里的执行上限作用于每个任务自身；任务组同时运行几个任务由「任务并发上限」决定。":
+		"These limits apply to each task separately; how many tasks run at once is set by the task concurrency limit.",
+	"拆分并保存任务组（{count} 个任务 · 并发 {concurrency}）→":
+		"Split and save task group ({count} tasks · concurrency {concurrency}) →",
+	"拆分并启动任务组（{count} 个任务 · 并发 {concurrency}）→":
+		"Split and start task group ({count} tasks · concurrency {concurrency}) →",
+	"按「一行一条」拆成多个蜂群任务：每行各创建一个任务，其余配置沿用当前表单；空行忽略，至少 2 行，名称自动编号为「原名 1、原名 2…」。这些任务归入同一个任务组，按任务并发上限排队启动。":
+		'Split one swarm task per non-empty line: each line creates one task and keeps the rest of the form; blank lines are ignored, at least 2 lines are needed, and names are numbered "name 1, name 2…". All tasks join one task group and start in order up to its concurrency limit.',
+	"按「一行一条」拆成多个工程任务：每行各创建一个任务，其余配置沿用当前表单；空行忽略，至少 2 行，名称自动编号为「原名 1、原名 2…」。这些任务归入同一个任务组，按任务并发上限排队启动。":
+		'Split one project task per non-empty line: each line creates one task and keeps the rest of the form; blank lines are ignored, at least 2 lines are needed, and names are numbered "name 1, name 2…". All tasks join one task group and start in order up to its concurrency limit.',
+	"当前可拆为 {count} 个任务，点击开启。": "{count} tasks can be split; click to enable.",
+	"已开启拆分：将创建 {count} 个蜂群任务并归入一个任务组":
+		"Split enabled: creates {count} swarm tasks in one task group",
+	"已开启拆分：将创建 {count} 个工程任务并归入一个任务组":
+		"Split enabled: creates {count} project tasks in one task group",
+	"拆分任务已开启：将创建 {count} 个蜂群任务并归入一个任务组，沿用本页配置；同时最多运行 {concurrency} 个。":
+		"Split enabled: creates {count} swarm tasks in one task group with these settings; up to {concurrency} run at once.",
+	"拆分任务已开启：将创建 {count} 个工程任务并归入一个任务组，沿用本页配置；同时最多运行 {concurrency} 个。":
+		"Split enabled: creates {count} project tasks in one task group with these settings; up to {concurrency} run at once.",
 };
 
 export function translate(language: UiLanguage, source: string, vars?: Record<string, string | number>): string {

@@ -2444,6 +2444,19 @@ export type SentinelClientMessage =
 	  }
 	| { type: "list_engines" }
 	| { type: "engine_create"; input: SentinelEngineCreateInput }
+	/** Create one task group from split tasks; inputs must not set schedule or manualStart. */
+	| {
+			type: "engine_group_create";
+			name: string;
+			concurrency: number;
+			inputs: SentinelEngineCreateInput[];
+			start?: "now" | "manual";
+	  }
+	| { type: "engine_group_set_concurrency"; id: string; concurrency: number }
+	| { type: "engine_group_pause"; id: string }
+	| { type: "engine_group_resume"; id: string }
+	| { type: "engine_group_stop"; id: string }
+	| { type: "engine_group_delete"; id: string }
 	| { type: "engine_pause"; id: string }
 	| { type: "engine_resume"; id: string }
 	| { type: "engine_abort"; id: string }
@@ -2754,8 +2767,9 @@ export type SentinelServerMessage =
 	| { type: "plugin_artifact_saved"; hostId: string; pluginId: string; path: string; savedTo: string }
 	| { type: "plugin_ui_opened"; token: string }
 	| { type: "plugin_ui_result"; requestId: string; ok: boolean; result?: unknown; error?: string }
-	| { type: "engines"; engines: SentinelEngine[] }
+	| { type: "engines"; engines: SentinelEngine[]; groups: SentinelEngineGroup[] }
 	| { type: "engine_update"; engine: SentinelEngine }
+	| { type: "engine_group_update"; group: SentinelEngineGroup }
 	| { type: "engine_post"; engineId: string; post: SentinelSwarmPost }
 	| { type: "engine_board"; board: SentinelSwarmBoardSnapshot }
 	| { type: "engine_member_event"; memberId: string; event: SentinelSubagentEvent }
@@ -3526,7 +3540,9 @@ export type SessionEventView =
 // Engineering mode (mirrors packages/web/src/protocol.ts)
 // ---------------------------------------------------------------------------
 
-export type SentinelEngineStatus = "scheduled" | "running" | "paused" | "completed" | "stopped";
+export type SentinelEngineStatus = "queued" | "scheduled" | "running" | "paused" | "completed" | "stopped";
+
+export type SentinelEngineGroupStatus = "active" | "paused" | "completed" | "stopped";
 
 export type SentinelEngineArchitecture = "swarm" | "legacy";
 
@@ -3982,6 +3998,24 @@ export interface SentinelTeamGoal {
 	endedAt?: number;
 }
 
+export interface SentinelEngineGroup {
+	id: string;
+	projectId: string;
+	projectName: string;
+	name: string;
+	/** Run kind shared by every member of the group. */
+	kind: SentinelEngineKind;
+	/** Max member runs occupying a slot (running or paused) at once. */
+	concurrency: number;
+	status: SentinelEngineGroupStatus;
+	/** Why scheduling is paused; null when not paused. */
+	pauseNote: string | null;
+	createdAt: number;
+	/** When scheduling first started; null while a manually saved group waits to start. */
+	startedAt: number | null;
+	endedAt: number | null;
+}
+
 export interface SentinelEngine {
 	/** Frozen report template; null on a team without one (conclusion only) or a pre-template engagement. */
 	reportTemplate?: AnyReportTemplateSnapshot | null;
@@ -3999,6 +4033,10 @@ export interface SentinelEngine {
 	projectId: string;
 	projectName: string;
 	name: string;
+	/** Task group this run belongs to; null when created on its own. */
+	groupId?: string | null;
+	/** 1-based order inside its task group; null outside a group. */
+	groupSeq?: number | null;
 	status: SentinelEngineStatus;
 	pauseNote: string | null;
 	targets: SentinelEngineTarget[];

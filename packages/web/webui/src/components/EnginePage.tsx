@@ -8,16 +8,16 @@
  */
 
 import {
+	ApartmentOutlined,
 	DownOutlined,
 	FileTextOutlined,
 	PlusOutlined,
 	ReadOutlined,
 	SettingOutlined,
 	SplitCellsOutlined,
+	WarningOutlined,
 } from "@ant-design/icons";
-import type { ProColumns } from "@ant-design/pro-components";
-import { ProTable } from "@ant-design/pro-components";
-import type { UploadFile } from "antd";
+import type { TableColumnType, TableColumnsType, UploadFile } from "antd";
 import {
 	Alert,
 	Badge,
@@ -62,6 +62,7 @@ import type {
 	SentinelEngineCapabilities,
 	SentinelEngineCreateInput,
 	SentinelEngineGateMode,
+	SentinelEngineGroup,
 	SentinelEngineLimits,
 	SentinelEngineSchedule,
 	SentinelEngineScheduleAction,
@@ -80,6 +81,13 @@ import { isRuleMode } from "../types.ts";
 import { Page } from "../ui/Page.tsx";
 import type { UploadedFile } from "../uploads.ts";
 import { CommanderFeed } from "./EngineCommander.tsx";
+import {
+	EngineGroupDetail,
+	engineGroupCounts,
+	engineGroupPendingStart,
+	engineGroupStatusColor,
+	engineGroupStatusLabel,
+} from "./EngineGroupView.tsx";
 import { EngineTargetFiles } from "./EngineTargetFiles.tsx";
 import { MarkdownText } from "./MessageView.tsx";
 import {
@@ -124,6 +132,7 @@ const TASK_STATUS_CLASS: Record<SentinelEngineTaskStatus, string> = {
 };
 
 const ENGINE_STATUS_LABELS: Record<SentinelEngine["status"], string> = {
+	queued: t("排队中"),
 	scheduled: t("已计划"),
 	running: t("运行中"),
 	paused: t("已暂停"),
@@ -132,6 +141,7 @@ const ENGINE_STATUS_LABELS: Record<SentinelEngine["status"], string> = {
 };
 
 const ENGINE_STATUS_CLASS: Record<SentinelEngine["status"], string> = {
+	queued: "tag-queued",
 	scheduled: "tag-scheduled",
 	running: "tag-running",
 	paused: "tag-paused",
@@ -141,6 +151,7 @@ const ENGINE_STATUS_CLASS: Record<SentinelEngine["status"], string> = {
 
 /** antd Tag colours for the same states, used by the antd list view. */
 const ENGINE_STATUS_COLORS: Record<SentinelEngine["status"], string> = {
+	queued: "blue",
 	scheduled: "blue",
 	running: "processing",
 	paused: "orange",
@@ -150,7 +161,13 @@ const ENGINE_STATUS_COLORS: Record<SentinelEngine["status"], string> = {
 
 /** A manually saved run waits paused before it ever starts: no startedAt and no schedule. */
 export function enginePendingStart(engine: SentinelEngine): boolean {
-	return engine.architecture === "swarm" && engine.status === "paused" && engine.startedAt === null && !engine.schedule;
+	return (
+		engine.architecture === "swarm" &&
+		engine.status === "paused" &&
+		engine.startedAt === null &&
+		!engine.schedule &&
+		engine.groupId == null
+	);
 }
 
 /** The status shown to the operator: an unstarted manual run reads as pending, not paused. */
@@ -166,6 +183,39 @@ function formatDuration(ms: number): string {
 	const minutes = Math.floor(ms / 60000);
 	if (minutes < 60) return t("{minutes} 分钟", { minutes });
 	return t("{hours} 小时 {rest} 分", { hours: Math.floor(minutes / 60), rest: minutes % 60 });
+}
+
+function engineProgressText(engine: SentinelEngine): string {
+	if (engine.architecture === "swarm") {
+		const teamCount = engine.members.filter(
+			(member) => member.role !== "coordinator" && member.status !== "removed",
+		).length;
+		const working = engine.members.filter(
+			(member) => member.role !== "coordinator" && member.status === "working",
+		).length;
+		const approved = engine.assignments.filter((assignment) => assignment.status === "approved").length;
+		const totalAssign = engine.assignments.filter((assignment) => assignment.status !== "cancelled").length;
+		const parts = [
+			`${teamCount} 成员`,
+			working > 0 ? `${working} 工作中` : "",
+			totalAssign > 0 ? `分工 ${approved}/${totalAssign}` : "",
+			engine.postCount > 0 ? `${engine.postCount} 黑板` : "",
+		].filter(Boolean);
+		return parts.join(" · ") || "—";
+	}
+	const done = engine.tasks.filter((task) => task.status === "done").length;
+	const failed = engine.tasks.filter((task) => ["failed", "blocked"].includes(task.status)).length;
+	const parts = [
+		t("{count} 完成", { count: done }),
+		failed > 0 ? t("{count} 失败", { count: failed }) : "",
+	].filter(Boolean);
+	return parts.join(" · ") || "—";
+}
+
+function engineSubmittedCount(engine: SentinelEngine): number {
+	return engine.architecture === "swarm"
+		? engine.members.reduce((sum, member) => sum + member.vulns, 0)
+		: engine.tasks.reduce((sum, task) => sum + task.vulns, 0);
 }
 
 function formatUsage(total: number | null | undefined): string {
@@ -382,6 +432,8 @@ export interface EnginePageProps {
 	/** Which tab an opened run starts on; its usual tab when omitted. */
 	initialWorkspaceTab?: string;
 	engines: SentinelEngine[];
+	/** Task groups of the active project; omitted by callers that never show groups. */
+	groups?: SentinelEngineGroup[];
 	doctrines: SentinelDoctrineView[];
 	presets: SentinelPresetView[];
 	onSend: (message: unknown) => void;
@@ -407,13 +459,21 @@ export interface EnginePageProps {
 	judgeAvailable: boolean;
 }
 
-type View = "list" | "board" | "create" | "create-team" | "doctrines" | "rules";
+type View = "list" | "board" | "create" | "create-team" | "doctrines" | "rules" | "group";
+
+type EngineListRow =
+	| { key: string; kind: "group"; group: SentinelEngineGroup }
+	| { key: string; kind: "engine"; engine: SentinelEngine };
 
 export function EnginePage(props: EnginePageProps) {
 	const [view, setView] = useState<View>(props.initialBoardId ? "board" : "list");
 	const [listTab, setListTab] = useState("list");
 	const [securityCheck, setSecurityCheck] = useState(false);
 	const [boardId, setBoardId] = useState<string | null>(props.initialBoardId ?? null);
+	const [groupId, setGroupId] = useState<string | null>(
+		() => props.engines.find((engine) => engine.id === props.initialBoardId)?.groupId ?? null,
+	);
+	const groups = props.groups ?? [];
 	const [openTaskId, setOpenTaskId] = useState<string | null>(null);
 	const [openMember, setOpenMember] = useState<SentinelSwarmMember | null>(null);
 	const [openLocalBoardMember, setOpenLocalBoardMember] = useState<SentinelSwarmMember | null>(null);
@@ -429,11 +489,18 @@ export function EnginePage(props: EnginePageProps) {
 	const [editingSchedule, setEditingSchedule] = useState(false);
 	const [page, setPage] = useState(1);
 	const [pageSize, setPageSize] = useState(20);
+	const [modalGroupId, setModalGroupId] = useState<string | null>(null);
 	const checksList = listTab === "checks";
 	const listedEngines = checksList
 		? props.engines.filter((engine) => engine.submissionSource === "security-check")
-		: props.engines;
-	const lastPage = Math.max(1, Math.ceil(listedEngines.length / pageSize));
+		: props.engines.filter((engine) => !engine.groupId);
+	const listedGroups = checksList ? [] : groups;
+	const listedRows: EngineListRow[] = [
+		...listedGroups.map((group) => ({ key: `group:${group.id}`, kind: "group" as const, group })),
+		...listedEngines.map((engine) => ({ key: `engine:${engine.id}`, kind: "engine" as const, engine })),
+	];
+	const modalGroup = modalGroupId ? (groups.find((item) => item.id === modalGroupId) ?? null) : null;
+	const lastPage = Math.max(1, Math.ceil(listedRows.length / pageSize));
 	useEffect(() => {
 		setPage(1);
 	}, [props.project?.id, listTab]);
@@ -471,6 +538,8 @@ export function EnginePage(props: EnginePageProps) {
 
 	const openBoard = (id: string) => {
 		const target = props.engines.find((engine) => engine.id === id);
+		if (target?.groupId) setGroupId(target.groupId);
+		setModalGroupId(null);
 		setBoardId(id);
 		setHighlightSeq(null);
 		setOpenAssignmentId(null);
@@ -479,6 +548,14 @@ export function EnginePage(props: EnginePageProps) {
 		setWorkspaceTab(target?.architecture === "legacy" ? "commander" : "canvas");
 		setView("board");
 	};
+	const openGroup = (id: string) => {
+		setModalGroupId(null);
+		setGroupId(id);
+		setView("group");
+	};
+	const openGroupModal = useCallback((id: string) => {
+		setModalGroupId(id);
+	}, []);
 
 	const openEventsRef = useRef(props.onOpenCommanderEvents);
 	openEventsRef.current = props.onOpenCommanderEvents;
@@ -514,6 +591,28 @@ export function EnginePage(props: EnginePageProps) {
 	}, [view, boardId, showsCoordinatorEvents]);
 
 	const send = props.onSend;
+	if (view === "group") {
+		const group = groups.find((item) => item.id === groupId) ?? null;
+		if (!group) {
+			return (
+				<Page
+					title={t("任务组")}
+					extra={<Button onClick={() => setView("list")}>{t("← 返回")}</Button>}
+				>
+					<Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t("任务组不存在或已删除")} />
+				</Page>
+			);
+		}
+		return (
+			<EngineGroupDetail
+				group={group}
+				engines={props.engines}
+				onBack={() => setView("list")}
+				onOpenBoard={openBoard}
+				onSend={send}
+			/>
+		);
+	}
 	if (view === "rules") {
 		return (
 			<Page
@@ -540,8 +639,18 @@ export function EnginePage(props: EnginePageProps) {
 					team={view === "create-team"}
 					onSecurityCreated={openBoard}
 					onCancel={() => setView("list")}
-					onSubmit={(inputs) => {
-						for (const input of inputs) send({ type: "engine_create", input });
+					onSubmit={(inputs, group) => {
+						if (group) {
+							send({
+								type: "engine_group_create",
+								name: group.name,
+								concurrency: group.concurrency,
+								inputs,
+								start: group.start,
+							});
+						} else {
+							for (const input of inputs) send({ type: "engine_create", input });
+						}
 						setView("list");
 					}}
 				/>
@@ -564,13 +673,28 @@ export function EnginePage(props: EnginePageProps) {
 		const isLegacy = board.architecture === "legacy";
 		const conclusionOnly = board.kind === "team" && !board.reportTemplate;
 		const scheduled = !isLegacy && board.status === "scheduled";
+		const queued = !isLegacy && board.status === "queued";
 		const running = !isLegacy && board.status === "running";
 		const paused = !isLegacy && board.status === "paused";
 		const pendingStart = enginePendingStart(board);
 		const active = running || (paused && !pendingStart);
+		const boardGroup = board.groupId ? (groups.find((item) => item.id === board.groupId) ?? null) : null;
+		const groupTerminal = boardGroup?.status === "completed" || boardGroup?.status === "stopped";
+		const groupMembers = board.groupId ? props.engines.filter((engine) => engine.groupId === board.groupId) : [];
+		const groupQueuedAhead = queued
+			? groupMembers.filter(
+					(engine) => engine.status === "queued" && (engine.groupSeq ?? 0) < (board.groupSeq ?? 0),
+				).length
+			: 0;
 		// A stopped team keeps its members, board and sessions, so the operator can
-		// pick the work back up; a stopped engagement stays final.
-		const resumable = !isLegacy && (paused || (board.status === "stopped" && board.kind === "team"));
+		// pick the work back up; a stopped engagement stays final. A member of a task
+		// group cannot be resumed on its own once it or its group has stopped.
+		const resumable =
+			!isLegacy &&
+			!queued &&
+			(board.status === "paused"
+				? !groupTerminal
+				: board.status === "stopped" && board.kind === "team" && !board.groupId);
 		const boardSnapshot = props.boards[board.id];
 		const posts = boardSnapshot?.posts ?? [];
 		const coordinator = board.members.find((member) => member.role === "coordinator") ?? null;
@@ -594,6 +718,11 @@ export function EnginePage(props: EnginePageProps) {
 						<Button
 							size="small"
 							onClick={() => {
+								if (board.groupId) {
+									setGroupId(board.groupId);
+									setView("group");
+									return;
+								}
 								if (board.submissionSource === "security-check") setListTab("checks");
 								setView("list");
 							}}
@@ -607,6 +736,23 @@ export function EnginePage(props: EnginePageProps) {
 						<Tag color={engineStatusColor(board)} variant="filled">
 							{engineStatusLabel(board)}
 						</Tag>
+						{boardGroup ? (
+							<Button
+								size="small"
+								type="link"
+								className="engine-workspace__group-link"
+								onClick={() => {
+									setGroupId(boardGroup.id);
+									setView("group");
+								}}
+							>
+								{t("任务组：{name} · 第 {index} / {total} 个", {
+									name: boardGroup.name,
+									index: board.groupSeq ?? "—",
+									total: groupMembers.length,
+								})}
+							</Button>
+						) : null}
 					</Space>
 				}
 				description={`${board.projectName}${t(" · 创建于 {time}", {
@@ -677,6 +823,20 @@ export function EnginePage(props: EnginePageProps) {
 								<Button size="small">{t("停用计划")}</Button>
 							</Popconfirm>
 						) : null}
+						{queued ? (
+							<Popconfirm
+								title={t("取消排队")}
+								description={t("取消后该任务不再启动。确定？")}
+								okText={t("取消排队")}
+								okButtonProps={{ danger: true }}
+								cancelText={t("返回")}
+								onConfirm={() => send({ type: "engine_abort", id: board.id })}
+							>
+								<Button size="small" danger>
+									{t("取消排队")}
+								</Button>
+							</Popconfirm>
+						) : null}
 						{running ? (
 							<Button
 								size="small"
@@ -717,7 +877,7 @@ export function EnginePage(props: EnginePageProps) {
 									{t("终止")}
 								</Button>
 							</Popconfirm>
-						) : (
+						) : !board.groupId ? (
 							<Popconfirm
 								title={t("删除工程")}
 								description={t("删除工程「{name}」？协作记录将一并删除。", { name: board.name })}
@@ -734,11 +894,24 @@ export function EnginePage(props: EnginePageProps) {
 									{t("删除")}
 								</Button>
 							</Popconfirm>
-						)}
+						) : null}
 					</Space>
 				}
 			>
 				<div className="engine-workspace__body">
+					{queued ? (
+						<Alert
+							type="info"
+							showIcon
+							title={t(
+								"排队中：前面还有 {count} 个任务，任务组并发上限 {concurrency}，达到空位后自动启动。",
+								{
+									count: groupQueuedAhead,
+									concurrency: boardGroup?.concurrency ?? 1,
+								},
+							)}
+						/>
+					) : null}
 					{isLegacy ? (
 						<Alert
 							type="info"
@@ -995,33 +1168,44 @@ export function EnginePage(props: EnginePageProps) {
 	}
 
 	// list view
-	const columns: ProColumns<SentinelEngine>[] = [
+	const rawColumns: TableColumnType<EngineListRow>[] = [
 		{
 			title: t("类型"),
 			key: "kind",
-			width: 84,
-			render: (_, engine) =>
-				engine.kind === "team" ? (
+			width: 92,
+			render: (_, row) => {
+				if (row.kind === "group") {
+					return (
+						<Tag icon={<ApartmentOutlined />}>
+							{t("任务组")}
+						</Tag>
+					);
+				}
+				const engine = row.engine;
+				return engine.kind === "team" ? (
 					<Tag color="cyan" variant="filled">
 						{t("蜂群")}
 					</Tag>
 				) : (
 					<Tag>{t("工程")}</Tag>
-				),
+				);
+			},
 		},
 		{
 			title: "来源",
-			dataIndex: "submissionSource",
-			width: 110,
+			key: "submissionSource",
+			width: 90,
 			filters: [
 				{ text: "安全检查", value: "security-check" },
 				{ text: "手动创建", value: "manual" },
 				{ text: "情报", value: "intelligence" },
 				{ text: "开源复现", value: "oss-1day-repro" },
 			],
-			onFilter: (value, engine) => (engine.submissionSource ?? "manual") === value,
-			render: (_, engine) =>
-				engine.submissionSource === "security-check" ? (
+			onFilter: (value, row) => row.kind === "group" || (row.engine.submissionSource ?? "manual") === value,
+			render: (_, row) => {
+				if (row.kind === "group") return <Text type="secondary">—</Text>;
+				const engine = row.engine;
+				return engine.submissionSource === "security-check" ? (
 					<Tag>安全检查</Tag>
 				) : engine.submissionSource === "intelligence" ? (
 					"情报"
@@ -1029,99 +1213,139 @@ export function EnginePage(props: EnginePageProps) {
 					"开源复现"
 				) : (
 					"手动创建"
-				),
+				);
+			},
 		},
 		{
 			title: t("工程"),
-			dataIndex: "name",
 			key: "name",
-			width: 300,
-			render: (_, engine) => (
-				<Space size={6}>
-					<Button
-						type="link"
-						size="small"
-						className="engine-list__name"
-						onClick={(event) => {
-							event.stopPropagation();
-							openBoard(engine.id);
-						}}
-					>
-						{engine.name}
-					</Button>
-					{engine.architecture === "legacy" ? <Tag>{t("只读历史")}</Tag> : null}
-				</Space>
-			),
+			render: (_, row) => {
+				if (row.kind === "group") {
+					const group = row.group;
+					return (
+						<div className="engine-list__group-name">
+							<Space size={6} wrap>
+								<Button
+									type="link"
+									size="small"
+									className="engine-list__name"
+									onClick={(event) => {
+										event.stopPropagation();
+										openGroupModal(group.id);
+									}}
+								>
+									{group.name}
+								</Button>
+								{group.kind === "team" ? (
+									<Tag color="cyan" variant="filled">
+										{t("蜂群")}
+									</Tag>
+								) : (
+									<Tag>{t("工程")}</Tag>
+								)}
+							</Space>
+							{group.pauseNote ? (
+								<Text type="warning" className="engine-list__group-note">
+									<WarningOutlined /> {group.pauseNote}
+								</Text>
+							) : null}
+						</div>
+					);
+				}
+				const engine = row.engine;
+				return (
+					<Space size={6}>
+						<Button
+							type="link"
+							size="small"
+							className="engine-list__name"
+							onClick={(event) => {
+								event.stopPropagation();
+								openBoard(engine.id);
+							}}
+						>
+							{engine.name}
+						</Button>
+						{engine.architecture === "legacy" ? <Tag>{t("只读历史")}</Tag> : null}
+					</Space>
+				);
+			},
 		},
 		{
 			title: t("状态"),
 			key: "status",
-			width: 120,
-			render: (_, engine) => (
-				<Tag color={engineStatusColor(engine)} variant="filled">
-					{engineStatusLabel(engine)}
-				</Tag>
-			),
+			width: 104,
+			render: (_, row) =>
+				row.kind === "group" ? (
+					<Tag color={engineGroupStatusColor(row.group, props.engines)} variant="filled">
+						{engineGroupStatusLabel(row.group, props.engines)}
+					</Tag>
+				) : (
+					<Tag color={engineStatusColor(row.engine)} variant="filled">
+						{engineStatusLabel(row.engine)}
+					</Tag>
+				),
 		},
 		{
 			title: t("进度"),
 			key: "progress",
-			width: 240,
-			render: (_, engine) => {
-				if (engine.architecture === "swarm") {
-					const teamCount = engine.members.filter(
-						(m) => m.role !== "coordinator" && m.status !== "removed",
-					).length;
-					const working = engine.members.filter((m) => m.role !== "coordinator" && m.status === "working").length;
-					const approved = engine.assignments.filter((a) => a.status === "approved").length;
-					const totalAssign = engine.assignments.filter((a) => a.status !== "cancelled").length;
-					const parts = [
-						`${teamCount} 成员`,
-						working > 0 ? `${working} 工作中` : "",
-						totalAssign > 0 ? `分工 ${approved}/${totalAssign}` : "",
-						engine.postCount > 0 ? `${engine.postCount} 黑板` : "",
-					].filter(Boolean);
-					return <Text type="secondary">{parts.join(" · ") || "—"}</Text>;
+			width: 236,
+			render: (_, row) => {
+				if (row.kind === "group") {
+					const counts = engineGroupCounts(row.group, props.engines);
+					return (
+						<Text type="secondary">
+							{`${t("已结束")} ${counts.ended}/${counts.total} · ${t("占用")} ${counts.occupied}/${row.group.concurrency} · ${t("排队 {count}", { count: counts.queued })}`}
+						</Text>
+					);
 				}
-				const done = engine.tasks.filter((task) => task.status === "done").length;
-				const failed = engine.tasks.filter((task) => ["failed", "blocked"].includes(task.status)).length;
-				const parts = [
-					t("{count} 完成", { count: done }),
-					failed > 0 ? t("{count} 失败", { count: failed }) : "",
-				].filter(Boolean);
-				return <Text type="secondary">{parts.join(" · ") || "—"}</Text>;
+				return <Text type="secondary">{engineProgressText(row.engine)}</Text>;
 			},
 		},
 		{
 			title: t("中枢提交"),
 			key: "vulns",
-			width: 110,
-			render: (_, engine) => {
+			width: 84,
+			render: (_, row) => {
 				const count =
-					engine.architecture === "swarm"
-						? engine.members.reduce((sum, member) => sum + member.vulns, 0)
-						: engine.tasks.reduce((sum, task) => sum + task.vulns, 0);
+					row.kind === "group"
+						? engineGroupCounts(row.group, props.engines).members.reduce(
+								(sum, member) => sum + engineSubmittedCount(member),
+								0,
+							)
+						: engineSubmittedCount(row.engine);
 				return <Text>{t("{count} 条", { count })}</Text>;
 			},
 		},
 		{
 			title: t("耗时"),
 			key: "elapsed",
-			width: 110,
-			render: (_, engine) => {
-				const elapsed = engineElapsedMs(engine, Date.now());
+			width: 100,
+			render: (_, row) => {
+				if (row.kind === "group") return <Text type="secondary">—</Text>;
+				const elapsed = engineElapsedMs(row.engine, Date.now());
 				return <Text type="secondary">{elapsed === null ? "—" : formatDuration(elapsed)}</Text>;
 			},
 		},
 		{
 			title: t("创建时间"),
 			key: "createdAt",
-			width: 170,
-			render: (_, engine) => (
-				<Text type="secondary">{new Date(engine.createdAt).toLocaleString("zh-CN", { hour12: false })}</Text>
+			width: 154,
+			render: (_, row) => (
+				<Text type="secondary">
+					{new Date(row.kind === "group" ? row.group.createdAt : row.engine.createdAt).toLocaleString("zh-CN", {
+						hour12: false,
+					})}
+				</Text>
 			),
 		},
 	];
+	const visibleColumns = checksList
+		? rawColumns
+				.filter((column) => column.key !== "submissionSource")
+				.map((column) => (column.key === "name" ? { ...column, title: "检查任务" } : column))
+		: rawColumns;
+	const columns: TableColumnsType<EngineListRow> = visibleColumns;
 
 	return (
 		<Page
@@ -1132,10 +1356,16 @@ export function EnginePage(props: EnginePageProps) {
 				props.hasProject
 					? checksList
 						? `${props.project?.name ?? ""} · ${listedEngines.length} 个检查任务`
-						: t("{project} · {count} 个工程", {
-								project: props.project?.name ?? "",
-								count: listedEngines.length,
-							})
+						: listedGroups.length > 0
+							? t("{project} · {count} 个工程 · {groups} 个任务组", {
+									project: props.project?.name ?? "",
+									count: listedEngines.length,
+									groups: listedGroups.length,
+								})
+							: t("{project} · {count} 个工程", {
+									project: props.project?.name ?? "",
+									count: listedEngines.length,
+								})
 					: t("请先选择项目")
 			}
 			extra={
@@ -1176,20 +1406,12 @@ export function EnginePage(props: EnginePageProps) {
 				</Space>
 			}
 		>
-			<ProTable<SentinelEngine>
+			<Table<EngineListRow>
 				key={listTab}
-				rowKey="id"
+				rowKey="key"
 				size="small"
-				columns={
-					checksList
-						? columns
-								.filter((column) => column.dataIndex !== "submissionSource")
-								.map((column) => (column.key === "name" ? { ...column, title: "检查任务" } : column))
-						: columns
-				}
-				dataSource={listedEngines}
-				search={false}
-				options={false}
+				columns={columns}
+				dataSource={listedRows}
 				pagination={{
 					current: Math.min(page, lastPage),
 					pageSize,
@@ -1201,11 +1423,19 @@ export function EnginePage(props: EnginePageProps) {
 						setPageSize(size);
 					},
 				}}
-				scroll={{ x: 1100 }}
-				onRow={(engine) => ({
-					onClick: () => openBoard(engine.id),
-					style: { cursor: "pointer" },
-				})}
+				scroll={{ x: 900 }}
+				rowClassName={(row) => (row.kind === "group" ? "engine-list__group-row" : "")}
+				onRow={(row) =>
+					row.kind === "group"
+						? {
+								onClick: () => openGroupModal(row.group.id),
+								style: { cursor: "pointer" },
+							}
+						: {
+								onClick: () => openBoard(row.engine.id),
+								style: { cursor: "pointer" },
+							}
+				}
 				locale={{
 					emptyText: props.hasProject
 						? checksList
@@ -1214,7 +1444,291 @@ export function EnginePage(props: EnginePageProps) {
 						: t("工程属于项目：请先在侧栏顶部选择或创建一个项目。"),
 				}}
 			/>
+			{modalGroup ? (
+				<EngineGroupModal
+					group={modalGroup}
+					engines={props.engines}
+					onClose={() => setModalGroupId(null)}
+					onOpenBoard={openBoard}
+					onOpenGroupPage={() => openGroup(modalGroup.id)}
+					onSend={send}
+				/>
+			) : null}
 		</Page>
+	);
+}
+
+/** Task group dialog body. Exported for its test. */
+export function EngineGroupModalBody({
+	group,
+	engines,
+	onClose,
+	onOpenBoard,
+	onOpenGroupPage,
+	onSend,
+}: {
+	group: SentinelEngineGroup;
+	engines: SentinelEngine[];
+	onClose: () => void;
+	onOpenBoard: (engineId: string) => void;
+	onOpenGroupPage: () => void;
+	onSend: (message: unknown) => void;
+}) {
+	const counts = engineGroupCounts(group, engines);
+	const pending = engineGroupPendingStart(group);
+	const dispatchable = group.status === "active" || group.status === "paused";
+	const totalSubmitted = counts.members.reduce((sum, member) => sum + engineSubmittedCount(member), 0);
+	const [concurrencyDraft, setConcurrencyDraft] = useState(group.concurrency);
+	useEffect(() => {
+		setConcurrencyDraft(group.concurrency);
+	}, [group.id, group.concurrency]);
+	const nextConcurrency = Math.max(1, Math.min(Math.floor(concurrencyDraft), Math.max(counts.total, 1)));
+	const memberNote = (member: SentinelEngine): string | null => {
+		if (member.status === "queued") {
+			if (group.status === "active" || group.status === "paused") {
+				return t("前面还有 {count} 个排队任务，达到空位后自动启动", {
+					count: counts.members.filter(
+						(other) => other.status === "queued" && (other.groupSeq ?? 0) < (member.groupSeq ?? 0),
+					).length,
+				});
+			}
+			return t("排队中");
+		}
+		if (member.pauseNote) return member.pauseNote;
+		if (member.status === "paused") return t("占用名额");
+		return null;
+	};
+	const memberColumns: TableColumnsType<SentinelEngine> = [
+		{
+			title: t("序号"),
+			key: "seq",
+			width: 56,
+			render: (_, member) => <span className="engine-group-modal__seq">#{member.groupSeq ?? "—"}</span>,
+		},
+		{
+			title: t("任务"),
+			key: "name",
+			render: (_, member) => {
+				const note = memberNote(member);
+				return (
+					<div className="engine-group-modal__task">
+						<Button
+							type="link"
+							size="small"
+							className="engine-group-modal__name"
+							onClick={(event) => {
+								event.stopPropagation();
+								onOpenBoard(member.id);
+							}}
+						>
+							{member.name}
+						</Button>
+						{note ? (
+							<span
+								className={`engine-group-modal__note${member.status === "paused" ? " is-warning" : ""}`}
+							>
+								{note}
+							</span>
+						) : null}
+					</div>
+				);
+			},
+		},
+		{
+			title: t("状态"),
+			key: "status",
+			width: 96,
+			render: (_, member) => (
+				<Tag color={engineStatusColor(member)} variant="filled">
+					{engineStatusLabel(member)}
+				</Tag>
+			),
+		},
+		{
+			title: t("进度"),
+			key: "progress",
+			width: 232,
+			render: (_, member) => <Text type="secondary">{engineProgressText(member)}</Text>,
+		},
+		{
+			title: t("中枢提交"),
+			key: "vulns",
+			width: 80,
+			render: (_, member) => <Text>{t("{count} 条", { count: engineSubmittedCount(member) })}</Text>,
+		},
+		{
+			title: t("耗时"),
+			key: "elapsed",
+			width: 76,
+			render: (_, member) => {
+				const elapsed = engineElapsedMs(member, Date.now());
+				return <Text type="secondary">{elapsed === null ? "—" : formatDuration(elapsed)}</Text>;
+			},
+		},
+		{
+			title: t("创建时间"),
+			key: "createdAt",
+			width: 160,
+			render: (_, member) => (
+				<Text type="secondary">{new Date(member.createdAt).toLocaleString("zh-CN", { hour12: false })}</Text>
+			),
+		},
+	];
+	return (
+		<div className="engine-group-modal__body">
+			{group.pauseNote ? (
+				<Alert type="warning" showIcon className="engine-group-modal__alert" title={group.pauseNote} />
+			) : null}
+			{counts.occupied > group.concurrency ? (
+				<Alert
+					type="warning"
+					showIcon
+					className="engine-group-modal__alert"
+					title={t(
+						"当前占用的名额（运行中 + 已暂停）为 {occupied} 个，超过并发上限 {concurrency} 个；不会启动新的排队任务，直到占用降到上限以下。",
+						{ occupied: counts.occupied, concurrency: group.concurrency },
+					)}
+				/>
+			) : null}
+			<div className="engine-group-modal__meta">
+				<span>{t("共 {count} 个任务", { count: counts.total })}</span>
+				<span className="engine-group-modal__sep">·</span>
+				<span>{t("并发上限 {concurrency}", { concurrency: group.concurrency })}</span>
+				<span className="engine-group-modal__sep">·</span>
+				<span>
+					{t("占用名额")} <b>{`${counts.occupied} / ${group.concurrency}`}</b>
+				</span>
+				<span className="engine-group-modal__sep">·</span>
+				<span>{t("排队 {count}", { count: counts.queued })}</span>
+				<span className="engine-group-modal__sep">·</span>
+				<span>
+					{t("已结束")} <b>{`${counts.ended} / ${counts.total}`}</b>（<b>{`${counts.percent}%`}</b>）
+				</span>
+				<span className="engine-group-modal__sep">·</span>
+				<span>
+					{t("中枢提交")} <b>{t("{count} 条", { count: totalSubmitted })}</b>
+				</span>
+			</div>
+			<Table<SentinelEngine>
+				className="engine-group-modal__table"
+				rowKey="id"
+				size="small"
+				columns={memberColumns}
+				dataSource={counts.members}
+				pagination={false}
+				scroll={{ x: 780, y: 360 }}
+				onRow={(member) => ({
+					onClick: () => onOpenBoard(member.id),
+					style: { cursor: "pointer" },
+				})}
+				locale={{ emptyText: t("（暂无）") }}
+			/>
+			<div className="engine-group-modal__footer">
+				<div className="engine-group-modal__footer-left">
+					{dispatchable ? (
+						<>
+							<span>{t("并发上限")}</span>
+							<InputNumber
+								size="small"
+								min={1}
+								max={Math.max(counts.total, 1)}
+								value={nextConcurrency}
+								disabled={counts.total === 0}
+								aria-label={t("任务并发上限")}
+								style={{ width: 76 }}
+								onChange={(value) => setConcurrencyDraft(value ?? 1)}
+							/>
+							<Button
+								size="small"
+								disabled={counts.total === 0 || nextConcurrency === group.concurrency}
+								onClick={() =>
+									onSend({
+										type: "engine_group_set_concurrency",
+										id: group.id,
+										concurrency: nextConcurrency,
+									})
+								}
+							>
+								{t("应用并发")}
+							</Button>
+						</>
+					) : (
+						<span>{t("并发上限 {concurrency}", { concurrency: group.concurrency })}</span>
+					)}
+					<Button type="link" size="small" className="engine-group-modal__details" onClick={onOpenGroupPage}>
+						{t("完整详情")}
+					</Button>
+				</div>
+				<div className="engine-group-modal__footer-right">
+					<Button onClick={onClose}>{t("关闭")}</Button>
+					{group.status === "active" ? (
+						<Button onClick={() => onSend({ type: "engine_group_pause", id: group.id })}>
+							{t("暂停调度")}
+						</Button>
+					) : null}
+					{group.status === "paused" ? (
+						<Button
+							type="primary"
+							onClick={() => onSend({ type: "engine_group_resume", id: group.id })}
+						>
+							{pending ? t("启动任务组") : t("继续调度")}
+						</Button>
+					) : null}
+				</div>
+			</div>
+		</div>
+	);
+}
+
+/** The task group dialog. */
+export function EngineGroupModal({
+	group,
+	engines,
+	onClose,
+	onOpenBoard,
+	onOpenGroupPage,
+	onSend,
+}: {
+	group: SentinelEngineGroup;
+	engines: SentinelEngine[];
+	onClose: () => void;
+	onOpenBoard: (engineId: string) => void;
+	onOpenGroupPage: () => void;
+	onSend: (message: unknown) => void;
+}) {
+	return (
+		<Modal
+			open
+			width={940}
+			onCancel={onClose}
+			footer={null}
+			destroyOnHidden
+			className="engine-group-modal"
+			title={
+				<Space size={8} wrap>
+					<Text strong>{group.name}</Text>
+					{group.kind === "team" ? (
+						<Tag color="cyan" variant="filled">
+							{t("蜂群")}
+						</Tag>
+					) : (
+						<Tag>{t("工程")}</Tag>
+					)}
+					<Tag color={engineGroupStatusColor(group, engines)} variant="filled">
+						{engineGroupStatusLabel(group, engines)}
+					</Tag>
+				</Space>
+			}
+		>
+			<EngineGroupModalBody
+				group={group}
+				engines={engines}
+				onClose={onClose}
+				onOpenBoard={onOpenBoard}
+				onOpenGroupPage={onOpenGroupPage}
+				onSend={onSend}
+			/>
+		</Modal>
 	);
 }
 
@@ -2043,8 +2557,11 @@ export function CreateEngineForm(props: {
 	project: SentinelProjectInfo | null;
 	judgeAvailable: boolean;
 	onCancel(): void;
-	/** Submits one create input normally, or one per split line when split mode is on. */
-	onSubmit(inputs: SentinelEngineCreateInput[]): void;
+	/** Submits one create input normally, or a split task group with its settings when split mode is on. */
+	onSubmit(
+		inputs: SentinelEngineCreateInput[],
+		group?: { name: string; concurrency: number; start: "now" | "manual" },
+	): void;
 }) {
 	type WizardStep = 1 | 2 | 3 | 4;
 	const team = props.team === true;
@@ -2125,6 +2642,8 @@ export function CreateEngineForm(props: {
 	}, [gateMode]);
 	const [startMode, setStartMode] = useState<"now" | "scheduled" | "manual">("now");
 	const [scheduleDraft, setScheduleDraft] = useState<ScheduleDraft>(() => emptyScheduleDraft());
+	const [groupName, setGroupName] = useState("");
+	const [groupConcurrency, setGroupConcurrency] = useState(3);
 	const [formError, setFormError] = useState<string | null>(null);
 
 	const enabledPresets = props.presets.filter((preset) => preset.enabled);
@@ -2139,9 +2658,20 @@ export function CreateEngineForm(props: {
 	const splitLines = splitTaskLines(team ? brief : targets);
 	const splitCount = splitLines.length;
 	const splitActive = !props.securityCheck && splitMode && splitCount >= 2;
+	const defaultGroupName = name.trim()
+		? getLanguage() === "en"
+			? `${name.trim()} task group`
+			: `${name.trim()} 任务组`
+		: "";
+	const effectiveGroupConcurrency = splitActive
+		? Math.max(1, Math.min(groupConcurrency, splitCount))
+		: groupConcurrency;
 	useEffect(() => {
 		if (splitMode && splitCount < 2) setSplitMode(false);
 	}, [splitMode, splitCount]);
+	useEffect(() => {
+		if (splitActive && startMode === "scheduled") setStartMode("now");
+	}, [splitActive, startMode]);
 	const stepMeta = props.securityCheck
 		? [
 				{ step: 1 as const, title: "选择规则", hint: "检查内容" },
@@ -2212,7 +2742,7 @@ export function CreateEngineForm(props: {
 		if (!props.securityCheck && !team && !selectedDoctrine) return "请选择一个指挥思路";
 		if (!props.securityCheck && !team && !reportChoice) return t("请选择报告类型和模板");
 		if (team && reportEnabled && !reportChoice) return t("请选择报告类型和模板");
-		if (startMode === "scheduled") {
+		if (!splitActive && startMode === "scheduled") {
 			const parsed = parseScheduleDraft(scheduleDraft);
 			return parsed.schedule ? null : (parsed.error ?? t("定时计划无效"));
 		}
@@ -2270,8 +2800,8 @@ export function CreateEngineForm(props: {
 				return;
 			}
 		}
-		const parsed = startMode === "scheduled" ? parseScheduleDraft(scheduleDraft) : {};
-		if (startMode === "scheduled" && !parsed.schedule) {
+		const parsed = !splitActive && startMode === "scheduled" ? parseScheduleDraft(scheduleDraft) : {};
+		if (!splitActive && startMode === "scheduled" && !parsed.schedule) {
 			setFormError(parsed.error ?? t("定时计划无效"));
 			return;
 		}
@@ -2319,14 +2849,23 @@ export function CreateEngineForm(props: {
 					...(startMode === "manual" ? { manualStart: true } : {}),
 				};
 		if (!props.securityCheck) {
-			const inputs = splitActive
-				? buildSplitCreateInputs(input, splitTaskLines(team ? brief : targets), {
-						acceptanceGoal,
-						attachments,
-						projectId: props.project?.id ?? "",
-					})
-				: [input];
-			props.onSubmit(inputs);
+			if (splitActive) {
+				const baseInput: SentinelEngineCreateInput = { ...input };
+				delete baseInput.schedule;
+				delete baseInput.manualStart;
+				const inputs = buildSplitCreateInputs(baseInput, splitTaskLines(team ? brief : targets), {
+					acceptanceGoal,
+					attachments,
+					projectId: props.project?.id ?? "",
+				});
+				props.onSubmit(inputs, {
+					name: groupName.trim() || defaultGroupName || t("任务组"),
+					concurrency: Math.max(1, Math.min(groupConcurrency, inputs.length)),
+					start: startMode === "manual" ? "manual" : "now",
+				});
+				return;
+			}
+			props.onSubmit([input]);
 			return;
 		}
 		const body = {
@@ -2391,24 +2930,26 @@ export function CreateEngineForm(props: {
 				? splitActive
 					? t("拆分并保存 {count} 个计划 →", { count: splitCount })
 					: t("保存计划")
-				: startMode === "manual"
-					? props.securityCheck
+				: props.securityCheck
+					? startMode === "manual"
 						? t("保存检查")
-						: team
-							? splitActive
-								? t("拆分并保存 {count} 个蜂群 →", { count: splitCount })
-								: t("保存蜂群")
-							: splitActive
-								? t("拆分并保存 {count} 个工程 →", { count: splitCount })
+						: "提交检查"
+					: splitActive
+						? startMode === "manual"
+							? t("拆分并保存任务组（{count} 个任务 · 并发 {concurrency}）→", {
+									count: splitCount,
+									concurrency: effectiveGroupConcurrency,
+								})
+							: t("拆分并启动任务组（{count} 个任务 · 并发 {concurrency}）→", {
+									count: splitCount,
+									concurrency: effectiveGroupConcurrency,
+								})
+						: startMode === "manual"
+							? team
+								? t("保存蜂群")
 								: t("保存工程")
-					: props.securityCheck
-						? "提交检查"
-						: team
-							? splitActive
-								? t("拆分并启动 {count} 个蜂群 →", { count: splitCount })
-								: t("启动蜂群 →")
-							: splitActive
-								? t("拆分并启动 {count} 个工程 →", { count: splitCount })
+							: team
+								? t("启动蜂群 →")
 								: t("启动工程 →");
 
 	const splitButton = (
@@ -2420,19 +2961,17 @@ export function CreateEngineForm(props: {
 					<span>
 						{team
 							? t(
-									"按「一行一条」拆成多个独立蜂群：每行各创建一个蜂群，其余配置沿用当前表单；空行忽略，至少 2 行，名称自动编号为「原名 1、原名 2…」。",
+									"按「一行一条」拆成多个蜂群任务：每行各创建一个任务，其余配置沿用当前表单；空行忽略，至少 2 行，名称自动编号为「原名 1、原名 2…」。这些任务归入同一个任务组，按任务并发上限排队启动。",
 								)
 							: t(
-									"按「一行一条」拆成多个独立工程：每行各创建一个工程，其余配置沿用当前表单；空行忽略，至少 2 行，名称自动编号为「原名 1、原名 2…」。",
+									"按「一行一条」拆成多个工程任务：每行各创建一个任务，其余配置沿用当前表单；空行忽略，至少 2 行，名称自动编号为「原名 1、原名 2…」。这些任务归入同一个任务组，按任务并发上限排队启动。",
 								)}
 					</span>
 					<span className="enginewiz-split-tip__hint">
 						{splitActive
 							? t("已开启拆分，再次点击可取消。")
 							: splitCount >= 2
-								? team
-									? t("当前可拆为 {count} 个蜂群，点击开启。", { count: splitCount })
-									: t("当前可拆为 {count} 个工程，点击开启。", { count: splitCount })
+								? t("当前可拆为 {count} 个任务，点击开启。", { count: splitCount })
 								: team
 									? t("当前不足 2 行任务，至少写 2 行才能拆分。")
 									: t("当前不足 2 行目标，至少写 2 行才能拆分。")}
@@ -2461,8 +3000,8 @@ export function CreateEngineForm(props: {
 	const splitStatus = splitActive ? (
 		<Text type="secondary" className="enginewiz-split-status">
 			{team
-				? t("已开启拆分：将创建 {count} 个独立蜂群", { count: splitCount })
-				: t("已开启拆分：将创建 {count} 个独立工程", { count: splitCount })}
+				? t("已开启拆分：将创建 {count} 个蜂群任务并归入一个任务组", { count: splitCount })
+				: t("已开启拆分：将创建 {count} 个工程任务并归入一个任务组", { count: splitCount })}
 		</Text>
 	) : null;
 
@@ -2794,12 +3333,20 @@ export function CreateEngineForm(props: {
 										className="ui-page__alert"
 										title={
 											team
-												? t("拆分任务已开启：将创建 {count} 个独立蜂群，并沿用本页配置。", {
-														count: splitCount,
-													})
-												: t("拆分任务已开启：将创建 {count} 个独立工程，并沿用本页配置。", {
-														count: splitCount,
-													})
+												? t(
+														"拆分任务已开启：将创建 {count} 个蜂群任务并归入一个任务组，沿用本页配置；同时最多运行 {concurrency} 个。",
+														{
+															count: splitCount,
+															concurrency: effectiveGroupConcurrency,
+														},
+													)
+												: t(
+														"拆分任务已开启：将创建 {count} 个工程任务并归入一个任务组，沿用本页配置；同时最多运行 {concurrency} 个。",
+														{
+															count: splitCount,
+															concurrency: effectiveGroupConcurrency,
+														},
+													)
 										}
 									/>
 								) : null}
@@ -2862,6 +3409,55 @@ export function CreateEngineForm(props: {
 											</Text>
 										</SettingsGroup>
 									) : null}
+									{splitActive ? (
+										<SettingsGroup
+											title={t("任务组")}
+											note={t("并发 {concurrency} / {count}", {
+												concurrency: effectiveGroupConcurrency,
+												count: splitCount,
+											})}
+										>
+											<div className="enginewiz-limits">
+												<LimitField label={t("任务组名称")}>
+													<Input
+														value={groupName}
+														placeholder={defaultGroupName || t("任务组名称")}
+														onChange={(event) => {
+															setGroupName(event.target.value);
+															setFormError(null);
+														}}
+													/>
+												</LimitField>
+												<LimitField label={t("任务并发上限")}>
+													<InputNumber
+														min={1}
+														max={splitCount}
+														style={{ width: "100%" }}
+														value={effectiveGroupConcurrency}
+														onChange={(value) => {
+															setGroupConcurrency(value ?? 1);
+															setFormError(null);
+														}}
+													/>
+												</LimitField>
+											</div>
+											<Text type="secondary" className="enginewiz-hint">
+												{t(
+													"共 {count} 个任务，最多同时运行 {concurrency} 个；其余 {queued} 个按顺序排队，每完成或终止一个自动补入下一个。",
+													{
+														count: splitCount,
+														concurrency: effectiveGroupConcurrency,
+														queued: Math.max(0, splitCount - effectiveGroupConcurrency),
+													},
+												)}
+											</Text>
+											<Text type="secondary" className="enginewiz-hint">
+												{t(
+													"运行中和已暂停的任务都占名额；暂停任务组只暂停调度，不影响正在运行的任务。",
+												)}
+											</Text>
+										</SettingsGroup>
+									) : null}
 									<SettingsGroup
 										title={t("启动方式")}
 										note={t("时区 {timezone}", { timezone: browserTimezone() })}
@@ -2875,10 +3471,15 @@ export function CreateEngineForm(props: {
 											}}
 											options={[
 												{ value: "now", label: t("立即启动") },
-												{ value: "scheduled", label: t("定时启动") },
+												{ value: "scheduled", label: t("定时启动"), disabled: splitActive },
 												{ value: "manual", label: t("手动启动") },
 											]}
 										/>
+										{splitActive ? (
+											<Text type="secondary" className="enginewiz-hint">
+												{t("拆分出的任务组只支持立即启动或手动启动，不支持定时启动。")}
+											</Text>
+										) : null}
 										{startMode === "scheduled" ? (
 											<div className="enginewiz-schedule">
 												<ScheduleFields
@@ -2958,6 +3559,13 @@ export function CreateEngineForm(props: {
 												</LimitField>
 											</div>
 										</div>
+										{splitActive ? (
+											<Text type="secondary" className="enginewiz-hint">
+												{t(
+													"这里的执行上限作用于每个任务自身；任务组同时运行几个任务由「任务并发上限」决定。",
+												)}
+											</Text>
+										) : null}
 									</SettingsGroup>
 
 									<SettingsGroup
@@ -3042,14 +3650,25 @@ export function CreateEngineForm(props: {
 									)}
 									<Space size={24} wrap>
 										{splitActive ? (
-											<Text type="secondary">
-												{t("拆分")}{" "}
-												<Text strong>
-													{team
-														? t("{count} 个蜂群", { count: splitCount })
-														: t("{count} 个工程", { count: splitCount })}
+											<>
+												<Text type="secondary">
+													{t("拆分")}{" "}
+													<Text strong>
+														{team
+															? t("{count} 个蜂群任务", { count: splitCount })
+															: t("{count} 个工程任务", { count: splitCount })}
+													</Text>
 												</Text>
-											</Text>
+												<Text type="secondary">
+													{t("任务组")}{" "}
+													<Text strong>
+														{groupName.trim() || defaultGroupName || t("任务组")}
+													</Text>
+												</Text>
+												<Text type="secondary">
+													{t("并发")} <Text strong>{effectiveGroupConcurrency}</Text>
+												</Text>
+											</>
 										) : null}
 										{team ? (
 											<Text type="secondary">
@@ -3123,6 +3742,13 @@ export function CreateEngineForm(props: {
 												: "启动后由协调者组建执行者团队并通过共享黑板协作（已关闭独立验证者）；操作员保留暂停、恢复、终止、追加目标和向协调者追加要求。手动操作会停用后续定时计划。",
 											)}
 								</Text>
+								{splitActive ? (
+									<Text type="secondary">
+										{t(
+											"任务组按并发上限依次启动；可随时暂停调度、调整并发上限或终止任务组。",
+										)}
+									</Text>
+								) : null}
 							</>
 						) : null}
 

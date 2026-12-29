@@ -2,7 +2,7 @@
 	"$schema": "https://json-schema.org/draft/2020-12/schema",
 	"$comment": "由 scripts/generate-contract-api.mjs 生成，不要手改。WebSocket `/ws` 上每一种消息的结构、样例和服务端的回应。",
 	"title": "全链哨兵 WebSocket 消息",
-	"description": "一帧一条 JSON 对象，`type` 是消息名，其余字段平铺在同一层。`messages.client` 是浏览器发给服务端的 255 种，`messages.server` 是服务端发给浏览端的 137 种。\n每条的 `schema` 指向 `$defs` 里的 JSON Schema（draft 2020-12），`example` 是一个符合它的样例。\n上行消息另有 `replies`（只回给发出消息的连接的消息）、`broadcasts`（发给所有连接的消息）、`failures`（处理失败时回的 `error` 文案）；\n下行消息另有 `sentWhen`（什么情况下发出）。`domain` 是功能域，完整说明在 docs/contract/websocket/<domain>.md。\n每种消息的完整说明在 docs/contract/websocket/ 下，先读 connection.md。",
+	"description": "一帧一条 JSON 对象，`type` 是消息名，其余字段平铺在同一层。`messages.client` 是浏览器发给服务端的 261 种，`messages.server` 是服务端发给浏览端的 138 种。\n每条的 `schema` 指向 `$defs` 里的 JSON Schema（draft 2020-12），`example` 是一个符合它的样例。\n上行消息另有 `replies`（只回给发出消息的连接的消息）、`broadcasts`（发给所有连接的消息）、`failures`（处理失败时回的 `error` 文案）；\n下行消息另有 `sentWhen`（什么情况下发出）。`domain` 是功能域，完整说明在 docs/contract/websocket/<domain>.md。\n每种消息的完整说明在 docs/contract/websocket/ 下，先读 connection.md。",
 	"connection": {
 		"path": "/ws",
 		"url": "{{wsHost}}/ws",
@@ -142,8 +142,8 @@
 		"engine": {
 			"title": "工程模式",
 			"document": "../websocket/engine.md",
-			"client": 22,
-			"server": 11
+			"client": 28,
+			"server": 12
 		},
 		"plugins": {
 			"title": "插件与插件主机",
@@ -4470,6 +4470,189 @@
 					}
 				}
 			},
+			"engine_group_create": {
+				"domain": "engine",
+				"description": "一次创建一个任务组，并把拆出来的多个任务按顺序放进队列。组内的任务一开始都是 `queued`（尚未启动，`startedAt` 为 `null`），任务组按 `concurrency` 并发上限自动调度：只有 `running` 和 `paused` 的任务占名额，`queued` 不占；名额空出时按组内顺序（`groupSeq`）启动下一个。已暂停（`paused`）的任务也继续占名额，直到它被继续、终止或重新完成。",
+				"fields": "`name`：string；`concurrency`：number；`inputs`：SentinelEngineCreateInput[]；`start`：`\"now\" | \"manual\"`（可选）",
+				"replies": [
+					"error"
+				],
+				"broadcasts": [
+					"environment",
+					"engines",
+					"engine_group_update",
+					"engine_update",
+					"sessions"
+				],
+				"failures": "`未配置配置目录，无法使用工程模式`、`请先创建或选择一个项目，工程属于项目`、`环境检查未通过`、`Docker 环境不可用（{detail}）。请在「设置 → 环境」中修复后复检。`、`任务组名称不能为空`、`任务组至少需要 2 个任务`、`任务组内任务不能单独设置启动方式`、`任务组内任务的类型必须一致`、`任务组并发上限超出范围`、`工程能力开关格式错误`、`验证者开关格式错误`、`工程名称不能为空`、`请填写蜂群名称`、`请填写任务说明`、`目标列表不能为空（一行一个目标，可带备注）`、`请至少选择一个指挥思路`、`未配置守门模型：请在 设置 → 模型 给「守门模型」选一条模型（或让它跟随主模型）后再选「AI 裁判」`、`请选择报告类型和模板`、`报告模板不存在或已删除，请重新选择。`",
+				"schema": {
+					"$ref": "#/$defs/Ws.client.engine_group_create"
+				},
+				"example": {
+					"type": "engine_group_create",
+					"name": "示例文本",
+					"concurrency": 2,
+					"inputs": [
+						{
+							"kind": "team",
+							"brief": "示例文本",
+							"name": "示例文本 1",
+							"presetIds": [
+								"preset-1"
+							],
+							"presetOptional": false,
+							"verifiersEnabled": false,
+							"limits": {
+								"concurrency": 2,
+								"roundLimit": 3,
+								"tokenLimit": 3,
+								"timeLimitMin": 3,
+								"maxRetries": 100
+							},
+							"gateMode": "ai",
+							"capabilities": {
+								"droid": false,
+								"ios": false,
+								"credentials": true,
+								"localBoard": false,
+								"hives": false
+							}
+						},
+						{
+							"kind": "team",
+							"brief": "示例文本",
+							"name": "示例文本 2",
+							"presetIds": [
+								"preset-1"
+							],
+							"presetOptional": false,
+							"verifiersEnabled": false,
+							"limits": {
+								"concurrency": 2,
+								"roundLimit": 3,
+								"tokenLimit": 3,
+								"timeLimitMin": 3,
+								"maxRetries": 100
+							},
+							"gateMode": "ai",
+							"capabilities": {
+								"droid": false,
+								"ios": false,
+								"credentials": true,
+								"localBoard": false,
+								"hives": false
+							}
+						}
+					],
+					"start": "now"
+				}
+			},
+			"engine_group_set_concurrency": {
+				"domain": "engine",
+				"description": "调整任务组的并发上限。只对 `active` 或 `paused` 的任务组有效；`completed` 或 `stopped` 的任务组回 `已完成或已终止的任务组不能调整并发上限`。`concurrency` 必须是 1 到组内任务数之间的整数，否则回 `任务组并发上限超出范围`；与当前值相同则不做任何事。",
+				"fields": "`id`：string；`concurrency`：number",
+				"replies": [
+					"error"
+				],
+				"broadcasts": [
+					"engines",
+					"engine_group_update",
+					"engine_update",
+					"sessions"
+				],
+				"failures": "`未配置配置目录，无法使用工程模式`、`任务组不存在`、`已完成或已终止的任务组不能调整并发上限`、`任务组并发上限超出范围`",
+				"schema": {
+					"$ref": "#/$defs/Ws.client.engine_group_set_concurrency"
+				},
+				"example": {
+					"type": "engine_group_set_concurrency",
+					"id": "group-1",
+					"concurrency": 2
+				}
+			},
+			"engine_group_pause": {
+				"domain": "engine",
+				"description": "只暂停任务组的调度，不停止正在运行的任务：已经在运行或已暂停的成员保持原状并继续占名额，排队中的任务不会启动。只有 `active` 的任务组可以暂停；其他状态回 `只有调度中的任务组才能暂停调度`。暂停后 `pauseNote` 为「操作员暂停调度」。之后用 `engine_group_resume` 继续调度；暂停期间成员自然结束，全部成员都结束时任务组也会自动变为 `completed`。",
+				"fields": "`id`：string",
+				"replies": [
+					"error"
+				],
+				"broadcasts": [
+					"engines",
+					"engine_group_update"
+				],
+				"failures": "`未配置配置目录，无法使用工程模式`、`任务组不存在`、`只有调度中的任务组才能暂停调度`",
+				"schema": {
+					"$ref": "#/$defs/Ws.client.engine_group_pause"
+				},
+				"example": {
+					"type": "engine_group_pause",
+					"id": "group-1"
+				}
+			},
+			"engine_group_resume": {
+				"domain": "engine",
+				"description": "启动一个手动保存、尚未启动的任务组，或恢复一个暂停调度的任务组。`stopped` 回 `任务组已终止，不能继续`，`completed` 回 `任务组已结束，不能继续`，已经 `active` 时直接返回（不重复触发调度）。首次启动会记录 `startedAt`；恢复时清除 `pauseNote` 与 `endedAt`，状态回到 `active`，然后立刻按组内顺序补位启动排队任务。",
+				"fields": "`id`：string",
+				"replies": [
+					"error"
+				],
+				"broadcasts": [
+					"engines",
+					"engine_group_update",
+					"engine_update",
+					"sessions"
+				],
+				"failures": "`未配置配置目录，无法使用工程模式`、`环境检查未通过`、`Docker 环境不可用（{detail}）。请在「设置 → 环境」中修复后复检。`、`任务组不存在`、`任务组已终止，不能继续`、`任务组已结束，不能继续`",
+				"schema": {
+					"$ref": "#/$defs/Ws.client.engine_group_resume"
+				},
+				"example": {
+					"type": "engine_group_resume",
+					"id": "group-1"
+				}
+			},
+			"engine_group_stop": {
+				"domain": "engine",
+				"description": "终止整个任务组：先把任务组本身标记为 `stopped`（`pauseNote` 为「操作员终止任务组」，记录 `endedAt`），再终止所有 `running` 与 `paused` 成员，并把 `queued` 成员直接标记为 `stopped`（`pauseNote` 为「任务组已终止，任务未启动」）。终止后任务组不能恢复，也不能再调整并发上限；`completed` 或 `stopped` 的任务组回 `已完成或已终止的任务组不能终止`。任务组内成员也可以按单任务规则单独终止，但整组终止请用这条消息。",
+				"fields": "`id`：string",
+				"replies": [
+					"error"
+				],
+				"broadcasts": [
+					"engines",
+					"engine_group_update",
+					"engine_update",
+					"sessions"
+				],
+				"failures": "`未配置配置目录，无法使用工程模式`、`任务组不存在`、`已完成或已终止的任务组不能终止`",
+				"schema": {
+					"$ref": "#/$defs/Ws.client.engine_group_stop"
+				},
+				"example": {
+					"type": "engine_group_stop",
+					"id": "group-1"
+				}
+			},
+			"engine_group_delete": {
+				"domain": "engine",
+				"description": "删除一个已结束的任务组，以及组内全部任务（成员、黑板消息、分工、成果、复核记录与报告版本一并删除）。只允许删除 `completed` 或 `stopped` 的任务组，否则回 `只有已终止或已完成的任务组才能删除`。删除后任务组从列表消失，相关任务也不能再单独访问。",
+				"fields": "`id`：string",
+				"replies": [
+					"error"
+				],
+				"broadcasts": [
+					"engines"
+				],
+				"failures": "`未配置配置目录，无法使用工程模式`、`任务组不存在`、`只有已终止或已完成的任务组才能删除`",
+				"schema": {
+					"$ref": "#/$defs/Ws.client.engine_group_delete"
+				},
+				"example": {
+					"type": "engine_group_delete",
+					"id": "group-1"
+				}
+			},
 			"engine_set_gate_mode": {
 				"domain": "engine",
 				"description": "设置一个工程的命令门模式，也就是成员的命令执行前过什么：`auto` 直接执行，`ai` 每条命令先由守门模型判定，`rule-block` 只有命中危险命令规则的命令被拦截，`rule-ai` 只有命中的命令交给守门模型判定。规则本身在 [command-rules.md](command-rules.md)。",
@@ -4583,7 +4766,7 @@
 					"error"
 				],
 				"broadcasts": [],
-				"failures": "`环境检查未通过`、`Docker 环境不可用（{detail}）。请在「设置 → 环境」中修复后复检。`、`工程不存在`、`只有已暂停的工程或已终止的蜂群才能继续`、`工程还没有报告模板：请先选择报告类型和模板`、`协调者模型未配置：请先在「设置 → 模型 → 工程角色分配」给「协调者」选择模型（或让它跟随主模型）`",
+				"failures": "`环境检查未通过`、`Docker 环境不可用（{detail}）。请在「设置 → 环境」中修复后复检。`、`工程不存在`、`只有已暂停的工程或已终止的蜂群才能继续`、`工程还没有报告模板：请先选择报告类型和模板`、`协调者模型未配置：请先在「设置 → 模型 → 工程角色分配」给「协调者」选择模型（或让它跟随主模型）`、`任务正在任务组排队，达到并发上限后会自动启动`、`任务组内已终止的任务不能单独继续`、`任务组已终止，不能继续任务`、`任务组已结束，不能继续任务`",
 				"schema": {
 					"$ref": "#/$defs/Ws.client.engine_resume"
 				},
@@ -4659,14 +4842,14 @@
 			},
 			"engine_delete": {
 				"domain": "engine",
-				"description": "删除一个工程。工程的成员、黑板消息、分工、成果、复核记录和各版总报告一并删除；运行中的工程先终止。",
+				"description": "删除一个工程。工程的成员、黑板消息、分工、成果、复核记录和各版总报告一并删除；运行中的工程先终止。任务组内的任务不能单独删除，会回 `任务组内的任务不能单独删除，请在任务组中管理`；删除整个任务组用 `engine_group_delete`。",
 				"fields": "`id`：string",
 				"replies": [],
 				"broadcasts": [
 					"engines",
 					"sessions"
 				],
-				"failures": "`工程不存在`",
+				"failures": "`工程不存在`、`任务组内的任务不能单独删除，请在任务组中管理`",
 				"schema": {
 					"$ref": "#/$defs/Ws.client.engine_delete"
 				},
@@ -10525,6 +10708,8 @@
 						"projectId": "project-1",
 						"projectName": "示例文本",
 						"name": "示例文本",
+						"groupId": "group-1",
+						"groupSeq": 1,
 						"status": "completed",
 						"pauseNote": "示例文本",
 						"targets": [
@@ -10746,6 +10931,31 @@
 								"autoResume": true
 							}
 						]
+					}
+				}
+			},
+			"engine_group_update": {
+				"domain": "engine",
+				"description": "一个任务组的调度状态、并发上限、暂停说明或起止时间发生了变化。`group` 是完整的任务组：`id`、所属项目 `projectId`/`projectName`、名称 `name`、任务类型 `kind`（`engagement` 或 `team`）、并发上限 `concurrency`、状态 `status`（`active` 调度中、`paused` 已暂停调度、`completed` 全部成员已结束、`stopped` 已终止）、暂停说明 `pauseNote`、创建时间 `createdAt`、首次开始调度时间 `startedAt`（手动保存未启动时为 `null`）与结束时间 `endedAt`。`pauseNote` 会写明暂停原因（操作员暂停调度、启动前环境检查失败、某个任务启动失败、已保存等待手动启动等）。",
+				"fields": "`group`：SentinelEngineGroup",
+				"sentWhen": "任务组状态、并发上限、暂停说明或起止时间变化时由工程管理器广播；`engine_group_create`、`engine_group_set_concurrency`、`engine_group_pause`、`engine_group_resume`、`engine_group_stop` 直接触发；成员全部结束、启动前环境检查失败或成员启动失败导致任务组变化时也会广播",
+				"schema": {
+					"$ref": "#/$defs/Ws.server.engine_group_update"
+				},
+				"example": {
+					"type": "engine_group_update",
+					"group": {
+						"id": "group-1",
+						"projectId": "project-1",
+						"projectName": "示例文本",
+						"name": "示例文本",
+						"kind": "team",
+						"concurrency": 2,
+						"status": "active",
+						"pauseNote": null,
+						"createdAt": 1763973000000,
+						"startedAt": 1763973000000,
+						"endedAt": null
 					}
 				}
 			},
@@ -11084,9 +11294,9 @@
 			},
 			"engines": {
 				"domain": "engine",
-				"description": "工程列表。每个工程的 `reportTemplate` 同 `engine_update`。",
-				"fields": "`engines`：SentinelEngine[]",
-				"sentWhen": "由 `broadcastEngines` 发送：连接建立时发给新连接；回复 `list_engines` 时发给发出消息的连接；任何修改工程的 `engine_*` 消息处理之后广播",
+				"description": "工程列表与任务组列表。每个工程的 `reportTemplate` 同 `engine_update`；`groups` 是全部任务组，结构见 `engine_group_update`。",
+				"fields": "`engines`：SentinelEngine[]；`groups`：SentinelEngineGroup[]",
+				"sentWhen": "由 `broadcastEngines` 发送：连接建立时发给新连接；回复 `list_engines` 时发给发出消息的连接；任何修改工程或任务组的消息（`engine_*` 与 `engine_group_*`）处理之后广播",
 				"schema": {
 					"$ref": "#/$defs/Ws.server.engines"
 				},
@@ -11143,6 +11353,8 @@
 							"projectId": "project-1",
 							"projectName": "示例文本",
 							"name": "示例文本",
+							"groupId": "group-1",
+							"groupSeq": 1,
 							"status": "completed",
 							"pauseNote": "示例文本",
 							"targets": [
@@ -11364,6 +11576,21 @@
 									"autoResume": true
 								}
 							]
+						}
+					],
+					"groups": [
+						{
+							"id": "group-1",
+							"projectId": "project-1",
+							"projectName": "示例文本",
+							"name": "示例文本",
+							"kind": "team",
+							"concurrency": 2,
+							"status": "active",
+							"pauseNote": null,
+							"createdAt": 1763973000000,
+							"startedAt": 1763973000000,
+							"endedAt": null
 						}
 					]
 				}
@@ -30462,6 +30689,121 @@
 				"startAt"
 			]
 		},
+		"Ws.client.engine_group_create": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "engine_group_create"
+				},
+				"concurrency": {
+					"type": "number",
+					"description": "Max member runs occupying a slot (running or paused), 1..inputs.length."
+				},
+				"inputs": {
+					"type": "array",
+					"description": "One create input per task, in queue order; at least 2. Must not set schedule or manualStart.",
+					"items": {
+						"$ref": "#/$defs/SentinelEngineCreateInput"
+					}
+				},
+				"name": {
+					"type": "string",
+					"description": "Task group name, trimmed; required."
+				},
+				"start": {
+					"description": "\"manual\" saves the group pending; omitted or \"now\" starts dispatching immediately.",
+					"enum": [
+						"manual",
+						"now"
+					]
+				}
+			},
+			"required": [
+				"type",
+				"name",
+				"concurrency",
+				"inputs"
+			]
+		},
+		"Ws.client.engine_group_set_concurrency": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "engine_group_set_concurrency"
+				},
+				"concurrency": {
+					"type": "number"
+				},
+				"id": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"type",
+				"id",
+				"concurrency"
+			]
+		},
+		"Ws.client.engine_group_pause": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "engine_group_pause"
+				},
+				"id": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"type",
+				"id"
+			]
+		},
+		"Ws.client.engine_group_resume": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "engine_group_resume"
+				},
+				"id": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"type",
+				"id"
+			]
+		},
+		"Ws.client.engine_group_stop": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "engine_group_stop"
+				},
+				"id": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"type",
+				"id"
+			]
+		},
+		"Ws.client.engine_group_delete": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "engine_group_delete"
+				},
+				"id": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"type",
+				"id"
+			]
+		},
 		"Ws.client.engine_set_gate_mode": {
 			"type": "object",
 			"properties": {
@@ -30886,6 +31228,20 @@
 							"type": "null"
 						}
 					]
+				},
+				"groupId": {
+					"type": [
+						"string",
+						"null"
+					],
+					"description": "Task group this run belongs to; null when created on its own."
+				},
+				"groupSeq": {
+					"type": [
+						"number",
+						"null"
+					],
+					"description": "1-based order inside its task group; null outside a group."
 				},
 				"hives": {
 					"type": "array",
@@ -32218,9 +32574,10 @@
 			]
 		},
 		"SentinelEngineStatus": {
-			"description": "Lifecycle of one engineering run.",
+			"description": "Lifecycle of one engineering run. \"queued\" waits for a slot in its task group.",
 			"enum": [
 				"completed",
+				"queued",
 				"scheduled",
 				"running",
 				"paused",
@@ -32424,6 +32781,95 @@
 				"blocked",
 				"running",
 				"paused"
+			]
+		},
+		"Ws.server.engine_group_update": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "engine_group_update"
+				},
+				"group": {
+					"$ref": "#/$defs/SentinelEngineGroup"
+				}
+			},
+			"required": [
+				"type",
+				"group"
+			]
+		},
+		"SentinelEngineGroup": {
+			"type": "object",
+			"description": "One task group created from split tasks: at most `concurrency` member runs may occupy a slot (running or paused) at the same time; the rest wait in order and start as slots free up.",
+			"properties": {
+				"concurrency": {
+					"type": "number",
+					"description": "Max member runs occupying a slot (running or paused) at once."
+				},
+				"createdAt": {
+					"type": "number"
+				},
+				"endedAt": {
+					"type": [
+						"number",
+						"null"
+					]
+				},
+				"id": {
+					"type": "string"
+				},
+				"kind": {
+					"$ref": "#/$defs/SentinelEngineKind",
+					"description": "Run kind shared by every member of the group."
+				},
+				"name": {
+					"type": "string"
+				},
+				"pauseNote": {
+					"type": [
+						"string",
+						"null"
+					],
+					"description": "Why scheduling is paused; null when not paused."
+				},
+				"projectId": {
+					"type": "string"
+				},
+				"projectName": {
+					"type": "string"
+				},
+				"startedAt": {
+					"type": [
+						"number",
+						"null"
+					],
+					"description": "When scheduling first started; null while a manually saved group waits to start."
+				},
+				"status": {
+					"$ref": "#/$defs/SentinelEngineGroupStatus"
+				}
+			},
+			"required": [
+				"id",
+				"projectId",
+				"projectName",
+				"name",
+				"kind",
+				"concurrency",
+				"status",
+				"pauseNote",
+				"createdAt",
+				"startedAt",
+				"endedAt"
+			]
+		},
+		"SentinelEngineGroupStatus": {
+			"description": "Scheduling state of a task group created from split tasks.",
+			"enum": [
+				"completed",
+				"active",
+				"paused",
+				"stopped"
 			]
 		},
 		"Ws.server.engine_commander_event": {
@@ -32987,11 +33433,18 @@
 					"items": {
 						"$ref": "#/$defs/SentinelEngine"
 					}
+				},
+				"groups": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/SentinelEngineGroup"
+					}
 				}
 			},
 			"required": [
 				"type",
-				"engines"
+				"engines",
+				"groups"
 			]
 		},
 		"Ws.server.engine_task_events": {

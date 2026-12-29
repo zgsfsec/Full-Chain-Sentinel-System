@@ -1823,8 +1823,11 @@ export interface SentinelBusinessLogicModel {
 // Engineering mode (工程模式)
 // ---------------------------------------------------------------------------
 
-/** Lifecycle of one engineering run. */
-export type SentinelEngineStatus = "scheduled" | "running" | "paused" | "completed" | "stopped";
+/** Lifecycle of one engineering run. "queued" waits for a slot in its task group. */
+export type SentinelEngineStatus = "queued" | "scheduled" | "running" | "paused" | "completed" | "stopped";
+
+/** Scheduling state of a task group created from split tasks. */
+export type SentinelEngineGroupStatus = "active" | "paused" | "completed" | "stopped";
 
 /** Execution architecture of a stored engineering run. Legacy runs are read-only history. */
 export type SentinelEngineArchitecture = "swarm" | "legacy";
@@ -2334,6 +2337,29 @@ export interface SentinelEngineCapabilities {
 	hives: boolean;
 }
 
+/**
+ * One task group created from split tasks: at most `concurrency` member runs
+ * may occupy a slot (running or paused) at the same time; the rest wait in
+ * order and start as slots free up.
+ */
+export interface SentinelEngineGroup {
+	id: string;
+	projectId: string;
+	projectName: string;
+	name: string;
+	/** Run kind shared by every member of the group. */
+	kind: SentinelEngineKind;
+	/** Max member runs occupying a slot (running or paused) at once. */
+	concurrency: number;
+	status: SentinelEngineGroupStatus;
+	/** Why scheduling is paused; null when not paused. */
+	pauseNote: string | null;
+	createdAt: number;
+	/** When scheduling first started; null while a manually saved group waits to start. */
+	startedAt: number | null;
+	endedAt: number | null;
+}
+
 /** An engineering run: Swarm team (new) or read-only legacy commander run. */
 export interface SentinelEngine {
 	/**
@@ -2361,6 +2387,10 @@ export interface SentinelEngine {
 	projectId: string;
 	projectName: string;
 	name: string;
+	/** Task group this run belongs to; null when created on its own. */
+	groupId?: string | null;
+	/** 1-based order inside its task group; null outside a group. */
+	groupSeq?: number | null;
 	status: SentinelEngineStatus;
 	pauseNote: string | null;
 	/** Engagement target list; empty for a "team" run. */
@@ -3166,6 +3196,31 @@ export type SentinelClientMessage =
 	  }
 	| { type: "list_engines" }
 	| { type: "engine_create"; input: SentinelEngineCreateInput }
+	/**
+	 * Create one task group from split tasks. All inputs are validated first and
+	 * the group and its queued member runs are written in one transaction.
+	 */
+	| {
+			type: "engine_group_create";
+			/** Task group name, trimmed; required. */
+			name: string;
+			/** Max member runs occupying a slot (running or paused), 1..inputs.length. */
+			concurrency: number;
+			/** One create input per task, in queue order; at least 2. Must not set schedule or manualStart. */
+			inputs: SentinelEngineCreateInput[];
+			/** "manual" saves the group pending; omitted or "now" starts dispatching immediately. */
+			start?: "now" | "manual";
+	  }
+	/** Change a task group's concurrency cap; raising fills slots now, lowering waits for natural ends. */
+	| { type: "engine_group_set_concurrency"; id: string; concurrency: number }
+	/** Pause group scheduling only: running tasks keep running, no queued task starts. */
+	| { type: "engine_group_pause"; id: string }
+	/** Start a saved task group or resume its paused scheduling, filling free slots in order. */
+	| { type: "engine_group_resume"; id: string }
+	/** Stop a task group: stop running/paused members and cancel queued members; cannot be resumed. */
+	| { type: "engine_group_stop"; id: string }
+	/** Delete an ended or stopped task group together with all its member runs. */
+	| { type: "engine_group_delete"; id: string }
 	/** Change an engine's command gate; refused while a member is working. */
 	| { type: "engine_set_gate_mode"; id: string; gateMode: SentinelEngineGateMode }
 	/**
@@ -3630,8 +3685,10 @@ export type SentinelServerMessage =
 	/** Capability token for the iframe URL, issued after an authenticated open. */
 	| { type: "plugin_ui_opened"; token: string }
 	| { type: "plugin_ui_result"; requestId: string; ok: boolean; result?: unknown; error?: string }
-	| { type: "engines"; engines: SentinelEngine[] }
+	| { type: "engines"; engines: SentinelEngine[]; groups: SentinelEngineGroup[] }
 	| { type: "engine_update"; engine: SentinelEngine }
+	/** One task group changed: scheduling state, concurrency cap, pause note or completion. */
+	| { type: "engine_group_update"; group: SentinelEngineGroup }
 	| { type: "engine_post"; engineId: string; post: SentinelSwarmPost }
 	| { type: "engine_board"; board: SentinelSwarmBoardSnapshot }
 	| { type: "engine_member_event"; memberId: string; event: SentinelEngineEvent }

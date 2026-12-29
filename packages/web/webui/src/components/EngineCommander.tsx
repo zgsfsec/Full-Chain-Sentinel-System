@@ -11,6 +11,7 @@ import { MarkdownText } from "./MessageView.tsx";
 const { Text } = Typography;
 
 const STATUS_LABELS: Record<SentinelEngine["status"], string> = {
+	queued: t("排队中"),
 	running: t("执行中"),
 	completed: t("已完成"),
 	paused: t("已暂停"),

@@ -1,0 +1,163 @@
+/* Task group rows inside the engine list */
+
+.engine-list__group-name {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	min-width: 0;
+}
+
+.engine-list__group-name .ant-space {
+	min-width: 0;
+}
+
+.engine-list__group-name .ant-tag {
+	margin-inline-end: 0;
+}
+
+.engine-list__group-note.ant-typography {
+	display: block;
+	color: var(--ant-color-warning-text);
+	font-size: 11.5px;
+	line-height: 17px;
+	overflow-wrap: anywhere;
+}
+
+.engine-list__group-note .anticon {
+	margin-right: 3px;
+}
+
+/* Task group dialog */
+
+.engine-group-modal__body {
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+	min-width: 0;
+}
+
+.engine-group-modal__alert.ant-alert {
+	padding: 8px 12px;
+}
+
+.engine-group-modal__meta {
+	display: flex;
+	align-items: baseline;
+	flex-wrap: wrap;
+	color: var(--ant-color-text-secondary);
+	font-size: 12.5px;
+	line-height: 22px;
+}
+
+.engine-group-modal__meta b {
+	color: var(--ant-color-text);
+	font-weight: 600;
+	font-variant-numeric: tabular-nums;
+}
+
+.engine-group-modal__sep {
+	margin: 0 8px;
+	color: var(--ant-color-text-quaternary);
+}
+
+.engine-group-modal__seq {
+	color: var(--ant-color-text-tertiary);
+	font-size: 12px;
+	font-variant-numeric: tabular-nums;
+}
+
+.engine-group-modal__task {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: 2px;
+	min-width: 0;
+}
+
+.engine-group-modal__name.ant-btn {
+	height: auto;
+	min-height: 0;
+	padding: 0;
+	font-size: 13px;
+	font-weight: 500;
+	line-height: 20px;
+	text-align: left;
+	white-space: normal;
+	overflow-wrap: anywhere;
+}
+
+.engine-group-modal__name.ant-btn > span {
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+
+.engine-group-modal__note {
+	color: var(--ant-color-text-tertiary);
+	font-size: 11.5px;
+	line-height: 16px;
+	overflow-wrap: anywhere;
+}
+
+.engine-group-modal__note.is-warning {
+	color: var(--ant-color-warning-text);
+}
+
+.engine-group-modal__footer {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 8px 12px;
+}
+
+.engine-group-modal__footer-left {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 6px;
+	min-width: 0;
+	min-height: 26px;
+	color: var(--ant-color-text-secondary);
+	font-size: 12.5px;
+}
+
+.engine-group-modal__details.ant-btn {
+	padding-inline: 4px;
+}
+
+.engine-group-modal__footer-right {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 8px;
+	margin-left: auto;
+}
+
+/* Task group detail page */
+
+.engine-group-detail > .ui-page__body {
+	overflow: auto;
+}
+
+.engine-group-detail__body {
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+	min-width: 0;
+}
+
+.engine-group-detail__metrics {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px 18px;
+	font-size: 12px;
+}
+
+.engine-group-detail__section {
+	min-width: 0;
+}
+
+.engine-group-detail__name.ant-btn {
+	padding-inline: 0;
+	height: auto;
+}
