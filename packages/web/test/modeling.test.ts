@@ -464,7 +464,15 @@ test("the instruction decides the scope by the inputs, names the four tools, and
 		expect(index, step).toBeGreaterThan(-1);
 		return index;
 	};
-	const steps = ["先定位源码和范围", "再找入口", "逐模块映射接口", "把接口写进接口文档", "归纳业务逻辑模型", "收尾"];
+	const steps = [
+		"先定位源码和范围",
+		"再找入口",
+		"逐模块映射接口",
+		"把接口写进接口文档",
+		"归纳业务逻辑模型",
+		"额外交回功能攻击面清单",
+		"收尾",
+	];
 	for (let index = 1; index < steps.length; index++)
 		expect(at(steps[index]), `${steps[index - 1]} comes before ${steps[index]}`).toBeGreaterThan(
 			at(steps[index - 1]),
@@ -472,6 +480,12 @@ test("the instruction decides the scope by the inputs, names the four tools, and
 	expect(brief).toContain("用 api_model_submit 按模块提交这个模块的接口");
 	// The tool that writes the document says where its interfaces may come from.
 	expect(brief).toContain("读源码时写源码里声明的接口");
+	// Normal features that move controllable data into an execution/load boundary are recorded too.
+	expect(brief).toContain("正常功能本身是攻击面");
+	expect(brief).toContain("功能攻击面清单");
+	expect(brief).toContain("后续消费者");
+	expect(brief).toContain("不要只记录鉴权");
+	expect(brief).toContain("未找到后续执行/加载者");
 	const stacks: Record<string, string[]> = {
 		"Java / Spring": ["@RestController", "@PreAuthorize", "SecurityFilterChain", "@Aspect", "Mapper", "Feign"],
 		Go: ["gin", "ServeMux", "GORM", "中间件", "grpc"],

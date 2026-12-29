@@ -1,6 +1,6 @@
 # 漏洞
 
-Agent 用工具提交漏洞，操作员在控制台复核。新提交必须包含 `poc`：`filename`、完整 `script`、已执行的 `command`、`successCriteria` 和实际 `output`，缺失或空白即拒绝上报。POC 随记录持久保存，详情可复制和下载脚本，也可以直接运行（见下文），Markdown 导出包含脚本、命令、成功判定与输出。历史无 POC 记录保留并明确标注。
+Agent 用工具提交漏洞，操作员在控制台复核。新提交必须包含 `poc`：`filename`、完整 `script`、`command`、`successCriteria` 和 `output`，缺失或空白即拒绝上报。目标环境可运行时，`command` 是实际执行过的命令、`output` 是真实输出；纯静态代码审计无法运行目标时，可以提交最小复现请求/命令，并在 `output` 中明确注明未动态执行、附代码位置与调用链，不得伪造输出。POC 随记录持久保存，详情可复制和下载脚本，也可以直接运行（见下文），Markdown 导出包含脚本、命令、成功判定与输出。历史无 POC 记录保留并明确标注。
 
 漏洞生命周期仅有 `confirmed`、`false_positive`、`fixed`，上报即 `confirmed`。评审进度独立于生命周期：`queued`（排队）、`running`（模型请求中）、`done`（完成）、`failed`（失败）、`skipped`（未评审）。Agent 原始等级与评分保存在 `review.agentSeverity`、`review.agentCvss`，成功评审后以模型给出的指标计算最终等级、CVSS 与向量，支持升级或降级；Agent 不得覆盖已有模型评级。人工仍可修改并留痕，人工在评审期间处理记录会跳过本次自动评审；手动重新评审会覆盖评级并保留生命周期状态。
 

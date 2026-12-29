@@ -120,6 +120,7 @@ C/I/A/S 要和第一问的答案一致，不要凭"危害大"自己另判：
 只依据给你的证据（原始数据包、命令与输出、复现步骤）判断结论是否被支撑：
 - 证据确实找不到、输出与结论不符、关键主张无佐证、描述与数据自相矛盾时，判 dubious=true，并在 reason 里写清具体缺口（缺哪一次对照请求、缺哪个字段、缺哪条命令输出）。
 - 证据支撑得住结论就判 dubious=false。
+- 静态代码审计的结论可以用代码位置、调用链、可控输入和复现步骤作为证据；POC 明确注明未动态执行时，按这些代码证据审查，不要仅因未实际执行就判存疑。
 - 存疑就说存疑，不要脑补补齐。
 
 四、输出
@@ -153,7 +154,7 @@ export function buildUserPrompt(vuln: SentinelVulnerability): string {
 		`证据列表：\n${evidence || "（无）"}`,
 		"",
 		vuln.poc
-			? `一键复现 POC（提交者声称已执行，需核对脚本、输出和成功判定是否一致）：\n文件：${vuln.poc.filename}\n命令：${vuln.poc.command}\n成功判定：${vuln.poc.successCriteria}\n脚本：\n${clip(vuln.poc.script, 16000)}\n实际输出：\n${clip(vuln.poc.output, 6000)}`
+			? `一键复现 POC（核对脚本、输出和成功判定是否一致；若注明未动态执行，按代码位置、调用链与复现步骤审查，不要求实际运行）：\n文件：${vuln.poc.filename}\n命令：${vuln.poc.command}\n成功判定：${vuln.poc.successCriteria}\n脚本：\n${clip(vuln.poc.script, 16000)}\n实际输出：\n${clip(vuln.poc.output, 6000)}`
 			: "POC：（历史记录未提供）",
 		"",
 		vuln.repro ? `复现步骤：\n${clip(vuln.repro, TEXT_LIMIT)}` : "复现步骤：（无）",

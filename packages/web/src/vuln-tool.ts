@@ -457,12 +457,14 @@ export function createVulnerabilityTools(options: VulnerabilityToolOptions): Too
 		name: "vuln_submit",
 		label: "Submit finding",
 		description:
-			"Submit one confirmed finding to the project's vulnerability hub. Call it once per finding, as soon as the finding is validated, instead of waiting for the final summary. A complete POC script, its exact invocation, success criteria, and actual execution output are required. Run it before submitting. The record starts confirmed and the dedicated reviewer sets its final rating.",
+			"Submit one confirmed finding to the project's vulnerability hub. Call it once per finding, as soon as the finding is validated, instead of waiting for the final summary. A complete POC script, its exact invocation, success criteria, and actual execution output are required whenever the target can run in this environment; run it before submitting. For a static code-audit finding that cannot be run here, submit a minimal reproduction script/request plus the verified code locations and call chain, and state plainly in the POC output that it was not dynamically executed. Never invent execution output. The record starts confirmed and the dedicated reviewer sets its final rating.",
 		promptSnippet:
 			"Submit a validated finding (severity, CVSS, target, raw packet) to the project's vulnerability hub",
 		promptGuidelines: [
-			"Before submitting, write and execute the complete POC. Submit its filename, script, command, successCriteria and actual output in poc; document dependencies and necessary manual interaction. Never invent execution output",
+			"Before submitting, write and execute the complete POC whenever the target can run in this environment. Submit its filename, script, command, successCriteria and actual output in poc; document dependencies and necessary manual interaction. For a static code-audit finding that cannot be executed here, submit a minimal reproducible script/request with verified code locations and call chain, and say clearly in output that it was not dynamically executed. Never invent execution output",
 			"Submit every validated finding with vuln_submit as soon as it is confirmed, not only in the final report",
+			"Static code-audit findings with a complete source-to-sink call chain and concrete trigger conditions are validated findings and belong in the hub; do not downgrade them to unsubmitted 'to verify' notes merely because the target environment is unavailable",
+			"A normal feature or an administrator-only endpoint can still be a finding: when controllable input reaches an execution or loading boundary (for example a backend template import that accepts PHP files), submit it with the required privilege stated in the precondition instead of dismissing it as intended functionality",
 			"Give vuln_submit the raw request or packet that proves the finding, plus a CVSS score that matches the severity bucket",
 			"Your severity and CVSS are a first estimate: the hub recalibrates a fresh finding from CVSS v3.1 metrics, so rate the flaw honestly for the evidence you have instead of reaching for the highest bucket",
 			"Check vuln_list before submitting so an already-recorded finding is updated in your notes instead of submitted twice",

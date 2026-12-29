@@ -140,6 +140,34 @@ test("submissions require a complete executed POC and retain its exact script", 
 	expect(report.markdown).toContain(fixturePoc.output.trim());
 });
 
+test("a static code-audit finding is accepted with an explicit not-executed POC note", async () => {
+	const { tools, store: hub } = createTools(tmpdir());
+	const submitDef = tools.find((item) => item.name === "vuln_submit") as
+		| { description?: string; promptGuidelines?: string[] }
+		| undefined;
+	expect(submitDef?.description).toContain("static code-audit");
+	expect(submitDef?.promptGuidelines?.join("\n")).toContain("not dynamically executed");
+	const submit = tool(tools, "vuln_submit");
+	const result = await submit.execute("static", {
+		title: "后台模板导入写入 PHP",
+		severity: "high",
+		cvss: 7.2,
+		target: "admin panel",
+		description: "后台模板导入允许包含 PHP 文件的模板包写入模板目录并被 include",
+		packet: "POST /admin/template/import",
+		poc: {
+			...fixturePoc,
+			filename: "static-audit.md",
+			script: "POST /admin/template/import + 代码位置 app/controller/Template.php:42",
+			command: "未执行（静态代码审计，目标环境不可用）",
+			successCriteria: "模板目录出现 .php 文件且被模板引擎 include",
+			output: "未动态执行：按代码位置与调用链确认",
+		},
+	} as never);
+	expect(result.isError).not.toBe(true);
+	expect(hub.get(result.details?.id as string)?.poc?.output).toContain("未动态执行");
+});
+
 test("the report names the member behind a finding, and the task of a finding from before Swarm", async () => {
 	const { tools, store: hub } = createTools(tmpdir(), "工程成员「@recon」");
 	const base = {

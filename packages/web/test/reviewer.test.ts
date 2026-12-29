@@ -8,7 +8,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, expect, test } from "vitest";
-import { buildUserPrompt, parseVerdict, VulnReviewer } from "../src/reviewer.ts";
+import { buildUserPrompt, parseVerdict, REVIEWER_SYSTEM_PROMPT, VulnReviewer } from "../src/reviewer.ts";
 import { VulnerabilityStore } from "../src/vulnerabilities.ts";
 import { writeTestModel } from "./model-fixtures.ts";
 
@@ -212,6 +212,8 @@ test("model review upgrades a confirmed finding and sees the executed POC", asyn
 	expect(vuln.status).toBe("confirmed");
 	expect(buildUserPrompt(vuln)).toContain("成功判定：prints proof");
 	expect(buildUserPrompt(vuln)).toContain("实际输出：\nproof");
+	expect(buildUserPrompt(vuln)).toContain("若注明未动态执行");
+	expect(REVIEWER_SYSTEM_PROMPT).toContain("静态代码审计的结论可以用代码位置");
 	reviewer.call = async () => ({
 		metrics: { av: "N", ac: "L", pr: "N", ui: "N", s: "U", c: "H", i: "H", a: "H" },
 		dubious: false,

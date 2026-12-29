@@ -150,6 +150,11 @@ test("a code audit engagement retains its doctrine and injects the audit brief o
 		expect(brief).toContain("api_model_read");
 		expect(brief).toContain("做业务建模");
 		expect(brief).toContain("不重复做");
+		// Normal features that move controllable data into an execution/load boundary count too.
+		expect(brief).toContain("功能攻击面清单");
+		expect(brief).toContain("权限校验正确、功能合理、设计如此、仅后台管理员可触发，都不是排除理由");
+		expect(brief).toContain("后台模板/插件/主题/规则导入");
+		expect(brief).toContain("不要降级为不上报的待核实项");
 		expect(brief).toContain("/work/source");
 		expect(brief).not.toContain("CTF 竞赛-夺旗");
 	} finally {

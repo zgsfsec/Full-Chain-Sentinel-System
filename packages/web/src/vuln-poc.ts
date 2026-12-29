@@ -14,12 +14,13 @@ export const vulnPocSchema = Type.Object({
 		minLength: 1,
 		maxLength: 65536,
 		description:
-			"Complete self-contained reproduction script, including imports and dependencies/setup instructions; never just a path or pseudocode",
+			"Complete self-contained reproduction script, including imports and dependencies/setup instructions; for a static code-audit finding, a minimal reproducible request/check script with verified code locations; never just a path or pseudocode",
 	}),
 	command: Type.String({
 		minLength: 1,
 		maxLength: 4096,
-		description: "The exact one-command invocation you already executed, including arguments; refer to filename",
+		description:
+			"The exact one-command invocation you already executed, including arguments, or for a static finding that could not be executed here the minimal command/request to reproduce it; refer to filename",
 	}),
 	successCriteria: Type.String({
 		minLength: 1,
@@ -31,14 +32,14 @@ export const vulnPocSchema = Type.Object({
 		minLength: 1,
 		maxLength: 65536,
 		description:
-			"Actual output from executing this POC, including exit status if it printed nothing. Do not invent or predict output",
+			"Actual output from executing this POC, including exit status if it printed nothing. For a static code-audit finding that could not be executed in this environment, state that it was not dynamically executed and cite the verified code locations/call chain. Do not invent or predict output",
 	}),
 });
 
 /** Validate at the tool boundary as well as in the model-facing schema. */
 export function normalizeVulnPoc(input: unknown): SentinelVulnPoc {
 	if (!input || typeof input !== "object" || Array.isArray(input))
-		throw new Error("必须提交已执行验证的一键复现 POC：文件名、完整脚本、执行命令、成功判定方式和实际输出。");
+		throw new Error("必须提交一键复现 POC：文件名、完整脚本、执行命令、成功判定方式和实际输出或静态代码验证说明。");
 	const value = input as Record<string, unknown>;
 	for (const [key, limit] of [
 		["filename", 120],

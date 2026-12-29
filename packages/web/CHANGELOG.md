@@ -15,6 +15,7 @@
 ### Changed
 
 - 多意图并发派发（`explore_intents`）改为按分工开关、默认关闭：`SentinelSwarmAssignment` 新增 `parallelIntents`（默认 `false`），`swarm_assign`、`swarm_spawn_group` 的任务和 `swarm_update_assignment` 新增 `parallel_intents` 参数，由协调者显式开启或关闭；`swarm_derive_assignment` 派生的分工默认关闭。未开启的分工认领 `explore_intents` 会被拒绝，执行者提示（每轮唤醒、检查点、`local_board` 写后提示）只在当前分工开启时出现；协调者提示词加入开启条件（只读/幂等、≥2 个独立方向、无共享可变状态、不占用独占资源、不需要子代理写大白板），旧数据库自动补 `parallel_intents` 列。
+- 代码审计补上「正常功能即攻击面」的审计口径：代码审计指挥思路和「源代码审计 Agent」预设新增功能攻击面清单及漏洞认定标准（权限正确、功能合理、仅后台管理员可触发都不构成排除理由，后台模板/插件/配置导入写入可执行位置按 RCE 评估）；业务建模补充功能攻击面记录；漏洞上报与复核提示允许纯静态代码证据在 POC 中注明未动态执行，不再要求先运行目标才能入库；代码审计报告模板同步增加功能攻击面清单章节。
 
 ### Breaking Changes
 

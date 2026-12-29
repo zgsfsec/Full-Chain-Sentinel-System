@@ -56,7 +56,10 @@ test.each([
 		for (const name of names) expect(workflow).toContain(name);
 		expect(workflow).not.toContain("poc_search");
 		if (names.includes("api_model_submit")) expect(workflow).toContain("普通渗透任务不自行启动建模");
-		if (names.includes("source_model_submit")) expect(workflow).toContain("普通代码审计不自行启动建模");
+		if (names.includes("source_model_submit")) {
+			expect(workflow).toContain("普通代码审计不自行启动建模");
+			expect(workflow).toContain("按其要求先做业务建模并记录功能攻击面");
+		}
 		if (names.includes("replay_capture")) expect(workflow).toContain("会重新发送请求");
 	} finally {
 		harness.cleanup();

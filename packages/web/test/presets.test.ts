@@ -419,6 +419,13 @@ test("source audit is available by default with an upload hint and evidence-base
 	expect(audit?.text).toContain("做一次业务建模里读源码的部分");
 	expect(audit?.text).toContain("source_model_submit");
 	expect(audit?.text).toContain("api_model_done");
+	// Normal features with controllable code/file input count, even when only an admin can trigger them.
+	expect(audit?.text).toContain("权限校验正确、功能合理、设计如此、仅后台管理员可触发，都不是排除理由");
+	expect(audit?.text).toContain("功能攻击面清单");
+	expect(audit?.text).toContain("后台模板导入允许 PHP 文件");
+	expect(audit?.text).toContain("后台模板管理允许上传/导入模板压缩包");
+	expect(audit?.text).toContain("调用链、代码证据和可控输入完整的功能攻击面问题属于已确认漏洞");
+	expect(audit?.text).toContain("未动态验证/未执行");
 });
 
 test("an existing console gains the audit preset once and retains the operator's edits", () => {

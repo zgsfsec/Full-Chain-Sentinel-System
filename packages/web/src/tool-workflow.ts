@@ -29,7 +29,7 @@ const TOOL_WORKFLOW_ROUTES: readonly { tools: readonly string[]; guideline: stri
 	{
 		tools: ["source_model_submit", "api_model_done"],
 		guideline:
-			"仅在用户或任务指令要求业务建模时：用 source_model_submit 分批提交读过源码的接口映射和业务逻辑模型，每条结论带代码位置，完成后用 api_model_done 说明覆盖范围；普通代码审计不自行启动建模。",
+			"仅在用户或任务指令要求业务建模时：用 source_model_submit 分批提交读过源码的接口映射和业务逻辑模型，每条结论带代码位置，完成后用 api_model_done 说明覆盖范围；代码审计选用了「源代码审计 Agent」预设或「代码审计」指挥思路时，按其要求先做业务建模并记录功能攻击面；其余普通代码审计不自行启动建模。",
 	},
 	{
 		tools: ["capture_import"],
@@ -157,7 +157,7 @@ export function createToolWorkflowExtension(): ExtensionFactory {
 				rules.push("完成一次有意义的验证后：用 asset_note 记录实际方法、证据和结论，便于后续任务接续。");
 			if (names.has("vuln_submit"))
 				rules.push(
-					"漏洞经证据确认后：及时用 vuln_submit 入库，不能只在最终回复里描述；不把猜测或模板命中当作确认。",
+					"漏洞经证据确认后：及时用 vuln_submit 入库，不能只在最终回复里描述；不把猜测或模板命中当作确认；代码审计中调用链和代码位置完整的功能攻击面（如后台模板导入写 PHP）也算确认有效，不能因功能合理或需要管理员权限而不报。",
 				);
 			if (names.has("vuln_update"))
 				rules.push(

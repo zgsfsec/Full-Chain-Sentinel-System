@@ -474,6 +474,7 @@ export function createApiModelTools(port: ModelingPort): ToolDefinition[] {
 			"Map one module at a time and submit its endpoints in batches of at most 20; sending an endpoint again replaces its mapping",
 			"Report what you did not find: an endpoint with no check on its path has an empty `authChecks` and a note saying so — that is a finding, not an omission",
 			"Mark what you concluded from reading part of the code as `inferred`; do not invent call chain steps, tables or rules to make the model look complete",
+			"Also record the functional attack surface of features that accept files, archives, templates, plugins, themes, rules, scripts, configs, backups or upgrade packages in the related endpoint `notes` (entry, permission, controllable input, storage path, later loader/executor such as include/eval/template engine/plugin loader/config load/cron/Web root) and list them in the closing summary",
 			"Do not copy credentials (keys, tokens, passwords) out of the source into the model",
 			"Re-submitting is the normal way to fix a refusal: read the listed reasons and send the corrected items",
 		],
