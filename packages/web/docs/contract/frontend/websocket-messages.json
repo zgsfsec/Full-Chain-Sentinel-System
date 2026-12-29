@@ -2976,8 +2976,8 @@
 			},
 			"export_assets": {
 				"domain": "assets",
-				"description": "把当前筛选出的资产导出成 Markdown。",
-				"fields": "`filters`（可选）：SentinelAssetFilters",
+				"description": "把当前筛选出的资产导出成 Markdown（默认）或 Excel 工作簿（`format` 为 `xlsx`）。两种格式都导出符合筛选的全部资产，不受分页限制：Excel 包含「资产清单」「测试记录」「关联漏洞」三张表。",
+				"fields": "`filters`（可选）：SentinelAssetFilters；`format`（可选）：SentinelAssetExportFormat，`markdown`（默认）或 `xlsx`",
 				"replies": [
 					"assets_export"
 				],
@@ -2994,7 +2994,8 @@
 						"status": "pending",
 						"tested": false,
 						"search": "text"
-					}
+					},
+					"format": "xlsx"
 				}
 			},
 			"get_asset_config": {
@@ -8633,8 +8634,8 @@
 			},
 			"assets_export": {
 				"domain": "assets",
-				"description": "导出的 Markdown。",
-				"fields": "`filename`：string；`markdown`：string",
+				"description": "导出的资产文件。`format` 为 `markdown` 时 `content` 是 Markdown 文本；为 `xlsx` 时 `content` 是 .xlsx 文件的 Base64 内容。",
+				"fields": "`filename`：string；`format`：SentinelAssetExportFormat；`content`：string",
 				"sentWhen": "回复 `export_assets` 时，只发给发出消息的连接",
 				"schema": {
 					"$ref": "#/$defs/Ws.server.assets_export"
@@ -8642,7 +8643,8 @@
 				"example": {
 					"type": "assets_export",
 					"filename": "示例文本",
-					"markdown": "text"
+					"format": "xlsx",
+					"content": "text"
 				}
 			},
 			"assets_changed": {
@@ -24971,6 +24973,12 @@
 				"type": {
 					"const": "export_assets"
 				},
+				"format": {
+					"enum": [
+						"markdown",
+						"xlsx"
+					]
+				},
 				"filters": {
 					"$ref": "#/$defs/SentinelAssetFilters"
 				}
@@ -25560,17 +25568,28 @@
 				"type": {
 					"const": "assets_export"
 				},
-				"filename": {
+				"format": {
+					"$ref": "#/$defs/SentinelAssetExportFormat"
+				},
+				"content": {
 					"type": "string"
 				},
-				"markdown": {
+				"filename": {
 					"type": "string"
 				}
 			},
 			"required": [
 				"type",
 				"filename",
-				"markdown"
+				"format",
+				"content"
+			]
+		},
+		"SentinelAssetExportFormat": {
+			"description": "Export format: Markdown text, or an Excel workbook as Base64.",
+			"enum": [
+				"markdown",
+				"xlsx"
 			]
 		},
 		"Ws.server.assets_changed": {

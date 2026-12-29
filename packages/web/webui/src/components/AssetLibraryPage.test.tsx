@@ -103,6 +103,7 @@ const base = {
 	onConfirmDelete: () => {},
 	onCancelDelete: () => {},
 	onExport: () => {},
+	onExportXlsx: () => {},
 	onOpenVuln: () => {},
 };
 
@@ -152,6 +153,8 @@ test("the ledger renders the label, kind, state and test summary", () => {
 	expect(html).toContain("2 · 无发现");
 	expect(html).toContain("—");
 	expect(html).toContain("全选本页");
+	expect(html).toContain("导出 Markdown");
+	expect(html).toContain("导出 Excel");
 	// Server pagination: the total comes from the server, not the page length.
 	expect(html).toContain("共 51 条");
 });

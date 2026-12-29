@@ -1037,6 +1037,9 @@ export interface SentinelAssetFilters {
 	search?: string;
 }
 
+/** Export format: Markdown text, or an Excel workbook as Base64. */
+export type SentinelAssetExportFormat = "markdown" | "xlsx";
+
 export interface SentinelAssetUpdate {
 	status?: SentinelAssetState;
 	tags?: string[];
@@ -2261,7 +2264,7 @@ export type SentinelClientMessage =
 	| { type: "update_asset"; id: string; patch: SentinelAssetUpdate }
 	| { type: "preview_asset_delete"; ids: string[] }
 	| { type: "delete_assets"; ids: string[] }
-	| { type: "export_assets"; filters?: SentinelAssetFilters }
+	| { type: "export_assets"; filters?: SentinelAssetFilters; format?: SentinelAssetExportFormat }
 	/**
 	 * How much a deletion would take with the records, for the dialog. `purge` asks
 	 * what erasing them from the recycle bin would take, instead of moving them there.
@@ -2706,7 +2709,7 @@ export type SentinelServerMessage =
 	| { type: "asset_result"; action: string; id?: string; ok: boolean; error?: string }
 	| { type: "asset_delete_preview"; count: number; records: number; vulns: number }
 	| { type: "assets_deleted"; count: number }
-	| { type: "assets_export"; filename: string; markdown: string }
+	| { type: "assets_export"; filename: string; format: SentinelAssetExportFormat; content: string }
 	| { type: "pocs"; items: SentinelPocSummary[]; stats: SentinelPocStats; total: number; page: number; pageSize: number }
 	| { type: "poc"; poc: SentinelPoc }
 	| { type: "poc_result"; action: string; id?: string; ok: boolean; error?: string }

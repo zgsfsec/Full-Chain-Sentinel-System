@@ -1151,6 +1151,9 @@ export interface SentinelAssetFilters {
 	search?: string;
 }
 
+/** Export format: Markdown text, or an Excel workbook as Base64. */
+export type SentinelAssetExportFormat = "markdown" | "xlsx";
+
 /** Operator edits; the agent writes through asset_report / asset_note instead. */
 export interface SentinelAssetUpdate {
 	status?: SentinelAssetState;
@@ -3029,7 +3032,7 @@ export type SentinelClientMessage =
 	/** How much deleting these assets would take with them, for the dialog. */
 	| { type: "preview_asset_delete"; ids: string[] }
 	| { type: "delete_assets"; ids: string[] }
-	| { type: "export_assets"; filters?: SentinelAssetFilters }
+	| { type: "export_assets"; filters?: SentinelAssetFilters; format?: SentinelAssetExportFormat }
 	| { type: "list_pocs"; filters?: SentinelPocFilters; page?: number; pageSize?: number }
 	| { type: "get_poc"; id: string }
 	| { type: "delete_poc"; id: string }
@@ -3548,7 +3551,7 @@ export type SentinelServerMessage =
 	| { type: "asset_result"; action: string; id?: string; ok: boolean; error?: string }
 	| { type: "asset_delete_preview"; count: number; records: number; vulns: number }
 	| { type: "assets_deleted"; count: number }
-	| { type: "assets_export"; filename: string; markdown: string }
+	| { type: "assets_export"; filename: string; format: SentinelAssetExportFormat; content: string }
 	| {
 			type: "pocs";
 			items: SentinelPocSummary[];

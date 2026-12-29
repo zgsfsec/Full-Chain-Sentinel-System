@@ -1755,7 +1755,15 @@ export function App() {
 					break;
 				}
 				case "assets_export": {
-					const url = URL.createObjectURL(new Blob([message.markdown], { type: "text/markdown;charset=utf-8" }));
+					if (message.format === "xlsx") {
+						saveDownload(
+							message.filename,
+							message.content,
+							"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+						);
+						break;
+					}
+					const url = URL.createObjectURL(new Blob([message.content], { type: "text/markdown;charset=utf-8" }));
 					const anchor = document.createElement("a");
 					anchor.href = url;
 					anchor.download = message.filename;
@@ -4017,6 +4025,7 @@ export function App() {
 							onConfirmDelete={confirmAssetDelete}
 							onCancelDelete={cancelAssetDelete}
 							onExport={(filters) => send({ type: "export_assets", filters })}
+							onExportXlsx={(filters) => send({ type: "export_assets", filters, format: "xlsx" })}
 							onOpenVuln={openVulnFromAsset}
 						/>
 					) : page === "egress" ? (

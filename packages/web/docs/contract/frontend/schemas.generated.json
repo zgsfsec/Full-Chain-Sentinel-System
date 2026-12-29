@@ -8380,6 +8380,13 @@
 				"text"
 			]
 		},
+		"SentinelAssetExportFormat": {
+			"description": "Export format: Markdown text, or an Excel workbook as Base64.",
+			"enum": [
+				"markdown",
+				"xlsx"
+			]
+		},
 		"SentinelAssetFilters": {
 			"type": "object",
 			"description": "List filters; every field is optional and they combine with AND.",
@@ -21233,6 +21240,12 @@
 				"type": {
 					"const": "export_assets"
 				},
+				"format": {
+					"enum": [
+						"markdown",
+						"xlsx"
+					]
+				},
 				"filters": {
 					"$ref": "#/$defs/SentinelAssetFilters"
 				}
@@ -24840,17 +24853,21 @@
 				"type": {
 					"const": "assets_export"
 				},
-				"filename": {
+				"format": {
+					"$ref": "#/$defs/SentinelAssetExportFormat"
+				},
+				"content": {
 					"type": "string"
 				},
-				"markdown": {
+				"filename": {
 					"type": "string"
 				}
 			},
 			"required": [
 				"type",
 				"filename",
-				"markdown"
+				"format",
+				"content"
 			]
 		},
 		"Ws.server.channel_models": {
@@ -28979,7 +28996,7 @@
 		}
 	},
 	"typesSource": {
-		"hash": "af57f42cfe44dfa1051150275b65ae69d476781d3115458ea3dde2bb2c8da19a",
+		"hash": "42ec1dc313a8fafb42f0375f43cf07df02f865120b337c4cf6aff1d55300dc84",
 		"files": [
 			"packages/agent/src/agent-loop.ts",
 			"packages/agent/src/agent.ts",
@@ -29540,6 +29557,7 @@
 			"packages/web/src/asset-platforms.ts",
 			"packages/web/src/asset-store.ts",
 			"packages/web/src/asset-tool.ts",
+			"packages/web/src/asset-xlsx.ts",
 			"packages/web/src/assets.ts",
 			"packages/web/src/auxiliary-model.ts",
 			"packages/web/src/capture-tool.ts",
@@ -29737,6 +29755,7 @@
 			"packages/web/src/websearch-tool.ts",
 			"packages/web/src/websearch.ts",
 			"packages/web/src/wireguard.ts",
+			"packages/web/src/xlsx.ts",
 			"packages/web/test/contract/examples/types.ts",
 			"tsconfig.json"
 		]

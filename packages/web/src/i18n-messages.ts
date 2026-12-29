@@ -2124,6 +2124,7 @@ export const EN_MESSAGES: Record<string, string> = {
 	"导入超时，请检查服务端是否仍在处理": "Import timed out; check whether the server is still processing",
 	"导出 JSON": "Export JSON",
 	"导出 Markdown": "Export Markdown",
+	"导出 Excel": "Export Excel",
 	"导出 YAML": "Export YAML",
 	导出全部: "Export all",
 	"将创建独立 Docker 容器与工作目录（~/.sentinel/projects/），工具全部在容器内执行。":
@@ -5102,6 +5103,21 @@ export const EN_MESSAGES: Record<string, string> = {
 	待探索意图: "Open intents",
 	死路: "Dead ends",
 	线索: "Hints",
+	// 资产库 Excel 导出
+	资产清单: "Asset inventory",
+	测试记录: "Test record",
+	传输协议: "Transport",
+	最近结论: "Latest outcome",
+	最近测试时间: "Last tested",
+	序号: "Seq",
+	记录类型: "Record type",
+	记录人: "Recorded by",
+	方法: "Method",
+	漏洞编号: "Finding ID",
+	严重程度: "Severity",
+	分类: "Category",
+	状态变更: "Status change",
+	资产编号: "Asset ID",
 };
 
 export function translate(language: UiLanguage, source: string, vars?: Record<string, string | number>): string {

@@ -4370,8 +4370,8 @@ export async function startSentinelServer(
 					return;
 				}
 				case "export_assets": {
-					const report = runtime.exportAssets(message.filters);
-					sendTo(socket, { type: "assets_export", filename: report.filename, markdown: report.markdown });
+					const { filename, format, content } = runtime.exportAssets(message.filters, message.format);
+					sendTo(socket, { type: "assets_export", filename, format, content });
 					return;
 				}
 				case "list_pocs": {

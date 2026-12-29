@@ -77,6 +77,7 @@ import { buildAssetReport } from "./asset-markdown.ts";
 import { probeAssetPlatform, searchAssets } from "./asset-platforms.ts";
 import { AssetStore, assetsDbPath } from "./asset-store.ts";
 import { type AssetQueryReport, type AssetToolContext, createAssetTools, writeAssetEvidence } from "./asset-tool.ts";
+import { buildAssetWorkbook } from "./asset-xlsx.ts";
 import { createCaptureTools, DROID_CAPTURE_TOOL_NAMES, HTTP_EVIDENCE_TOOL_NAMES } from "./capture-tool.ts";
 import { CaptureStore, capturesDbPath } from "./captures.ts";
 import {
@@ -284,6 +285,7 @@ import type {
 	SentinelAssetConfigView,
 	SentinelAssetDeletePreview,
 	SentinelAssetDetail,
+	SentinelAssetExportFormat,
 	SentinelAssetFilters,
 	SentinelAssetPlatform,
 	SentinelAssetPlatformInput,
@@ -6190,8 +6192,14 @@ export class SentinelRuntime {
 		return deleted;
 	}
 
-	/** Markdown inventory of every asset matching the filter; never a partial page. */
-	exportAssets(filters: SentinelAssetFilters = {}): { filename: string; markdown: string } {
+	/**
+	 * Inventory of every asset matching the filter; never a partial page.
+	 * Markdown is text, xlsx is a Base64 Excel workbook.
+	 */
+	exportAssets(
+		filters: SentinelAssetFilters = {},
+		format: SentinelAssetExportFormat = "markdown",
+	): { filename: string; format: SentinelAssetExportFormat; content: string } {
 		const projectId = this.activeProjectId;
 		const projectName = this.activeProjectName ?? t("未命名项目");
 		const assets: SentinelAsset[] = [];
@@ -6209,11 +6217,14 @@ export class SentinelRuntime {
 				if (!view.hasMore || view.items.length === 0) break;
 			}
 		}
-		return buildAssetReport({
-			projectName,
-			assets,
-			vulnsByAsset: projectId ? this.vulnerabilities.linkedByAsset(projectId) : new Map(),
-		});
+		const vulnsByAsset = projectId ? this.vulnerabilities.linkedByAsset(projectId) : new Map();
+		const resolvedFormat = format === "xlsx" ? "xlsx" : "markdown";
+		if (resolvedFormat === "xlsx") {
+			const workbook = buildAssetWorkbook({ projectName, assets, vulnsByAsset });
+			return { filename: workbook.filename, format: resolvedFormat, content: workbook.buffer.toString("base64") };
+		}
+		const report = buildAssetReport({ projectName, assets, vulnsByAsset });
+		return { filename: report.filename, format: resolvedFormat, content: report.markdown };
 	}
 
 	/** How many inventory rows a project holds, for the delete dialog. */

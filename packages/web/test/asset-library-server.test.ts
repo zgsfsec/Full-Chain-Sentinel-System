@@ -240,11 +240,20 @@ test("pages the inventory, opens a detail, updates, deletes and exports", async 
 	send({ type: "export_assets", filters: {} });
 	const exported = (await waitFor((message) => message.type === "assets_export")) as {
 		filename: string;
-		markdown: string;
+		format: string;
+		content: string;
 	};
 	expect(exported.filename).toContain("asset-inventory");
-	expect(exported.markdown).toContain("资产库测试-A0003");
-	expect(exported.markdown).not.toContain("资产库测试-A0001");
+	expect(exported.format).toBe("markdown");
+	expect(exported.content).toContain("资产库测试-A0003");
+	expect(exported.content).not.toContain("资产库测试-A0001");
+
+	send({ type: "export_assets", filters: {}, format: "xlsx" });
+	const xlsx = await waitFor((message) => message.type === "assets_export");
+	if (xlsx.type !== "assets_export") throw new Error("missing xlsx export");
+	expect(xlsx.filename).toMatch(/asset-inventory-\d+\.xlsx$/);
+	expect(xlsx.format).toBe("xlsx");
+	expect(Buffer.from(xlsx.content, "base64").subarray(0, 2).toString()).toBe("PK");
 });
 
 test("HTTP paste import previews without writes, merges records and rejects stale projects", async () => {
@@ -357,10 +366,10 @@ test("HTTP remarks update atomically and appear in filtered lists, details and e
 	send({ type: "export_assets", filters: { remark: "夜间待复查" } });
 	const exported = await waitFor((message) => message.type === "assets_export");
 	if (exported.type !== "assets_export") throw new Error("missing export");
-	expect(exported.markdown).toContain("夜间待复查");
-	expect(exported.markdown).toContain(first.name);
-	expect(exported.markdown).toContain(second.name);
-	expect(exported.markdown).not.toContain("manual.example.com");
+	expect(exported.content).toContain("夜间待复查");
+	expect(exported.content).toContain(first.name);
+	expect(exported.content).toContain(second.name);
+	expect(exported.content).not.toContain("manual.example.com");
 	for (const invalid of [
 		{ ...body, ids: [first.id, foreign.id] },
 		{ ...body, ids: [first.id, "missing"] },

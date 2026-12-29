@@ -8,7 +8,7 @@
  * no size limit; the export always takes the whole filter, not the page.
  */
 
-import { DeleteOutlined, DownloadOutlined, ImportOutlined, SearchOutlined } from "@ant-design/icons";
+import { DeleteOutlined, DownloadOutlined, FileExcelOutlined, ImportOutlined, SearchOutlined } from "@ant-design/icons";
 import { ProTable } from "@ant-design/pro-components";
 import type { ProColumns } from "@ant-design/pro-components";
 import { Alert, Button, Drawer, Empty, Input, Modal, Select, Space, Tag, Typography } from "antd";
@@ -151,6 +151,7 @@ export function AssetLibraryPage({
 	onConfirmDelete,
 	onCancelDelete,
 	onExport,
+	onExportXlsx,
 	onOpenVuln,
 }: {
 	items: SentinelAssetSummary[];
@@ -175,6 +176,7 @@ export function AssetLibraryPage({
 	onConfirmDelete: (ids: string[]) => void;
 	onCancelDelete: () => void;
 	onExport: (filters: SentinelAssetFilters) => void;
+	onExportXlsx: (filters: SentinelAssetFilters) => void;
 	onOpenVuln: (id: string) => void;
 }) {
 	const [search, setSearch] = useState(filters.search ?? "");
@@ -337,6 +339,9 @@ export function AssetLibraryPage({
 				<Space wrap>
 				<Button icon={<DownloadOutlined />} onClick={() => onExport(filters)}>
 					{t("导出 Markdown")}
+				</Button>
+				<Button icon={<FileExcelOutlined />} onClick={() => onExportXlsx(filters)}>
+					{t("导出 Excel")}
 				</Button>
 				<Button type="primary" icon={<ImportOutlined />} onClick={() => setImportOpen(true)}>{getLanguage() === "zh" ? "导入资产" : "Import assets"}</Button>
 				</Space>

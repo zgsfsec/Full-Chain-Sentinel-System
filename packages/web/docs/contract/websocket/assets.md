@@ -134,11 +134,11 @@
 
 ### `export_assets`
 
-把当前筛选出的资产导出成 Markdown。
+把当前筛选出的资产导出成 Markdown（默认）或 Excel 工作簿（`format` 为 `xlsx`）。两种格式都导出符合筛选的全部资产，不受分页限制：Excel 包含「资产清单」「测试记录」「关联漏洞」三张表。
 
 | 项目 | 内容 |
 | --- | --- |
-| 字段 | `filters`（可选）：SentinelAssetFilters |
+| 字段 | `filters`（可选）：SentinelAssetFilters；`format`（可选）：SentinelAssetExportFormat，`markdown`（默认）或 `xlsx` |
 | 回复请求方 | `assets_export` |
 | 广播 | 无 |
 | 失败文案 | 无 |
@@ -154,7 +154,8 @@
 		"status": "pending",
 		"tested": false,
 		"search": "text"
-	}
+	},
+	"format": "xlsx"
 }
 ```
 
@@ -369,18 +370,19 @@
 
 ### `assets_export`
 
-导出的 Markdown。
+导出的资产文件。`format` 为 `markdown` 时 `content` 是 Markdown 文本；为 `xlsx` 时 `content` 是 .xlsx 文件的 Base64 内容。
 
 | 项目 | 内容 |
 | --- | --- |
-| 字段 | `filename`：string；`markdown`：string |
+| 字段 | `filename`：string；`format`：SentinelAssetExportFormat；`content`：string |
 | 发送时机 | 回复 `export_assets` 时，只发给发出消息的连接 |
 
 ```json
 {
 	"type": "assets_export",
 	"filename": "示例文本",
-	"markdown": "text"
+	"format": "xlsx",
+	"content": "text"
 }
 ```
 

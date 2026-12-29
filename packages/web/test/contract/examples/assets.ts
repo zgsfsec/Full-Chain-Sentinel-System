@@ -46,6 +46,7 @@ export const client = {
 			tested: false,
 			search: "text",
 		},
+		format: "xlsx",
 	},
 } satisfies Partial<{ [K in SentinelClientMessage["type"]]: ClientExample<K> }>;
 
@@ -197,7 +198,8 @@ export const server = {
 	assets_export: {
 		type: "assets_export",
 		filename: "示例文本",
-		markdown: "text",
+		format: "xlsx",
+		content: "text",
 	},
 	assets_changed: {
 		type: "assets_changed",
