@@ -384,6 +384,7 @@ export const DOMAINS = {
 			"engine_group_start_members",
 			"engine_group_resume_members",
 			"engine_group_pause_members",
+			"engine_group_abort_members",
 			"engine_set_gate_mode",
 			"engine_set_presets",
 			"engine_set_preset_optional",

@@ -834,6 +834,44 @@ describe("task group failures and controls", () => {
 		await expect(h.manager.resumeGroupMembers(group.id, ["missing"])).rejects.toThrow("选中的任务不属于该任务组");
 	});
 
+	test("batch abort frees slots, refills the queue and makes stopped members final", async () => {
+		const h = setup();
+		const group = h.createGroup({ inputs: groupInputs(4), concurrency: 2 });
+		await drain();
+		const [one, two, three, four] = h.engines(group.id);
+		if (!one || !two || !three || !four) throw new Error("Missing group members");
+		h.manager.pauseGroupScheduling(group.id);
+		await h.manager.pauseGroupMembers(group.id, [one.id]);
+		expect(h.manager.getEngine(one.id)).toMatchObject({ status: "paused", pauseNote: "操作员暂停" });
+		await h.manager.startGroupMembers(group.id, [three.id]);
+		await drain();
+		expect(h.manager.getEngine(three.id)?.status).toBe("queued");
+
+		h.manager.resumeGroupScheduling(group.id);
+		await drain();
+		expect(h.manager.getEngine(three.id)?.status).toBe("queued");
+
+		await h.manager.abortGroupMembers(group.id, [one.id, three.id]);
+		await drain();
+		expect(h.names(group.id)).toEqual([
+			["任务 1", "stopped"],
+			["任务 2", "running"],
+			["任务 3", "stopped"],
+			["任务 4", "running"],
+		]);
+		expect(h.manager.getEngine(one.id)).toMatchObject({ status: "stopped", pauseNote: "操作员终止" });
+		expect(h.manager.getEngine(three.id)).toMatchObject({ status: "stopped", pauseNote: "操作员取消排队" });
+		expect(h.manager.getGroup(group.id)?.status).toBe("active");
+		await expect(h.manager.resumeEngine(one.id)).rejects.toThrow("任务组内已终止的任务不能单独继续");
+		await expect(h.manager.steerCoordinator(one.id, "继续")).rejects.toThrow(
+			"只有已暂停、运行中或已完成的工程可以向协调者追加要求",
+		);
+		await expect(h.manager.resumeGroupMembers(group.id, [one.id])).rejects.toThrow("选中的任务中没有已暂停的任务");
+		await expect(h.manager.abortGroupMembers(group.id, [one.id])).rejects.toThrow("选中的任务中没有可终止的任务");
+		await expect(h.manager.abortGroupMembers(group.id, [])).rejects.toThrow("请选择要操作的任务");
+		await expect(h.manager.abortGroupMembers(group.id, ["missing"])).rejects.toThrow("选中的任务不属于该任务组");
+	});
+
 	test("batch member actions reject manually saved and terminal task groups", async () => {
 		const h = setup();
 		const pending = h.createGroup({ inputs: groupInputs(2), concurrency: 1, start: "manual" });
@@ -859,6 +897,9 @@ describe("task group failures and controls", () => {
 		await h.manager.stopEngineGroup(stopped.id);
 		await expect(h.manager.startGroupMembers(stopped.id, [stoppedOne.id])).rejects.toThrow("任务组已终止，不能继续");
 		await expect(h.manager.resumeGroupMembers(stopped.id, [stoppedOne.id])).rejects.toThrow("任务组已终止，不能继续");
+		await expect(h.manager.abortGroupMembers(stopped.id, [stoppedOne.id])).rejects.toThrow(
+			"任务组已终止，不能终止任务",
+		);
 
 		const completed = h.createGroup({ inputs: groupInputs(2), concurrency: 2 });
 		await drain();
@@ -872,6 +913,9 @@ describe("task group failures and controls", () => {
 		);
 		await expect(h.manager.resumeGroupMembers(completed.id, [completedOne.id])).rejects.toThrow(
 			"任务组已结束，不能继续",
+		);
+		await expect(h.manager.abortGroupMembers(completed.id, [completedOne.id])).rejects.toThrow(
+			"任务组已结束，不能终止任务",
 		);
 	});
 

@@ -545,11 +545,13 @@ test("task group batch selection limits actions by state, selection and free slo
 	expect(full.start).toEqual([]);
 	expect(full.resume).toEqual(["e2"]);
 	expect(full.pause).toEqual(["e1"]);
+	expect(full.abort).toEqual(["e1", "e2", "e3"]);
 
 	const withSlot = engineGroupBatchSelection(fixtureGroup({ concurrency: 3 }), engines, ["e1", "e2", "e3"]);
 	expect(withSlot.start).toEqual(["e3"]);
 	expect(withSlot.resume).toEqual(["e2"]);
 	expect(withSlot.pause).toEqual(["e1"]);
+	expect(withSlot.abort).toEqual(["e1", "e2", "e3"]);
 
 	const pausedScheduling = engineGroupBatchSelection(
 		fixtureGroup({ concurrency: 3, status: "paused", pauseNote: "操作员暂停调度" }),
@@ -559,6 +561,7 @@ test("task group batch selection limits actions by state, selection and free slo
 	expect(pausedScheduling.start).toEqual(["e3"]);
 	expect(pausedScheduling.resume).toEqual(["e2"]);
 	expect(pausedScheduling.pause).toEqual(["e1"]);
+	expect(pausedScheduling.abort).toEqual(["e1", "e2", "e3"]);
 
 	const pending = engineGroupBatchSelection(
 		fixtureGroup({ concurrency: 3, status: "paused", startedAt: null }),
@@ -568,6 +571,7 @@ test("task group batch selection limits actions by state, selection and free slo
 	expect(pending.start).toEqual([]);
 	expect(pending.resume).toEqual([]);
 	expect(pending.pause).toEqual([]);
+	expect(pending.abort).toEqual(["e3"]);
 
 	const terminal = engineGroupBatchSelection(
 		fixtureGroup({ concurrency: 3, status: "stopped", endedAt: 1 }),
@@ -577,6 +581,7 @@ test("task group batch selection limits actions by state, selection and free slo
 	expect(terminal.start).toEqual([]);
 	expect(terminal.resume).toEqual([]);
 	expect(terminal.pause).toEqual([]);
+	expect(terminal.abort).toEqual([]);
 });
 
 test("task group dialog and detail offer member checkboxes and batch buttons", () => {
@@ -628,6 +633,7 @@ test("task group dialog and detail offer member checkboxes and batch buttons", (
 		}),
 	);
 	expect(bar).toContain("已选 1 个任务");
+	expect(bar).toMatch(/终\s*止/);
 });
 
 test("the split wizard offers manual start and disables scheduled start", () => {

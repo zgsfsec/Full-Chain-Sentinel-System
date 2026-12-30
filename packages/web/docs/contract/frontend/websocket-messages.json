@@ -2,7 +2,7 @@
 	"$schema": "https://json-schema.org/draft/2020-12/schema",
 	"$comment": "由 scripts/generate-contract-api.mjs 生成，不要手改。WebSocket `/ws` 上每一种消息的结构、样例和服务端的回应。",
 	"title": "全链哨兵 WebSocket 消息",
-	"description": "一帧一条 JSON 对象，`type` 是消息名，其余字段平铺在同一层。`messages.client` 是浏览器发给服务端的 264 种，`messages.server` 是服务端发给浏览端的 138 种。\n每条的 `schema` 指向 `$defs` 里的 JSON Schema（draft 2020-12），`example` 是一个符合它的样例。\n上行消息另有 `replies`（只回给发出消息的连接的消息）、`broadcasts`（发给所有连接的消息）、`failures`（处理失败时回的 `error` 文案）；\n下行消息另有 `sentWhen`（什么情况下发出）。`domain` 是功能域，完整说明在 docs/contract/websocket/<domain>.md。\n每种消息的完整说明在 docs/contract/websocket/ 下，先读 connection.md。",
+	"description": "一帧一条 JSON 对象，`type` 是消息名，其余字段平铺在同一层。`messages.client` 是浏览器发给服务端的 265 种，`messages.server` 是服务端发给浏览端的 138 种。\n每条的 `schema` 指向 `$defs` 里的 JSON Schema（draft 2020-12），`example` 是一个符合它的样例。\n上行消息另有 `replies`（只回给发出消息的连接的消息）、`broadcasts`（发给所有连接的消息）、`failures`（处理失败时回的 `error` 文案）；\n下行消息另有 `sentWhen`（什么情况下发出）。`domain` 是功能域，完整说明在 docs/contract/websocket/<domain>.md。\n每种消息的完整说明在 docs/contract/websocket/ 下，先读 connection.md。",
 	"connection": {
 		"path": "/ws",
 		"url": "{{wsHost}}/ws",
@@ -142,7 +142,7 @@
 		"engine": {
 			"title": "工程模式",
 			"document": "../websocket/engine.md",
-			"client": 31,
+			"client": 32,
 			"server": 12
 		},
 		"plugins": {
@@ -4720,6 +4720,31 @@
 				},
 				"example": {
 					"type": "engine_group_pause_members",
+					"id": "group-1",
+					"ids": [
+						"id-1"
+					]
+				}
+			},
+			"engine_group_abort_members": {
+				"domain": "engine",
+				"description": "终止任务组里勾选中的未结束任务（批量「终止」，不是暂停）。`ids` 必须非空且每个 id 都属于该任务组：为空回 `请选择要操作的任务`，任一 id 不属于该任务组回 `选中的任务不属于该任务组`。任务组已终止回 `任务组已终止，不能终止任务`，已结束回 `任务组已结束，不能终止任务`；勾选的任务里没有未结束（`queued`、`running`、`paused`）成员回 `选中的任务中没有可终止的任务`。",
+				"fields": "`id`：string；`ids`：string[]",
+				"replies": [
+					"error"
+				],
+				"broadcasts": [
+					"engines",
+					"engine_group_update",
+					"engine_update",
+					"sessions"
+				],
+				"failures": "`未配置配置目录，无法使用工程模式`、`任务组不存在`、`请选择要操作的任务`、`选中的任务不属于该任务组`、`任务组已终止，不能终止任务`、`任务组已结束，不能终止任务`、`选中的任务中没有可终止的任务`、`工程不存在`",
+				"schema": {
+					"$ref": "#/$defs/Ws.client.engine_group_abort_members"
+				},
+				"example": {
+					"type": "engine_group_abort_members",
 					"id": "group-1",
 					"ids": [
 						"id-1"
@@ -11011,7 +11036,7 @@
 				"domain": "engine",
 				"description": "一个任务组的调度状态、并发上限、暂停说明或起止时间发生了变化。`group` 是完整的任务组：`id`、所属项目 `projectId`/`projectName`、名称 `name`、任务类型 `kind`（`engagement` 或 `team`）、并发上限 `concurrency`、状态 `status`（`active` 调度中、`paused` 已暂停调度、`completed` 全部成员已结束、`stopped` 已终止）、暂停说明 `pauseNote`、创建时间 `createdAt`、首次开始调度时间 `startedAt`（手动保存未启动时为 `null`）与结束时间 `endedAt`。`pauseNote` 会写明暂停原因（操作员暂停调度、启动前环境检查失败、某个任务启动失败、已保存等待手动启动等）。",
 				"fields": "`group`：SentinelEngineGroup",
-				"sentWhen": "任务组状态、并发上限、暂停说明或起止时间变化时由工程管理器广播；`engine_group_create`、`engine_group_set_concurrency`、`engine_group_pause`、`engine_group_resume`、`engine_group_start_members`、`engine_group_stop` 直接触发；成员全部结束、启动前环境检查失败或成员启动失败导致任务组变化时也会广播",
+				"sentWhen": "任务组状态、并发上限、暂停说明或起止时间变化时由工程管理器广播；`engine_group_create`、`engine_group_set_concurrency`、`engine_group_pause`、`engine_group_resume`、`engine_group_start_members`、`engine_group_abort_members`、`engine_group_stop` 直接触发；成员全部结束、启动前环境检查失败或成员启动失败导致任务组变化时也会广播",
 				"schema": {
 					"$ref": "#/$defs/Ws.server.engine_group_update"
 				},
@@ -30926,6 +30951,28 @@
 			"properties": {
 				"type": {
 					"const": "engine_group_pause_members"
+				},
+				"id": {
+					"type": "string"
+				},
+				"ids": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				}
+			},
+			"required": [
+				"type",
+				"id",
+				"ids"
+			]
+		},
+		"Ws.client.engine_group_abort_members": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "engine_group_abort_members"
 				},
 				"id": {
 					"type": "string"

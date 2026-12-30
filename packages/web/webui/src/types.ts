@@ -2460,6 +2460,7 @@ export type SentinelClientMessage =
 	| { type: "engine_group_start_members"; id: string; ids: string[] }
 	| { type: "engine_group_resume_members"; id: string; ids: string[] }
 	| { type: "engine_group_pause_members"; id: string; ids: string[] }
+	| { type: "engine_group_abort_members"; id: string; ids: string[] }
 	| { type: "engine_pause"; id: string }
 	| { type: "engine_resume"; id: string }
 	| { type: "engine_abort"; id: string }

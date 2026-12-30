@@ -21061,6 +21061,28 @@
 				"id"
 			]
 		},
+		"Ws.client.engine_group_abort_members": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "engine_group_abort_members"
+				},
+				"id": {
+					"type": "string"
+				},
+				"ids": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				}
+			},
+			"required": [
+				"type",
+				"id",
+				"ids"
+			]
+		},
 		"Ws.client.engine_group_create": {
 			"type": "object",
 			"properties": {
@@ -28283,6 +28305,9 @@
 		"Ws.client.engine_delete": {
 			"$ref": "#/$defs/Ws.client.engine_delete"
 		},
+		"Ws.client.engine_group_abort_members": {
+			"$ref": "#/$defs/Ws.client.engine_group_abort_members"
+		},
 		"Ws.client.engine_group_create": {
 			"$ref": "#/$defs/Ws.client.engine_group_create"
 		},
@@ -29323,7 +29348,7 @@
 		}
 	},
 	"typesSource": {
-		"hash": "0150005d8e1352744735f2c7c04614bb50abbeb4cae037aa4b38a76386484e60",
+		"hash": "34474d7a350c24076b674429c826220aa6fff4dbf067402bcfa3de699d50313d",
 		"files": [
 			"packages/agent/src/agent-loop.ts",
 			"packages/agent/src/agent.ts",

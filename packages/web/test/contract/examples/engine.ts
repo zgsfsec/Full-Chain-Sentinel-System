@@ -550,6 +550,11 @@ export const client = {
 		id: "group-1",
 		ids: ["id-1"],
 	},
+	engine_group_abort_members: {
+		type: "engine_group_abort_members",
+		id: "group-1",
+		ids: ["id-1"],
+	},
 	engine_set_gate_mode: {
 		type: "engine_set_gate_mode",
 		id: "id-1",

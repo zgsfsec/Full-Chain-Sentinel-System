@@ -1048,6 +1048,15 @@ export class EngineManager {
 		await Promise.all(running.map((member) => this.pauseEngine(member.id)));
 	}
 
+	async abortGroupMembers(id: string, ids: string[]): Promise<void> {
+		const { group, selected } = this.groupMemberSelection(id, ids);
+		if (group.status === "stopped") throw new Error(t("任务组已终止，不能终止任务"));
+		if (group.status === "completed") throw new Error(t("任务组已结束，不能终止任务"));
+		const targets = selected.filter((member) => member.status !== "completed" && member.status !== "stopped");
+		if (targets.length === 0) throw new Error(t("选中的任务中没有可终止的任务"));
+		await Promise.all(targets.map((member) => this.abortEngine(member.id)));
+	}
+
 	private groupMemberSelection(
 		id: string,
 		ids: string[],

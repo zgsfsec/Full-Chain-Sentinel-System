@@ -5167,6 +5167,14 @@ export async function startSentinelServer(
 					await engines.pauseGroupMembers(message.id, message.ids);
 					broadcastEngines();
 					return;
+				case "engine_group_abort_members":
+					if (!engines) {
+						sendError(socket, t("未配置配置目录，无法使用工程模式"));
+						return;
+					}
+					await engines.abortGroupMembers(message.id, message.ids);
+					broadcastEngines();
+					return;
 				case "engine_set_gate_mode": {
 					if (!engines) {
 						sendError(socket, t("未配置配置目录，无法使用工程模式"));

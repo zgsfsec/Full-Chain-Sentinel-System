@@ -3227,6 +3227,8 @@ export type SentinelClientMessage =
 	| { type: "engine_group_resume_members"; id: string; ids: string[] }
 	/** Pause the selected running members of a task group; paused members keep occupying slots. */
 	| { type: "engine_group_pause_members"; id: string; ids: string[] }
+	/** Terminate the selected queued, running or paused members of a task group; freed slots refill and stopped members cannot resume. */
+	| { type: "engine_group_abort_members"; id: string; ids: string[] }
 	/** Change an engine's command gate; refused while a member is working. */
 	| { type: "engine_set_gate_mode"; id: string; gateMode: SentinelEngineGateMode }
 	/**

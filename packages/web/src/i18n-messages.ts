@@ -5170,6 +5170,12 @@ export const EN_MESSAGES: Record<string, string> = {
 	选中的任务中没有排队中的任务: "None of the selected tasks is queued",
 	选中的任务中没有已暂停的任务: "None of the selected tasks is paused",
 	选中的任务中没有运行中的任务: "None of the selected tasks is running",
+	选中的任务中没有可终止的任务: "None of the selected tasks can be terminated",
+	"任务组已终止，不能终止任务": "The task group was stopped; its tasks cannot be terminated",
+	"任务组已结束，不能终止任务": "The task group has ended; its tasks cannot be terminated",
+	终止选中的任务: "Terminate selected tasks",
+	"终止后选中的任务不能继续，已占用的名额会释放；任务组调度中时自动补入后续排队任务。确定？":
+		"Terminated tasks cannot be resumed and their slots are freed; an actively scheduled group then starts the next queued tasks. Continue?",
 	已完成或已终止的任务组不能终止: "Completed or stopped task groups cannot be stopped",
 	只有已终止或已完成的任务组才能删除: "Only stopped or completed task groups can be deleted",
 	只有调度中的任务组才能暂停调度: "Only an actively scheduled task group can pause scheduling",

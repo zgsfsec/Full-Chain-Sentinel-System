@@ -96,6 +96,8 @@ export interface EngineGroupBatchSelection {
 	resume: string[];
 	/** Selected running members that may pause now. */
 	pause: string[];
+	/** Selected queued, running or paused members that may be terminated now. */
+	abort: string[];
 }
 
 /** What the batch buttons may do with the current selection in this group. */
@@ -109,6 +111,7 @@ export function engineGroupBatchSelection(
 		(member) => wanted.has(member.id) && member.status !== "completed" && member.status !== "stopped",
 	);
 	const dispatchable = group.status === "active" || group.status === "paused";
+	const terminal = group.status === "completed" || group.status === "stopped";
 	const canDispatch = dispatchable && !engineGroupPendingStart(group);
 	const counts = engineGroupCounts(group, engines);
 	const hasFreeSlot = counts.occupied < group.concurrency;
@@ -120,6 +123,7 @@ export function engineGroupBatchSelection(
 				: [],
 		resume: canDispatch ? selected.filter((member) => member.status === "paused").map((member) => member.id) : [],
 		pause: dispatchable ? selected.filter((member) => member.status === "running").map((member) => member.id) : [],
+		abort: terminal ? [] : selected.map((member) => member.id),
 	};
 }
 
@@ -208,6 +212,19 @@ export function EngineGroupBatchBar({
 				>
 					{t("暂停")}
 				</Button>
+				<Popconfirm
+					title={t("终止选中的任务")}
+					description={t("终止后选中的任务不能继续，已占用的名额会释放；任务组调度中时自动补入后续排队任务。确定？")}
+					okText={t("终止")}
+					okButtonProps={{ danger: true }}
+					cancelText={t("返回")}
+					disabled={batch.abort.length === 0}
+					onConfirm={() => onSend({ type: "engine_group_abort_members", id: group.id, ids: batch.abort })}
+				>
+					<Button size="small" danger disabled={batch.abort.length === 0}>
+						{t("终止")}
+					</Button>
+				</Popconfirm>
 			</Space>
 		</div>
 	);
